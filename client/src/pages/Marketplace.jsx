@@ -1,0 +1,67 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { apiJSON } from '../lib/api';
+
+function ProductCard({ product }) {
+  async function buy() {
+    try {
+      const { checkoutUrl } = await apiJSON('/payments/checkout-session', {
+        method: 'POST',
+        body: JSON.stringify({ productId: product._id }),
+      });
+      window.location.href = checkoutUrl;
+    } catch (err) { alert(err.message); }
+  }
+
+  return (
+    <div className="bg-white rounded-xl shadow p-5 flex flex-col gap-3">
+      <div>
+        <span className="text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded">{product.type}</span>
+        <h3 className="font-semibold text-lg mt-1">{product.title}</h3>
+        {product.description && <p className="text-gray-500 text-sm">{product.description}</p>}
+      </div>
+      <div className="flex justify-between items-center mt-auto">
+        <span className="text-2xl font-bold text-green-600">${(product.priceCents / 100).toFixed(2)}</span>
+        <button onClick={buy} className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 text-sm">
+          Buy Now
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default function Marketplace() {
+  const [products, setProducts] = useState([]);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    apiJSON(`/marketplace/products?search=${encodeURIComponent(search)}`)
+      .then(d => setProducts(d.products))
+      .catch(e => setError(e.message))
+      .finally(() => setLoading(false));
+  }, [search]);
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <nav className="bg-white shadow px-6 py-3 flex justify-between items-center">
+        <Link to="/dashboard" className="font-bold text-blue-700">← Dashboard</Link>
+        <span className="font-semibold text-gray-700">Marketplace</span>
+      </nav>
+      <div className="max-w-4xl mx-auto p-6">
+        <div className="mb-6">
+          <input className="w-full border rounded px-4 py-2" placeholder="Search products..."
+            value={search} onChange={e => setSearch(e.target.value)} />
+        </div>
+        {error && <p className="text-red-500 mb-4">{error}</p>}
+        {loading ? <p>Loading...</p> : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {products.map(p => <ProductCard key={p._id} product={p} />)}
+            {products.length === 0 && <p className="text-gray-500 col-span-3 text-center py-8">No products found.</p>}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,22 @@
+const { Schema, model } = require('mongoose');
+
+const quizSchema = new Schema({
+  title: { type: String, required: true },
+  accessCode: { type: String, unique: true, sparse: true, index: true },
+  creatorId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  creatorRole: { type: String, enum: ['Student', 'Teacher'], required: true },
+  mode: { type: String, enum: ['teacher-led', 'peer-to-peer'], required: true },
+  courseId: { type: Schema.Types.ObjectId, ref: 'Course', default: null },
+  sourceType: { type: String, enum: ['pdf', 'url', 'youtube', 'prompt', 'manual'], required: true },
+  questions: [{
+    questionText: { type: String, required: true },
+    options: { type: [String], required: true },
+    correctOptionIndex: { type: Number, required: true },
+    explanation: String,
+  }],
+  sharedWithEmails: [String],
+  isLive: { type: Boolean, default: false },
+  createdAt: { type: Date, default: Date.now },
+});
+
+module.exports = model('Quiz', quizSchema);

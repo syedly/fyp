@@ -1,0 +1,14 @@
+{
+  "name": "edupulse",
+  "version": "1.0.0",
+  "description": "EduPulse LMS + AI Quiz Platform",
+  "scripts": {
+    "dev": "concurrently \"npm run dev --prefix server\" \"npm run dev --prefix client\" \"cd ai-engine && .\\\\venv\\\\Scripts\\\\uvicorn app.main:app --reload --port 8000\"",
+    "dev:server": "npm run dev --prefix server",
+    "dev:client": "npm run dev --prefix client",
+    "dev:ai": "cd ai-engine && .\\venv\\Scripts\\uvicorn app.main:app --reload --port 8000"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  }
+}
