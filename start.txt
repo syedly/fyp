@@ -7,3 +7,4 @@ cd client && npm run dev
 
 # Terminal 4
 cd ai-engine && .\venv\Scripts\uvicorn app.main:app --reload --port 8000
+test
