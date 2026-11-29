@@ -9,3 +9,6 @@ ai-engine/venv/
 ai-engine/__pycache__/
 ai-engine/**/__pycache__/
 ai-engine/**/*.pyc
+
+# Editor
+.vscode/

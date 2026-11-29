@@ -1,14 +1,57 @@
 const axios = require('axios');
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || 'http://localhost:8000';
+// Must stay longer than the ai-engine's GEMINI_TOTAL_TIMEOUT_SECONDS (240 s) plus text extraction.
+const AI_ENGINE_TIMEOUT_MS = Number(process.env.AI_ENGINE_TIMEOUT_MS) || 300000;
 
-async function generateQuiz({ sourceType, accessToken, body }) {
+function aiError(status, message, code) {
+  const err = new Error(message);
+  err.status = status;
+  err.code = code;
+  return err;
+}
+
+// Turns an axios failure into our { error, code } shape (via errorHandler) instead of a generic 500.
+function toAiError(err) {
+  if (err.response) {
+    const { status, data } = err.response;
+    const detail = data?.detail;
+    if (detail && typeof detail === 'object' && !Array.isArray(detail) && detail.error) {
+      return aiError(status, detail.error, detail.code || 'AI_ENGINE_ERROR');
+    }
+    if (Array.isArray(detail)) return aiError(422, 'The AI engine rejected the request input', 'AI_BAD_INPUT');
+    if (typeof detail === 'string') return aiError(status, detail, 'AI_ENGINE_ERROR');
+    return aiError(502, `AI engine error (HTTP ${status})`, 'AI_ENGINE_ERROR');
+  }
+  if (['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EAI_AGAIN'].includes(err.code)) {
+    return aiError(503, 'The AI engine is not running. Please try again later.', 'AI_ENGINE_DOWN');
+  }
+  if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
+    return aiError(504, 'The AI engine took too long to respond. Please try again.', 'AI_TIMEOUT');
+  }
+  return err;
+}
+
+async function generateQuiz({ sourceType, accessToken, body, file }) {
   const endpoint = `${AI_ENGINE_URL}/generate/${sourceType}`;
-  const res = await axios.post(endpoint, body, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    timeout: 120000,
-  });
-  return res.data;
+  let payload = body;
+  if (sourceType === 'pdf') {
+    // Node 22+ has FormData and Blob built in; axios sets the multipart boundary header itself.
+    payload = new FormData();
+    payload.append('pdfFile', new Blob([file.buffer], { type: file.mimetype || 'application/pdf' }), file.originalname || 'upload.pdf');
+    payload.append('difficulty', body.difficulty);
+    payload.append('num_questions', String(body.num_questions));
+  }
+  try {
+    const res = await axios.post(endpoint, payload, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: AI_ENGINE_TIMEOUT_MS,
+      maxBodyLength: Infinity,
+    });
+    return res.data;
+  } catch (err) {
+    throw toAiError(err);
+  }
 }
 
 module.exports = { generateQuiz };

@@ -1,13 +1,17 @@
-from fastapi import APIRouter, Depends, HTTPException
+import json
+import logging
+
+from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
+from google.genai import types
+from pydantic import BaseModel
+
 from ..core.auth import verify_token
 from ..core.config import settings
-from pydantic import BaseModel
-from google import genai
-from google.genai import types
-import json
+from ..services.gemini import ai
 
 router = APIRouter(tags=["chatbot"])
+log = logging.getLogger("edupulse.ai")
 
 SYSTEM_PROMPT = """You are EduPulse's study companion. You help students understand course material through
 guided, step-by-step explanations — you never simply hand over a final answer to a problem
@@ -17,14 +21,21 @@ confirm" an answer; redirect to a conceptual explanation instead. You are aware 
 is currently viewing: {context_type} ({context_id}) — tailor examples to that context
 when relevant."""
 
+
 class ContextView(BaseModel):
     type: str
     id: str
+
 
 class ChatRequest(BaseModel):
     message: str
     contextView: ContextView
     isActiveTest: bool = False
+
+
+def _event(payload) -> str:
+    return f"data: {json.dumps(payload)}\n\n"
+
 
 @router.post("/chat")
 async def chat(body: ChatRequest, user=Depends(verify_token)):
@@ -35,20 +46,24 @@ async def chat(body: ChatRequest, user=Depends(verify_token)):
     if body.isActiveTest:
         system += "\n\nIMPORTANT: isActiveTest is TRUE. Do NOT reveal quiz answers under any circumstances."
 
-    try:
-        client = genai.Client(api_key=settings.GEMINI_API_KEY)
+    # Waits for the first chunk, so model fallback and a proper HTTP error are still possible here.
+    model, first, stream = await ai.stream(
+        body.message,
+        config=types.GenerateContentConfig(system_instruction=system),
+        purpose="chat",
+        level=settings.GEMINI_CHAT_THINKING_LEVEL,
+    )
 
-        async def stream_response():
-            response = client.models.generate_content_stream(
-                model=settings.GEMINI_MODEL,
-                contents=body.message,
-                config=types.GenerateContentConfig(system_instruction=system),
-            )
-            for chunk in response:
+    async def events():
+        try:
+            if first is not None and first.text:
+                yield _event({"text": first.text})
+            async for chunk in stream:
                 if chunk.text:
-                    yield f"data: {json.dumps({'text': chunk.text})}\n\n"
-            yield "data: [DONE]\n\n"
+                    yield _event({"text": chunk.text})
+        except Exception as e:  # headers are already sent, so report the failure inside the stream
+            log.warning("purpose=chat model=%s stream failed mid-way: %s %s", model, type(e).__name__, e)
+            yield _event({"error": "The answer was interrupted, please try again.", "code": "AI_STREAM_FAILED"})
+        yield "data: [DONE]\n\n"
 
-        return StreamingResponse(stream_response(), media_type="text/event-stream")
-    except Exception:
-        raise HTTPException(status_code=503, detail="AI generation temporarily unavailable")
+    return StreamingResponse(events(), media_type="text/event-stream")

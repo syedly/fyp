@@ -1,15 +1,39 @@
 from pydantic_settings import BaseSettings
 
+# Free tier: lighter models first (higher requests-per-minute limits); each model has its own limit. Override with GEMINI_MODELS in .env.
+DEFAULT_MODEL_CHAIN = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash"
+
+
 class Settings(BaseSettings):
     JWT_SECRET: str = "change_me"
     GEMINI_API_KEY: str = "PLACEHOLDER"
-    GEMINI_MODEL: str = "gemini-3.8-flash"
-    CHUNK_TOKEN_THRESHOLD: int = 6000
-    CHUNK_SIZE_TOKENS: int = 4000
-    CHUNK_OVERLAP_TOKENS: int = 200
+    # Comma-separated fallback chain, tried in order.
+    GEMINI_MODELS: str = ""
+    # Single-model setting kept for older .env files; used only when GEMINI_MODELS is not set.
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    # minimal | low | medium | high. Models that don't support the level are bumped up automatically.
+    GEMINI_THINKING_LEVEL: str = "minimal"
+    GEMINI_CHAT_THINKING_LEVEL: str = "low"
+    GEMINI_CALL_TIMEOUT_SECONDS: int = 60
+    GEMINI_TOTAL_TIMEOUT_SECONDS: int = 240
+    GEMINI_OVERLOAD_COOLDOWN_SECONDS: int = 300
+    GEMINI_MAX_CONCURRENCY: int = 3
+    CHUNK_TOKEN_THRESHOLD: int = 100000
+    CHUNK_SIZE_TOKENS: int = 50000
+    CHUNK_OVERLAP_TOKENS: int = 500
     PORT: int = 8000
 
     class Config:
         env_file = ".env"
+
+    def model_chain(self) -> list[str]:
+        if self.GEMINI_MODELS.strip():
+            raw = self.GEMINI_MODELS
+        elif "GEMINI_MODEL" in self.model_fields_set:
+            raw = self.GEMINI_MODEL
+        else:
+            raw = DEFAULT_MODEL_CHAIN
+        return [m.strip() for m in raw.split(",") if m.strip()]
+
 
 settings = Settings()

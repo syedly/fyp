@@ -9,3 +9,4 @@ class QuizQuestion(BaseModel):
 class GeneratedQuiz(BaseModel):
     quizTitle: str
     questions: list[QuizQuestion]
+    model: str | None = None  # the Gemini model that wrote the quiz

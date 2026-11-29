@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const Quiz = require('../models/Quiz');
+const Course = require('../models/Course');
 const QuizSubmission = require('../models/QuizSubmission');
 const GradebookEntry = require('../models/GradebookEntry');
 const User = require('../models/User');
@@ -22,29 +24,61 @@ async function uniqueAccessCode() {
   return code;
 }
 
+const SOURCE_FIELDS = { url: 'url', youtube: 'youtubeUrl', prompt: 'prompt' };
+const DIFFICULTIES = ['easy', 'medium', 'hard'];
+
 async function generateQuizFromAI(req, res, next) {
   try {
-    const { sourceType, courseId, url, youtubeUrl, prompt, difficulty = 'medium', numQuestions = 10, mode } = req.body;
+    const body = req.body || {}; // multipart (pdf) requests arrive with string fields
+    const { sourceType } = body;
+    if (!['pdf', ...Object.keys(SOURCE_FIELDS)].includes(sourceType))
+      return res.status(400).json({ error: 'sourceType must be one of pdf, url, youtube, prompt' });
+
+    let input;
+    if (sourceType === 'pdf') {
+      if (!req.file) return res.status(400).json({ error: 'Upload a PDF file in the "pdfFile" field' });
+    } else {
+      const field = SOURCE_FIELDS[sourceType];
+      input = typeof body[field] === 'string' ? body[field].trim() : '';
+      if (!input) return res.status(400).json({ error: `"${field}" is required for sourceType "${sourceType}"` });
+    }
+
+    const numQuestions = body.numQuestions === undefined || body.numQuestions === '' ? 10 : Number(body.numQuestions);
+    if (!Number.isInteger(numQuestions) || numQuestions < 1 || numQuestions > 20)
+      return res.status(400).json({ error: 'numQuestions must be a whole number from 1 to 20' });
+    const difficulty = body.difficulty || 'medium';
+    if (!DIFFICULTIES.includes(difficulty))
+      return res.status(400).json({ error: 'difficulty must be one of easy, medium, hard' });
+
+    // Mode comes from the role only, never from the request body (doc 06).
+    const isTeacher = req.user.role === 'Teacher';
+    let courseId = null;
+    if (isTeacher && body.courseId) {
+      if (!mongoose.isValidObjectId(body.courseId)) return res.status(400).json({ error: 'Invalid courseId' });
+      const course = await Course.findById(body.courseId).select('teacherId');
+      if (!course) return res.status(404).json({ error: 'Course not found' });
+      if (course.teacherId.toString() !== req.user.sub)
+        return res.status(403).json({ error: 'You can only create quizzes for your own courses' });
+      courseId = course._id;
+    }
+
+    const aiBody = { difficulty, num_questions: numQuestions };
+    if (sourceType === 'url') aiBody.url = input;
+    if (sourceType === 'youtube') aiBody.youtube_url = input;
+    if (sourceType === 'prompt') aiBody.prompt = input;
+
     const accessToken = req.headers.authorization?.split(' ')[1];
-
-    let aiBody = { difficulty, num_questions: numQuestions };
-    if (sourceType === 'url') aiBody.url = url;
-    if (sourceType === 'youtube') aiBody.youtube_url = youtubeUrl;
-    if (sourceType === 'prompt') aiBody.prompt = prompt;
-
-    const aiResult = await generateQuiz({ sourceType, accessToken, body: aiBody });
-
-    const quizMode = req.user.role === 'Teacher' ? 'teacher-led' : 'peer-to-peer';
-    const accessCode = quizMode === 'teacher-led' ? await uniqueAccessCode() : undefined;
+    const aiResult = await generateQuiz({ sourceType, accessToken, body: aiBody, file: req.file });
 
     const quiz = await Quiz.create({
       title: aiResult.quizTitle,
-      accessCode,
+      accessCode: isTeacher ? await uniqueAccessCode() : undefined,
       creatorId: req.user.sub,
       creatorRole: req.user.role,
-      mode: mode || quizMode,
-      courseId: courseId || null,
+      mode: isTeacher ? 'teacher-led' : 'peer-to-peer',
+      courseId,
       sourceType,
+      aiModel: aiResult.model || null,
       questions: aiResult.questions,
     });
     res.status(201).json({ quiz });
