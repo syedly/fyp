@@ -161,6 +161,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Grants book / course access on webhook only | ✅ | |
 | `Marketplace`, `ProductCard`, success (polling), cancelled pages | ✅ | `pages/Marketplace*.jsx` |
 | Test with a signed fake event (`generateTestHeaderString`) | ❌ | |
+| Delivery of purchased textbooks / digital guides | ❌ | No file or download exists; a purchase only records it in `purchasedBooks`. Needs a protected download for buyers (29 Nov 2026) |
 | **Checkpoint** | ⬜ unverified, needs Stripe test keys + products | |
 
 Minor: `/marketplace` is public, but "Buy Now" needs a login. A logged-out user just gets an error popup.

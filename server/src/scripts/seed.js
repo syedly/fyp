@@ -155,6 +155,12 @@ async function seed() {
 }
 
 async function main() {
+  // The demo password is public, so never seed a production database by accident.
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+    console.error('Refusing to seed: NODE_ENV is "production". Demo accounts use a public password. '
+      + 'Set ALLOW_DEMO_SEED=true only if you really mean it.');
+    process.exit(1);
+  }
   if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not set in server/.env');
   dns.setServers(['8.8.8.8', '8.8.4.4']); // same as config/db.js, avoids querySrv ECONNREFUSED on Atlas
   await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });

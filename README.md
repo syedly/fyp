@@ -15,7 +15,7 @@ The design documents are in `architecture/`.
 ## Prerequisites
 
 - **Node.js 22 or newer** (`node -v`)
-- **Python 3.11 or 3.12** (`py -3.12 --version`). Newer versions may fail to install some packages.
+- **Python 3.12** (`py -3.12 --version`). Newer versions may fail to install some packages.
 - **A MongoDB connection string**: a local MongoDB server or a free MongoDB Atlas cluster
 - **A Gemini API key** from Google AI Studio
 - Optional: **Stripe test keys** (marketplace checkout) and **SMTP settings** (emailing quiz invites)
@@ -101,6 +101,8 @@ cd server
 npm run seed
 cd ..
 ```
+
+The demo accounts are for local development only. Their password is published in this README, so the seed refuses to run when `NODE_ENV` is `production`, unless `ALLOW_DEMO_SEED` is set to exactly `true`.
 
 This creates a demo teacher, two students, an "Introduction to Computer Science" course with three lectures, a teacher-led quiz and three marketplace products. It can be run again safely: it only adds what is missing and never overwrites or deletes data. At the end it prints what was created, what already existed, and the quiz access code.
 
