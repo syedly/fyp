@@ -17,6 +17,7 @@ const quizSchema = new Schema({
   }],
   sharedWithEmails: [String],
   isLive: { type: Boolean, default: false },
+  endedAt: { type: Date, default: null }, // set when a teacher ends the live quiz (short grace period for auto-submits)
   createdAt: { type: Date, default: Date.now },
 });
 

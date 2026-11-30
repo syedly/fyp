@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { apiJSON } from '../lib/api';
 import { useBlurDetection } from '../hooks/useBlurDetection';
@@ -16,6 +16,8 @@ export default function QuizTaker() {
   const [loading, setLoading] = useState(true);
   const [autoSubmitModal, setAutoSubmitModal] = useState(false);
   const [toast, setToast] = useState('');
+  const [endedMessage, setEndedMessage] = useState('');
+  const submitRef = useRef(null); // latest doSubmit, so the socket handler sees current answers
 
   useEffect(() => {
     apiJSON(`/quizzes/${id}`)
@@ -26,6 +28,18 @@ export default function QuizTaker() {
       })
       .catch(e => setError(e.message))
       .finally(() => setLoading(false));
+  }, [id]);
+
+  // Teacher ended the quiz: submit whatever the student has answered so far.
+  useEffect(() => {
+    const socket = getSocket();
+    if (!socket) return;
+    const onEnded = () => {
+      setEndedMessage('Your teacher ended the quiz. Your answers so far have been submitted.');
+      submitRef.current?.(true);
+    };
+    socket.on('quiz-ended', onEnded);
+    return () => socket.off('quiz-ended', onEnded);
   }, [id]);
 
   async function doSubmit(autoSubmitted = false) {
@@ -43,6 +57,7 @@ export default function QuizTaker() {
       setResult(data);
     } catch (err) { setError(err.message); }
   }
+  submitRef.current = doSubmit;
 
   const blurCount = useBlurDetection({
     active: !submitted && !!quiz,
@@ -66,6 +81,8 @@ export default function QuizTaker() {
         <div className="bg-white rounded-xl shadow p-8 text-center max-w-sm w-full">
           <p className="text-5xl font-bold text-blue-600 mb-2">{result.score}%</p>
           <p className="text-gray-600 mb-4">Quiz submitted!</p>
+          {endedMessage && <p className="text-orange-600 text-sm mb-4">{endedMessage}</p>}
+          {result.streak > 0 && <p className="text-gray-500 text-sm mb-4">Streak: {result.streak} day{result.streak === 1 ? '' : 's'}</p>}
           {result.submission?.flaggedForCheating && (
             <p className="text-red-500 text-sm mb-4">Flagged for tab-switching during quiz.</p>
           )}

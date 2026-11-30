@@ -15,6 +15,7 @@ export default function AttendancePage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [timeLeft, setTimeLeft] = useState(0);
+  const [loadingSession, setLoadingSession] = useState(false);
 
   // Teacher: open attendance
   async function openSession() {
@@ -33,13 +34,49 @@ export default function AttendancePage() {
     } catch (err) { setError(err.message); }
   }
 
-  // Student: check in
+  // Student: find the open session for this course (id + expiry only; the code comes from the teacher)
+  async function loadActiveSession() {
+    setError('');
+    setLoadingSession(true);
+    try {
+      const { session: active } = await apiJSON(`/courses/${id}/attendance/active`);
+      setSession(active);
+    } catch (err) {
+      setSession(null);
+      setError(err.message);
+    } finally {
+      setLoadingSession(false);
+    }
+  }
+
+  useEffect(() => {
+    if (user && !isTeacher) loadActiveSession();
+  }, [id, user, isTeacher]);
+
+  function getLocation() {
+    return new Promise((resolve, reject) => {
+      if (!navigator.geolocation) return reject(new Error('Your browser cannot share its location.'));
+      navigator.geolocation.getCurrentPosition(
+        (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
+        (err) => reject(new Error(err.code === err.PERMISSION_DENIED
+          ? 'Location access was denied. This class requires your location to check in; allow it in your browser and try again.'
+          : 'Could not get your location. Please try again.')),
+        { enableHighAccuracy: true, timeout: 15000 },
+      );
+    });
+  }
+
+  // Student: check in with the session id and the code the teacher shows
   async function checkIn(e) {
     e.preventDefault();
+    setError('');
+    setMessage('');
     try {
-      await apiJSON(`/attendance/${session?._id || id}/checkin`, {
+      const body = { sessionCode: code.trim() };
+      if (session.geoFenceEnabled) Object.assign(body, await getLocation());
+      await apiJSON(`/attendance/${session._id}/checkin`, {
         method: 'POST',
-        body: JSON.stringify({ sessionCode: code }),
+        body: JSON.stringify(body),
       });
       setMessage('Checked in successfully!');
     } catch (err) { setError(err.message); }
@@ -48,8 +85,10 @@ export default function AttendancePage() {
   useEffect(() => {
     if (!session) return;
     const expiry = new Date(session.sessionExpiresAt).getTime();
+    const tick = () => Math.max(0, Math.floor((expiry - Date.now()) / 1000));
+    setTimeLeft(tick());
     const interval = setInterval(() => {
-      const left = Math.max(0, Math.floor((expiry - Date.now()) / 1000));
+      const left = tick();
       setTimeLeft(left);
       if (left === 0) clearInterval(interval);
     }, 1000);
@@ -84,12 +123,32 @@ export default function AttendancePage() {
               </div>
             )}
           </>
+        ) : loadingSession ? (
+          <p className="text-gray-500">Looking for an open attendance session...</p>
+        ) : !session ? (
+          <div className="bg-white rounded-xl shadow p-6 text-center space-y-4">
+            <p className="text-gray-600">There is no open attendance session for this course right now.</p>
+            <button onClick={loadActiveSession} className="border px-4 py-2 rounded hover:bg-gray-50">Check again</button>
+          </div>
+        ) : timeLeft === 0 ? (
+          <div className="bg-white rounded-xl shadow p-6 text-center space-y-4">
+            <p className="text-gray-600">This attendance session has closed.</p>
+            <button onClick={loadActiveSession} className="border px-4 py-2 rounded hover:bg-gray-50">Check again</button>
+          </div>
         ) : (
           <form onSubmit={checkIn} className="bg-white rounded-xl shadow p-6 space-y-4">
+            <p className="text-gray-500 text-sm text-center">
+              Closes in: <span className="font-semibold text-orange-500">{Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, '0')}</span>
+            </p>
             <p className="text-gray-600">Enter the 4-digit code your teacher provided.</p>
+            {session.geoFenceEnabled && (
+              <p className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">
+                This class checks your location. Your browser will ask to share it when you check in.
+              </p>
+            )}
             <input className="w-full border rounded px-3 py-2 text-center text-2xl tracking-widest font-mono"
-              maxLength={4} placeholder="0000" value={code} onChange={e => setCode(e.target.value)} required />
-            <button className="w-full bg-green-600 text-white py-2 rounded hover:bg-green-700" type="submit">
+              maxLength={4} inputMode="numeric" placeholder="0000" value={code} onChange={e => setCode(e.target.value)} required />
+            <button className="w-full bg-green-600 text-white py-2 rounded hover:bg-green-700 disabled:opacity-50" type="submit" disabled={!!message}>
               Check In
             </button>
           </form>

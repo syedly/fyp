@@ -8,9 +8,22 @@ export default function LiveQuizMonitor() {
   const [quiz, setQuiz] = useState(null);
   const [submissions, setSubmissions] = useState(0);
   const [flagged, setFlagged] = useState([]);
+  const [error, setError] = useState('');
+  const [ending, setEnding] = useState(false);
+
+  async function endQuiz() {
+    if (!window.confirm('End this quiz now? Students still taking it will be submitted automatically.')) return;
+    setEnding(true);
+    setError('');
+    try {
+      const { quiz: updated } = await apiJSON(`/quizzes/${id}/end`, { method: 'POST' });
+      setQuiz(updated);
+    } catch (err) { setError(err.message); }
+    finally { setEnding(false); }
+  }
 
   useEffect(() => {
-    apiJSON(`/quizzes/${id}`).then(d => setQuiz(d.quiz));
+    apiJSON(`/quizzes/${id}`).then(d => setQuiz(d.quiz)).catch(err => setError(err.message));
     const socket = getSocket();
     if (socket) {
       socket.emit('join-quiz-room', id);
@@ -33,7 +46,18 @@ export default function LiveQuizMonitor() {
       </nav>
       <div className="max-w-2xl mx-auto p-6">
         <h2 className="text-2xl font-bold mb-2">Live Quiz Monitor</h2>
-        {quiz && <p className="text-gray-600 mb-6">{quiz.title}</p>}
+        {quiz && <p className="text-gray-600 mb-4">{quiz.title}</p>}
+        {error && <p className="text-red-500 mb-4">{error}</p>}
+        {quiz && (
+          quiz.isLive ? (
+            <button onClick={endQuiz} disabled={ending}
+              className="mb-6 bg-red-600 text-white px-5 py-2 rounded hover:bg-red-700 disabled:opacity-50">
+              {ending ? 'Ending...' : 'End quiz'}
+            </button>
+          ) : (
+            <p className="mb-6 inline-block bg-gray-200 text-gray-700 px-3 py-1 rounded">This quiz is not live</p>
+          )
+        )}
 
         <div className="bg-white rounded-xl shadow p-6 text-center mb-6">
           <p className="text-6xl font-bold text-blue-600">{submissions}</p>
