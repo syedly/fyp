@@ -8,6 +8,7 @@ const quizSchema = new Schema({
   mode: { type: String, enum: ['teacher-led', 'peer-to-peer'], required: true },
   courseId: { type: Schema.Types.ObjectId, ref: 'Course', default: null },
   sourceType: { type: String, enum: ['pdf', 'url', 'youtube', 'prompt', 'manual'], required: true },
+  aiModel: { type: String, default: null }, // Gemini model that generated the quiz (null for manual quizzes)
   questions: [{
     questionText: { type: String, required: true },
     options: { type: [String], required: true },

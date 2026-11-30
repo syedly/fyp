@@ -21,7 +21,7 @@
 | 0 — Scaffolding | ✅ | 🟡 no shadcn/ui | 🟡 |
 | 1 — Auth & RBAC | ✅ | ✅ | ✅ (no tests) |
 | 2 — Courses, Lectures, Attendance | ✅ | 🟡 student check-in broken, no enrol UI | 🟡 |
-| 3 — AI quiz generation | 🟡 PDF broken, YouTube likely broken | ❌ no UI at all | 🟡 |
+| 3 — AI quiz generation | ✅ all 4 sources verified 29 Nov 2026 (model fallback chain) | ❌ no UI at all | 🟡 |
 | 4 — Quiz engine | 🟡 no end-quiz, missing checks | 🟡 no create / go-live / share UI | 🟡 |
 | 5 — Realtime & anti-cheat | ✅ | 🟡 live monitor unreachable | 🟡 |
 | 6 — Marketplace & payments | 🟡 no products / seed | ✅ | 🟡 |
@@ -52,7 +52,7 @@
 | Server: standard error shape middleware | ✅ | `server/src/middleware/errorHandler.js` |
 | AI engine: FastAPI + `GET /health` | ✅ | `ai-engine/app/main.py`. **Verified 28 Nov 2026:** Python 3.12 venv, `/health` → `{"status":"ok"}` |
 | `requirements.txt` | ✅ | `ai-engine/requirements.txt`. **Verified 28 Nov 2026:** installs cleanly on Python 3.12 |
-| `.env.example` for all three services | ✅ | All three hold placeholders only (28 Nov 2026). Default model changed to `gemini-3.8-flash` in `ai-engine/.env.example` and `core/config.py`. Docs 05 and 10 still say `gemini-2.5-flash` |
+| `.env.example` for all three services | ✅ | All three hold placeholders only (28 Nov 2026). `ai-engine/.env.example` has the model fallback chain (30 Nov 2026: `GEMINI_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash`) plus the thinking, timeout, cooldown, concurrency and chunk settings; `server/.env.example` has `AI_ENGINE_TIMEOUT_MS`. Docs 05 and 10 still describe a single `gemini-2.5-flash`. That model now returns 404 "no longer available to new users" for our key |
 | Client dev server + production build | ✅ | **Verified 28 Nov 2026:** `npm run dev` serves on 5173, `npm run build` succeeds |
 | Seed script (demo users, course, lectures, quiz, products) | ✅ | `server/src/scripts/seed.js`, `npm run seed`. **Verified 28 Nov 2026:** first run created 11 items, second run reported all 11 "already existed" |
 | Root `concurrently` dev script | 🟡 | `package.json`: the AI engine command uses `.\venv\Scripts\...`, so it only works on Windows |
@@ -99,19 +99,22 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 
 | Item | Status | Evidence / notes |
 |---|---|---|
-| PDF text extraction | 🟡 | `services/pdf_parser.py` uses pdfplumber. The `pypdf` fallback from doc 05 is not implemented (minor) |
-| URL extraction | ✅ | `services/url_scraper.py` |
-| YouTube extraction | 🟡 **likely broken** | `services/youtube_transcript.py` calls `YouTubeTranscriptApi.get_transcript(...)`. As far as I know, that method was removed in `youtube-transcript-api` 1.2.0, and `requirements.txt` requires `>=1.2.4`. Run it once to confirm; the fix is `YouTubeTranscriptApi().fetch(video_id)` |
-| Prompt input | 🟡 | **Verified 28 Nov 2026:** `POST :8000/generate/prompt` `{"prompt":"binary numbers","difficulty":"easy","num_questions":3}` → 200 with 3 questions (`gemini-3.8-flash`, ~80 s). The first attempt returned 503 and the retry passed. **Bug:** `build_prompt` tells Gemini to use "only the material below", so a short topic prompt produces questions about the text itself ("What subject is explicitly mentioned in the provided material?") instead of about the topic |
-| AI engine error reporting | 🟡 | The routers in `routers/quiz_generation.py` catch every exception and return a generic 503 without logging it, so Gemini quota, key or model errors can't be seen in the logs |
-| Chunking (map-reduce) only above the threshold | ✅ | `services/chunker.py` + `gemini_client.py` |
-| Gemini structured output + Pydantic validation + one retry | ✅ | `services/gemini_client.py`, `schemas/quiz.py` |
-| 503 on Gemini failure | ✅ | `routers/quiz_generation.py` |
-| Server `POST /quizzes/generate` → AI engine → save `Quiz` | 🟡 | `quizController.js` → `generateQuizFromAI`. Works for url / youtube / prompt |
-| …**PDF source** | ❌ **broken** | The server receives the file (`req.file`, multer) but `services/aiEngineClient.js` only sends JSON and never forwards the file. The AI engine's `/generate/pdf` expects multipart → request fails |
-| Input validation on `/quizzes/generate` | ❌ | No check of `sourceType` or the matching field. AI-engine errors come back as a generic 500 |
+| PDF text extraction | 🟡 | `services/pdf_parser.py` uses pdfplumber (runs in a thread; an unreadable PDF → 422 `INVALID_PDF`). The `pypdf` fallback from doc 05 is not implemented (minor) |
+| URL extraction | ✅ | `services/url_scraper.py`. **Verified 29 Nov 2026:** Wikipedia "Binary number" → 5 questions. A non-http(s) URL → 422 `INVALID_URL` (tested with `file:///`). SSRF is still open, see the security list |
+| YouTube extraction | ✅ | `services/youtube_transcript.py` now uses `YouTubeTranscriptApi().fetch()` (1.2.5 API), falling back to any language. A bad link → 422 `INVALID_YOUTUBE_URL`; no captions → 422 `NO_TRANSCRIPT` (both written, not tested). **Verified 29 Nov 2026:** seed lecture video → 5 questions |
+| Prompt input | ✅ | Separate topic prompt (`build_topic_prompt`). **Verified 29 Nov 2026:** "binary numbers", easy, 3 → questions about binary ("What base system do binary numbers use?"), not about "the material". Time: **1040 s before** (old code, `gemini-3.8-flash`) → **24.4 s after** (3.5-flash) → **3.0 s on 30 Nov 2026** (3.5-flash-lite, all 3 questions on topic: two digits, binary 10 = 2, "bit") |
+| Model fallback chain + cooldowns | ✅ | `services/gemini.py` (`ModelRouter`), used by quiz generation, chunk summaries and the chatbot. Falls through on 429 / 5xx / 404 / timeouts, raises on 400 (422 `AI_BAD_INPUT`) and 401/403 (502 `AI_CONFIG_ERROR`), cooldowns 429 → 60 s or Google's retryDelay, 5xx/timeouts → `GEMINI_OVERLOAD_COOLDOWN_SECONDS` (default raised 30 → 300 s on 30 Nov 2026, because an overloaded model cost ~20 s on every request each time a 30 s cooldown ran out), 404 → until restart. SDK retries are off (`HttpRetryOptions(attempts=1)`). **Verified 29 Nov 2026:** 16 pytest unit tests pass. A real run with a fake first model logged the 404, got 429s from 3.6-flash and 3.5-flash (quota), and 3.5-flash-lite answered |
+| Thinking level | ✅ | `GEMINI_THINKING_LEVEL=minimal` for quizzes and summaries, `low` for the chat. A model that rejects a level (3.7/3.8-flash reject MINIMAL) is retried one level up automatically |
+| AI engine error reporting | ✅ | Every failure is logged with model, HTTP status and Google's message (logger `edupulse.ai`), plus which model answered. Errors return `{"detail": {"error", "code"}}`: `AI_BUSY` 503, `AI_CONFIG_ERROR` 502, `AI_BAD_INPUT` 422, and the source-specific 422s. Doc 05 describes a flat `{ "error" }`, which we deliberately changed |
+| Chunking (map-reduce) only above the threshold | ✅ | Summaries run concurrently, at most `GEMINI_MAX_CONCURRENCY` (3) at a time. **Threshold deliberately raised (30 Nov 2026)** from doc 05's example (~6000 tokens) to `CHUNK_TOKEN_THRESHOLD=100000` (chunk size 50 000, overlap 500). Modern Flash models accept very long inputs, and chunking at 6000 turned one quiz into up to 6 Gemini requests (slow and quota-hungry). Measured: on 29 Nov the arxiv PDF (11 116 tokens) made `chunks=3` → 4 requests, 159 s, and the Wikipedia page (15 652 tokens) made `chunks=5` → 6 requests, 133 s. **Verified 30 Nov 2026:** both now run as **1 request with no chunking**: PDF 7.9 s, Wikipedia 4.6 s. The chunking path itself was not re-run with the new threshold (no input over 100 000 tokens tested) |
+| Gemini structured output + Pydantic validation + one retry | ✅ | `services/gemini_client.py`, `schemas/quiz.py`. Also checks the question count is exact; `model` was added to the response |
+| Server `POST /quizzes/generate` → AI engine → save `Quiz` | ✅ | **Verified 29 Nov 2026** through the server as teacher, each quiz saved and read back. Times and answering models: (a) prompt 24.4 s, 3.5-flash; (b) url 132.9 s, 3.5-flash; (c) youtube 91.4 s, 3.5-flash; (d) pdf 159.2 s, 3.5-flash. 3.6-flash was mostly busy/timing out that day. **Re-verified 30 Nov 2026** with the Lite-first chain: (a) prompt 3.0 s, (b) url 4.6 s, (d) pdf 7.9 s, all answered by `gemini-3.5-flash-lite` on the first try (youtube not re-run). New `Quiz.aiModel` field stores the model (an addition to doc 02) |
+| …**PDF source** | ✅ | `aiEngineClient.js` forwards `req.file` as multipart with built-in `FormData`/`Blob`. **Verified 29 Nov 2026** with a 2.2 MB arxiv PDF |
+| Input validation on `/quizzes/generate` | ✅ | `sourceType`, the matching input, `numQuestions` 1–20 and `difficulty`. Teachers can only attach their own course. **Verified 29 Nov 2026:** pdf without a file → 400. The other validation branches are written but were not each tested |
+| AI engine errors passed through by the server | ✅ | `{ error, code }` with the AI engine's status. **Verified 29 Nov 2026:** AI engine stopped → 503 `AI_ENGINE_DOWN`; `INVALID_URL` 422 passed through. Axios timeout 300 s > AI engine 240 s limit |
 | Client UI to generate a quiz | ❌ | **No page calls `/quizzes/generate`** |
-| **Checkpoint** (all 4 sources + a huge PDF) | ⬜ unverified | Also needs a real `GEMINI_API_KEY` |
+| **Checkpoint** (all 4 sources + a huge PDF) | 🟡 | All 4 sources verified through the server on 29 Nov 2026. "Huge PDF" was only tested with a 15-page paper (11 116 tokens: 3 chunks under the old threshold, no chunking now); no PDF over 100 000 tokens yet |
+| Gemini free tier, model chain | 🟡 | **Decision (30 Nov 2026): free tier only, no billing.** Each model has its own rate limit, so the chain adds them up, and lighter models go first because they allow more requests per minute (3.5-flash-lite 15/min vs 3.6-flash 5/min, per Google's published free-tier limits; not measured by us): `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash`. **Probed 30 Nov 2026:** 3.1-flash-lite answers with MINIMAL (22.3 s on a cold call), LOW (1.0 s) and budget 0. On 29 Nov, after about 12 generations, 3.6-flash and 3.5-flash returned 429 for several minutes. Quality of the Lite answers looked correct in the 30 Nov checks, but heavy class use could still hit the daily limits |
 
 ## Phase 4 — Quiz engine (teacher-led + peer-to-peer)
 
@@ -128,7 +131,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Peer-to-peer quizzes: no gradebook write | ✅ | Only writes when `mode === 'teacher-led' && courseId` |
 | Go live | 🟡 | `POST /quizzes/:id/go-live` exists. **No UI button** |
 | End live quiz / auto-close | ❌ | No endpoint, no auto-close. Once live, a quiz stays live forever |
-| Quiz mode from request body | 🟡 | `mode: mode \|\| quizMode` lets a student create a "teacher-led" quiz with no access code |
+| Quiz mode from request body | 🟡 | Fixed for `/quizzes/generate` (29 Nov 2026): mode comes from the role only, and students get `peer-to-peer` with `courseId` null. `createQuizManual` still uses `mode \|\| 'teacher-led'` from the body (teacher-only route) |
 | Teacher view of quiz results | 🟡 | `GET /quizzes/:id/results` exists, no UI |
 | Client `QuizTaker` | ✅ | `pages/QuizTaker.jsx` (one question at a time) |
 | Client join-by-code page | ✅ | `pages/QuizJoin.jsx` |
@@ -170,12 +173,12 @@ Minor: `/marketplace` is public, but "Buy Now" needs a login. A logged-out user 
 
 | Item | Status | Evidence / notes |
 |---|---|---|
-| `/chat` SSE streaming endpoint | ✅ | `ai-engine/app/routers/chatbot.py` |
+| `/chat` SSE streaming endpoint | ✅ | `ai-engine/app/routers/chatbot.py`, now using the async client and the fallback chain (fallback only before the first chunk). A mid-stream failure sends `data: {"error", "code": "AI_STREAM_FAILED"}` then `[DONE]`. **Verified 29 Nov 2026:** `POST :8000/chat` as student1 → 10 streamed text events, `[DONE]`, first text after 28 s (3.6-flash). The mid-stream error path is not tested |
 | Fixed system prompt + `isActiveTest` rule | ✅ | |
 | `FloatingChatbot` at app root, context from route | ✅ | `client/src/components/FloatingChatbot.jsx` |
 | **Checkpoint** (helpful outside quiz, refuses answers inside) | ⬜ unverified, needs a real Gemini key | |
 
-Notes: each message is sent without the earlier conversation, so the bot has no memory of the chat. Errors that happen mid-stream aren't caught. The Gemini call inside the stream is blocking. AI engine CORS allows any origin (`allow_origins=["*"]`).
+Notes: each message is sent without the earlier conversation, so the bot has no memory of the chat. AI engine CORS allows any origin (`allow_origins=["*"]`). The client's `FloatingChatbot` ignores the new stream `error` event (it shows whatever text arrived).
 
 ## Phase 8 — Leaderboard & gamification
 
@@ -219,6 +222,7 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 3. **Whole-body updates** on course and lecture `PATCH`.
 4. **No input validation** on any route.
 5. AI engine CORS `*`.
+6. 🟡 URL source can fetch internal addresses (SSRF); block private/loopback IPs in Step 3. Only non-http(s) schemes are rejected so far (29 Nov 2026).
 
 ## What's needed to run the project locally
 

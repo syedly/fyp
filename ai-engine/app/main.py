@@ -1,9 +1,23 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 load_dotenv()
 
+from .core.errors import AIError
 from .routers import quiz_generation, chatbot
+
+# Our own log lines (model failures, which model answered). Kept separate from uvicorn's loggers.
+_log = logging.getLogger("edupulse.ai")
+if not _log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    _log.addHandler(_handler)
+    _log.setLevel(logging.INFO)
+    _log.propagate = False
 
 app = FastAPI(title="EduPulse AI Engine")
 
@@ -15,9 +29,24 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.exception_handler(AIError)
+async def ai_error_handler(request: Request, exc: AIError):
+    return JSONResponse(status_code=exc.status, content={"detail": {"error": exc.message, "code": exc.code}})
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError):
+    first = exc.errors()[0] if exc.errors() else {}
+    field = ".".join(str(p) for p in first.get("loc", []) if p not in ("body", "query", "form"))
+    message = f"Invalid {field}: {first.get('msg', 'bad value')}" if field else "Invalid request"
+    return JSONResponse(status_code=422, content={"detail": {"error": message, "code": "AI_BAD_INPUT"}})
+
+
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
 
 app.include_router(quiz_generation.router)
 app.include_router(chatbot.router)

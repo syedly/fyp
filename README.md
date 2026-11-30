@@ -64,6 +64,7 @@ The `.env` files are ignored by git. Never commit them, and never put real value
 | `JWT_SECRET` | A long random string (at least 32 characters). **Must be identical in `ai-engine/.env`.** |
 | `CLIENT_URL` | `http://localhost:5173` |
 | `AI_ENGINE_URL` | `http://localhost:8000` |
+| `AI_ENGINE_TIMEOUT_MS` | `300000`. How long the server waits for quiz generation; keep it above the AI engine's `GEMINI_TOTAL_TIMEOUT_SECONDS` |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional, Stripe test-mode keys |
 | `SMTP_*`, `EMAIL_FROM` | Optional, used to email quiz invites |
 
@@ -79,8 +80,14 @@ $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create
 |---|---|
 | `JWT_SECRET` | **Exactly the same value as in `server/.env`** |
 | `GEMINI_API_KEY` | Your Gemini API key |
-| `GEMINI_MODEL` | `gemini-3.8-flash` |
-| `CHUNK_*` | Leave the defaults |
+| `GEMINI_MODELS` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash`: the fallback chain, tried in order. On the free Gemini tier each model has its own rate limit, so lighter models (higher requests-per-minute) go first and the limits add up. If a model is busy (503), rate-limited (429), missing (404) or too slow, the next one is tried |
+| `GEMINI_MODEL` | Older single-model setting, only used when `GEMINI_MODELS` is empty |
+| `GEMINI_THINKING_LEVEL` | `minimal`: thinking level for quiz generation (lower is faster). A model that doesn't support it uses the next level up |
+| `GEMINI_CHAT_THINKING_LEVEL` | `low`: thinking level for the study chatbot |
+| `GEMINI_CALL_TIMEOUT_SECONDS` / `GEMINI_TOTAL_TIMEOUT_SECONDS` | `60` / `240`: time limit per model attempt / per request |
+| `GEMINI_OVERLOAD_COOLDOWN_SECONDS` | `300`: how long a busy model is skipped |
+| `GEMINI_MAX_CONCURRENCY` | `3`: maximum parallel requests when summarising a long PDF |
+| `CHUNK_TOKEN_THRESHOLD` / `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | `100000` / `50000` / `500`: only inputs longer than the threshold are split into chunks and summarised first, which costs one extra request per chunk |
 
 ### `client/.env`
 
@@ -167,3 +174,15 @@ Stop-Process -Id <OwningProcess>
 
 **`uvicorn` is not recognized.**
 The virtual environment wasn't created, or the packages weren't installed into it. Repeat setup step 2.
+
+**Quiz generation fails with `AI_BUSY`.**
+Every model in `GEMINI_MODELS` was busy, rate-limited or unavailable. Wait a few minutes and try again. The AI engine's console log shows each model's error (`model=... status=...`). `AI_CONFIG_ERROR` means the Gemini API key is wrong or lacks permission.
+
+## Running the AI engine tests
+
+```powershell
+cd ai-engine
+.\venv\Scripts\python -m pip install -r requirements-dev.txt
+.\venv\Scripts\python -m pytest
+cd ..
+```
