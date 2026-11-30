@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Attendance = require('../models/Attendance');
 const Course = require('../models/Course');
 
@@ -33,10 +34,31 @@ async function openAttendance(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// Student: the open session for a course they're enrolled in. Never returns the session code.
+async function getActiveSession(req, res, next) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.courseId)) return res.status(400).json({ error: 'Invalid course id' });
+    const enrolled = await Course.exists({ _id: req.params.courseId, enrolledStudents: req.user.sub });
+    if (!enrolled) return res.status(403).json({ error: 'You are not enrolled in this course' });
+
+    const session = await Attendance.findOne({ courseId: req.params.courseId, sessionExpiresAt: { $gt: new Date() } })
+      .sort({ sessionOpenedAt: -1 })
+      .select('_id sessionExpiresAt geoFence.enabled');
+    if (!session) return res.status(404).json({ error: 'No open attendance session' });
+    res.json({
+      session: { _id: session._id, sessionExpiresAt: session.sessionExpiresAt, geoFenceEnabled: !!session.geoFence?.enabled },
+    });
+  } catch (err) { next(err); }
+}
+
 async function checkIn(req, res, next) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Session not found' });
     const attendance = await Attendance.findById(req.params.id);
     if (!attendance) return res.status(404).json({ error: 'Session not found' });
+
+    const enrolled = await Course.exists({ _id: attendance.courseId, enrolledStudents: req.user.sub });
+    if (!enrolled) return res.status(403).json({ error: 'You are not enrolled in this course' });
 
     const { sessionCode, lat, lng } = req.body;
     if (attendance.sessionCode !== sessionCode) return res.status(400).json({ error: 'Wrong code' });
@@ -75,4 +97,4 @@ async function getAttendanceRecords(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { openAttendance, checkIn, getAttendanceRecords };
+module.exports = { openAttendance, getActiveSession, checkIn, getAttendanceRecords };

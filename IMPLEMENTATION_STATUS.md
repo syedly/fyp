@@ -20,13 +20,13 @@
 |---|---|---|---|
 | 0 — Scaffolding | ✅ | 🟡 no shadcn/ui | 🟡 |
 | 1 — Auth & RBAC | ✅ | ✅ | ✅ (no tests) |
-| 2 — Courses, Lectures, Attendance | ✅ | 🟡 student check-in broken, no enrol UI | 🟡 |
+| 2 — Courses, Lectures, Attendance | ✅ | 🟡 no enrol UI; check-in fixed 30 Nov 2026 | 🟡 |
 | 3 — AI quiz generation | ✅ all 4 sources verified 29 Nov 2026 (model fallback chain) | ❌ no UI at all | 🟡 |
-| 4 — Quiz engine | 🟡 no end-quiz, missing checks | 🟡 no create / go-live / share UI | 🟡 |
+| 4 — Quiz engine | ✅ end-quiz and access checks added 30 Nov 2026 | 🟡 no create / go-live / share UI | 🟡 |
 | 5 — Realtime & anti-cheat | ✅ | 🟡 live monitor unreachable | 🟡 |
 | 6 — Marketplace & payments | 🟡 no products / seed | ✅ | 🟡 |
 | 7 — Chatbot | ✅ | ✅ | ✅ (untested) |
-| 8 — Leaderboard & gamification | 🟡 streak wrong, study minutes never set | 🟡 course filter does nothing | 🟡 |
+| 8 — Leaderboard & gamification | 🟡 streak fixed 30 Nov 2026; study minutes never set | 🟡 course filter does nothing | 🟡 |
 | 9 — Polish & hardening | 🟡 rate limits only | 🟡 | ❌ mostly not started |
 
 **In short:** most of the backend is written. The biggest gaps are (1) **no screen to create, generate, go live with, or share a quiz** (the project's main feature), (2) a few features that are broken (PDF generation, student attendance check-in, likely YouTube), and (3) security checks on who can access what.
@@ -87,13 +87,13 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | `GET /courses/:id` and lectures list restricted to owner / enrolled | ❌ | Any logged-in user can read any course and its lectures (doc 04 says "enrolled or owner") |
 | Lecture CRUD, all 4 types | 🟡 | `lectureController.js`. `updateLecture` has the same whole-body copy problem. UI can **add** lectures (`CourseDetail.jsx`) but not edit or delete them |
 | Attendance: open session (4-digit code + expiry) | ✅ | `attendanceController.js` → `openAttendance` |
-| Attendance: check-in with expiry + geofence check | ✅ | `checkIn` (haversine distance). Does **not** check that the student is enrolled |
+| Attendance: check-in with expiry + geofence check | ✅ | `checkIn` (haversine distance) now also requires the student to be enrolled in the session's course (403). **Verified 30 Nov 2026** (script through the server): correct code → 200, wrong code → 400, not-enrolled student → 403. The geofence path was not tested |
 | Geofence UI | ❌ | Backend supports it; teacher page always sends no geofence, student page never sends location |
 | Attendance history (`GET /courses/:id/attendance`) | 🟡 | Endpoint exists, no UI |
 | `TeacherDashboard`, `StudentDashboard`, course detail | ✅ | `client/src/components/`, `pages/CourseDetail.jsx` |
 | Teacher attendance screen (code + countdown + live count) | ✅ | `pages/AttendancePage.jsx` |
-| **Student check-in screen** | 🟡 **broken** | `AttendancePage.jsx` posts to `/attendance/<courseId>/checkin`, but the server expects the **attendance session id**, so it always returns "Session not found". The student has no way to get the session id |
-| **Checkpoint** | ⬜ unverified (will fail because of the check-in bug) | |
+| **Student check-in screen** | ✅ | New `GET /courses/:courseId/attendance/active` (Student, enrolled) returns the open session's `_id`, `sessionExpiresAt` and `geoFenceEnabled`, **never the code**; 404 when none is open. `AttendancePage.jsx` loads it, shows a countdown and checks in with the session id, asking the browser for location when the geofence is on. **Verified 30 Nov 2026** (script through the server): student1 got the session without the code and checked in; a not-enrolled student → 403. The page itself was only checked with `npm run build`, not clicked through in a browser |
+| **Checkpoint** | ⬜ unverified in the UI | The check-in bug is fixed and the API flow passed on 30 Nov 2026, but nobody has clicked through it in a browser yet |
 
 ## Phase 3 — AI Engine (Gemini quiz generation)
 
@@ -122,16 +122,16 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 |---|---|---|
 | Unique 6-digit access code for teacher-led quizzes | ✅ | `quizController.js` → `uniqueAccessCode` |
 | Manual quiz creation endpoint | ✅ | `POST /quizzes` (no UI) |
-| Join by code | 🟡 | `joinQuiz` works but does not check course enrolment (doc 06 step 4) |
+| Join by code | ✅ | `joinQuiz` validates the 6-digit code and requires enrolment in the quiz's course. **Verified 30 Nov 2026** (script through the server): enrolled student1 → 200, not-enrolled student → 403 |
 | Share by email (peer-to-peer) | 🟡 | `shareQuiz` + `services/email.js`. Needs SMTP settings. **No UI** |
-| `GET /quizzes/:id` hides answers from students who haven't submitted | 🟡 | Answers are hidden from students, but **any** teacher can read **any** quiz with answers, and anyone can read any quiz without being enrolled or invited |
-| Server-side scoring (`services/scoring.js`) | 🟡 | Shared utility as specified. A quiz with 0 questions divides by zero |
-| Submit endpoint | 🟡 | Doesn't check the quiz is live or that the student may take it. A second submission is blocked by the unique index, but the student sees a raw 500 database error instead of a clear message |
-| Gradebook auto-sync respecting manual override | 🟡 | Skips correctly when an override exists, but **returns no flag** to the teacher ("manual override exists, auto-score not applied" — doc 06 step 8) |
+| `GET /quizzes/:id` access rules | ✅ | `quizAccess` in `quizController.js`: the creator and the course-owner teacher see everything; enrolled students (teacher-led) or invited emails (peer-to-peer) see the quiz without `correctOptionIndex`/`explanation` until they've submitted; everyone else → 403. **Verified 30 Nov 2026** (script through the server): student1 before submitting → no answers, after → answers; another teacher → 403. The peer-to-peer branch was not tested |
+| Server-side scoring (`services/scoring.js`) | ✅ | Shared utility as specified. A quiz with 0 questions is rejected with 400 before scoring (submit and go-live) |
+| Submit endpoint | ✅ | Validates `answers` (array of in-range integer `{ questionIndex, selectedOptionIndex }`, no duplicates → 400). Teacher-led: must be live (403 "This quiz is not live") and the student enrolled (403). Peer-to-peer: creator or invited email (403). A second submission → 409 "You have already submitted this quiz" (Mongo 11000). **Verified 30 Nov 2026** (script through the server): not live → 403, bad answers → 400, 4/5 correct → score 80, again → 409. The peer-to-peer branch was not tested |
+| Gradebook auto-sync respecting manual override | ✅ | The submission is still recorded, the override is kept, and the response has `gradebookOverrideExists: true` (doc 06 step 8). **Verified 30 Nov 2026** (script through the server) |
 | Peer-to-peer quizzes: no gradebook write | ✅ | Only writes when `mode === 'teacher-led' && courseId` |
-| Go live | 🟡 | `POST /quizzes/:id/go-live` exists. **No UI button** |
-| End live quiz / auto-close | ❌ | No endpoint, no auto-close. Once live, a quiz stays live forever |
-| Quiz mode from request body | 🟡 | Fixed for `/quizzes/generate` (29 Nov 2026): mode comes from the role only, and students get `peer-to-peer` with `courseId` null. `createQuizManual` still uses `mode \|\| 'teacher-led'` from the body (teacher-only route) |
+| Go live | 🟡 | Only teacher-led quizzes with a course (400 otherwise; also 400 for 0 questions). **Verified 30 Nov 2026** (script through the server): seeded quiz → live; quiz without a course → 400. **No UI button yet** |
+| End live quiz / auto-close | 🟡 | New `POST /quizzes/:id/end` (creator only): `isLive: false`, sets `endedAt`, emits `quiz-ended` to `quiz:<id>`. Submissions are accepted for 30 s after the end so auto-submits get through. "End quiz" button on `LiveQuizMonitor`; `QuizTaker` auto-submits on `quiz-ended`. **Verified 30 Nov 2026** (script through the server): isLive false, a student socket received `quiz-ended`, an auto-submit right after → 200, another teacher → 403. The two pages were only checked with `npm run build`. **No auto-close after a set time** (doc 06 step 9) |
+| Quiz mode from request body | ✅ | Mode comes from the role only in `/quizzes/generate` (29 Nov 2026) and in `createQuizManual` (30 Nov 2026), which now also validates the title and the questions (text, exactly 4 options, `correctOptionIndex` 0–3) and requires owning the given course. **Verified 30 Nov 2026** (script through the server): body `mode: peer-to-peer` ignored → teacher-led; 3 options → 400; another teacher's course → 403 |
 | Teacher view of quiz results | 🟡 | `GET /quizzes/:id/results` exists, no UI |
 | Client `QuizTaker` | ✅ | `pages/QuizTaker.jsx` (one question at a time) |
 | Client join-by-code page | ✅ | `pages/QuizJoin.jsx` |
@@ -148,7 +148,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | `useBlurDetection` hook in `QuizTaker` | ✅ | `client/src/hooks/useBlurDetection.js` |
 | Warning toast + auto-submit modal at 3 blurs | ✅ | `QuizTaker.jsx` |
 | Server sets `flaggedForCheating` itself | ✅ | `submitQuiz`, threshold 3 |
-| `LiveQuizMonitor` page | 🟡 | `pages/LiveQuizMonitor.jsx` works in code, but **nothing links to it** and events are only sent while `isLive` is true, which can't be set from the UI. Flagged students show as raw IDs, not names |
+| `LiveQuizMonitor` page | 🟡 | `pages/LiveQuizMonitor.jsx` now has an "End quiz" button and shows load errors. **Nothing links to it yet**, and flagged students show as raw IDs, not names |
 | Live attendance tracker | ✅ | `AttendancePage.jsx` (teacher side) |
 | Socket after token expiry | 🟡 | The socket is created with the access token at login. If it disconnects after 15 min, the reconnect uses the expired token and fails |
 | **Checkpoint** (3 tab switches → auto-submit → flag on monitor) | ⬜ unverified, cannot pass until go-live exists in the UI | |
@@ -186,7 +186,7 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 |---|---|---|
 | `GET /leaderboard` aggregation | 🟡 | `leaderboardController.js`. Works, but runs one extra database query per user (N+1) |
 | Course-scoped leaderboard | 🟡 | Backend supports `?scope=course&courseId=`, but `pages/Leaderboard.jsx` never sends `courseId`, so "Course" shows the same as "Global" |
-| Streak logic | ❌ **wrong** | `submitQuiz` adds +1 on **every** submission. It should go up once per day and reset after a missed day |
+| Streak logic | ✅ | New `User.lastActivityDate`; `services/streak.js` `nextStreak` compares calendar days in Asia/Karachi time: same day → unchanged, previous day → +1, older or never → 1. The submit response includes `streak`. **Verified 30 Nov 2026** (script through the server): first submission → 1, last activity yesterday → 2, 3 days ago → 1. Built-in self-check covers the Karachi midnight boundary |
 | `totalStudyMinutes` updates | ❌ | Never updated anywhere; always 0 |
 | `Leaderboard` page with global / course toggle | 🟡 | See course-scope note above |
 
@@ -197,7 +197,7 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 | Rate limit on auth routes | ✅ | `middleware/rateLimiter.js` (20 per 15 min) |
 | Rate limit on AI generation | ✅ | 10 per hour |
 | Input validation on every route | ❌ | `express-validator` is installed but not used anywhere |
-| Loading / error states on every page | 🟡 | Most pages have them. `LiveQuizMonitor` has no error handling |
+| Loading / error states on every page | 🟡 | Most pages have them. `LiveQuizMonitor` now shows load errors (30 Nov 2026) |
 | Final full-system pass | ❌ | |
 
 ---
@@ -216,8 +216,8 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 1. Leaked MongoDB credentials (top of file).
 2. **Missing ownership / access checks:**
    - `PATCH /gradebook/:id`: any teacher can change any grade.
-   - `GET /quizzes/:id`, `GET /courses/:id`, lectures list: no enrolment check.
-   - Join quiz and attendance check-in: no enrolment check.
+   - `GET /courses/:id`, lectures list: no enrolment check. (`GET /quizzes/:id` fixed 30 Nov 2026.)
+   - ~~Join quiz and attendance check-in: no enrolment check.~~ Fixed 30 Nov 2026.
    - Socket rooms: anyone can join.
 3. **Whole-body updates** on course and lecture `PATCH`.
 4. **No input validation** on any route.
@@ -234,7 +234,7 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 ## Suggested order of work
 
 1. Fix the leaked credentials; get all three services running; add a seed script (users, a course, products) and a README.
-2. Fix PDF generation, YouTube extraction and student check-in.
+2. ~~Fix PDF generation, YouTube extraction and student check-in.~~ Done (29 and 30 Nov 2026).
 3. Build the quiz creation flow (generate → preview → go live → end → share) and link the live monitor.
 4. Security pass (the list above) and the streak logic.
 5. Missing screens (enrolment, my grades, results, roster).

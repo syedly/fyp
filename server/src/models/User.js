@@ -10,6 +10,7 @@ const userSchema = new Schema({
   teachingCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
   refreshTokenHash: { type: String, default: null },
   streak: { type: Number, default: 0 },
+  lastActivityDate: { type: Date, default: null }, // last quiz submission, for the daily streak
   totalStudyMinutes: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now },
 });
