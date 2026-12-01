@@ -6,6 +6,10 @@ const GradebookEntry = require('../models/GradebookEntry');
 const User = require('../models/User');
 const { scoreSubmission } = require('../services/scoring');
 const { nextStreak } = require('../services/streak');
+const { monitorRoom, canManage } = require('../services/quizAccess');
+
+// Simple shape check (something@something.tld); real delivery is up to SMTP.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const { generateQuiz } = require('../services/aiEngineClient');
 const { sendQuizShareEmail } = require('../services/email');
 
@@ -170,7 +174,10 @@ async function getQuiz(req, res, next) {
 
     const access = await quizAccess(quiz, user);
     if (!access.allowed) return res.status(403).json({ error: 'You do not have access to this quiz' });
-    if (access.fullView) return res.json({ quiz });
+    if (access.fullView) {
+      const course = quiz.courseId ? await Course.findById(quiz.courseId).select('title') : null;
+      return res.json({ quiz, course: course ? { _id: course._id, title: course.title } : null, canManage: true });
+    }
 
     // Students only see correct answers after they have submitted.
     const hasSubmitted = await QuizSubmission.exists({ quizId: quiz._id, studentId: req.user.sub });
@@ -192,22 +199,135 @@ async function joinQuiz(req, res, next) {
 
 async function shareQuiz(req, res, next) {
   try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Quiz not found' });
     const quiz = await Quiz.findById(req.params.id);
     if (!quiz) return res.status(404).json({ error: 'Quiz not found' });
     if (quiz.creatorId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your quiz' });
+    if (quiz.mode !== 'peer-to-peer')
+      return res.status(400).json({ error: 'Only practice (peer-to-peer) quizzes can be shared. Teacher-led quizzes use the access code.' });
 
-    const { emails } = req.body;
-    quiz.sharedWithEmails.push(...emails);
-    await quiz.save();
+    const raw = Array.isArray(req.body?.emails) ? req.body.emails : [];
+    const emails = [...new Set(raw.map((e) => (typeof e === 'string' ? e.trim().toLowerCase() : '')))].filter(Boolean);
+    if (emails.length === 0) return res.status(400).json({ error: 'Enter at least one email address' });
+    const invalid = emails.filter((e) => !EMAIL_RE.test(e));
+    if (invalid.length) return res.status(400).json({ error: `Invalid email address: ${invalid.join(', ')}` });
 
-    const sender = await User.findById(req.user.sub);
-    try {
-      await sendQuizShareEmail(emails, quiz._id, sender.name);
-    } catch (e) {
-      console.error('Email send failed:', e.message);
+    await Quiz.updateOne({ _id: quiz._id }, { $addToSet: { sharedWithEmails: { $each: emails } } });
+
+    // The link works without email; email is only sent when SMTP is configured.
+    const shareLink = `${process.env.CLIENT_URL}/quiz/${quiz._id}/take`;
+    let emailSent = false;
+    if (process.env.SMTP_HOST) {
+      try {
+        const sender = await User.findById(req.user.sub).select('name');
+        await sendQuizShareEmail(emails, quiz._id, sender?.name || 'A classmate');
+        emailSent = true;
+      } catch (e) {
+        console.error('Email send failed:', e.message);
+      }
     }
-    res.json({ success: true });
+    res.json({ success: true, shareLink, emailSent, sharedWith: emails });
   } catch (err) { next(err); }
+}
+
+// GET /quizzes/mine — quizzes I created, newest first.
+async function listMyQuizzes(req, res, next) {
+  try {
+    const quizzes = await Quiz.find({ creatorId: req.user.sub })
+      .sort({ createdAt: -1 })
+      .populate('courseId', 'title')
+      .lean();
+    const counts = await submissionCounts(quizzes.map((q) => q._id));
+    res.json({
+      quizzes: quizzes.map((q) => ({
+        _id: q._id,
+        title: q.title,
+        mode: q.mode,
+        sourceType: q.sourceType,
+        course: q.courseId ? { _id: q.courseId._id, title: q.courseId.title } : null,
+        isLive: q.isLive,
+        accessCode: q.mode === 'teacher-led' ? q.accessCode : undefined,
+        questionCount: q.questions.length,
+        submissionCount: counts.get(q._id.toString()) || 0,
+        createdAt: q.createdAt,
+      })),
+    });
+  } catch (err) { next(err); }
+}
+
+// GET /quizzes/shared-with-me — practice quizzes other people invited me to.
+async function listSharedWithMe(req, res, next) {
+  try {
+    const me = await User.findById(req.user.sub).select('email');
+    if (!me) return res.status(401).json({ error: 'User not found' });
+    const quizzes = await Quiz.find({ mode: 'peer-to-peer', sharedWithEmails: me.email, creatorId: { $ne: me._id } })
+      .sort({ createdAt: -1 })
+      .populate('creatorId', 'name')
+      .lean();
+    const mine = await QuizSubmission.find({ studentId: me._id, quizId: { $in: quizzes.map((q) => q._id) } }).select('quizId score').lean();
+    const scoreByQuiz = new Map(mine.map((s) => [s.quizId.toString(), s.score]));
+    res.json({
+      quizzes: quizzes.map((q) => ({
+        _id: q._id,
+        title: q.title,
+        creatorName: q.creatorId?.name || 'Unknown',
+        questionCount: q.questions.length,
+        submitted: scoreByQuiz.has(q._id.toString()),
+        score: scoreByQuiz.get(q._id.toString()) ?? null,
+        createdAt: q.createdAt,
+      })),
+    });
+  } catch (err) { next(err); }
+}
+
+// GET /courses/:courseId/quizzes — owner teacher: management view; enrolled student: limited view.
+async function listCourseQuizzes(req, res, next) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.courseId)) return res.status(404).json({ error: 'Course not found' });
+    const course = await Course.findById(req.params.courseId).select('teacherId enrolledStudents');
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+    const isOwner = course.teacherId.toString() === req.user.sub;
+    const isEnrolled = course.enrolledStudents.some((s) => s.toString() === req.user.sub);
+    if (!isOwner && !isEnrolled) return res.status(403).json({ error: 'You do not have access to this course' });
+
+    const quizzes = await Quiz.find({ courseId: course._id, mode: 'teacher-led' }).sort({ createdAt: -1 }).lean();
+    if (isOwner) {
+      const counts = await submissionCounts(quizzes.map((q) => q._id));
+      return res.json({
+        role: 'owner',
+        quizzes: quizzes.map((q) => ({
+          _id: q._id,
+          title: q.title,
+          isLive: q.isLive,
+          accessCode: q.accessCode,
+          questionCount: q.questions.length,
+          submissionCount: counts.get(q._id.toString()) || 0,
+          createdAt: q.createdAt,
+        })),
+      });
+    }
+    // Students: never the access code or the questions.
+    const mine = await QuizSubmission.find({ studentId: req.user.sub, quizId: { $in: quizzes.map((q) => q._id) } }).select('quizId score').lean();
+    const scoreByQuiz = new Map(mine.map((s) => [s.quizId.toString(), s.score]));
+    res.json({
+      role: 'student',
+      quizzes: quizzes.map((q) => ({
+        _id: q._id,
+        title: q.title,
+        isLive: q.isLive,
+        submitted: scoreByQuiz.has(q._id.toString()),
+        score: scoreByQuiz.get(q._id.toString()) ?? null,
+      })),
+    });
+  } catch (err) { next(err); }
+}
+
+async function submissionCounts(quizIds) {
+  const rows = await QuizSubmission.aggregate([
+    { $match: { quizId: { $in: quizIds } } },
+    { $group: { _id: '$quizId', n: { $sum: 1 } } },
+  ]);
+  return new Map(rows.map((r) => [r._id.toString(), r.n]));
 }
 
 async function submitQuiz(req, res, next) {
@@ -285,12 +405,16 @@ async function submitQuiz(req, res, next) {
     user.lastActivityDate = now;
     await user.save();
 
+    // Live monitor updates go to the monitor room only (creator / course owner), never to other students.
     const io = req.app.get('io');
     if (io && quiz.isLive) {
       const total = await QuizSubmission.countDocuments({ quizId: quiz._id });
-      io.to(`quiz:${quiz._id}`).emit('submission-update', { totalSubmissions: total, latestStudentId: req.user.sub });
+      const room = monitorRoom(quiz._id);
+      io.to(room).emit('submission-update', {
+        totalSubmissions: total, latestStudentId: req.user.sub, studentName: user.name, score, flaggedForCheating, autoSubmitted,
+      });
       if (flaggedForCheating) {
-        io.to(`quiz:${quiz._id}`).emit('student-flagged', { studentId: req.user.sub, blurEventCount });
+        io.to(room).emit('student-flagged', { studentId: req.user.sub, studentName: user.name, blurEventCount });
       }
     }
 
@@ -300,11 +424,36 @@ async function submitQuiz(req, res, next) {
 
 async function getResults(req, res, next) {
   try {
-    const quiz = await Quiz.findById(req.params.id);
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ error: 'Quiz not found' });
+    const quiz = await Quiz.findById(req.params.id).select('title mode creatorId courseId isLive accessCode questions');
     if (!quiz) return res.status(404).json({ error: 'Quiz not found' });
-    if (quiz.creatorId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your quiz' });
-    const submissions = await QuizSubmission.find({ quizId: quiz._id }).populate('studentId', 'name email');
-    res.json({ submissions });
+    if (!(await canManage(quiz, req.user.sub))) return res.status(403).json({ error: 'Not your quiz' });
+
+    const rows = await QuizSubmission.find({ quizId: quiz._id }).populate('studentId', 'name email').lean();
+    const submissions = rows
+      .map((s) => ({
+        _id: s._id,
+        studentId: s.studentId?._id ?? null,
+        studentName: s.studentId?.name || 'Deleted user',
+        studentEmail: s.studentId?.email || '',
+        score: s.score,
+        flaggedForCheating: s.flaggedForCheating,
+        blurEventCount: s.blurEventCount,
+        autoSubmitted: s.autoSubmitted,
+        submittedAt: s.submittedAt,
+      }))
+      .sort((a, b) => b.score - a.score || new Date(a.submittedAt) - new Date(b.submittedAt));
+    const count = submissions.length;
+    const summary = {
+      count,
+      averageScore: count ? Math.round(submissions.reduce((t, s) => t + s.score, 0) / count) : null,
+      flaggedCount: submissions.filter((s) => s.flaggedForCheating).length,
+    };
+    res.json({
+      quiz: { _id: quiz._id, title: quiz.title, mode: quiz.mode, isLive: quiz.isLive, questionCount: quiz.questions.length },
+      summary,
+      submissions,
+    });
   } catch (err) { next(err); }
 }
 
@@ -339,4 +488,7 @@ async function endQuiz(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz };
+module.exports = {
+  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
+  listMyQuizzes, listSharedWithMe, listCourseQuizzes,
+};

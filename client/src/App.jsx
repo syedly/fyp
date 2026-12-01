@@ -16,6 +16,10 @@ import MarketplaceSuccess from './pages/MarketplaceSuccess';
 import MarketplaceCancelled from './pages/MarketplaceCancelled';
 import Leaderboard from './pages/Leaderboard';
 import Gradebook from './pages/Gradebook';
+import QuizCreate from './pages/QuizCreate';
+import QuizManage from './pages/QuizManage';
+import QuizResults from './pages/QuizResults';
+import MyQuizzes from './pages/MyQuizzes';
 import FloatingChatbot from './components/FloatingChatbot';
 
 function ProtectedRoute({ children, roles }) {
@@ -40,6 +44,10 @@ function AppRoutes() {
         <Route path="/quiz/:id/take" element={<ProtectedRoute roles={['Student']}><QuizTaker /></ProtectedRoute>} />
         <Route path="/quiz/:id/live-monitor" element={<ProtectedRoute roles={['Teacher']}><LiveQuizMonitor /></ProtectedRoute>} />
         <Route path="/quiz/join" element={<ProtectedRoute roles={['Student']}><QuizJoin /></ProtectedRoute>} />
+        <Route path="/quiz/create" element={<ProtectedRoute roles={['Teacher', 'Student']}><QuizCreate /></ProtectedRoute>} />
+        <Route path="/quiz/:id/manage" element={<ProtectedRoute roles={['Teacher', 'Student']}><QuizManage /></ProtectedRoute>} />
+        <Route path="/quiz/:id/results" element={<ProtectedRoute roles={['Teacher', 'Student']}><QuizResults /></ProtectedRoute>} />
+        <Route path="/quizzes" element={<ProtectedRoute roles={['Teacher', 'Student']}><MyQuizzes /></ProtectedRoute>} />
         <Route path="/marketplace" element={<Marketplace />} />
         <Route path="/marketplace/success" element={<ProtectedRoute><MarketplaceSuccess /></ProtectedRoute>} />
         <Route path="/marketplace/cancelled" element={<MarketplaceCancelled />} />
