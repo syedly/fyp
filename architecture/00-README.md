@@ -1,6 +1,6 @@
 # EduPulse — Build Specification Index
 
-This folder is the complete build specification for **EduPulse**, an LMS + AI-powered quiz platform. It is written for an AI coding agent (Claude Code) to read and implement directly, end to end, with no architectural guesswork required.
+This folder is the complete build specification for **EduPulse**, an LMS + AI-powered quiz platform. It is written to be implemented directly, end to end, with no architectural guesswork required.
 
 ## How to use this folder
 

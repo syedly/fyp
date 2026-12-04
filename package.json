@@ -3,10 +3,10 @@
   "version": "1.0.0",
   "description": "EduPulse LMS + AI Quiz Platform",
   "scripts": {
-    "dev": "concurrently \"npm run dev --prefix server\" \"npm run dev --prefix client\" \"cd ai-engine && .\\\\venv\\\\Scripts\\\\uvicorn app.main:app --reload --port 8000\"",
+    "dev": "concurrently --names server,client,ai --prefix-colors blue,green,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\" \"node scripts/run-ai-engine.js\"",
     "dev:server": "npm run dev --prefix server",
     "dev:client": "npm run dev --prefix client",
-    "dev:ai": "cd ai-engine && .\\venv\\Scripts\\uvicorn app.main:app --reload --port 8000"
+    "dev:ai": "node scripts/run-ai-engine.js"
   },
   "devDependencies": {
     "concurrently": "^9.0.0"

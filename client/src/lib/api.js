@@ -7,15 +7,24 @@ export function setAccessToken(token) { _accessToken = token; }
 export function getAccessToken() { return _accessToken; }
 export function setUnauthorizedHandler(fn) { _onUnauthorized = fn; }
 
-export async function silentRefresh() {
-  const res = await fetch(`${API_URL}/auth/refresh`, {
-    method: 'POST',
-    credentials: 'include',
-  });
-  if (!res.ok) return null;
-  const { accessToken } = await res.json();
-  _accessToken = accessToken;
-  return accessToken;
+// Each refresh rotates the refresh token, so parallel refreshes would race (and could log the user out).
+// Concurrent callers share one request.
+let _refreshing = null;
+export function silentRefresh() {
+  _refreshing ??= (async () => {
+    try {
+      const res = await fetch(`${API_URL}/auth/refresh`, { method: 'POST', credentials: 'include' });
+      if (!res.ok || res.status === 204) return null; // 204: no session cookie (not logged in)
+      const { accessToken } = await res.json();
+      _accessToken = accessToken;
+      return accessToken;
+    } catch {
+      return null;
+    } finally {
+      _refreshing = null;
+    }
+  })();
+  return _refreshing;
 }
 
 export async function apiFetch(path, options = {}) {

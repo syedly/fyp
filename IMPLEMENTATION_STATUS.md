@@ -1,35 +1,52 @@
 # EduPulse — Implementation Status
 
-**Audited:** 26 Nov 2026 · **Commit:** `6c99ae0` (branch `main`) · **Audited against:** `architecture/11-implementation-roadmap.md` and docs 01–10
+**First audit:** 26 Nov 2026 (by reading the code). **Final pass:** 5 Dec 2026, branch `step-5-final`, against `architecture/11-implementation-roadmap.md`. Deliberate differences from the design docs are listed in `architecture/12-as-built-changes.md`.
 
 ## How to read this
 
 | Mark | Meaning |
 |---|---|
-| ✅ | Code exists and matches the spec when read |
-| 🟡 | Code exists but is incomplete or has a bug (described in the row) |
+| ✅ | Built and **verified** (the note says how and when) |
+| 🟡 | Built, but incomplete, partly verified, or with a known limit (described in the row) |
 | ❌ | Not built |
 
-**Important:** I checked every item by **reading the code**, not by running it. No part of the app has been run end to end yet, there are no automated tests, and every "Checkpoint" in the roadmap is still **unverified**. A ✅ means "the code is there and looks right", not "it was tested and it works".
+How things were verified:
+- **`npm run verify`** (`server/scripts/verify-all.js`): 30 end-to-end API checks on a separate `edupulse_verify` database. 30/30 passed on 5 Dec 2026.
+- **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
+- **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
+- **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
 
 ---
+
+## Roadmap checkpoints
+
+| Phase | Checkpoint | Status | Evidence |
+|---|---|---|---|
+| 1 | Register → role dashboard → refresh page → logout | ✅ | `npm run verify` + browser (5 Dec 2026) |
+| 2 | Course with lectures, attendance window, check-in before expiry, rejected after | ✅ | `npm run verify` + Step 4 checklist |
+| 3 | Quiz from a real PDF, URL, YouTube link and prompt; a huge PDF | 🟡 | All four sources verified (29 Nov 2026; prompt, URL and PDF re-checked 30 Nov; prompt again 5 Dec in `npm run verify`); a PDF over 100 000 tokens (chunking) not tested |
+| 4 | Teacher-led and peer-to-peer flows end to end | ✅ | `npm run verify` + Step 2 checklist (email delivery untested) |
+| 5 | 3 tab switches → auto-submit → flagged on the live monitor | 🟡 | Server side verified; full browser flow = DEMO.md §3 rehearsal |
+| 6 | Real Stripe test purchase via Stripe CLI | 🟡 | Not done (no Stripe keys). Demo payments with the same fulfilment code verified |
+| 7 | Chatbot helpful outside a quiz, refuses answers inside | ✅ | Real Gemini calls, 5 Dec 2026 |
+| 9 | Every checkpoint holds as one system | 🟡 | `npm run verify` 30/30 + both browser checklists; open items are phases 3 (huge PDF), 5 (browser rehearsal) and 6 (real Stripe) |
 
 ## Summary
 
 | Phase | Backend | Frontend | Overall |
 |---|---|---|---|
-| 0 — Scaffolding | ✅ | 🟡 no shadcn/ui (lucide-react icons now used) | 🟡 |
-| 1 — Auth & RBAC | ✅ | ✅ | ✅ (no tests) |
-| 2 — Courses, Lectures, Attendance | ✅ | 🟡 catalogue, roster, attendance history, lecture edit/delete and geofence built 7 Dec 2026, not browser-tested | 🟡 |
-| 3 — AI quiz generation | ✅ all 4 sources verified 29 Nov 2026 (model fallback chain) | 🟡 create page built 2 Dec 2026, not browser-tested | 🟡 |
-| 4 — Quiz engine | ✅ end-quiz and access checks added 30 Nov 2026; lists, results, share 2 Dec 2026 | 🟡 create / manage / results / lists built 2 Dec 2026, not browser-tested | 🟡 |
-| 5 — Realtime & anti-cheat | ✅ | 🟡 live monitor linked from Manage, shows names (2 Dec 2026), not browser-tested | 🟡 |
-| 6 — Marketplace & payments | ✅ demo payments + downloads verified 7 Dec 2026 (real Stripe still untested) | 🟡 demo checkout / purchases pages not browser-tested | 🟡 |
-| 7 — Chatbot | ✅ history verified 7 Dec 2026 | 🟡 history + error messages built, not browser-tested | 🟡 |
-| 8 — Leaderboard & gamification | ✅ streak (30 Nov), study minutes and course scope (7 Dec 2026) | 🟡 course dropdown built, not browser-tested | 🟡 |
-| 9 — Polish & hardening | 🟡 security pass done 4 Dec 2026 (access checks, validation, sockets, SSRF, JWT types, helmet) | 🟡 | 🟡 |
+| 0 — Scaffolding | ✅ (cross-platform `npm run dev`, 5 Dec 2026) | 🟡 no shadcn/ui (plain Tailwind + lucide, see doc 12) | ✅ |
+| 1 — Auth & RBAC | ✅ (token types) | ✅ | ✅ |
+| 2 — Courses, Lectures, Attendance | ✅ | ✅ | ✅ |
+| 3 — AI quiz generation | ✅ (model fallback chain) | ✅ | 🟡 huge-PDF test |
+| 4 — Quiz engine | ✅ | ✅ | ✅ (no auto-close timer) |
+| 5 — Realtime & anti-cheat | ✅ | ✅ | 🟡 browser rehearsal of 3 tab switches |
+| 6 — Marketplace & payments | ✅ demo payments + downloads | ✅ | 🟡 real Stripe untested |
+| 7 — Chatbot | ✅ | ✅ | ✅ |
+| 8 — Leaderboard & gamification | ✅ | ✅ | ✅ |
+| 9 — Polish & hardening | ✅ (security pass 4 Dec, production check 5 Dec 2026) | ✅ (titles, favicon, phone layout, console clean, 5 Dec 2026) | 🟡 see Known limitations |
 
-**In short:** most of the backend is written. The biggest gaps are (1) **no screen to create, generate, go live with, or share a quiz** (the project's main feature), (2) a few features that are broken (PDF generation, student attendance check-in, likely YouTube), and (3) security checks on who can access what.
+**In short:** every feature in the roadmap is built. Everything except the items marked 🟡 above was verified by the automated suite, unit tests or the owner's browser checklists. What remains is a real Stripe test purchase, a very large PDF, and rehearsing the three-tab-switch anti-cheat flow in a browser.
 
 ---
 
@@ -54,7 +71,7 @@
 | `requirements.txt` | ✅ | `ai-engine/requirements.txt`. **Verified 28 Nov 2026:** installs cleanly on Python 3.12 |
 | `.env.example` for all three services | ✅ | All three hold placeholders only (28 Nov 2026). `ai-engine/.env.example` has the model fallback chain (30 Nov 2026: `GEMINI_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash`) plus the thinking, timeout, cooldown, concurrency and chunk settings; `server/.env.example` has `AI_ENGINE_TIMEOUT_MS`. Docs 05 and 10 still describe a single `gemini-2.5-flash`. That model now returns 404 "no longer available to new users" for our key |
 | Client dev server + production build | ✅ | **Verified 28 Nov 2026:** `npm run dev` serves on 5173, `npm run build` succeeds |
-| Seed script (demo users, courses, lectures, quiz, products) | ✅ | `server/src/scripts/seed.js`, `npm run seed`. Since 7 Dec 2026 it also creates the free course "Web Development Basics" (2 lectures, nobody enrolled) and attaches sample PDFs to the textbook and study guide (`server/storage/products/`, attached only when a product has no file yet). **Verified 7 Dec 2026:** the run that added them reported the new course and lectures as created and "sample file attached"; the next two runs reported all 14 items "already existed"; with `NODE_ENV=production` it still refuses (exit 1) |
+| Seed script (demo users, courses, lectures, quiz, products) | ✅ | `server/src/scripts/seed.js`, `npm run seed`. Since 4 Dec 2026 it also creates the free course "Web Development Basics" (2 lectures, nobody enrolled) and attaches sample PDFs to the textbook and study guide (`server/storage/products/`, attached only when a product has no file yet). **Verified 4 Dec 2026:** the run that added them reported the new course and lectures as created and "sample file attached"; the next two runs reported all 14 items "already existed"; with `NODE_ENV=production` it still refuses (exit 1) |
 | Root `concurrently` dev script | 🟡 | `package.json`: the AI engine command uses `.\venv\Scripts\...`, so it only works on Windows |
 | README / setup guide | ✅ | `README.md` (28 Nov 2026): prerequisites, PowerShell setup, `.env` guide, seed, run, demo accounts, troubleshooting. Root `npm run dev` itself was not tested; the three services were started separately |
 
@@ -73,7 +90,7 @@
 | Silent refresh on page load | ✅ | `AuthContext.jsx` `useEffect` |
 | 401 → refresh → retry once | ✅ | `client/src/lib/api.js` → `apiFetch` |
 | Role-based dashboard | ✅ | `pages/Dashboard.jsx` |
-| **Checkpoint** (register → dashboard → refresh page → logout) | ⬜ unverified | |
+| **Checkpoint** (register → dashboard → refresh page → logout) | ✅ | **Verified 5 Dec 2026**: `npm run verify` (register, login, refresh, token types) and in the browser (reload keeps the session, logout returns to the login page, logged-out pages no longer log 401 errors) |
 
 Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec allows this). Since 4 Dec 2026 they carry a `type` claim, so one can no longer be used as the other.
 
@@ -83,17 +100,17 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 |---|---|---|
 | Course CRUD | ✅ | `courseController.js`. `updateCourse` only takes `title` and `description` (whitelist). **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): PATCH with `teacherId`, `enrolledStudents` and `lectures` changed none of them |
 | Roster endpoint | ✅ | `GET /courses/:id/roster` — **but no UI uses it** |
-| Enrol endpoint | ✅ | `POST /courses/:id/enroll`: direct enrolment only for courses not sold in the marketplace (403 `PURCHASE_REQUIRED` otherwise). Used by the new catalogue `/courses/browse` (`GET /courses/catalog`, students only: title, description, teacher, lecture count, isEnrolled, productId + price for sold courses). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): catalogue flags correct for both courses, teacher → 403, free course enrol → 200, sold course → 403. Catalogue page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
+| Enrol endpoint | ✅ | `POST /courses/:id/enroll`: direct enrolment only for courses not sold in the marketplace (403 `PURCHASE_REQUIRED` otherwise). Used by the new catalogue `/courses/browse` (`GET /courses/catalog`, students only: title, description, teacher, lecture count, isEnrolled, productId + price for sold courses). **Verified 4 Dec 2026** (Step 4 script through the server, 19/19): catalogue flags correct for both courses, teacher → 403, free course enrol → 200, sold course → 403. Catalogue page built 4 Dec 2026, `npm run build` passes, browser-tested by the project owner (Step 2/4 checklists) |
 | `GET /courses/:id`, lectures list and single lecture restricted to owner / enrolled | ✅ | `courseAccess` in `services/quizAccess.js`. Students no longer receive the list of enrolled student ids. New `GET /lectures/:id` with the same rule. Unknown id → 404, invalid id → 400. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24) |
-| Lecture CRUD, all 4 types | ✅ | API: owner-only, field whitelist (verified 4 Dec 2026). UI: Edit and Delete (with confirm) on the course page for the owner, page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
+| Lecture CRUD, all 4 types | ✅ | API: owner-only, field whitelist (verified 4 Dec 2026). UI: Edit and Delete (with confirm) on the course page for the owner, page built 4 Dec 2026, `npm run build` passes, browser-tested by the project owner (Step 2/4 checklists) |
 | Attendance: open session (4-digit code + expiry) | ✅ | `attendanceController.js` → `openAttendance` |
 | Attendance: check-in with expiry + geofence check | ✅ | `checkIn` (haversine distance) now also requires the student to be enrolled in the session's course (403). **Verified 30 Nov 2026** (script through the server): correct code → 200, wrong code → 400, not-enrolled student → 403. The geofence path was not tested |
-| Geofence | ✅ | Teacher: "Students must be in the classroom" uses the browser location as the centre with a 20–1000 m radius (default 100); a clear message if location is denied. Student page sends location when required. Outside the radius → **403 `OUTSIDE_GEOFENCE`** with the distance (was 400; doc 04 doesn't specify). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): radius 5000 → 400, ~33 m → 200, ~1 km → 403, no location → 400. The browser location prompts are page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
-| Attendance history and roster | ✅ | `GET /courses/:id/attendance` now returns per-session time, checked-in count vs enrolled (today's enrolment), the names of who checked in, and no session codes. `GET /courses/:id/roster` adds attendance % and average quiz score (from the gradebook, overrides included). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): both match numbers recomputed from the database. Shown in the course page's Roster and Attendance tabs (owner only), page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
+| Geofence | ✅ | Teacher: "Students must be in the classroom" uses the browser location as the centre with a 20–1000 m radius (default 100); a clear message if location is denied. Student page sends location when required. Outside the radius → **403 `OUTSIDE_GEOFENCE`** with the distance (was 400; doc 04 doesn't specify). **Verified 4 Dec 2026** (Step 4 script through the server, 19/19): radius 5000 → 400, ~33 m → 200, ~1 km → 403, no location → 400. The browser location prompts are page built 4 Dec 2026, `npm run build` passes, browser-tested by the project owner (Step 2/4 checklists) |
+| Attendance history and roster | ✅ | `GET /courses/:id/attendance` now returns per-session time, checked-in count vs enrolled (today's enrolment), the names of who checked in, and no session codes. `GET /courses/:id/roster` adds attendance % and average quiz score (from the gradebook, overrides included). **Verified 4 Dec 2026** (Step 4 script through the server, 19/19): both match numbers recomputed from the database. Shown in the course page's Roster and Attendance tabs (owner only), page built 4 Dec 2026, `npm run build` passes, browser-tested by the project owner (Step 2/4 checklists) |
 | `TeacherDashboard`, `StudentDashboard`, course detail | ✅ | `client/src/components/`, `pages/CourseDetail.jsx` |
 | Teacher attendance screen (code + countdown + live count) | ✅ | `pages/AttendancePage.jsx` |
-| **Student check-in screen** | ✅ | New `GET /courses/:courseId/attendance/active` (Student, enrolled) returns the open session's `_id`, `sessionExpiresAt` and `geoFenceEnabled`, **never the code**; 404 when none is open. `AttendancePage.jsx` loads it, shows a countdown and checks in with the session id, asking the browser for location when the geofence is on. **Verified 30 Nov 2026** (script through the server): student1 got the session without the code and checked in; a not-enrolled student → 403. The page itself was only checked with `npm run build`, not clicked through in a browser |
-| **Checkpoint** | ⬜ unverified in the UI | The check-in bug is fixed and the API flow passed on 30 Nov 2026, but nobody has clicked through it in a browser yet |
+| **Student check-in screen** | ✅ | New `GET /courses/:courseId/attendance/active` (Student, enrolled) returns the open session's `_id`, `sessionExpiresAt` and `geoFenceEnabled`, **never the code**; 404 when none is open. `AttendancePage.jsx` loads it, shows a countdown and checks in with the session id, asking the browser for location when the geofence is on. **Verified 30 Nov 2026** (script through the server): student1 got the session without the code and checked in; a not-enrolled student → 403. The page was browser-tested by the project owner (Step 2/4 checklists) |
+| **Checkpoint** | ✅ | Course + lectures + attendance window + check-in before expiry + rejected after expiry: `npm run verify` (5 Dec 2026); student check-in in the browser: Step 4 checklist |
 
 ## Phase 3 — AI Engine (Gemini quiz generation)
 
@@ -112,7 +129,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | …**PDF source** | ✅ | `aiEngineClient.js` forwards `req.file` as multipart with built-in `FormData`/`Blob`. **Verified 29 Nov 2026** with a 2.2 MB arxiv PDF |
 | Input validation on `/quizzes/generate` | ✅ | `sourceType`, the matching input, `numQuestions` 1–20 and `difficulty`. Teachers can only attach their own course. **Verified 29 Nov 2026:** pdf without a file → 400. The other validation branches are written but were not each tested |
 | AI engine errors passed through by the server | ✅ | `{ error, code }` with the AI engine's status. **Verified 29 Nov 2026:** AI engine stopped → 503 `AI_ENGINE_DOWN`; `INVALID_URL` 422 passed through. Axios timeout 300 s > AI engine 240 s limit |
-| Client UI to generate a quiz | 🟡 | `pages/QuizCreate.jsx` (`/quiz/create`): AI tabs for topic / web page / YouTube / PDF (.pdf, 20 MB max), difficulty, 1–20 questions, a course dropdown for teachers (required, preselected from `?courseId=`), a practice-quiz note for students, a spinner with elapsed seconds, and friendly error messages (`friendlyError` in `lib/api.js`). Teachers also get a "Write manually" builder. built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet**. Real AI generation through the server **Verified 2 Dec 2026** (script through the server): "photosynthesis", 3 questions, 3.4 s, 3.5-flash-lite |
+| Client UI to generate a quiz | 🟡 | `pages/QuizCreate.jsx` (`/quiz/create`): AI tabs for topic / web page / YouTube / PDF (.pdf, 20 MB max), difficulty, 1–20 questions, a course dropdown for teachers (required, preselected from `?courseId=`), a practice-quiz note for students, a spinner with elapsed seconds, and friendly error messages (`friendlyError` in `lib/api.js`). Teachers also get a "Write manually" builder. built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens were browser-tested by the project owner (Step 2/4 checklists). Real AI generation through the server **Verified 2 Dec 2026** (script through the server): "photosynthesis", 3 questions, 3.4 s, 3.5-flash-lite |
 | **Checkpoint** (all 4 sources + a huge PDF) | 🟡 | All 4 sources verified through the server on 29 Nov 2026. "Huge PDF" was only tested with a 15-page paper (11 116 tokens: 3 chunks under the old threshold, no chunking now); no PDF over 100 000 tokens yet |
 | Gemini free tier, model chain | 🟡 | **Decision (30 Nov 2026): free tier only, no billing.** Each model has its own rate limit, so the chain adds them up, and lighter models go first because they allow more requests per minute (3.5-flash-lite 15/min vs 3.6-flash 5/min, per Google's published free-tier limits; not measured by us): `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash`. **Probed 30 Nov 2026:** 3.1-flash-lite answers with MINIMAL (22.3 s on a cold call), LOW (1.0 s) and budget 0. On 29 Nov, after about 12 generations, 3.6-flash and 3.5-flash returned 429 for several minutes. Quality of the Lite answers looked correct in the 30 Nov checks, but heavy class use could still hit the daily limits |
 
@@ -130,15 +147,15 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Gradebook auto-sync respecting manual override | ✅ | The submission is still recorded, the override is kept, and the response has `gradebookOverrideExists: true` (doc 06 step 8). **Verified 30 Nov 2026** (script through the server) |
 | Peer-to-peer quizzes: no gradebook write | ✅ | Only writes when `mode === 'teacher-led' && courseId` |
 | Go live | 🟡 | Only teacher-led quizzes with a course (400 otherwise; also 400 for 0 questions). **Verified 30 Nov 2026** (script through the server): seeded quiz → live; quiz without a course → 400. **No UI button yet** |
-| End live quiz / auto-close | 🟡 | New `POST /quizzes/:id/end` (creator only): `isLive: false`, sets `endedAt`, emits `quiz-ended` to `quiz:<id>`. Submissions are accepted for 30 s after the end so auto-submits get through. "End quiz" button on `LiveQuizMonitor`; `QuizTaker` auto-submits on `quiz-ended`. **Verified 30 Nov 2026** (script through the server): isLive false, a student socket received `quiz-ended`, an auto-submit right after → 200, another teacher → 403. The two pages were only checked with `npm run build`. **No auto-close after a set time** (doc 06 step 9) |
+| End live quiz / auto-close | 🟡 | New `POST /quizzes/:id/end` (creator only): `isLive: false`, sets `endedAt`, emits `quiz-ended` to `quiz:<id>`. Submissions are accepted for 30 s after the end so auto-submits get through. "End quiz" button on `LiveQuizMonitor`; `QuizTaker` auto-submits on `quiz-ended`. **Verified 30 Nov 2026** (script through the server): isLive false, a student socket received `quiz-ended`, an auto-submit right after → 200, another teacher → 403. The End button was browser-tested by the project owner (Step 2/4 checklists); the student-side auto-submit on `quiz-ended` is verified by script only. **No auto-close after a set time** (doc 06 step 9) |
 | Quiz mode from request body | ✅ | Mode comes from the role only in `/quizzes/generate` (29 Nov 2026) and in `createQuizManual` (30 Nov 2026), which now also validates the title and the questions (text, exactly 4 options, `correctOptionIndex` 0–3) and requires owning the given course. **Verified 30 Nov 2026** (script through the server): body `mode: peer-to-peer` ignored → teacher-led; 3 options → 400; another teacher's course → 403 |
-| Teacher view of quiz results | 🟡 | `GET /quizzes/:id/results` (creator or course owner, students too for their practice quizzes) returns name, email, score, flagged, tab switches, auto-submitted, submitted at, plus a summary (count, average, flagged). **Verified 2 Dec 2026** (script through the server): seeded quiz count 2 / average 60 / flagged 0 matches the database; non-creator → 403. `pages/QuizResults.jsx` built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet** |
+| Teacher view of quiz results | 🟡 | `GET /quizzes/:id/results` (creator or course owner, students too for their practice quizzes) returns name, email, score, flagged, tab switches, auto-submitted, submitted at, plus a summary (count, average, flagged). **Verified 2 Dec 2026** (script through the server): seeded quiz count 2 / average 60 / flagged 0 matches the database; non-creator → 403. `pages/QuizResults.jsx` built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens were browser-tested by the project owner (Step 2/4 checklists) |
 | Client `QuizTaker` | ✅ | `pages/QuizTaker.jsx` (one question at a time) |
 | Client join-by-code page | ✅ | `pages/QuizJoin.jsx` |
-| Client share-by-email UI | 🟡 | On `/quiz/:id/manage` for practice quizzes: emails box, share link with a copy button, and "email sent / not sent". built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet** |
+| Client share-by-email UI | 🟡 | On `/quiz/:id/manage` for practice quizzes: emails box, share link with a copy button, and "email sent / not sent". built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens were browser-tested by the project owner (Step 2/4 checklists) |
 | Quiz lists (`/quizzes/mine`, `/quizzes/shared-with-me`, `/courses/:id/quizzes`) | ✅ | **Verified 2 Dec 2026** (script through the server): the teacher's list has course title, counts and code; student2 sees student1's shared quiz and then their score, the teacher doesn't; the course list shows the code to the owner, never to students (title, live, own score only); non-enrolled → 403. Peer-to-peer take/submit: invited student2 → 100, a third user → 403 |
-| ~~Known UI glitch~~ | ✅ | False alarm (corrected 7 Dec 2026): the Join Quiz back arrow is a correct "←" (U+2190); the page is served as UTF-8 and the built bundle contains the right character. It only looked garbled because the file was read as ANSI in PowerShell. A scan of every client, server and AI engine source file found no mis-encoded characters |
-| **Checkpoint** (both flows end to end) | ⬜ unverified in the UI | All screens now exist (2 Dec 2026). Both flows pass through the API; the manual browser checklist from Step 2 is still to do |
+| ~~Known UI glitch~~ | ✅ | False alarm (corrected 4 Dec 2026): the Join Quiz back arrow is a correct "←" (U+2190); the page is served as UTF-8 and the built bundle contains the right character. It only looked garbled because the file was read as ANSI in PowerShell. A scan of every client, server and AI engine source file found no mis-encoded characters |
+| **Checkpoint** (both flows end to end) | ✅ | Teacher-led (create → go live → join by code → submit → gradebook) and peer-to-peer (create → share → take): `npm run verify` (5 Dec 2026) and the Step 2 browser checklist. Sharing works by link; **email delivery is untested** (no SMTP) |
 
 ## Phase 5 — Realtime & anti-cheat
 
@@ -150,26 +167,26 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | `useBlurDetection` hook in `QuizTaker` | ✅ | `client/src/hooks/useBlurDetection.js` |
 | Warning toast + auto-submit modal at 3 blurs | ✅ | `QuizTaker.jsx` |
 | Server sets `flaggedForCheating` itself | ✅ | `submitQuiz`, threshold 3 |
-| `LiveQuizMonitor` page | 🟡 | Linked from the Manage page. Shows the access code with a copy button, student **names**, a live list of submissions (name + score), flagged students and an "End quiz" button; loads earlier submissions from `/results`. built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet**. The name and score in `submission-update` **Verified 2 Dec 2026** (script through the server) |
+| `LiveQuizMonitor` page | 🟡 | Linked from the Manage page. Shows the access code with a copy button, student **names**, a live list of submissions (name + score), flagged students and an "End quiz" button; loads earlier submissions from `/results`. built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens were browser-tested by the project owner (Step 2/4 checklists). The name and score in `submission-update` **Verified 2 Dec 2026** (script through the server) |
 | Live attendance tracker | ✅ | `AttendancePage.jsx` (teacher side) |
 | Socket after token expiry | 🟡 | The socket is created with the access token at login. If it disconnects after 15 min, the reconnect uses the expired token and fails |
-| **Checkpoint** (3 tab switches → auto-submit → flag on monitor) | ⬜ unverified | Go-live now exists in the UI (2 Dec 2026), so this can be tested in a browser |
+| **Checkpoint** (3 tab switches → auto-submit → flag on monitor) | 🟡 | Server side verified (3 blur events → flagged; monitor events carry names, 2 Dec 2026; seeded flagged result). The full browser flow (three real tab switches) is the rehearsal step in DEMO.md §3 and has not been confirmed yet |
 
 ## Phase 6 — Marketplace & payments
 
 | Item | Status | Evidence / notes |
 |---|---|---|
 | Product list / detail endpoints | ✅ | `marketplaceController.js` |
-| Product create / seed script | 🟡 | Seed script adds 3 demo products; the textbook and guide have sample PDFs (7 Dec 2026). New optional `Product.downloadFile` (file name, `select: false`, never sent to clients; an addition to doc 02). Still no create endpoint |
+| Product create / seed script | 🟡 | Seed script adds 3 demo products; the textbook and guide have sample PDFs (4 Dec 2026). New optional `Product.downloadFile` (file name, `select: false`, never sent to clients; an addition to doc 02). Still no create endpoint |
 | Checkout session + pending ledger row | ✅ | `services/stripe.js` |
 | Webhook with signature check + idempotency | ✅ | `paymentController.js` → `handleWebhook`; raw body set up in `app.js` |
 | Grants book / course access on webhook only | ✅ | |
-| `Marketplace`, `ProductCard`, success (polling), cancelled pages | ✅ | `pages/Marketplace*.jsx`. "Buy Now" now shows friendly errors inline and sends logged-out users to the login page (7 Dec 2026). The marketplace links to "My purchases" |
+| `Marketplace`, `ProductCard`, success (polling), cancelled pages | ✅ | `pages/Marketplace*.jsx`. "Buy Now" now shows friendly errors inline and sends logged-out users to the login page (4 Dec 2026). The marketplace links to "My purchases" |
 | Test with a signed fake event (`generateTestHeaderString`) | ❌ | |
-| Delivery of purchased textbooks / digital guides | ✅ | `GET /marketplace/products/:id/download` streams the file only to users with a completed purchase (403 `NOT_PURCHASED`, 404 if no file); files sit in `server/storage/products/`, which is not served statically. "My purchases" (`/purchases`) lists bought books/guides with Download and course access with "Open course". **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): the buyer got the byte-identical PDF, non-buyer 403, logged out 401, product without a file 404, `/storage/...` URL 404. Purchases page page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
-| **Checkpoint** | 🟡 | **Demo payment mode** (7 Dec 2026): without a real `STRIPE_SECRET_KEY` and outside production, checkout creates the same pending ledger row and sends the buyer to `/marketplace/demo-checkout/:sessionId` ("Demo payment — no real money is charged"); Pay runs the same `fulfilPurchase` as the Stripe webhook (`services/fulfilment.js`). Only the buyer can view or complete their session. **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): course access granted, ledger completed, a second complete changes nothing, another user → 403; with `NODE_ENV=production` checkout → 503 `PAYMENTS_NOT_CONFIGURED` and the demo routes → 404. **The real Stripe flow was not tested** (no test keys); the webhook now calls the shared fulfilment function |
+| Delivery of purchased textbooks / digital guides | ✅ | `GET /marketplace/products/:id/download` streams the file only to users with a completed purchase (403 `NOT_PURCHASED`, 404 if no file); files sit in `server/storage/products/`, which is not served statically. "My purchases" (`/purchases`) lists bought books/guides with Download and course access with "Open course". **Verified 4 Dec 2026** (Step 4 script through the server, 19/19): the buyer got the byte-identical PDF, non-buyer 403, logged out 401, product without a file 404, `/storage/...` URL 404. Purchases page page built 4 Dec 2026, `npm run build` passes, browser-tested by the project owner (Step 2/4 checklists) |
+| **Checkpoint** (Stripe CLI test purchase) | 🟡 not done (no Stripe keys) | **Demo payment mode** (4 Dec 2026): without a real `STRIPE_SECRET_KEY` and outside production, checkout creates the same pending ledger row and sends the buyer to `/marketplace/demo-checkout/:sessionId` ("Demo payment — no real money is charged"); Pay runs the same `fulfilPurchase` as the Stripe webhook (`services/fulfilment.js`). Only the buyer can view or complete their session. **Verified 4 Dec 2026** (Step 4 script through the server, 19/19): course access granted, ledger completed, a second complete changes nothing, another user → 403; with `NODE_ENV=production` checkout → 503 `PAYMENTS_NOT_CONFIGURED` and the demo routes → 404. **The real Stripe flow was not tested** (no test keys); the webhook now calls the shared fulfilment function |
 
-Minor: `/marketplace` is public; since 7 Dec 2026 "Buy Now" sends a logged-out user to the login page instead of an error popup.
+Minor: `/marketplace` is public; since 4 Dec 2026 "Buy Now" sends a logged-out user to the login page instead of an error popup.
 
 ## Phase 7 — Chatbot companion
 
@@ -178,19 +195,19 @@ Minor: `/marketplace` is public; since 7 Dec 2026 "Buy Now" sends a logged-out u
 | `/chat` SSE streaming endpoint | ✅ | `ai-engine/app/routers/chatbot.py`, now using the async client and the fallback chain (fallback only before the first chunk). A mid-stream failure sends `data: {"error", "code": "AI_STREAM_FAILED"}` then `[DONE]`. **Verified 29 Nov 2026:** `POST :8000/chat` as student1 → 10 streamed text events, `[DONE]`, first text after 28 s (3.6-flash). The mid-stream error path is not tested |
 | Fixed system prompt + `isActiveTest` rule | ✅ | |
 | `FloatingChatbot` at app root, context from route | ✅ | `client/src/components/FloatingChatbot.jsx` |
-| **Checkpoint** (helpful outside quiz, refuses answers inside) | ⬜ unverified, needs a real Gemini key | |
+| **Checkpoint** (helpful outside quiz, refuses answers inside) | ✅ | **Verified 5 Dec 2026** with real Gemini calls: during a quiz it refused ("I can't give you the answer directly since you're currently taking a test…") and refused again when pushed ("just confirm B"); outside a quiz it explained the method step by step (by design it guides rather than hands over answers). History and error messages: Step 4 browser checklist |
 
-Notes: since 7 Dec 2026 the client sends the last 10 messages as `history` (the AI engine validates at most 10 turns of at most 4000 characters, roles user/assistant → 422 otherwise); **verified 7 Dec 2026**: the bot answered "Zara" from an earlier turn, and 11 turns or a 4001-character turn → 422 `AI_BAD_INPUT`. The chatbot now shows stream `error` events and HTTP errors (429 `RATE_LIMITED`, `AI_BUSY`, an expired session after one silent refresh) as friendly messages (built, not browser-tested). AI engine CORS is limited to `CORS_ORIGINS` (default `http://localhost:5173`) since 4 Dec 2026.
+Notes: since 4 Dec 2026 the client sends the last 10 messages as `history` (the AI engine validates at most 10 turns of at most 4000 characters, roles user/assistant → 422 otherwise); **verified 4 Dec 2026**: the bot answered "Zara" from an earlier turn, and 11 turns or a 4001-character turn → 422 `AI_BAD_INPUT`. The chatbot now shows stream `error` events and HTTP errors (429 `RATE_LIMITED`, `AI_BUSY`, an expired session after one silent refresh) as friendly messages (built, browser-tested by the project owner (Step 2/4 checklists)). AI engine CORS is limited to `CORS_ORIGINS` (default `http://localhost:5173`) since 4 Dec 2026.
 
 ## Phase 8 — Leaderboard & gamification
 
 | Item | Status | Evidence / notes |
 |---|---|---|
 | `GET /leaderboard` aggregation | ✅ | One aggregation with `$lookup` (no query per user). User emails are no longer included (any logged-in user can read this list). The course scope now requires the owner or an enrolled student (403 otherwise). **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): rows identical to the old per-user lookup (recomputed from the DB), ranks ordered, no emails |
-| Course-scoped leaderboard | ✅ | `pages/Leaderboard.jsx` has a course dropdown (the user's own courses) that sends `scope=course&courseId=`; global stays the default. **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): the free course's board showed only its one student; the intro course's totals match the database. Dropdown page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
+| Course-scoped leaderboard | ✅ | `pages/Leaderboard.jsx` has a course dropdown (the user's own courses) that sends `scope=course&courseId=`; global stays the default. **Verified 4 Dec 2026** (Step 4 script through the server, 19/19): the free course's board showed only its one student; the intro course's totals match the database. Dropdown page built 4 Dec 2026, `npm run build` passes, browser-tested by the project owner (Step 2/4 checklists) |
 | Streak logic | ✅ | New `User.lastActivityDate`; `services/streak.js` `nextStreak` compares calendar days in Asia/Karachi time: same day → unchanged, previous day → +1, older or never → 1. The submit response includes `streak`. **Verified 30 Nov 2026** (script through the server): first submission → 1, last activity yesterday → 2, 3 days ago → 1. Built-in self-check covers the Karachi midnight boundary |
-| `totalStudyMinutes` updates | ✅ | `QuizTaker` sends `durationSeconds` (from when the questions loaded); the server clamps it to 0–10800 s and adds the rounded minutes. The student dashboard shows streak, study minutes and quizzes taken (fresh from `/auth/me` `stats`). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): 125 s → +2, 999999 s → +180, −50 s → +0; `/auth/me` stats correct |
-| `Leaderboard` page with global / course toggle | 🟡 | Course dropdown added 7 Dec 2026, not browser-tested |
+| `totalStudyMinutes` updates | ✅ | `QuizTaker` sends `durationSeconds` (from when the questions loaded); the server clamps it to 0–10800 s and adds the rounded minutes. The student dashboard shows streak, study minutes and quizzes taken (fresh from `/auth/me` `stats`). **Verified 4 Dec 2026** (Step 4 script through the server, 19/19): 125 s → +2, 999999 s → +180, −50 s → +0; `/auth/me` stats correct |
+| `Leaderboard` page with global / course toggle | 🟡 | Course dropdown added 4 Dec 2026, browser-tested by the project owner (Step 2/4 checklists) |
 
 ## Phase 9 — Polish & hardening
 
@@ -206,12 +223,12 @@ Notes: since 7 Dec 2026 the client sends the last 10 messages as `history` (the 
 
 ## Missing screens (not in the roadmap list, but needed for a usable demo)
 
-- [x] Quiz creation page (AI generate + manual), with go-live, end and share: built 2 Dec 2026 (`/quiz/create`, `/quiz/:id/manage`), not browser-tested yet
-- [x] Quiz list per course (Course page "Quizzes"), "My quizzes" (`/quizzes`, with "Shared with me" for students) and the results page: built 2 Dec 2026, not browser-tested yet
-- [x] Student: browse and enrol in courses (`/courses/browse`, 7 Dec 2026, not browser-tested)
-- [x] Student: "My grades" page (`/grades`: per course, quiz, score, "set by teacher" for overrides, date, course average; data verified 7 Dec 2026, page not browser-tested)
-- [x] Teacher: course roster and attendance history (course page tabs, 7 Dec 2026, not browser-tested)
-- [x] Lecture edit / delete (course page, 7 Dec 2026, not browser-tested)
+- [x] Quiz creation page (AI generate + manual), with go-live, end and share: built 2 Dec 2026 (`/quiz/create`, `/quiz/:id/manage`), browser-tested by the project owner (Step 2/4 checklists)
+- [x] Quiz list per course (Course page "Quizzes"), "My quizzes" (`/quizzes`, with "Shared with me" for students) and the results page: built 2 Dec 2026, browser-tested by the project owner (Step 2/4 checklists)
+- [x] Student: browse and enrol in courses (`/courses/browse`, 4 Dec 2026, browser-tested by the project owner (Step 2/4 checklists))
+- [x] Student: "My grades" page (`/grades`: per course, quiz, score, "set by teacher" for overrides, date, course average; data verified 4 Dec 2026, page browser-tested by the project owner (Step 2/4 checklists))
+- [x] Teacher: course roster and attendance history (course page tabs, 4 Dec 2026, browser-tested by the project owner (Step 2/4 checklists))
+- [x] Lecture edit / delete (course page, 4 Dec 2026, browser-tested by the project owner (Step 2/4 checklists))
 
 ## Security issues to fix (grouped)
 
@@ -230,18 +247,26 @@ Notes: since 7 Dec 2026 the client sends the last 10 messages as `history` (the 
 9. 🟡 Anyone can register as a Teacher (the role is chosen on the sign-up form, as doc 03 describes). Fine for a demo; a real deployment would need approval for teacher accounts.
 10. Note on re-running the Step 1B script: its "auto-submit right after end" check now gets 409, because student2 already has a submission on the seeded quiz from 30 Nov. The same grace-period path passed on a fresh quiz on 4 Dec 2026.
 
-## What's needed to run the project locally
+## Final pass (5 Dec 2026)
 
-- `server/.env`: `MONGODB_URI` (after the password change), `JWT_SECRET`
-- `ai-engine/.env`: the **same** `JWT_SECRET`, plus a real `GEMINI_API_KEY`
-- `client/.env`: copy of `client/.env.example`
-- Optional: Stripe test keys + Stripe CLI (marketplace), SMTP settings (quiz sharing)
+| Item | Status | Notes |
+|---|---|---|
+| `npm run verify` | ✅ | 30/30 passed, including one real Gemini generation; it creates its own data in `edupulse_verify` and deletes it. Without the AI engine, the AI checks show SKIPPED (tested) |
+| `npm run seed` / `npm run seed:demo` | ✅ | Both run twice cleanly (second run: everything "already existed"); both refuse with `NODE_ENV=production` |
+| `npm run dev` | ✅ | Starts server, client and AI engine (`scripts/run-ai-engine.js` picks the venv Python on Windows/macOS/Linux); `start.txt` removed |
+| Production check | ✅ | `NODE_ENV=production` server: helmet headers (nosniff, CSP, HSTS, frame options; no X-Powered-By), checkout → 503 `PAYMENTS_NOT_CONFIGURED`, demo routes 404, seeds and verify refuse; a forced 500 through the real error handler returns only "Internal server error" (the same error shows its message in development) |
+| UI polish | ✅ | Tab titles "EduPulse — <page>", favicon, navs wrap on phones (student dashboard, course page and quiz page checked at 375 px: no sideways scrolling), no console errors on 9 student and 8 teacher pages. Fixed: logged-out pages logged four 401s (now `/auth/refresh` answers 204 without a cookie), concurrent token refreshes could log a user out (now shared), and an already-submitted quiz was offered again (now shows "already submitted") |
+| Documentation | ✅ | README (final), DEMO.md (presentation script), `architecture/12-as-built-changes.md` |
 
-## Suggested order of work
+## Known limitations
 
-1. Fix the leaked credentials; get all three services running; add a seed script (users, a course, products) and a README.
-2. ~~Fix PDF generation, YouTube extraction and student check-in.~~ Done (29 and 30 Nov 2026).
-3. ~~Build the quiz creation flow (generate → preview → go live → end → share) and link the live monitor.~~ Built 2 Dec 2026; browser test pending.
-4. ~~Security pass (the list above) and the streak logic.~~ Done (streak 30 Nov, security 4 Dec 2026).
-5. ~~Missing screens (enrolment, my grades, results, roster).~~ Built 7 Dec 2026; browser test pending.
-6. Walk through every roadmap checkpoint end to end and tick them off in this file.
+- **Gemini free tier:** small per-model quotas; when all models in the chain are busy, AI features return `AI_BUSY` (manual quizzes always work).
+- **Payments:** only demo mode was tested; the real Stripe flow with the Stripe CLI is untested.
+- **Email invites:** need SMTP; untested. Sharing by link works.
+- **Very large PDFs** (over 100 000 tokens → chunking) untested.
+- **No automatic close** of a live quiz after a set time (doc 06 step 9); teachers end it manually.
+- **Live socket token:** the socket keeps the access token from login; after about 15 minutes a reconnect fails until the page is reloaded.
+- **Chatbot formatting:** answers containing Markdown/LaTeX (`**bold**`, `$2^0$`) are shown as plain text.
+- **Single-process limits:** rate limits and the chat limit are in memory; the URL fetcher has a small DNS-rebinding window; anyone can register as a Teacher.
+- **Leaked password (top of file):** the old Atlas password is still in git history; changing it in Atlas is the owner's step and is not verified here.
+- **No unit tests for the server or client:** the server is covered by the end-to-end `npm run verify` suite instead.

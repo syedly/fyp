@@ -5,9 +5,9 @@ import { AlertTriangle, Check, Copy, Inbox, Loader2 } from 'lucide-react';
 // Same nav bar as the other inner pages: back link on the left, optional title/actions on the right.
 export function PageNav({ back = '/dashboard', backLabel = 'Dashboard', children }) {
   return (
-    <nav className="bg-white shadow px-6 py-3 flex justify-between items-center">
+    <nav className="bg-white shadow px-4 sm:px-6 py-3 flex flex-wrap gap-x-4 gap-y-2 justify-between items-center">
       <Link to={back} className="font-bold text-blue-700">← {backLabel}</Link>
-      <div className="flex gap-4 items-center">{children}</div>
+      <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">{children}</div>
     </nav>
   );
 }

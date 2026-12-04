@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { setAccessToken, setUnauthorizedHandler, apiJSON } from '../lib/api';
+import { setAccessToken, setUnauthorizedHandler, apiJSON, silentRefresh } from '../lib/api';
 import { connectSocket, disconnectSocket } from '../lib/socket';
 
 const AuthContext = createContext(null);
@@ -15,14 +15,12 @@ export function AuthProvider({ children }) {
       disconnectSocket();
     });
 
-    // Silent refresh on load
-    apiJSON('/auth/refresh', { method: 'POST' })
-      .then(({ accessToken }) => {
-        setAccessToken(accessToken);
-        return apiJSON('/auth/me');
-      })
-      .then(({ user }) => {
-        setUser(user);
+    // Silent refresh on load (silentRefresh stores the new access token; null = not logged in)
+    silentRefresh()
+      .then((accessToken) => (accessToken ? apiJSON('/auth/me') : null))
+      .then((data) => {
+        if (!data) return;
+        setUser(data.user);
         connectSocket();
       })
       .catch(() => {})

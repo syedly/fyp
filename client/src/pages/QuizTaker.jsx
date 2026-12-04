@@ -17,6 +17,7 @@ export default function QuizTaker() {
   const [autoSubmitModal, setAutoSubmitModal] = useState(false);
   const [toast, setToast] = useState('');
   const [endedMessage, setEndedMessage] = useState('');
+  const [alreadySubmitted, setAlreadySubmitted] = useState(false);
   const submitRef = useRef(null); // latest doSubmit, so the socket handler sees current answers
   const startedAt = useRef(Date.now()); // for study time (the server clamps it to 0–3 h)
 
@@ -24,6 +25,7 @@ export default function QuizTaker() {
     apiJSON(`/quizzes/${id}`)
       .then(d => {
         setQuiz(d.quiz);
+        setAlreadySubmitted(!!d.submitted); // each quiz can be taken once
         startedAt.current = Date.now(); // the clock starts once the questions are shown
         const socket = getSocket();
         if (socket) socket.emit('join-quiz-room', id);
@@ -67,7 +69,7 @@ export default function QuizTaker() {
   submitRef.current = doSubmit;
 
   const blurCount = useBlurDetection({
-    active: !submitted && !!quiz,
+    active: !submitted && !!quiz && !alreadySubmitted,
     onWarning: (count) => {
       setToast(`Warning ${count}: Stay on this tab — leaving during a quiz is tracked.`);
       setTimeout(() => setToast(''), 4000);
@@ -81,6 +83,20 @@ export default function QuizTaker() {
   if (loading) return <div className="flex items-center justify-center h-screen">Loading quiz...</div>;
   if (error) return <div className="flex items-center justify-center h-screen text-red-500">{error}</div>;
   if (!quiz) return null;
+
+  if (alreadySubmitted && !result) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+        <div className="bg-white rounded-xl shadow p-8 text-center max-w-sm w-full">
+          <p className="font-semibold text-lg mb-2">{quiz.title}</p>
+          <p className="text-gray-600 mb-6">You have already submitted this quiz. Your score is on the course page and in My grades.</p>
+          <button onClick={() => navigate('/dashboard')} className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">
+            Back to Dashboard
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (result) {
     return (

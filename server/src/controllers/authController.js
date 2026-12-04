@@ -67,7 +67,8 @@ async function login(req, res, next) {
 async function refresh(req, res, next) {
   try {
     const token = req.cookies?.refreshToken;
-    if (!token) return res.status(401).json({ error: 'No refresh token' });
+    // No cookie = simply not logged in (every page load checks this), so it's not an error. Bad cookies still get 401.
+    if (!token) return res.status(204).end();
 
     let payload;
     try {
