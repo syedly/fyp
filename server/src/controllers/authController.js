@@ -11,11 +11,11 @@ const COOKIE_OPTS = {
 };
 
 function signAccess(user) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role }, process.env.JWT_SECRET, { expiresIn: '15m' });
+  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'access' }, process.env.JWT_SECRET, { expiresIn: '15m' });
 }
 
 function signRefresh(user) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role }, process.env.JWT_SECRET, { expiresIn: '7d' });
+  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'refresh' }, process.env.JWT_SECRET, { expiresIn: '7d' });
 }
 
 function hashToken(token) {
@@ -69,7 +69,10 @@ async function refresh(req, res, next) {
     if (!token) return res.status(401).json({ error: 'No refresh token' });
 
     let payload;
-    try { payload = jwt.verify(token, process.env.JWT_SECRET); }
+    try {
+      payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+      if (payload.type !== 'refresh') throw new Error('not a refresh token');
+    }
     catch { return res.status(401).json({ error: 'Invalid or expired refresh token' }); }
 
     const user = await User.findById(payload.sub);

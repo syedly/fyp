@@ -1,8 +1,27 @@
 const { Server } = require('socket.io');
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const Quiz = require('../models/Quiz');
-const { monitorRoom, canManage } = require('../services/quizAccess');
+const Attendance = require('../models/Attendance');
+const Course = require('../models/Course');
+const { verifyAccessToken } = require('../middleware/auth');
+const { monitorRoom, canManage, quizAccess, loadAccessUser } = require('../services/quizAccess');
+
+// Runs a room-join check; joins only when it passes and answers the optional ack with { ok }.
+function guardedJoin(socket, event, check) {
+  socket.on(event, async (id, ack) => {
+    let ok = false;
+    try {
+      const room = mongoose.isValidObjectId(id) ? await check(String(id)) : null;
+      if (room) {
+        socket.join(room);
+        ok = true;
+      }
+    } catch (err) {
+      console.error(`socket ${event} check failed:`, err.message);
+    }
+    if (typeof ack === 'function') ack({ ok });
+  });
+}
 
 function initSockets(httpServer) {
   const io = new Server(httpServer, {
@@ -11,8 +30,7 @@ function initSockets(httpServer) {
 
   io.use((socket, next) => {
     try {
-      const token = socket.handshake.auth.token;
-      socket.user = jwt.verify(token, process.env.JWT_SECRET);
+      socket.user = verifyAccessToken(socket.handshake.auth?.token); // refresh tokens are rejected
       next();
     } catch {
       next(new Error('unauthorized'));
@@ -20,22 +38,26 @@ function initSockets(httpServer) {
   });
 
   io.on('connection', (socket) => {
-    socket.on('join-quiz-room', (quizId) => {
-      socket.join(`quiz:${quizId}`);
+    const uid = socket.user.sub;
+
+    // Quiz room (quiz-ended): creator, course owner, enrolled students (teacher-led) or invited emails (peer-to-peer).
+    guardedJoin(socket, 'join-quiz-room', async (quizId) => {
+      const [quiz, user] = await Promise.all([Quiz.findById(quizId).select('creatorId courseId mode sharedWithEmails'), loadAccessUser(uid)]);
+      if (!quiz || !user) return null;
+      return (await quizAccess(quiz, user)).allowed ? `quiz:${quizId}` : null;
     });
-    socket.on('join-attendance-room', (attendanceId) => {
-      socket.join(`attendance:${attendanceId}`);
+
+    // Live monitor (student names and scores): only the quiz creator or the course owner.
+    guardedJoin(socket, 'join-quiz-monitor', async (quizId) => {
+      const quiz = await Quiz.findById(quizId).select('creatorId courseId');
+      return quiz && (await canManage(quiz, uid)) ? monitorRoom(quizId) : null;
     });
-    // Live monitor (student names and scores): only the quiz creator or the course owner may join.
-    socket.on('join-quiz-monitor', async (quizId, ack) => {
-      try {
-        const quiz = mongoose.isValidObjectId(quizId) ? await Quiz.findById(quizId).select('creatorId courseId') : null;
-        const allowed = !!quiz && (await canManage(quiz, socket.user.sub));
-        if (allowed) socket.join(monitorRoom(quizId));
-        if (typeof ack === 'function') ack({ ok: allowed });
-      } catch {
-        if (typeof ack === 'function') ack({ ok: false });
-      }
+
+    // Attendance tracker: only the teacher who owns the session's course.
+    guardedJoin(socket, 'join-attendance-room', async (attendanceId) => {
+      const session = await Attendance.findById(attendanceId).select('courseId');
+      if (!session) return null;
+      return (await Course.exists({ _id: session.courseId, teacherId: uid })) ? `attendance:${attendanceId}` : null;
     });
   });
 

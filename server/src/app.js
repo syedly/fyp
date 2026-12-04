@@ -1,5 +1,10 @@
 require('dotenv').config();
+const mongoose = require('mongoose');
+// Wraps any user-supplied { $operator } object in a query filter as a literal value (NoSQL injection guard).
+// Our own operator filters are marked with mongoose.trusted().
+mongoose.set('sanitizeFilter', true);
 const express = require('express');
+const helmet = require('helmet');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const connectDB = require('./config/db');
@@ -19,13 +24,15 @@ const app = express();
 
 connectDB();
 
+app.disable('x-powered-by');
+app.use(helmet());
 app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
 app.use(cookieParser());
 
 // Raw body for Stripe webhook must come before express.json()
-app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
+app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 

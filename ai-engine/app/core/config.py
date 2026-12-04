@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     CHUNK_SIZE_TOKENS: int = 50000
     CHUNK_OVERLAP_TOKENS: int = 500
     PORT: int = 8000
+    # Browser origins allowed to call the AI engine directly (the chatbot), comma-separated.
+    CORS_ORIGINS: str = "http://localhost:5173"
+    # Chat messages allowed per user per minute.
+    CHAT_RATE_LIMIT_PER_MINUTE: int = 20
 
     class Config:
         env_file = ".env"
@@ -34,6 +38,9 @@ class Settings(BaseSettings):
         else:
             raw = DEFAULT_MODEL_CHAIN
         return [m.strip() for m in raw.split(",") if m.strip()]
+
+    def cors_origins(self) -> list[str]:
+        return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
 
 settings = Settings()

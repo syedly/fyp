@@ -88,6 +88,8 @@ $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create
 | `GEMINI_OVERLOAD_COOLDOWN_SECONDS` | `300`: how long a busy model is skipped |
 | `GEMINI_MAX_CONCURRENCY` | `3`: maximum parallel requests when summarising a long PDF |
 | `CHUNK_TOKEN_THRESHOLD` / `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | `100000` / `50000` / `500`: only inputs longer than the threshold are split into chunks and summarised first, which costs one extra request per chunk |
+| `CORS_ORIGINS` | `http://localhost:5173`: browser origins allowed to call the AI engine (the chatbot), comma-separated. Add your deployed client URL here |
+| `CHAT_RATE_LIMIT_PER_MINUTE` | `20`: chatbot messages allowed per user per minute (429 `RATE_LIMITED` above that) |
 
 ### `client/.env`
 

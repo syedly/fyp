@@ -21,12 +21,15 @@ async function getMyGradebook(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// Manual override: only the teacher who owns the entry's course.
 async function overrideGrade(req, res, next) {
   try {
     const entry = await GradebookEntry.findById(req.params.id);
     if (!entry) return res.status(404).json({ error: 'Entry not found' });
-    const { score } = req.body;
-    entry.score = score;
+    const owns = await Course.exists({ _id: entry.courseId, teacherId: req.user.sub });
+    if (!owns) return res.status(403).json({ error: 'Not your course' });
+
+    entry.score = req.body.score;
     entry.source = 'manual-override';
     entry.overriddenBy = req.user.sub;
     entry.updatedAt = new Date();
