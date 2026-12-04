@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 load_dotenv()
 
+from .core.config import settings
 from .core.errors import AIError
 from .routers import quiz_generation, chatbot
 
@@ -21,12 +22,13 @@ if not _log.handlers:
 
 app = FastAPI(title="EduPulse AI Engine")
 
+# Only the client app may call the AI engine from a browser (the server calls it server-to-server).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=settings.cors_origins(),
+    allow_credentials=False,  # auth is a Bearer header, not cookies
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 

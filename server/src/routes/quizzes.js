@@ -3,23 +3,64 @@ const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { aiLimiter } = require('../middleware/rateLimiter');
 const multer = require('multer');
+const { validate, body, idParam, optionalId, text, oneOf, intIn } = require('../middleware/validate');
 const {
   generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
   listMyQuizzes, listSharedWithMe,
 } = require('../controllers/quizController');
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 20 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const isPdf = file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.originalname || '');
+    if (isPdf) return cb(null, true);
+    const err = new Error('Only PDF files can be uploaded');
+    err.status = 400;
+    err.code = 'VALIDATION_ERROR';
+    cb(err);
+  },
+});
 
-router.post('/generate', requireAuth, aiLimiter, upload.single('pdfFile'), generateQuizFromAI);
-router.post('/', requireAuth, requireRole('Teacher'), createQuizManual);
+// Shapes only; the controllers check the source-specific input and the deeper rules (question structure, answers).
+const generateRules = [
+  oneOf('sourceType', ['pdf', 'url', 'youtube', 'prompt']),
+  oneOf('difficulty', ['easy', 'medium', 'hard'], { optional: true }),
+  intIn('numQuestions', 1, 20, { optional: true }),
+  optionalId('courseId'),
+  body('url').optional().isString().withMessage('must be text').bail().isLength({ max: 2000 }).withMessage('is too long'),
+  body('youtubeUrl').optional().isString().withMessage('must be text').bail().isLength({ max: 500 }).withMessage('is too long'),
+  body('prompt').optional().isString().withMessage('must be text').bail().isLength({ max: 2000 }).withMessage('must be at most 2000 characters'),
+];
+const manualRules = [
+  text('title', { max: 200 }),
+  optionalId('courseId'),
+  body('questions').isArray({ min: 1, max: 100 }).withMessage('must be a list of 1–100 questions'),
+];
+const shareRules = [
+  idParam(),
+  body('emails').isArray({ min: 1, max: 50 }).withMessage('must be a list of 1–50 email addresses'),
+  body('emails.*').isString().withMessage('must be text').bail().isLength({ max: 254 }).withMessage('is too long'),
+];
+const submitRules = [
+  idParam(),
+  body('answers').isArray({ max: 200 }).withMessage('must be a list'),
+  body('blurEventCount').optional().isInt({ min: 0, max: 10000 }).withMessage('must be a whole number').toInt(),
+  body('autoSubmitted').optional().isBoolean({ strict: true }).withMessage('must be true or false'),
+];
+
+router.post('/generate', requireAuth, aiLimiter, upload.single('pdfFile'), validate(generateRules), generateQuizFromAI);
+router.post('/', requireAuth, requireRole('Teacher'), validate(manualRules), createQuizManual);
 router.get('/mine', requireAuth, listMyQuizzes);
 router.get('/shared-with-me', requireAuth, listSharedWithMe);
-router.get('/:id', requireAuth, getQuiz);
-router.post('/join', requireAuth, requireRole('Student'), joinQuiz);
-router.post('/:id/share', requireAuth, shareQuiz);
-router.post('/:id/submit', requireAuth, requireRole('Student'), submitQuiz);
-router.get('/:id/results', requireAuth, getResults); // creator or course owner (checked in the controller)
-router.post('/:id/go-live', requireAuth, requireRole('Teacher'), goLive);
-router.post('/:id/end', requireAuth, requireRole('Teacher'), endQuiz);
+router.get('/:id', requireAuth, validate(idParam()), getQuiz);
+router.post('/join', requireAuth, requireRole('Student'),
+  validate(body('accessCode').isString().withMessage('is required').bail().trim().matches(/^\d{6}$/).withMessage('must be the 6-digit code')),
+  joinQuiz);
+router.post('/:id/share', requireAuth, validate(shareRules), shareQuiz);
+router.post('/:id/submit', requireAuth, requireRole('Student'), validate(submitRules), submitQuiz);
+router.get('/:id/results', requireAuth, validate(idParam()), getResults); // creator or course owner (controller)
+router.post('/:id/go-live', requireAuth, requireRole('Teacher'), validate(idParam()), goLive);
+router.post('/:id/end', requireAuth, requireRole('Teacher'), validate(idParam()), endQuiz);
 
 module.exports = router;

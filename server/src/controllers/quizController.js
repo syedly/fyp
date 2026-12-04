@@ -6,7 +6,7 @@ const GradebookEntry = require('../models/GradebookEntry');
 const User = require('../models/User');
 const { scoreSubmission } = require('../services/scoring');
 const { nextStreak } = require('../services/streak');
-const { monitorRoom, canManage } = require('../services/quizAccess');
+const { monitorRoom, canManage, quizAccess } = require('../services/quizAccess');
 
 // Simple shape check (something@something.tld); real delivery is up to SMTP.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -48,27 +48,6 @@ async function ownedCourseId(courseId, userId) {
   if (!course) throw httpError(404, 'Course not found');
   if (course.teacherId.toString() !== userId) throw httpError(403, 'You can only create quizzes for your own courses');
   return course._id;
-}
-
-/**
- * Who may see / take a quiz.
- * - creator: always (full view);
- * - teacher-led: the teacher who owns its course (full view) and students enrolled in it;
- * - peer-to-peer: students whose email was invited (sharedWithEmails).
- * Returns { allowed, fullView }.
- */
-async function quizAccess(quiz, user) {
-  if (quiz.creatorId.toString() === user._id.toString()) return { allowed: true, fullView: true };
-  if (quiz.mode === 'teacher-led') {
-    if (!quiz.courseId) return { allowed: false };
-    const course = await Course.findById(quiz.courseId).select('teacherId enrolledStudents');
-    if (!course) return { allowed: false };
-    if (course.teacherId.toString() === user._id.toString()) return { allowed: true, fullView: true };
-    const enrolled = user.role === 'Student' && course.enrolledStudents.some((s) => s.toString() === user._id.toString());
-    return { allowed: enrolled, fullView: false };
-  }
-  const invited = user.role === 'Student' && quiz.sharedWithEmails.map((e) => e.toLowerCase()).includes(user.email);
-  return { allowed: invited, fullView: false };
 }
 
 function stripAnswers(quiz) {
@@ -260,11 +239,11 @@ async function listSharedWithMe(req, res, next) {
   try {
     const me = await User.findById(req.user.sub).select('email');
     if (!me) return res.status(401).json({ error: 'User not found' });
-    const quizzes = await Quiz.find({ mode: 'peer-to-peer', sharedWithEmails: me.email, creatorId: { $ne: me._id } })
+    const quizzes = await Quiz.find({ mode: 'peer-to-peer', sharedWithEmails: me.email, creatorId: mongoose.trusted({ $ne: me._id }) })
       .sort({ createdAt: -1 })
       .populate('creatorId', 'name')
       .lean();
-    const mine = await QuizSubmission.find({ studentId: me._id, quizId: { $in: quizzes.map((q) => q._id) } }).select('quizId score').lean();
+    const mine = await QuizSubmission.find({ studentId: me._id, quizId: mongoose.trusted({ $in: quizzes.map((q) => q._id) }) }).select('quizId score').lean();
     const scoreByQuiz = new Map(mine.map((s) => [s.quizId.toString(), s.score]));
     res.json({
       quizzes: quizzes.map((q) => ({
@@ -307,7 +286,7 @@ async function listCourseQuizzes(req, res, next) {
       });
     }
     // Students: never the access code or the questions.
-    const mine = await QuizSubmission.find({ studentId: req.user.sub, quizId: { $in: quizzes.map((q) => q._id) } }).select('quizId score').lean();
+    const mine = await QuizSubmission.find({ studentId: req.user.sub, quizId: mongoose.trusted({ $in: quizzes.map((q) => q._id) }) }).select('quizId score').lean();
     const scoreByQuiz = new Map(mine.map((s) => [s.quizId.toString(), s.score]));
     res.json({
       role: 'student',

@@ -4,14 +4,17 @@ import logging
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
 from google.genai import types
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ..core.auth import verify_token
 from ..core.config import settings
+from ..core.errors import AIError
+from ..core.rate_limit import RateLimiter
 from ..services.gemini import ai
 
 router = APIRouter(tags=["chatbot"])
 log = logging.getLogger("edupulse.ai")
+chat_limiter = RateLimiter(window_seconds=60)
 
 SYSTEM_PROMPT = """You are EduPulse's study companion. You help students understand course material through
 guided, step-by-step explanations — you never simply hand over a final answer to a problem
@@ -28,7 +31,7 @@ class ContextView(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=4000)
     contextView: ContextView
     isActiveTest: bool = False
 
@@ -39,6 +42,8 @@ def _event(payload) -> str:
 
 @router.post("/chat")
 async def chat(body: ChatRequest, user=Depends(verify_token)):
+    if not chat_limiter.allow(str(user.get("sub")), settings.CHAT_RATE_LIMIT_PER_MINUTE):
+        raise AIError(429, "RATE_LIMITED", "You're sending messages too quickly. Please wait a minute and try again.")
     system = SYSTEM_PROMPT.format(
         context_type=body.contextView.type,
         context_id=body.contextView.id,

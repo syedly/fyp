@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const Product = require('../models/Product');
 
 async function getProducts(req, res, next) {
@@ -5,7 +6,8 @@ async function getProducts(req, res, next) {
     const { type, search } = req.query;
     const filter = {};
     if (type) filter.type = type;
-    if (search) filter.title = { $regex: search, $options: 'i' };
+    // Escape regex characters so a search can't run an arbitrary (or very slow) pattern.
+    if (search) filter.title = mongoose.trusted({ $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' });
     const products = await Product.find(filter);
     res.json({ products });
   } catch (err) { next(err); }

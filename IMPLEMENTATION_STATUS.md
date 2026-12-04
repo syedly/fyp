@@ -27,7 +27,7 @@
 | 6 — Marketplace & payments | 🟡 no products / seed | ✅ | 🟡 |
 | 7 — Chatbot | ✅ | ✅ | ✅ (untested) |
 | 8 — Leaderboard & gamification | 🟡 streak fixed 30 Nov 2026; study minutes never set | 🟡 course filter does nothing | 🟡 |
-| 9 — Polish & hardening | 🟡 rate limits only | 🟡 | ❌ mostly not started |
+| 9 — Polish & hardening | 🟡 security pass done 4 Dec 2026 (access checks, validation, sockets, SSRF, JWT types, helmet) | 🟡 | 🟡 |
 
 **In short:** most of the backend is written. The biggest gaps are (1) **no screen to create, generate, go live with, or share a quiz** (the project's main feature), (2) a few features that are broken (PDF generation, student attendance check-in, likely YouTube), and (3) security checks on who can access what.
 
@@ -65,9 +65,9 @@
 | All Mongoose models from doc 02 | ✅ | `server/src/models/` (10 models, fields and indexes match) |
 | register / login / refresh / logout / me | ✅ | `server/src/controllers/authController.js` (bcrypt cost 12, hashed refresh token, rotation, httpOnly cookie) |
 | Password rule (8+ chars, letter + number) | ✅ | `authController.js` → `register` |
-| `requireAuth` / `requireRole` middleware | ✅ | `server/src/middleware/auth.js`, `rbac.js` |
+| `requireAuth` / `requireRole` middleware | ✅ | `server/src/middleware/auth.js`, `rbac.js`. Since 4 Dec 2026 tokens carry `type: access/refresh`; `requireAuth` and the socket handshake accept only access tokens (HS256), and `/auth/refresh` only refresh tokens. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): a refresh token as Bearer → 401 (server, AI engine, socket); an access token at /auth/refresh → 401; a normal refresh still works. Old refresh cookies without a type are rejected once, so users log in again after this update |
 | …unit-tested | ❌ | No tests in the repo |
-| FastAPI `verify_token` | ✅ | `ai-engine/app/core/auth.py` |
+| FastAPI `verify_token` | ✅ | `ai-engine/app/core/auth.py`: requires `Bearer` and `type == "access"` (4 Dec 2026). Unit-tested (`tests/test_security.py`) and verified live |
 | …tested with a real server-issued token | ✅ | **Verified 28 Nov 2026:** teacher access token from `/api/auth/login` accepted by `POST :8000/generate/prompt` |
 | Client `AuthContext`, login / register pages | ✅ | `client/src/context/AuthContext.jsx`, `pages/Login.jsx`, `pages/Register.jsx` |
 | Silent refresh on page load | ✅ | `AuthContext.jsx` `useEffect` |
@@ -75,17 +75,17 @@
 | Role-based dashboard | ✅ | `pages/Dashboard.jsx` |
 | **Checkpoint** (register → dashboard → refresh page → logout) | ⬜ unverified | |
 
-Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec allows this). Refresh tokens carry no `type` claim, so a refresh token would also be accepted as an access token. Low priority.
+Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec allows this). Since 4 Dec 2026 they carry a `type` claim, so one can no longer be used as the other.
 
 ## Phase 2 — Core LMS (Courses, Lectures, Attendance)
 
 | Item | Status | Evidence / notes |
 |---|---|---|
-| Course CRUD | 🟡 | `courseController.js`. `updateCourse` copies the whole request body (`Object.assign(course, req.body)`), so a teacher could change `teacherId` or `enrolledStudents` |
+| Course CRUD | ✅ | `courseController.js`. `updateCourse` only takes `title` and `description` (whitelist). **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): PATCH with `teacherId`, `enrolledStudents` and `lectures` changed none of them |
 | Roster endpoint | ✅ | `GET /courses/:id/roster` — **but no UI uses it** |
-| Enrol endpoint | ✅ | `POST /courses/:id/enroll` — **but no UI uses it**, and students have no way to browse courses. Right now a student can only get into a course by buying a marketplace product |
-| `GET /courses/:id` and lectures list restricted to owner / enrolled | ❌ | Any logged-in user can read any course and its lectures (doc 04 says "enrolled or owner") |
-| Lecture CRUD, all 4 types | 🟡 | `lectureController.js`. `updateLecture` has the same whole-body copy problem. UI can **add** lectures (`CourseDetail.jsx`) but not edit or delete them |
+| Enrol endpoint | ✅ | `POST /courses/:id/enroll`: direct enrolment only for courses that are not sold in the marketplace (403 `PURCHASE_REQUIRED` otherwise, 4 Dec 2026). **No UI uses it yet**, and students have no way to browse courses. Paid courses are joined through a marketplace purchase |
+| `GET /courses/:id`, lectures list and single lecture restricted to owner / enrolled | ✅ | `courseAccess` in `services/quizAccess.js`. Students no longer receive the list of enrolled student ids. New `GET /lectures/:id` with the same rule. Unknown id → 404, invalid id → 400. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24) |
+| Lecture CRUD, all 4 types | 🟡 | API ✅: create/update/delete are owner-only, `updateLecture` takes a field whitelist (never `courseId`), and delete also removes the id from `course.lectures`. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24). **The UI still can't edit or delete lectures** |
 | Attendance: open session (4-digit code + expiry) | ✅ | `attendanceController.js` → `openAttendance` |
 | Attendance: check-in with expiry + geofence check | ✅ | `checkIn` (haversine distance) now also requires the student to be enrolled in the session's course (403). **Verified 30 Nov 2026** (script through the server): correct code → 200, wrong code → 400, not-enrolled student → 403. The geofence path was not tested |
 | Geofence UI | ❌ | Backend supports it; teacher page always sends no geofence, student page never sends location |
@@ -145,7 +145,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Item | Status | Evidence / notes |
 |---|---|---|
 | Socket.io with JWT handshake | ✅ | `server/src/sockets/index.js` |
-| Rooms `quiz:<id>` / `attendance:<id>` | 🟡 | Anyone logged in can still join these two rooms. Since 2 Dec 2026 the live monitor's data (names, scores, flags) goes to a separate `quiz-monitor:<id>` room that only the creator or course owner can join (`join-quiz-monitor`). **Verified 2 Dec 2026** (script through the server): teacher allowed, student refused, a student in `quiz:<id>` did not receive `submission-update`. Doc 09 lists these events on `quiz:<id>`; we deliberately moved them |
+| Rooms `quiz:<id>` / `attendance:<id>` | ✅ | Every join is checked (`sockets/index.js`, 4 Dec 2026): `join-quiz-room` uses the same rule as GET /quizzes/:id (creator, course owner, enrolled students, invited emails); `join-attendance-room` is for the course owner only; `join-quiz-monitor` for the creator or course owner. Denied joins get `{ ok: false }`. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): the outsider was refused both rooms and got no events, student1 got `quiz-ended`, student1 was refused the attendance room |
 | Events `submission-update`, `student-flagged`, `checkin-update` | ✅ | Emitted in `quizController.js` and `attendanceController.js` |
 | `useBlurDetection` hook in `QuizTaker` | ✅ | `client/src/hooks/useBlurDetection.js` |
 | Warning toast + auto-submit modal at 3 blurs | ✅ | `QuizTaker.jsx` |
@@ -180,13 +180,13 @@ Minor: `/marketplace` is public, but "Buy Now" needs a login. A logged-out user 
 | `FloatingChatbot` at app root, context from route | ✅ | `client/src/components/FloatingChatbot.jsx` |
 | **Checkpoint** (helpful outside quiz, refuses answers inside) | ⬜ unverified, needs a real Gemini key | |
 
-Notes: each message is sent without the earlier conversation, so the bot has no memory of the chat. AI engine CORS allows any origin (`allow_origins=["*"]`). The client's `FloatingChatbot` ignores the new stream `error` event (it shows whatever text arrived).
+Notes: each message is sent without the earlier conversation, so the bot has no memory of the chat. AI engine CORS is limited to `CORS_ORIGINS` (default `http://localhost:5173`) since 4 Dec 2026 (verified: `http://evil.example` gets no Access-Control-Allow-Origin). The client's `FloatingChatbot` ignores the stream `error` event (it shows whatever text arrived) and has no message for 429 `RATE_LIMITED`.
 
 ## Phase 8 — Leaderboard & gamification
 
 | Item | Status | Evidence / notes |
 |---|---|---|
-| `GET /leaderboard` aggregation | 🟡 | `leaderboardController.js`. Works, but runs one extra database query per user (N+1) |
+| `GET /leaderboard` aggregation | ✅ | One aggregation with `$lookup` (no query per user). User emails are no longer included (any logged-in user can read this list). The course scope now requires the owner or an enrolled student (403 otherwise). **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): rows identical to the old per-user lookup (recomputed from the DB), ranks ordered, no emails |
 | Course-scoped leaderboard | 🟡 | Backend supports `?scope=course&courseId=`, but `pages/Leaderboard.jsx` never sends `courseId`, so "Course" shows the same as "Global" |
 | Streak logic | ✅ | New `User.lastActivityDate`; `services/streak.js` `nextStreak` compares calendar days in Asia/Karachi time: same day → unchanged, previous day → +1, older or never → 1. The submit response includes `streak`. **Verified 30 Nov 2026** (script through the server): first submission → 1, last activity yesterday → 2, 3 days ago → 1. Built-in self-check covers the Karachi midnight boundary |
 | `totalStudyMinutes` updates | ❌ | Never updated anywhere; always 0 |
@@ -196,9 +196,9 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 
 | Item | Status | Evidence / notes |
 |---|---|---|
-| Rate limit on auth routes | ✅ | `middleware/rateLimiter.js` (20 per 15 min) |
+| Rate limit on auth routes | ✅ | `middleware/rateLimiter.js` (20 per 15 min). The AI engine `/chat` also has a per-user limit since 4 Dec 2026 (`CHAT_RATE_LIMIT_PER_MINUTE`, default 20 → 429 `RATE_LIMITED`; verified with a limit of 2) |
 | Rate limit on AI generation | ✅ | 10 per hour |
-| Input validation on every route | ❌ | `express-validator` is installed but not used anywhere |
+| Input validation on every route | ✅ | `middleware/validate.js` (express-validator) on every route with a body, params or query: ObjectIds, types, lengths, enums, emails, number ranges. Failures → 400 `{ error, code: "VALIDATION_ERROR", details }`. Also: `mongoose.set('sanitizeFilter', true)` (our own operators use `mongoose.trusted`), marketplace search escapes regex characters, PDF uploads must be PDFs. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): 12 different routes → 400 VALIDATION_ERROR; login with `{"email":{"$gt":""}}` → 400; the Step 1B (26/27, see note) and Step 2 (21/21) scripts still pass with sanitizeFilter on |
 | Loading / error states on every page | 🟡 | Most pages have them. `LiveQuizMonitor` now shows load errors (30 Nov 2026) |
 | Final full-system pass | ❌ | |
 
@@ -216,15 +216,19 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 ## Security issues to fix (grouped)
 
 1. Leaked MongoDB credentials (top of file).
-2. **Missing ownership / access checks:**
-   - `PATCH /gradebook/:id`: any teacher can change any grade.
-   - `GET /courses/:id`, lectures list: no enrolment check. (`GET /quizzes/:id` fixed 30 Nov 2026.)
+2. ~~**Missing ownership / access checks**~~: fixed 4 Dec 2026 (courses, lectures, roster, attendance history, gradebook and override, results, course quizzes, course leaderboard, socket rooms).
+   - ~~`PATCH /gradebook/:id`: any teacher can change any grade.~~ Owner of the entry's course only.
+   - ~~`GET /courses/:id`, lectures list: no enrolment check.~~ Owner or enrolled only.
    - ~~Join quiz and attendance check-in: no enrolment check.~~ Fixed 30 Nov 2026.
-   - Socket rooms: anyone can join.
-3. **Whole-body updates** on course and lecture `PATCH`.
-4. **No input validation** on any route.
-5. AI engine CORS `*`.
-6. 🟡 URL source can fetch internal addresses (SSRF); block private/loopback IPs in Step 3. Only non-http(s) schemes are rejected so far (29 Nov 2026).
+   - ~~Socket rooms: anyone can join.~~ Every join is checked.
+3. ~~**Whole-body updates** on course and lecture `PATCH`.~~ Field whitelists (4 Dec 2026).
+4. ~~**No input validation** on any route.~~ express-validator on every route + sanitizeFilter (4 Dec 2026).
+5. ~~AI engine CORS `*`.~~ `CORS_ORIGINS` allow-list (4 Dec 2026).
+6. ✅ SSRF on the URL source (4 Dec 2026): only http/https on ports 80/443, no credentials in the URL, every resolved IP must be public (private, loopback, link-local, reserved, multicast, unspecified and IPv4-mapped forms blocked), redirects are followed manually with the same check on each hop (max 5), non-HTML and pages over 5 MB are refused. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): localhost:5000, 127.0.0.1, 169.254.169.254, 10.0.0.1 and file:// → 422 INVALID_URL; Wikipedia still generates (9.6 s). Known limit: `requests` resolves the hostname again after the check (DNS-rebinding window); pin the checked IP if the AI engine is ever exposed publicly.
+7. ✅ Express hardening (4 Dec 2026): `helmet` (verified: nosniff and CSP headers, no X-Powered-By), JSON bodies limited to 1 MB (verified: 1.2 MB → 413), and the error handler logs 500s and hides their message in production (`NODE_ENV=production`, **not tested at runtime**). Multer, CastError and bad-JSON errors now return 4xx instead of 500.
+8. ✅ **Self-enrolment in paid courses blocked (4 Dec 2026, your decision).** `POST /courses/:id/enroll` now returns 403 `PURCHASE_REQUIRED` when a marketplace `course-access` product grants that course; those courses are only joined by buying them (the Stripe webhook enrols the buyer). Free courses can still be joined directly, and an already-enrolled student gets 200 with no change. This narrows doc 04, which allows "direct enroll" for every course. **Verified 4 Dec 2026** through the server: seeded (paid) course → 403 with nothing changed; a temporary free course → 200; already enrolled → 200.
+9. 🟡 Anyone can register as a Teacher (the role is chosen on the sign-up form, as doc 03 describes). Fine for a demo; a real deployment would need approval for teacher accounts.
+10. Note on re-running the Step 1B script: its "auto-submit right after end" check now gets 409, because student2 already has a submission on the seeded quiz from 30 Nov. The same grace-period path passed on a fresh quiz on 4 Dec 2026.
 
 ## What's needed to run the project locally
 
@@ -238,6 +242,6 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 1. Fix the leaked credentials; get all three services running; add a seed script (users, a course, products) and a README.
 2. ~~Fix PDF generation, YouTube extraction and student check-in.~~ Done (29 and 30 Nov 2026).
 3. ~~Build the quiz creation flow (generate → preview → go live → end → share) and link the live monitor.~~ Built 2 Dec 2026; browser test pending.
-4. Security pass (the list above) and the streak logic.
+4. ~~Security pass (the list above) and the streak logic.~~ Done (streak 30 Nov, security 4 Dec 2026).
 5. Missing screens (enrolment, my grades, results, roster).
 6. Walk through every roadmap checkpoint end to end and tick them off in this file.

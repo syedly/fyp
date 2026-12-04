@@ -28,7 +28,10 @@ async function openAttendance(req, res, next) {
       sessionCode: randomCode(),
       sessionOpenedAt: now,
       sessionExpiresAt: new Date(now.getTime() + durationMinutes * 60000),
-      geoFence: geoFence || { enabled: false },
+      // Only known geofence fields (validated in the route); never the raw body object.
+      geoFence: geoFence?.enabled
+        ? { enabled: true, centerLat: geoFence.centerLat, centerLng: geoFence.centerLng, radiusMeters: geoFence.radiusMeters }
+        : { enabled: false },
     });
     res.status(201).json({ attendance });
   } catch (err) { next(err); }
@@ -41,7 +44,7 @@ async function getActiveSession(req, res, next) {
     const enrolled = await Course.exists({ _id: req.params.courseId, enrolledStudents: req.user.sub });
     if (!enrolled) return res.status(403).json({ error: 'You are not enrolled in this course' });
 
-    const session = await Attendance.findOne({ courseId: req.params.courseId, sessionExpiresAt: { $gt: new Date() } })
+    const session = await Attendance.findOne({ courseId: req.params.courseId, sessionExpiresAt: mongoose.trusted({ $gt: new Date() }) })
       .sort({ sessionOpenedAt: -1 })
       .select('_id sessionExpiresAt geoFence.enabled');
     if (!session) return res.status(404).json({ error: 'No open attendance session' });
