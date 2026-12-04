@@ -1,5 +1,5 @@
-import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
 
@@ -26,6 +26,40 @@ import MyPurchases from './pages/MyPurchases';
 import MyGrades from './pages/MyGrades';
 import FloatingChatbot from './components/FloatingChatbot';
 
+// Browser tab title per route: "EduPulse — <page>".
+const PAGE_TITLES = [
+  [/^\/login$/, 'Log in'],
+  [/^\/register$/, 'Sign up'],
+  [/^\/dashboard$/, 'Dashboard'],
+  [/^\/courses\/browse$/, 'Browse courses'],
+  [/^\/courses\/[^/]+\/attendance$/, 'Attendance'],
+  [/^\/courses\/[^/]+$/, 'Course'],
+  [/^\/quiz\/join$/, 'Join quiz'],
+  [/^\/quiz\/create$/, 'Create quiz'],
+  [/^\/quiz\/[^/]+\/take$/, 'Quiz'],
+  [/^\/quiz\/[^/]+\/manage$/, 'Manage quiz'],
+  [/^\/quiz\/[^/]+\/results$/, 'Quiz results'],
+  [/^\/quiz\/[^/]+\/live-monitor$/, 'Live monitor'],
+  [/^\/quizzes$/, 'My quizzes'],
+  [/^\/marketplace\/demo-checkout\//, 'Checkout'],
+  [/^\/marketplace\/success$/, 'Purchase complete'],
+  [/^\/marketplace\/cancelled$/, 'Purchase cancelled'],
+  [/^\/marketplace$/, 'Marketplace'],
+  [/^\/purchases$/, 'My purchases'],
+  [/^\/grades$/, 'My grades'],
+  [/^\/leaderboard$/, 'Leaderboard'],
+  [/^\/gradebook\/[^/]+$/, 'Gradebook'],
+];
+
+function PageTitle() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const title = PAGE_TITLES.find(([re]) => re.test(pathname))?.[1];
+    document.title = title ? `EduPulse — ${title}` : 'EduPulse';
+  }, [pathname]);
+  return null;
+}
+
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth();
   if (loading) return <div className="flex items-center justify-center h-screen text-gray-500">Loading...</div>;
@@ -38,6 +72,7 @@ function AppRoutes() {
   const { user } = useAuth();
   return (
     <>
+      <PageTitle />
       <Routes>
         <Route path="/" element={user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />

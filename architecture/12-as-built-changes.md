@@ -1,0 +1,87 @@
+# 12 — As-built changes
+
+Docs 00–11 are the original design and are left unchanged. This file lists every place where the built system **deliberately** differs from them, and why. Anything not listed here follows the design docs.
+
+## AI engine (docs 05, 10)
+
+| Area | Design said | Built | Why |
+|---|---|---|---|
+| Gemini model | One model, `gemini-2.5-flash` | A **fallback chain** in `GEMINI_MODELS` (default `gemini-3.5-flash-lite, gemini-3.1-flash-lite, gemini-3.6-flash, gemini-3.5-flash`), tried in order, in `services/gemini.py` | `gemini-2.5-flash` and `-lite` now return 404 "no longer available to new users" for our key. We use the **free tier (no billing)**: each model has its own per-minute and daily quota, so a chain of lighter models first gives more capacity and keeps working when one model is overloaded (503) or rate-limited (429). |
+| Failover rules | Single call, one retry on bad JSON | The next model is tried on 429, 5xx, 404 and timeouts; 400 → 422 `AI_BAD_INPUT`; 401/403 → 502 `AI_CONFIG_ERROR`. Cooldowns: 429 → Google's `retryDelay` or 60 s, 5xx/timeouts → 300 s, 404 → until restart. SDK retries are off (`HttpRetryOptions(attempts=1)`) so the chain controls timing. Per-call 60 s and per-request 240 s limits. | A busy model used to cost minutes; one model failing now costs a few seconds. |
+| Thinking | Not specified | `GEMINI_THINKING_LEVEL=minimal` for quizzes, `low` for the chatbot; a model that rejects a level is retried one level up and remembered | Generation went from about 80 s (and once 1040 s) to about 3–8 s. |
+| Chunking threshold | About 6000 tokens (doc 05 example) | `CHUNK_TOKEN_THRESHOLD=100000` (chunk 50 000, overlap 500) | Current Flash models accept long inputs. Chunking at 6000 turned one quiz into up to 6 requests (slow and quota-hungry); a 15-page paper is now 1 request. |
+| Topic prompts | One prompt: "based only on the material below" | A separate topic prompt for `sourceType: prompt` | With the material prompt, a topic like "binary numbers" produced questions about "the material" instead of the topic. |
+| Error shape | `{ "error": "..." }` with 503 | `{ "detail": { "error", "code" } }` with specific codes: `AI_BUSY` 503, `AI_CONFIG_ERROR` 502, `AI_BAD_INPUT` 422, `NO_TRANSCRIPT`, `INVALID_YOUTUBE_URL`, `INVALID_URL`, `URL_FETCH_FAILED`, `NO_TEXT`, `INVALID_PDF` (422), `YOUTUBE_BLOCKED`, `RATE_LIMITED` (429) | The client can show a precise, friendly message; the server passes `{ error, code }` through. |
+| Response | `{ quizTitle, questions }` | Also `model` (which Gemini model answered) | Stored on the quiz as `aiModel` for transparency. |
+| URL source | Fetch any URL | SSRF protection: http/https on ports 80/443 only, no credentials in the URL, every resolved IP must be public (private, loopback, link-local, reserved, multicast and IPv4-mapped forms blocked), each redirect hop re-checked (max 5), only HTML/text, at most 5 MB | The AI engine would otherwise fetch internal addresses (for example cloud metadata or localhost) for any user. Known limit: `requests` resolves the hostname again after the check (DNS-rebinding window). |
+| CORS | `*` | `CORS_ORIGINS` allow-list (default `http://localhost:5173`), no credentials | Only the client app calls the AI engine from a browser. |
+| Chatbot | Single message | Accepts `history` (at most 10 earlier turns, each up to 4000 characters, roles user/assistant), streams via the async client, sends an `error` event if the stream fails, per-user limit `CHAT_RATE_LIMIT_PER_MINUTE` (429 `RATE_LIMITED`) | Conversation memory, a server that isn't blocked while streaming, and protection of the free quota. |
+
+## Auth and tokens (doc 03)
+
+| Area | Design said | Built | Why |
+|---|---|---|---|
+| Token types | Access and refresh tokens share a secret, with no type | Tokens carry `type: access` / `refresh`. The API, Socket.io handshake and AI engine accept only access tokens (HS256); `/auth/refresh` accepts only refresh tokens. | Otherwise a 7-day refresh token worked as an access token everywhere. |
+| `/auth/refresh` with no cookie | 401 | **204** (no session); a bad or expired cookie still returns 401 | Every page load checks for a session; being logged out is not an error and no longer fills the browser console. |
+| Client refresh | Not specified | Concurrent refreshes share one request | Each refresh rotates the token; parallel refreshes raced and could log the user out. |
+
+## Data model additions (doc 02)
+
+| Field | Purpose |
+|---|---|
+| `Quiz.aiModel` | Which Gemini model generated the quiz (null for manual quizzes). |
+| `Quiz.endedAt` | When the teacher ended a live quiz; submissions are accepted for 30 s after it so auto-submits triggered by `quiz-ended` get through. |
+| `User.lastActivityDate` | Daily streak (last quiz submission). |
+| `Product.downloadFile` | File name of a purchasable file in `server/storage/products/` (`select: false`, never sent to clients). |
+
+## API behaviour (docs 04, 06)
+
+| Area | Design said | Built | Why |
+|---|---|---|---|
+| Direct enrolment | `POST /courses/:id/enroll`: "direct enroll, or via marketplace purchase" for every course | Courses sold as a `course-access` product return 403 `PURCHASE_REQUIRED`; free courses can be joined directly | Otherwise anyone could join a paid course for free. (Project owner's decision, 4 Dec 2026.) |
+| `GET /quizzes/:id` | "creator, enrolled student, or via accessCode" | Creator and the course-owner teacher (full view); enrolled students (teacher-led) or invited emails (peer-to-peer) without `correctOptionIndex` and `explanation` until they've submitted; everyone else 403 | Join-by-code also requires enrolment, so knowing a code is not enough; other teachers can't read answers. |
+| Quiz mode | From the request | From the role only (Teacher → teacher-led with code, Student → peer-to-peer) on both generate and manual create | "Never trust the client for quiz mode." |
+| Ending a quiz | "Teacher can end the live session" (no endpoint specified) | `POST /quizzes/:id/end` sets `isLive: false` and `endedAt` and emits `quiz-ended`; the client auto-submits; 30 s grace period | Needed for the live flow. Automatic closing after a set time is **not** built. |
+| Go live | Any quiz | Only teacher-led quizzes that belong to a course | Peer-to-peer quizzes are shared by link, not by code. |
+| Submissions | Score and save | Validated answers; teacher-led must be live and the student enrolled; peer-to-peer must be invited; a second submission → 409; 0 questions → 400; `gradebookOverrideExists` returned; `durationSeconds` (clamped 0–3 h) added to `totalStudyMinutes` | Correctness and the study-minutes feature. |
+| Streak | "Define this however your streak logic works" | Calendar days in **Asia/Karachi** time: same day unchanged, next day +1, a gap resets to 1 | Project requirement: days follow the users' local time, not UTC midnight. |
+| Geofence | Reject outside the radius | Outside → **403** `OUTSIDE_GEOFENCE` with the distance; no location → 400; radius 20–1000 m (UI default 100) | Clear, actionable errors. |
+| Attendance code | Student enters code | New `GET /courses/:id/attendance/active` gives the session id and expiry but **never the code** | The student page needed the session id; the code must still come from the classroom. |
+| Results | `GET /quizzes/:id/results` for the owner teacher | Creator or course owner (students see results of their own practice quizzes); adds names, emails, flags, tab switches and a summary | Results page and live monitor. |
+| Leaderboard | Per-user lookups; any course | One aggregation with `$lookup`; user emails removed; course scope only for its owner or enrolled students | Performance and privacy. |
+| Course details | Any logged-in user | Owner or enrolled students only; students don't get the enrolled-student list | Access control. |
+| Updates | Whole body accepted | Field whitelists on course and lecture updates; deleting a lecture also removes it from the course | Mass-assignment protection. |
+| New endpoints | — | `GET /courses/catalog`, `GET /courses/:id/quizzes`, `GET /lectures/:id`, `GET /quizzes/mine`, `GET /quizzes/shared-with-me`, `POST /quizzes/:id/end`, `GET /marketplace/products/:id/download`, demo payment routes | New screens (catalogue, quiz lists, downloads). |
+| Errors | `{ error }` | `{ error, code? }`; validation errors are 400 `{ error, code: "VALIDATION_ERROR", details }` (express-validator on every route); 500s hide their message in production | Consistent, safe errors. |
+| Hardening | Rate limits | Also `helmet`, 1 MB JSON limit, `mongoose.set('sanitizeFilter', true)` (our own operators use `mongoose.trusted`), escaped marketplace search, PDF-only uploads | NoSQL injection and common web risks. |
+
+## Payments (docs 00, 07)
+
+| Area | Design said | Built | Why |
+|---|---|---|---|
+| Checkout | Doc 00 (locked): "real Stripe test mode … not a fake checkout" | The real Stripe flow is **kept unchanged**. In addition, **when no real Stripe key is set and `NODE_ENV` is not `production`**, checkout goes to a local demo page (`/marketplace/demo-checkout/:id`, "Demo payment — no real money is charged"). Pay runs the **same fulfilment function as the Stripe webhook** (`services/fulfilment.js`, idempotent). Only the buyer can complete their session. In production without keys, checkout returns 503 `PAYMENTS_NOT_CONFIGURED` and the demo routes are 404. | No Stripe test keys were available, so the marketplace could not be demonstrated. The demo mode exercises the same ledger and fulfilment code. (Project owner's decision.) The real Stripe flow has not been tested end to end. |
+| Delivery | Purchases recorded in `purchasedBooks` | Buyers download the product's file from `GET /marketplace/products/:id/download` (completed purchase required) | A bought book or guide needs to be deliverable. |
+
+## Realtime (doc 09)
+
+| Area | Design said | Built | Why |
+|---|---|---|---|
+| Live monitor events | `submission-update` / `student-flagged` on room `quiz:<id>` | Sent to a separate room `quiz-monitor:<id>` (event `join-quiz-monitor`), joinable only by the quiz creator or course owner; payloads include the student's name and score | Students taking the quiz are in `quiz:<id>`, so names and scores there would leak to them. |
+| Room joins | Anyone can join | Every join is checked: `join-quiz-room` uses the same rule as viewing the quiz; `join-attendance-room` is for the course owner only. Joins answer `{ ok }`. | Access control. |
+| New event | — | `quiz-ended` on `quiz:<id>` | Auto-submit when the teacher ends the quiz. |
+
+## Client (doc 08)
+
+| Area | Design said | Built | Why |
+|---|---|---|---|
+| UI kit | Tailwind + **shadcn/ui** + lucide | Plain Tailwind + lucide-react, with small shared components in `components/ui.jsx` | The existing pages were built with plain Tailwind; staying consistent was simpler than introducing shadcn late. |
+| Routes | 13 routes | Adds `/quiz/create`, `/quiz/:id/manage`, `/quiz/:id/results`, `/quizzes`, `/courses/browse`, `/grades`, `/purchases`, `/marketplace/demo-checkout/:id` | Screens the design didn't list but a usable demo needs. |
+| Page titles | — | "EduPulse — <page>" per route; favicon | Polish. |
+
+## Tooling (doc 10)
+
+| Area | Design said | Built | Why |
+|---|---|---|---|
+| Dev script | `concurrently` with `uvicorn` directly | `node scripts/run-ai-engine.js` picks the venv's Python on Windows, macOS or Linux | `npm run dev` works on every OS. |
+| Python | Not pinned | Python 3.12 | Some dependencies don't install on 3.14. |
+| Seeds and tests | — | `npm run seed`, `npm run seed:demo` (idempotent, refuse in production), `npm run verify` (30 end-to-end checks on a separate `edupulse_verify` database), `pytest` in the AI engine | Repeatable demo data and verification. |
