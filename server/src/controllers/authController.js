@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
+const QuizSubmission = require('../models/QuizSubmission');
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -101,7 +102,8 @@ async function me(req, res, next) {
   try {
     const user = await User.findById(req.user.sub).select('-passwordHash -refreshTokenHash');
     if (!user) return res.status(404).json({ error: 'User not found' });
-    res.json({ user });
+    const quizzesTaken = await QuizSubmission.countDocuments({ studentId: user._id });
+    res.json({ user, stats: { quizzesTaken, streak: user.streak, totalStudyMinutes: user.totalStudyMinutes } });
   } catch (err) { next(err); }
 }
 

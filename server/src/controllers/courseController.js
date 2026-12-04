@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const Course = require('../models/Course');
 const User = require('../models/User');
 const Product = require('../models/Product');
+const Attendance = require('../models/Attendance');
+const GradebookEntry = require('../models/GradebookEntry');
 const { courseAccess } = require('../services/quizAccess');
 
 // Fields a teacher may change with PATCH /courses/:id (never teacherId, enrolledStudents, lectures).
@@ -28,6 +30,34 @@ async function getCourses(req, res, next) {
         .populate('lectures');
     }
     res.json({ courses });
+  } catch (err) { next(err); }
+}
+
+// Student course catalogue: every course, whether I'm enrolled, and the product if it's sold in the marketplace.
+async function getCatalog(req, res, next) {
+  try {
+    const [courses, products] = await Promise.all([
+      Course.find().select('title description teacherId lectures enrolledStudents createdAt').populate('teacherId', 'name').sort({ createdAt: -1 }).lean(),
+      Product.find({ type: 'course-access', courseAccessGranted: mongoose.trusted({ $ne: null }) }).select('courseAccessGranted priceCents currency').lean(),
+    ]);
+    const productByCourse = new Map(products.map((p) => [p.courseAccessGranted.toString(), p]));
+    res.json({
+      courses: courses.map((c) => {
+        const product = productByCourse.get(c._id.toString());
+        return {
+          _id: c._id,
+          title: c.title,
+          description: c.description || '',
+          teacherName: c.teacherId?.name || 'Unknown',
+          lectureCount: c.lectures.length,
+          isEnrolled: c.enrolledStudents.some((s) => s.toString() === req.user.sub),
+          sold: !!product,
+          productId: product?._id ?? null,
+          priceCents: product?.priceCents ?? null,
+          currency: product?.currency ?? null,
+        };
+      }),
+    });
   } catch (err) { next(err); }
 }
 
@@ -86,8 +116,28 @@ async function getRoster(req, res, next) {
     const course = await Course.findById(req.params.id).populate('enrolledStudents', 'name email');
     if (!course) return res.status(404).json({ error: 'Course not found' });
     if (course.teacherId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your course' });
-    res.json({ students: course.enrolledStudents });
+
+    // Attendance % = sessions attended / sessions held; average = mean of the course gradebook (overrides included).
+    const [sessions, grades] = await Promise.all([
+      Attendance.find({ courseId: course._id }).select('presentStudents.studentId').lean(),
+      GradebookEntry.find({ courseId: course._id }).select('studentId score').lean(),
+    ]);
+    const students = course.enrolledStudents.map((s) => {
+      const id = s._id.toString();
+      const attended = sessions.filter((a) => a.presentStudents.some((p) => p.studentId?.toString() === id)).length;
+      const scores = grades.filter((g) => g.studentId.toString() === id).map((g) => g.score);
+      return {
+        _id: s._id,
+        name: s.name,
+        email: s.email,
+        attendedSessions: attended,
+        attendancePercent: sessions.length ? Math.round((attended / sessions.length) * 100) : null,
+        gradedQuizzes: scores.length,
+        averageScore: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
+      };
+    });
+    res.json({ students, totalSessions: sessions.length });
   } catch (err) { next(err); }
 }
 
-module.exports = { createCourse, getCourses, getCourse, updateCourse, deleteCourse, enrollCourse, getRoster };
+module.exports = { createCourse, getCourses, getCatalog, getCourse, updateCourse, deleteCourse, enrollCourse, getRoster };

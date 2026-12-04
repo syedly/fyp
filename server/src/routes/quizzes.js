@@ -47,6 +47,7 @@ const submitRules = [
   body('answers').isArray({ max: 200 }).withMessage('must be a list'),
   body('blurEventCount').optional().isInt({ min: 0, max: 10000 }).withMessage('must be a whole number').toInt(),
   body('autoSubmitted').optional().isBoolean({ strict: true }).withMessage('must be true or false'),
+  body('durationSeconds').optional().isInt().withMessage('must be a whole number of seconds').toInt(), // clamped in the controller
 ];
 
 router.post('/generate', requireAuth, aiLimiter, upload.single('pdfFile'), validate(generateRules), generateQuizFromAI);

@@ -20,13 +20,13 @@
 |---|---|---|---|
 | 0 — Scaffolding | ✅ | 🟡 no shadcn/ui (lucide-react icons now used) | 🟡 |
 | 1 — Auth & RBAC | ✅ | ✅ | ✅ (no tests) |
-| 2 — Courses, Lectures, Attendance | ✅ | 🟡 no enrol UI; check-in fixed 30 Nov 2026 | 🟡 |
+| 2 — Courses, Lectures, Attendance | ✅ | 🟡 catalogue, roster, attendance history, lecture edit/delete and geofence built 7 Dec 2026, not browser-tested | 🟡 |
 | 3 — AI quiz generation | ✅ all 4 sources verified 29 Nov 2026 (model fallback chain) | 🟡 create page built 2 Dec 2026, not browser-tested | 🟡 |
 | 4 — Quiz engine | ✅ end-quiz and access checks added 30 Nov 2026; lists, results, share 2 Dec 2026 | 🟡 create / manage / results / lists built 2 Dec 2026, not browser-tested | 🟡 |
 | 5 — Realtime & anti-cheat | ✅ | 🟡 live monitor linked from Manage, shows names (2 Dec 2026), not browser-tested | 🟡 |
-| 6 — Marketplace & payments | 🟡 no products / seed | ✅ | 🟡 |
-| 7 — Chatbot | ✅ | ✅ | ✅ (untested) |
-| 8 — Leaderboard & gamification | 🟡 streak fixed 30 Nov 2026; study minutes never set | 🟡 course filter does nothing | 🟡 |
+| 6 — Marketplace & payments | ✅ demo payments + downloads verified 7 Dec 2026 (real Stripe still untested) | 🟡 demo checkout / purchases pages not browser-tested | 🟡 |
+| 7 — Chatbot | ✅ history verified 7 Dec 2026 | 🟡 history + error messages built, not browser-tested | 🟡 |
+| 8 — Leaderboard & gamification | ✅ streak (30 Nov), study minutes and course scope (7 Dec 2026) | 🟡 course dropdown built, not browser-tested | 🟡 |
 | 9 — Polish & hardening | 🟡 security pass done 4 Dec 2026 (access checks, validation, sockets, SSRF, JWT types, helmet) | 🟡 | 🟡 |
 
 **In short:** most of the backend is written. The biggest gaps are (1) **no screen to create, generate, go live with, or share a quiz** (the project's main feature), (2) a few features that are broken (PDF generation, student attendance check-in, likely YouTube), and (3) security checks on who can access what.
@@ -54,7 +54,7 @@
 | `requirements.txt` | ✅ | `ai-engine/requirements.txt`. **Verified 28 Nov 2026:** installs cleanly on Python 3.12 |
 | `.env.example` for all three services | ✅ | All three hold placeholders only (28 Nov 2026). `ai-engine/.env.example` has the model fallback chain (30 Nov 2026: `GEMINI_MODELS=gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash`) plus the thinking, timeout, cooldown, concurrency and chunk settings; `server/.env.example` has `AI_ENGINE_TIMEOUT_MS`. Docs 05 and 10 still describe a single `gemini-2.5-flash`. That model now returns 404 "no longer available to new users" for our key |
 | Client dev server + production build | ✅ | **Verified 28 Nov 2026:** `npm run dev` serves on 5173, `npm run build` succeeds |
-| Seed script (demo users, course, lectures, quiz, products) | ✅ | `server/src/scripts/seed.js`, `npm run seed`. **Verified 28 Nov 2026:** first run created 11 items, second run reported all 11 "already existed" |
+| Seed script (demo users, courses, lectures, quiz, products) | ✅ | `server/src/scripts/seed.js`, `npm run seed`. Since 7 Dec 2026 it also creates the free course "Web Development Basics" (2 lectures, nobody enrolled) and attaches sample PDFs to the textbook and study guide (`server/storage/products/`, attached only when a product has no file yet). **Verified 7 Dec 2026:** the run that added them reported the new course and lectures as created and "sample file attached"; the next two runs reported all 14 items "already existed"; with `NODE_ENV=production` it still refuses (exit 1) |
 | Root `concurrently` dev script | 🟡 | `package.json`: the AI engine command uses `.\venv\Scripts\...`, so it only works on Windows |
 | README / setup guide | ✅ | `README.md` (28 Nov 2026): prerequisites, PowerShell setup, `.env` guide, seed, run, demo accounts, troubleshooting. Root `npm run dev` itself was not tested; the three services were started separately |
 
@@ -83,13 +83,13 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 |---|---|---|
 | Course CRUD | ✅ | `courseController.js`. `updateCourse` only takes `title` and `description` (whitelist). **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): PATCH with `teacherId`, `enrolledStudents` and `lectures` changed none of them |
 | Roster endpoint | ✅ | `GET /courses/:id/roster` — **but no UI uses it** |
-| Enrol endpoint | ✅ | `POST /courses/:id/enroll`: direct enrolment only for courses that are not sold in the marketplace (403 `PURCHASE_REQUIRED` otherwise, 4 Dec 2026). **No UI uses it yet**, and students have no way to browse courses. Paid courses are joined through a marketplace purchase |
+| Enrol endpoint | ✅ | `POST /courses/:id/enroll`: direct enrolment only for courses not sold in the marketplace (403 `PURCHASE_REQUIRED` otherwise). Used by the new catalogue `/courses/browse` (`GET /courses/catalog`, students only: title, description, teacher, lecture count, isEnrolled, productId + price for sold courses). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): catalogue flags correct for both courses, teacher → 403, free course enrol → 200, sold course → 403. Catalogue page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
 | `GET /courses/:id`, lectures list and single lecture restricted to owner / enrolled | ✅ | `courseAccess` in `services/quizAccess.js`. Students no longer receive the list of enrolled student ids. New `GET /lectures/:id` with the same rule. Unknown id → 404, invalid id → 400. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24) |
-| Lecture CRUD, all 4 types | 🟡 | API ✅: create/update/delete are owner-only, `updateLecture` takes a field whitelist (never `courseId`), and delete also removes the id from `course.lectures`. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24). **The UI still can't edit or delete lectures** |
+| Lecture CRUD, all 4 types | ✅ | API: owner-only, field whitelist (verified 4 Dec 2026). UI: Edit and Delete (with confirm) on the course page for the owner, page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
 | Attendance: open session (4-digit code + expiry) | ✅ | `attendanceController.js` → `openAttendance` |
 | Attendance: check-in with expiry + geofence check | ✅ | `checkIn` (haversine distance) now also requires the student to be enrolled in the session's course (403). **Verified 30 Nov 2026** (script through the server): correct code → 200, wrong code → 400, not-enrolled student → 403. The geofence path was not tested |
-| Geofence UI | ❌ | Backend supports it; teacher page always sends no geofence, student page never sends location |
-| Attendance history (`GET /courses/:id/attendance`) | 🟡 | Endpoint exists, no UI |
+| Geofence | ✅ | Teacher: "Students must be in the classroom" uses the browser location as the centre with a 20–1000 m radius (default 100); a clear message if location is denied. Student page sends location when required. Outside the radius → **403 `OUTSIDE_GEOFENCE`** with the distance (was 400; doc 04 doesn't specify). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): radius 5000 → 400, ~33 m → 200, ~1 km → 403, no location → 400. The browser location prompts are page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
+| Attendance history and roster | ✅ | `GET /courses/:id/attendance` now returns per-session time, checked-in count vs enrolled (today's enrolment), the names of who checked in, and no session codes. `GET /courses/:id/roster` adds attendance % and average quiz score (from the gradebook, overrides included). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): both match numbers recomputed from the database. Shown in the course page's Roster and Attendance tabs (owner only), page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
 | `TeacherDashboard`, `StudentDashboard`, course detail | ✅ | `client/src/components/`, `pages/CourseDetail.jsx` |
 | Teacher attendance screen (code + countdown + live count) | ✅ | `pages/AttendancePage.jsx` |
 | **Student check-in screen** | ✅ | New `GET /courses/:courseId/attendance/active` (Student, enrolled) returns the open session's `_id`, `sessionExpiresAt` and `geoFenceEnabled`, **never the code**; 404 when none is open. `AttendancePage.jsx` loads it, shows a countdown and checks in with the session id, asking the browser for location when the geofence is on. **Verified 30 Nov 2026** (script through the server): student1 got the session without the code and checked in; a not-enrolled student → 403. The page itself was only checked with `npm run build`, not clicked through in a browser |
@@ -137,7 +137,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Client join-by-code page | ✅ | `pages/QuizJoin.jsx` |
 | Client share-by-email UI | 🟡 | On `/quiz/:id/manage` for practice quizzes: emails box, share link with a copy button, and "email sent / not sent". built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet** |
 | Quiz lists (`/quizzes/mine`, `/quizzes/shared-with-me`, `/courses/:id/quizzes`) | ✅ | **Verified 2 Dec 2026** (script through the server): the teacher's list has course title, counts and code; student2 sees student1's shared quiz and then their score, the teacher doesn't; the course list shows the code to the owner, never to students (title, live, own score only); non-enrolled → 403. Peer-to-peer take/submit: invited student2 → 100, a third user → 403 |
-| Known UI glitch | 🟡 | `pages/QuizJoin.jsx` shows a garbled back arrow ("â†") instead of "←" (file encoding). Not fixed in Step 2 because it is unrelated |
+| ~~Known UI glitch~~ | ✅ | False alarm (corrected 7 Dec 2026): the Join Quiz back arrow is a correct "←" (U+2190); the page is served as UTF-8 and the built bundle contains the right character. It only looked garbled because the file was read as ANSI in PowerShell. A scan of every client, server and AI engine source file found no mis-encoded characters |
 | **Checkpoint** (both flows end to end) | ⬜ unverified in the UI | All screens now exist (2 Dec 2026). Both flows pass through the API; the manual browser checklist from Step 2 is still to do |
 
 ## Phase 5 — Realtime & anti-cheat
@@ -160,16 +160,16 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Item | Status | Evidence / notes |
 |---|---|---|
 | Product list / detail endpoints | ✅ | `marketplaceController.js` |
-| Product create / seed script | 🟡 | Seed script adds 3 demo products (textbook, digital guide, course access), 28 Nov 2026. Still no create endpoint |
+| Product create / seed script | 🟡 | Seed script adds 3 demo products; the textbook and guide have sample PDFs (7 Dec 2026). New optional `Product.downloadFile` (file name, `select: false`, never sent to clients; an addition to doc 02). Still no create endpoint |
 | Checkout session + pending ledger row | ✅ | `services/stripe.js` |
 | Webhook with signature check + idempotency | ✅ | `paymentController.js` → `handleWebhook`; raw body set up in `app.js` |
 | Grants book / course access on webhook only | ✅ | |
-| `Marketplace`, `ProductCard`, success (polling), cancelled pages | ✅ | `pages/Marketplace*.jsx` |
+| `Marketplace`, `ProductCard`, success (polling), cancelled pages | ✅ | `pages/Marketplace*.jsx`. "Buy Now" now shows friendly errors inline and sends logged-out users to the login page (7 Dec 2026). The marketplace links to "My purchases" |
 | Test with a signed fake event (`generateTestHeaderString`) | ❌ | |
-| Delivery of purchased textbooks / digital guides | ❌ | No file or download exists; a purchase only records it in `purchasedBooks`. Needs a protected download for buyers (29 Nov 2026) |
-| **Checkpoint** | ⬜ unverified, needs Stripe test keys + products | |
+| Delivery of purchased textbooks / digital guides | ✅ | `GET /marketplace/products/:id/download` streams the file only to users with a completed purchase (403 `NOT_PURCHASED`, 404 if no file); files sit in `server/storage/products/`, which is not served statically. "My purchases" (`/purchases`) lists bought books/guides with Download and course access with "Open course". **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): the buyer got the byte-identical PDF, non-buyer 403, logged out 401, product without a file 404, `/storage/...` URL 404. Purchases page page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
+| **Checkpoint** | 🟡 | **Demo payment mode** (7 Dec 2026): without a real `STRIPE_SECRET_KEY` and outside production, checkout creates the same pending ledger row and sends the buyer to `/marketplace/demo-checkout/:sessionId` ("Demo payment — no real money is charged"); Pay runs the same `fulfilPurchase` as the Stripe webhook (`services/fulfilment.js`). Only the buyer can view or complete their session. **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): course access granted, ledger completed, a second complete changes nothing, another user → 403; with `NODE_ENV=production` checkout → 503 `PAYMENTS_NOT_CONFIGURED` and the demo routes → 404. **The real Stripe flow was not tested** (no test keys); the webhook now calls the shared fulfilment function |
 
-Minor: `/marketplace` is public, but "Buy Now" needs a login. A logged-out user just gets an error popup.
+Minor: `/marketplace` is public; since 7 Dec 2026 "Buy Now" sends a logged-out user to the login page instead of an error popup.
 
 ## Phase 7 — Chatbot companion
 
@@ -180,17 +180,17 @@ Minor: `/marketplace` is public, but "Buy Now" needs a login. A logged-out user 
 | `FloatingChatbot` at app root, context from route | ✅ | `client/src/components/FloatingChatbot.jsx` |
 | **Checkpoint** (helpful outside quiz, refuses answers inside) | ⬜ unverified, needs a real Gemini key | |
 
-Notes: each message is sent without the earlier conversation, so the bot has no memory of the chat. AI engine CORS is limited to `CORS_ORIGINS` (default `http://localhost:5173`) since 4 Dec 2026 (verified: `http://evil.example` gets no Access-Control-Allow-Origin). The client's `FloatingChatbot` ignores the stream `error` event (it shows whatever text arrived) and has no message for 429 `RATE_LIMITED`.
+Notes: since 7 Dec 2026 the client sends the last 10 messages as `history` (the AI engine validates at most 10 turns of at most 4000 characters, roles user/assistant → 422 otherwise); **verified 7 Dec 2026**: the bot answered "Zara" from an earlier turn, and 11 turns or a 4001-character turn → 422 `AI_BAD_INPUT`. The chatbot now shows stream `error` events and HTTP errors (429 `RATE_LIMITED`, `AI_BUSY`, an expired session after one silent refresh) as friendly messages (built, not browser-tested). AI engine CORS is limited to `CORS_ORIGINS` (default `http://localhost:5173`) since 4 Dec 2026.
 
 ## Phase 8 — Leaderboard & gamification
 
 | Item | Status | Evidence / notes |
 |---|---|---|
 | `GET /leaderboard` aggregation | ✅ | One aggregation with `$lookup` (no query per user). User emails are no longer included (any logged-in user can read this list). The course scope now requires the owner or an enrolled student (403 otherwise). **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): rows identical to the old per-user lookup (recomputed from the DB), ranks ordered, no emails |
-| Course-scoped leaderboard | 🟡 | Backend supports `?scope=course&courseId=`, but `pages/Leaderboard.jsx` never sends `courseId`, so "Course" shows the same as "Global" |
+| Course-scoped leaderboard | ✅ | `pages/Leaderboard.jsx` has a course dropdown (the user's own courses) that sends `scope=course&courseId=`; global stays the default. **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): the free course's board showed only its one student; the intro course's totals match the database. Dropdown page built 7 Dec 2026, `npm run build` passes, **not clicked through in a browser yet** |
 | Streak logic | ✅ | New `User.lastActivityDate`; `services/streak.js` `nextStreak` compares calendar days in Asia/Karachi time: same day → unchanged, previous day → +1, older or never → 1. The submit response includes `streak`. **Verified 30 Nov 2026** (script through the server): first submission → 1, last activity yesterday → 2, 3 days ago → 1. Built-in self-check covers the Karachi midnight boundary |
-| `totalStudyMinutes` updates | ❌ | Never updated anywhere; always 0 |
-| `Leaderboard` page with global / course toggle | 🟡 | See course-scope note above |
+| `totalStudyMinutes` updates | ✅ | `QuizTaker` sends `durationSeconds` (from when the questions loaded); the server clamps it to 0–10800 s and adds the rounded minutes. The student dashboard shows streak, study minutes and quizzes taken (fresh from `/auth/me` `stats`). **Verified 7 Dec 2026** (Step 4 script through the server, 19/19): 125 s → +2, 999999 s → +180, −50 s → +0; `/auth/me` stats correct |
+| `Leaderboard` page with global / course toggle | 🟡 | Course dropdown added 7 Dec 2026, not browser-tested |
 
 ## Phase 9 — Polish & hardening
 
@@ -208,10 +208,10 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 
 - [x] Quiz creation page (AI generate + manual), with go-live, end and share: built 2 Dec 2026 (`/quiz/create`, `/quiz/:id/manage`), not browser-tested yet
 - [x] Quiz list per course (Course page "Quizzes"), "My quizzes" (`/quizzes`, with "Shared with me" for students) and the results page: built 2 Dec 2026, not browser-tested yet
-- [ ] Student: browse and enrol in courses
-- [ ] Student: "My grades" page (`GET /courses/:id/gradebook/me` exists, no UI)
-- [ ] Teacher: course roster and attendance history
-- [ ] Lecture edit / delete
+- [x] Student: browse and enrol in courses (`/courses/browse`, 7 Dec 2026, not browser-tested)
+- [x] Student: "My grades" page (`/grades`: per course, quiz, score, "set by teacher" for overrides, date, course average; data verified 7 Dec 2026, page not browser-tested)
+- [x] Teacher: course roster and attendance history (course page tabs, 7 Dec 2026, not browser-tested)
+- [x] Lecture edit / delete (course page, 7 Dec 2026, not browser-tested)
 
 ## Security issues to fix (grouped)
 
@@ -243,5 +243,5 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 2. ~~Fix PDF generation, YouTube extraction and student check-in.~~ Done (29 and 30 Nov 2026).
 3. ~~Build the quiz creation flow (generate → preview → go live → end → share) and link the live monitor.~~ Built 2 Dec 2026; browser test pending.
 4. ~~Security pass (the list above) and the streak logic.~~ Done (streak 30 Nov, security 4 Dec 2026).
-5. Missing screens (enrolment, my grades, results, roster).
+5. ~~Missing screens (enrolment, my grades, results, roster).~~ Built 7 Dec 2026; browser test pending.
 6. Walk through every roadmap checkpoint end to end and tick them off in this file.

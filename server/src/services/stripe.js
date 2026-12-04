@@ -4,6 +4,17 @@ function getStripe() {
   return Stripe(process.env.STRIPE_SECRET_KEY);
 }
 
+// A real-looking Stripe secret key (not empty, not the .env.example placeholder).
+function stripeConfigured() {
+  const key = process.env.STRIPE_SECRET_KEY || '';
+  return /^sk_(test|live)_/.test(key) && !/placeholder/i.test(key);
+}
+
+// Demo payments: only when Stripe isn't configured AND we're not in production. Never enabled in production.
+function demoPaymentsEnabled() {
+  return !stripeConfigured() && process.env.NODE_ENV !== 'production';
+}
+
 async function createCheckoutSession(user, product) {
   const stripe = getStripe();
   const PurchaseLedger = require('../models/PurchaseLedger');
@@ -35,4 +46,4 @@ async function createCheckoutSession(user, product) {
   return session.url;
 }
 
-module.exports = { getStripe, createCheckoutSession };
+module.exports = { getStripe, createCheckoutSession, stripeConfigured, demoPaymentsEnabled };

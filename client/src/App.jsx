@@ -20,6 +20,10 @@ import QuizCreate from './pages/QuizCreate';
 import QuizManage from './pages/QuizManage';
 import QuizResults from './pages/QuizResults';
 import MyQuizzes from './pages/MyQuizzes';
+import CourseCatalog from './pages/CourseCatalog';
+import DemoCheckout from './pages/DemoCheckout';
+import MyPurchases from './pages/MyPurchases';
+import MyGrades from './pages/MyGrades';
 import FloatingChatbot from './components/FloatingChatbot';
 
 function ProtectedRoute({ children, roles }) {
@@ -39,6 +43,7 @@ function AppRoutes() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+        <Route path="/courses/browse" element={<ProtectedRoute roles={['Student']}><CourseCatalog /></ProtectedRoute>} />
         <Route path="/courses/:id" element={<ProtectedRoute><CourseDetail /></ProtectedRoute>} />
         <Route path="/courses/:id/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
         <Route path="/quiz/:id/take" element={<ProtectedRoute roles={['Student']}><QuizTaker /></ProtectedRoute>} />
@@ -51,6 +56,9 @@ function AppRoutes() {
         <Route path="/marketplace" element={<Marketplace />} />
         <Route path="/marketplace/success" element={<ProtectedRoute><MarketplaceSuccess /></ProtectedRoute>} />
         <Route path="/marketplace/cancelled" element={<MarketplaceCancelled />} />
+        <Route path="/marketplace/demo-checkout/:sessionId" element={<ProtectedRoute><DemoCheckout /></ProtectedRoute>} />
+        <Route path="/purchases" element={<ProtectedRoute><MyPurchases /></ProtectedRoute>} />
+        <Route path="/grades" element={<ProtectedRoute roles={['Student']}><MyGrades /></ProtectedRoute>} />
         <Route path="/leaderboard" element={<ProtectedRoute><Leaderboard /></ProtectedRoute>} />
         <Route path="/gradebook/:courseId" element={<ProtectedRoute roles={['Teacher']}><Gradebook /></ProtectedRoute>} />
       </Routes>

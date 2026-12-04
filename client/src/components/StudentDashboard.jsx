@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Compass, GraduationCap, ShoppingBag } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -9,9 +10,11 @@ export default function StudentDashboard() {
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [stats, setStats] = useState(null); // fresh from /auth/me (the login copy goes stale after quizzes)
 
   useEffect(() => {
     apiJSON('/courses').then(d => setCourses(d.courses)).catch(e => setError(e.message)).finally(() => setLoading(false));
+    apiJSON('/auth/me').then(d => setStats(d.stats)).catch(() => setStats(null));
   }, []);
 
   return (
@@ -33,15 +36,25 @@ export default function StudentDashboard() {
         <h2 className="text-2xl font-bold mb-6">Student Dashboard</h2>
         {error && <p className="text-red-500 mb-4">{error}</p>}
 
-        <div className="mb-4 flex gap-3">
-          <div className="bg-white rounded-xl shadow p-4 flex-1 text-center">
-            <p className="text-3xl font-bold text-blue-600">{user?.streak || 0}</p>
+        <div className="mb-4 grid grid-cols-3 gap-3">
+          <div className="bg-white rounded-xl shadow p-4 text-center">
+            <p className="text-3xl font-bold text-blue-600">{stats?.streak ?? user?.streak ?? 0}</p>
             <p className="text-gray-500 text-sm">Day Streak</p>
           </div>
-          <div className="bg-white rounded-xl shadow p-4 flex-1 text-center">
-            <p className="text-3xl font-bold text-green-600">{user?.totalStudyMinutes || 0}</p>
+          <div className="bg-white rounded-xl shadow p-4 text-center">
+            <p className="text-3xl font-bold text-green-600">{stats?.totalStudyMinutes ?? user?.totalStudyMinutes ?? 0}</p>
             <p className="text-gray-500 text-sm">Study Minutes</p>
           </div>
+          <div className="bg-white rounded-xl shadow p-4 text-center">
+            <p className="text-3xl font-bold text-purple-600">{stats?.quizzesTaken ?? '–'}</p>
+            <p className="text-gray-500 text-sm">Quizzes Taken</p>
+          </div>
+        </div>
+
+        <div className="mb-8 flex flex-wrap gap-2">
+          <Link to="/courses/browse" className="inline-flex items-center gap-2 bg-white border rounded-lg px-4 py-2 hover:bg-gray-50"><Compass className="w-4 h-4 text-blue-600" /> Browse courses</Link>
+          <Link to="/grades" className="inline-flex items-center gap-2 bg-white border rounded-lg px-4 py-2 hover:bg-gray-50"><GraduationCap className="w-4 h-4 text-green-600" /> My grades</Link>
+          <Link to="/purchases" className="inline-flex items-center gap-2 bg-white border rounded-lg px-4 py-2 hover:bg-gray-50"><ShoppingBag className="w-4 h-4 text-amber-600" /> My purchases</Link>
         </div>
 
         <h3 className="font-semibold text-lg mb-3">Enrolled Courses</h3>
@@ -59,7 +72,7 @@ export default function StudentDashboard() {
                 </div>
               </div>
             ))}
-            {courses.length === 0 && <p className="text-gray-500 text-center py-8">Not enrolled in any courses. Visit the <Link to="/marketplace" className="text-blue-600 hover:underline">Marketplace</Link>.</p>}
+            {courses.length === 0 && <p className="text-gray-500 text-center py-8">Not enrolled in any courses yet. <Link to="/courses/browse" className="text-blue-600 hover:underline">Browse courses</Link> or visit the <Link to="/marketplace" className="text-blue-600 hover:underline">Marketplace</Link>.</p>}
           </div>
         )}
       </div>

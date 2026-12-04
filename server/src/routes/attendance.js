@@ -11,7 +11,7 @@ const openRules = [
   body('geoFence.enabled').optional().isBoolean({ strict: true }).withMessage('must be true or false'),
   body('geoFence.centerLat').if(body('geoFence.enabled').equals('true')).isFloat({ min: -90, max: 90 }).withMessage('must be a latitude'),
   body('geoFence.centerLng').if(body('geoFence.enabled').equals('true')).isFloat({ min: -180, max: 180 }).withMessage('must be a longitude'),
-  body('geoFence.radiusMeters').if(body('geoFence.enabled').equals('true')).isInt({ min: 10, max: 5000 }).withMessage('must be 10–5000 metres'),
+  body('geoFence.radiusMeters').if(body('geoFence.enabled').equals('true')).isInt({ min: 20, max: 1000 }).withMessage('must be 20–1000 metres'),
 ];
 const checkInRules = [
   idParam(),

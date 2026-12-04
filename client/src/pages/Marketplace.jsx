@@ -1,16 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { apiJSON } from '../lib/api';
+import { Link, useNavigate } from 'react-router-dom';
+import { apiJSON, friendlyError, startCheckout } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 
-function ProductCard({ product }) {
+function ProductCard({ product, onError }) {
+  const { user } = useAuth();
+  const navigate = useNavigate();
   async function buy() {
-    try {
-      const { checkoutUrl } = await apiJSON('/payments/checkout-session', {
-        method: 'POST',
-        body: JSON.stringify({ productId: product._id }),
-      });
-      window.location.href = checkoutUrl;
-    } catch (err) { alert(err.message); }
+    if (!user) return navigate('/login'); // the marketplace is public, buying needs an account
+    try { await startCheckout(product._id); }
+    catch (err) { onError(friendlyError(err)); }
   }
 
   return (
@@ -47,7 +46,10 @@ export default function Marketplace() {
     <div className="min-h-screen bg-gray-50">
       <nav className="bg-white shadow px-6 py-3 flex justify-between items-center">
         <Link to="/dashboard" className="font-bold text-blue-700">← Dashboard</Link>
-        <span className="font-semibold text-gray-700">Marketplace</span>
+        <div className="flex gap-4 items-center">
+          <Link to="/purchases" className="text-gray-600 hover:text-blue-600">My purchases</Link>
+          <span className="font-semibold text-gray-700">Marketplace</span>
+        </div>
       </nav>
       <div className="max-w-4xl mx-auto p-6">
         <div className="mb-6">
@@ -57,7 +59,7 @@ export default function Marketplace() {
         {error && <p className="text-red-500 mb-4">{error}</p>}
         {loading ? <p>Loading...</p> : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {products.map(p => <ProductCard key={p._id} product={p} />)}
+            {products.map(p => <ProductCard key={p._id} product={p} onError={setError} />)}
             {products.length === 0 && <p className="text-gray-500 col-span-3 text-center py-8">No products found.</p>}
           </div>
         )}

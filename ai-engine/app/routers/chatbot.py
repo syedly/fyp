@@ -1,5 +1,6 @@
 import json
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -30,10 +31,27 @@ class ContextView(BaseModel):
     id: str
 
 
+MAX_HISTORY = 10
+MAX_MESSAGE_CHARS = 4000
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+
+
 class ChatRequest(BaseModel):
-    message: str = Field(min_length=1, max_length=4000)
+    message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
     contextView: ContextView
     isActiveTest: bool = False
+    # Earlier messages of this conversation, oldest first (the client sends at most the last 10).
+    history: list[ChatTurn] = Field(default_factory=list, max_length=MAX_HISTORY)
+
+
+def build_contents(history: list[ChatTurn], message: str) -> list[types.Content]:
+    """Gemini conversation: earlier turns (assistant = "model"), then the new user message."""
+    turns = [types.Content(role="model" if t.role == "assistant" else "user", parts=[types.Part(text=t.text)]) for t in history]
+    return turns + [types.Content(role="user", parts=[types.Part(text=message)])]
 
 
 def _event(payload) -> str:
@@ -53,7 +71,7 @@ async def chat(body: ChatRequest, user=Depends(verify_token)):
 
     # Waits for the first chunk, so model fallback and a proper HTTP error are still possible here.
     model, first, stream = await ai.stream(
-        body.message,
+        build_contents(body.history, body.message),
         config=types.GenerateContentConfig(system_instruction=system),
         purpose="chat",
         level=settings.GEMINI_CHAT_THINKING_LEVEL,

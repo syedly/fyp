@@ -65,7 +65,7 @@ The `.env` files are ignored by git. Never commit them, and never put real value
 | `CLIENT_URL` | `http://localhost:5173` |
 | `AI_ENGINE_URL` | `http://localhost:8000` |
 | `AI_ENGINE_TIMEOUT_MS` | `300000`. How long the server waits for quiz generation; keep it above the AI engine's `GEMINI_TOTAL_TIMEOUT_SECONDS` |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional, Stripe test-mode keys |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Optional, Stripe test-mode keys. Without a real key (and when `NODE_ENV` is not `production`), the marketplace uses a **demo payment page** instead: no money is charged and the purchase is granted exactly as the Stripe webhook would. In production without keys, checkout returns 503 |
 | `SMTP_*`, `EMAIL_FROM` | Optional, used to email quiz invites |
 
 To generate a JWT secret in PowerShell:
@@ -114,6 +114,8 @@ cd ..
 The demo accounts are for local development only. Their password is published in this README, so the seed refuses to run when `NODE_ENV` is `production`, unless `ALLOW_DEMO_SEED` is set to exactly `true`.
 
 This creates a demo teacher, two students, an "Introduction to Computer Science" course with three lectures, a teacher-led quiz and three marketplace products. It can be run again safely: it only adds what is missing and never overwrites or deletes data. At the end it prints what was created, what already existed, and the quiz access code.
+
+The seed also creates a second, free course ("Web Development Basics", nobody enrolled) and attaches small sample PDFs to the textbook and study-guide products. Those files live in `server/storage/products/`, which is not publicly served: only buyers can download them.
 
 ## Running the app
 

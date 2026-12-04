@@ -68,9 +68,14 @@ async function checkIn(req, res, next) {
     if (new Date() > attendance.sessionExpiresAt) return res.status(400).json({ error: 'Session expired' });
 
     if (attendance.geoFence?.enabled) {
-      if (lat == null || lng == null) return res.status(400).json({ error: 'Location required' });
+      if (lat == null || lng == null) return res.status(400).json({ error: 'Location required', code: 'LOCATION_REQUIRED' });
       const dist = haversineDistance(attendance.geoFence.centerLat, attendance.geoFence.centerLng, lat, lng);
-      if (dist > attendance.geoFence.radiusMeters) return res.status(400).json({ error: 'Outside allowed location' });
+      if (dist > attendance.geoFence.radiusMeters) {
+        return res.status(403).json({
+          error: `You are about ${Math.round(dist)} m from the classroom; you must be within ${attendance.geoFence.radiusMeters} m to check in.`,
+          code: 'OUTSIDE_GEOFENCE',
+        });
+      }
     }
 
     const alreadyIn = attendance.presentStudents.some(s => s.studentId.toString() === req.user.sub);
@@ -92,11 +97,32 @@ async function checkIn(req, res, next) {
 
 async function getAttendanceRecords(req, res, next) {
   try {
-    const course = await Course.findById(req.params.courseId);
+    const course = await Course.findById(req.params.courseId).select('teacherId enrolledStudents');
     if (!course) return res.status(404).json({ error: 'Course not found' });
     if (course.teacherId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your course' });
-    const records = await Attendance.find({ courseId: req.params.courseId }).sort({ date: -1 });
-    res.json({ records });
+    const records = await Attendance.find({ courseId: course._id })
+      .sort({ sessionOpenedAt: -1 })
+      .populate('presentStudents.studentId', 'name email')
+      .lean();
+    const now = new Date();
+    res.json({
+      // enrolledCount is today's enrolment (we don't store who was enrolled at the time of each session).
+      enrolledCount: course.enrolledStudents.length,
+      records: records.map((r) => ({
+        _id: r._id,
+        sessionOpenedAt: r.sessionOpenedAt,
+        sessionExpiresAt: r.sessionExpiresAt,
+        isOpen: r.sessionExpiresAt > now,
+        geoFence: { enabled: !!r.geoFence?.enabled, radiusMeters: r.geoFence?.radiusMeters ?? null },
+        checkedInCount: r.presentStudents.length,
+        checkedIn: r.presentStudents.map((p) => ({
+          studentId: p.studentId?._id ?? null,
+          name: p.studentId?.name || 'Deleted user',
+          email: p.studentId?.email || '',
+          checkedInAt: p.checkedInAt,
+        })),
+      })),
+    });
   } catch (err) { next(err); }
 }
 

@@ -33,6 +33,7 @@ const SOURCE_FIELDS = { url: 'url', youtube: 'youtubeUrl', prompt: 'prompt' };
 const DIFFICULTIES = ['easy', 'medium', 'hard'];
 // After a teacher ends a quiz, auto-submits triggered by the "quiz-ended" event are still accepted this long.
 const END_GRACE_MS = 30 * 1000;
+const MAX_QUIZ_SECONDS = 3 * 60 * 60;
 
 function httpError(status, message) {
   const err = new Error(message);
@@ -331,6 +332,8 @@ async function submitQuiz(req, res, next) {
     }
     const blurEventCount = Number.isInteger(req.body.blurEventCount) && req.body.blurEventCount > 0 ? req.body.blurEventCount : 0;
     const autoSubmitted = req.body.autoSubmitted === true;
+    // Time on the quiz page, from the client: clamped to 0–3 h, added to the student's study minutes.
+    const durationSeconds = Math.min(MAX_QUIZ_SECONDS, Math.max(0, Number.isInteger(req.body.durationSeconds) ? req.body.durationSeconds : 0));
 
     // Who may submit.
     if (quiz.mode === 'teacher-led') {
@@ -382,6 +385,8 @@ async function submitQuiz(req, res, next) {
     const now = new Date();
     user.streak = nextStreak(user.streak, user.lastActivityDate, now);
     user.lastActivityDate = now;
+    const studyMinutesAdded = Math.round(durationSeconds / 60);
+    user.totalStudyMinutes = (user.totalStudyMinutes || 0) + studyMinutesAdded;
     await user.save();
 
     // Live monitor updates go to the monitor room only (creator / course owner), never to other students.
@@ -397,7 +402,7 @@ async function submitQuiz(req, res, next) {
       }
     }
 
-    res.json({ score, submission, streak: user.streak, gradebookOverrideExists });
+    res.json({ score, submission, streak: user.streak, gradebookOverrideExists, studyMinutesAdded, totalStudyMinutes: user.totalStudyMinutes });
   } catch (err) { next(err); }
 }
 
