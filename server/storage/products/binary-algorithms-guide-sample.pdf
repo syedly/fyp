@@ -1,0 +1,45 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>
+endobj
+4 0 obj
+<< /Length 718 >>
+stream
+BT /F1 20 Tf 72 760 Td (Binary & Algorithms Study Guide - Sample) Tj ET
+BT /F1 12 Tf 72 724 Td (Binary numbers use only the digits 0 and 1 \(base 2\).) Tj ET
+BT /F1 12 Tf 72 706 Td (Example: 1011 in binary = 8 + 0 + 2 + 1 = 11 in decimal.) Tj ET
+BT /F1 12 Tf 72 688 Td () Tj ET
+BT /F1 12 Tf 72 670 Td (Binary search finds an item in a SORTED list by halving the range each step.) Tj ET
+BT /F1 12 Tf 72 652 Td (It needs at most about log2\(n\) steps: 20 steps for a million items.) Tj ET
+BT /F1 12 Tf 72 634 Td () Tj ET
+BT /F1 12 Tf 72 616 Td (Practice: convert 13 to binary. \(Answer: 1101\)) Tj ET
+BT /F1 12 Tf 72 598 Td () Tj ET
+BT /F1 12 Tf 72 580 Td (This is a free sample for the EduPulse demo marketplace.) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Title (Binary & Algorithms Study Guide - Sample) /Producer (EduPulse seed) >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000001010 00000 n 
+0000001080 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R /Info 6 0 R >>
+startxref
+1177
+%%EOF

@@ -1,0 +1,2 @@
+# Binary files: never convert line endings (a PDF's byte offsets break if LF becomes CRLF).
+*.pdf binary

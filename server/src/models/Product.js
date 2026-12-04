@@ -7,6 +7,8 @@ const productSchema = new Schema({
   priceCents: { type: Number, required: true },
   currency: { type: String, default: 'usd' },
   courseAccessGranted: { type: Schema.Types.ObjectId, ref: 'Course', default: null },
+  // File name inside server/storage/products/ (never served statically; buyers get it via /products/:id/download).
+  downloadFile: { type: String, default: null, select: false },
   createdAt: { type: Date, default: Date.now },
 });
 

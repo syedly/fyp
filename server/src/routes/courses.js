@@ -2,7 +2,7 @@ const router = require('express').Router();
 const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { validate, idParam, text } = require('../middleware/validate');
-const { createCourse, getCourses, getCourse, updateCourse, deleteCourse, enrollCourse, getRoster } = require('../controllers/courseController');
+const { createCourse, getCourses, getCatalog, getCourse, updateCourse, deleteCourse, enrollCourse, getRoster } = require('../controllers/courseController');
 const { listCourseQuizzes } = require('../controllers/quizController');
 
 const courseFields = (optional) => [
@@ -12,6 +12,7 @@ const courseFields = (optional) => [
 
 router.post('/', requireAuth, requireRole('Teacher'), validate(courseFields(false)), createCourse);
 router.get('/', requireAuth, getCourses);
+router.get('/catalog', requireAuth, requireRole('Student'), getCatalog);
 router.get('/:id', requireAuth, validate(idParam()), getCourse);
 router.patch('/:id', requireAuth, requireRole('Teacher'), validate(idParam(), courseFields(true)), updateCourse);
 router.delete('/:id', requireAuth, requireRole('Teacher'), validate(idParam()), deleteCourse);

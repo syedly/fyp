@@ -116,6 +116,30 @@ async function seed() {
   await User.updateMany({ _id: { $in: studentIds } }, { $addToSet: { enrolledCourses: course._id } });
   await User.updateOne({ _id: teacher._id }, { $addToSet: { teachingCourses: course._id } });
 
+  // A second, FREE course (no marketplace product, nobody enrolled) so students can try direct enrolment.
+  const freeTitle = 'Web Development Basics';
+  const freeCourse = await upsert(`Course "${freeTitle}" (free)`, Course, { title: freeTitle, teacherId: teacher._id }, {
+    title: freeTitle,
+    description: 'How web pages are built: HTML for structure and CSS for style. Free to join.',
+    teacherId: teacher._id,
+  });
+  const freeLectures = [];
+  for (const def of [
+    {
+      title: 'HTML: The Structure of a Page', type: 'richtext', order: 1,
+      richTextBody: 'Every web page is an HTML document.\n\nTags such as <h1>, <p> and <a> describe headings, paragraphs and links. The browser reads them and builds the page.',
+    },
+    {
+      title: 'CSS: Styling the Page', type: 'richtext', order: 2,
+      richTextBody: 'CSS controls how HTML looks: colours, fonts, spacing and layout.\n\nA rule has a selector and declarations, for example: p { color: navy; }',
+    },
+  ]) {
+    freeLectures.push(await upsert(`Lecture "${def.title}" (${def.type})`, Lecture,
+      { courseId: freeCourse._id, title: def.title }, { ...def, courseId: freeCourse._id }));
+  }
+  await Course.updateOne({ _id: freeCourse._id }, { $addToSet: { lectures: { $each: freeLectures.map((l) => l._id) } } });
+  await User.updateOne({ _id: teacher._id }, { $addToSet: { teachingCourses: freeCourse._id } });
+
   const quizTitle = 'CS Fundamentals Check';
   const existingQuiz = await Quiz.exists({ title: quizTitle, courseId: course._id });
   const quiz = await upsert(`Quiz "${quizTitle}"`, Quiz, { title: quizTitle, courseId: course._id }, {
@@ -135,10 +159,12 @@ async function seed() {
     {
       title: 'Computer Science Illustrated (Textbook)', type: 'textbook', priceCents: 2999,
       description: 'A beginner-friendly textbook covering every topic in the intro course.',
+      downloadFile: 'cs-illustrated-sample.pdf', // in server/storage/products/ (not publicly served)
     },
     {
       title: 'Binary & Algorithms Study Guide', type: 'digital-guide', priceCents: 999,
       description: 'A downloadable guide with worked examples and practice problems.',
+      downloadFile: 'binary-algorithms-guide-sample.pdf',
     },
     {
       title: 'Full Access: Introduction to Computer Science', type: 'course-access', priceCents: 4999,
@@ -146,7 +172,12 @@ async function seed() {
     },
   ];
   for (const def of productDefs) {
-    await upsert(`Product "${def.title}" (${def.type})`, Product, { title: def.title }, { ...def, currency: 'usd' });
+    const product = await upsert(`Product "${def.title}" (${def.type})`, Product, { title: def.title }, { ...def, currency: 'usd' });
+    // Products seeded before files existed: attach the sample file once, only if none is set (never overwrites).
+    if (def.downloadFile) {
+      const res = await Product.updateOne({ _id: product._id, downloadFile: null }, { $set: { downloadFile: def.downloadFile } });
+      if (res.modifiedCount === 1) summary[summary.length - 1].status += ' (sample file attached)';
+    }
   }
 
   console.table(summary);

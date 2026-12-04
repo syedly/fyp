@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { apiJSON } from '../lib/api';
+import { apiJSON, friendlyError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { getSocket } from '../lib/socket';
 
@@ -17,12 +17,25 @@ export default function AttendancePage() {
   const [timeLeft, setTimeLeft] = useState(0);
   const [loadingSession, setLoadingSession] = useState(false);
 
-  // Teacher: open attendance
+  const [useGeofence, setUseGeofence] = useState(false);
+  const [radius, setRadius] = useState(100);
+  const [opening, setOpening] = useState(false);
+
+  // Teacher: open attendance (optionally only for students near the teacher's current location)
   async function openSession() {
+    setError('');
+    const r = Number(radius);
+    if (useGeofence && (!Number.isInteger(r) || r < 20 || r > 1000)) return setError('The radius must be a whole number from 20 to 1000 metres.');
+    setOpening(true);
     try {
+      const body = { durationMinutes: 15 };
+      if (useGeofence) {
+        const { lat, lng } = await getLocation('Location access was denied. Allow it in your browser to limit check-in to the classroom, or untick "Students must be in the classroom".');
+        body.geoFence = { enabled: true, centerLat: lat, centerLng: lng, radiusMeters: r };
+      }
       const { attendance } = await apiJSON(`/courses/${id}/attendance/open`, {
         method: 'POST',
-        body: JSON.stringify({ durationMinutes: 15 }),
+        body: JSON.stringify(body),
       });
       setSession(attendance);
       setCheckedIn(attendance.presentStudents?.length || 0);
@@ -31,7 +44,8 @@ export default function AttendancePage() {
         socket.emit('join-attendance-room', attendance._id);
         socket.on('checkin-update', ({ totalCheckedIn }) => setCheckedIn(totalCheckedIn));
       }
-    } catch (err) { setError(err.message); }
+    } catch (err) { setError(friendlyError(err)); }
+    finally { setOpening(false); }
   }
 
   // Student: find the open session for this course (id + expiry only; the code comes from the teacher)
@@ -43,7 +57,7 @@ export default function AttendancePage() {
       setSession(active);
     } catch (err) {
       setSession(null);
-      setError(err.message);
+      setError(friendlyError(err));
     } finally {
       setLoadingSession(false);
     }
@@ -53,13 +67,13 @@ export default function AttendancePage() {
     if (user && !isTeacher) loadActiveSession();
   }, [id, user, isTeacher]);
 
-  function getLocation() {
+  function getLocation(deniedMessage) {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) return reject(new Error('Your browser cannot share its location.'));
       navigator.geolocation.getCurrentPosition(
         (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
         (err) => reject(new Error(err.code === err.PERMISSION_DENIED
-          ? 'Location access was denied. This class requires your location to check in; allow it in your browser and try again.'
+          ? deniedMessage
           : 'Could not get your location. Please try again.')),
         { enableHighAccuracy: true, timeout: 15000 },
       );
@@ -73,13 +87,13 @@ export default function AttendancePage() {
     setMessage('');
     try {
       const body = { sessionCode: code.trim() };
-      if (session.geoFenceEnabled) Object.assign(body, await getLocation());
+      if (session.geoFenceEnabled) Object.assign(body, await getLocation('Location access was denied. This class requires your location to check in; allow it in your browser and try again.'));
       await apiJSON(`/attendance/${session._id}/checkin`, {
         method: 'POST',
         body: JSON.stringify(body),
       });
       setMessage('Checked in successfully!');
-    } catch (err) { setError(err.message); }
+    } catch (err) { setError(friendlyError(err)); }
   }
 
   useEffect(() => {
@@ -109,9 +123,25 @@ export default function AttendancePage() {
         {isTeacher ? (
           <>
             {!session ? (
-              <button onClick={openSession} className="w-full bg-blue-600 text-white py-3 rounded-xl text-lg hover:bg-blue-700">
-                Open Attendance Window (15 min)
-              </button>
+              <div className="bg-white rounded-xl shadow p-6 space-y-4">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={useGeofence} onChange={e => setUseGeofence(e.target.checked)} disabled={opening} />
+                  <span className="font-medium">Students must be in the classroom</span>
+                </label>
+                {useGeofence && (
+                  <div className="text-sm text-gray-600 space-y-2">
+                    <p>Uses your current location as the classroom. Students further away than the radius can't check in.</p>
+                    <label className="flex items-center gap-2">
+                      Radius
+                      <input type="number" min={20} max={1000} step={10} value={radius} onChange={e => setRadius(e.target.value)}
+                        className="border rounded px-2 py-1 w-24" disabled={opening} /> metres (20–1000)
+                    </label>
+                  </div>
+                )}
+                <button onClick={openSession} disabled={opening} className="w-full bg-blue-600 text-white py-3 rounded-xl text-lg hover:bg-blue-700 disabled:opacity-50">
+                  {opening ? 'Opening...' : 'Open Attendance Window (15 min)'}
+                </button>
+              </div>
             ) : (
               <div className="bg-white rounded-xl shadow p-6 text-center">
                 <p className="text-gray-500 text-sm mb-2">Session Code</p>

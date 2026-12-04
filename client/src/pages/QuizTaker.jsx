@@ -18,11 +18,13 @@ export default function QuizTaker() {
   const [toast, setToast] = useState('');
   const [endedMessage, setEndedMessage] = useState('');
   const submitRef = useRef(null); // latest doSubmit, so the socket handler sees current answers
+  const startedAt = useRef(Date.now()); // for study time (the server clamps it to 0–3 h)
 
   useEffect(() => {
     apiJSON(`/quizzes/${id}`)
       .then(d => {
         setQuiz(d.quiz);
+        startedAt.current = Date.now(); // the clock starts once the questions are shown
         const socket = getSocket();
         if (socket) socket.emit('join-quiz-room', id);
       })
@@ -52,7 +54,12 @@ export default function QuizTaker() {
     try {
       const data = await apiJSON(`/quizzes/${id}/submit`, {
         method: 'POST',
-        body: JSON.stringify({ answers: answersArr, blurEventCount: blurCount, autoSubmitted }),
+        body: JSON.stringify({
+          answers: answersArr,
+          blurEventCount: blurCount,
+          autoSubmitted,
+          durationSeconds: Math.round((Date.now() - startedAt.current) / 1000),
+        }),
       });
       setResult(data);
     } catch (err) { setError(err.message); }
@@ -83,6 +90,7 @@ export default function QuizTaker() {
           <p className="text-gray-600 mb-4">Quiz submitted!</p>
           {endedMessage && <p className="text-orange-600 text-sm mb-4">{endedMessage}</p>}
           {result.streak > 0 && <p className="text-gray-500 text-sm mb-4">Streak: {result.streak} day{result.streak === 1 ? '' : 's'}</p>}
+          {result.studyMinutesAdded > 0 && <p className="text-gray-500 text-sm mb-4">+{result.studyMinutesAdded} study minute{result.studyMinutesAdded === 1 ? '' : 's'}</p>}
           {result.submission?.flaggedForCheating && (
             <p className="text-red-500 text-sm mb-4">Flagged for tab-switching during quiz.</p>
           )}

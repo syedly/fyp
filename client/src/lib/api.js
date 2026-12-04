@@ -7,7 +7,7 @@ export function setAccessToken(token) { _accessToken = token; }
 export function getAccessToken() { return _accessToken; }
 export function setUnauthorizedHandler(fn) { _onUnauthorized = fn; }
 
-async function silentRefresh() {
+export async function silentRefresh() {
   const res = await fetch(`${API_URL}/auth/refresh`, {
     method: 'POST',
     credentials: 'include',
@@ -68,7 +68,45 @@ const FRIENDLY_MESSAGES = {
   URL_FETCH_FAILED: "We couldn't open that web page. Check the link and try again.",
   NO_TEXT: "We couldn't read any text from that source.",
   INVALID_PDF: "We couldn't read that PDF. Try another file.",
+  RATE_LIMITED: "You're sending messages too quickly. Please wait a minute and try again.",
+  PURCHASE_REQUIRED: 'This course is sold in the marketplace. Buy access to join it.',
+  NOT_PURCHASED: 'Buy this product to download it.',
+  PAYMENTS_NOT_CONFIGURED: 'Payments are not set up yet. Please try again later.',
+  LOCATION_REQUIRED: 'This class checks your location. Allow location access and try again.',
 };
+
+// Starts a purchase: our server returns a Stripe Checkout URL (or the demo checkout page in development).
+export async function startCheckout(productId) {
+  const { checkoutUrl } = await apiJSON('/payments/checkout-session', {
+    method: 'POST',
+    body: JSON.stringify({ productId }),
+  });
+  window.location.href = checkoutUrl;
+}
+
+// Downloads a protected file (needs the Authorization header, so a plain link won't do).
+export async function apiDownload(path, fallbackName = 'download') {
+  const res = await apiFetch(path);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const err = new Error(data.error || `Download failed (HTTP ${res.status})`);
+    err.code = data.code;
+    err.status = res.status;
+    throw err;
+  }
+  const disposition = res.headers.get('Content-Disposition') || '';
+  const name = /filename="?([^";]+)"?/i.exec(disposition)?.[1] || fallbackName;
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export function formatPrice(cents, currency = 'usd') {
+  return new Intl.NumberFormat(undefined, { style: 'currency', currency: (currency || 'usd').toUpperCase() }).format((cents || 0) / 100);
+}
 
 // Turns an error from apiJSON into a message for the user: our error codes first, then the server's message.
 export function friendlyError(err) {
