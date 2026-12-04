@@ -12,7 +12,8 @@ export default function FloatingChatbot() {
   const location = useLocation();
   const messagesEndRef = useRef(null);
 
-  const isActiveTest = location.pathname.endsWith('/take');
+  // Only the quiz-taking page counts as an active test (not manage, results or the live monitor).
+  const isActiveTest = /^\/quiz\/[^/]+\/take\/?$/.test(location.pathname);
   const contextView = { type: 'page', id: location.pathname };
 
   useEffect(() => {

@@ -20,6 +20,8 @@ export default function StudentDashboard() {
         <span className="font-bold text-xl text-blue-700">EduPulse</span>
         <div className="flex gap-4 items-center">
           <Link to="/quiz/join" className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700">Join Quiz</Link>
+          <Link to="/quiz/create" className="text-gray-600 hover:text-blue-600">Create quiz</Link>
+          <Link to="/quizzes" className="text-gray-600 hover:text-blue-600">My quizzes</Link>
           <Link to="/marketplace" className="text-gray-600 hover:text-blue-600">Marketplace</Link>
           <Link to="/leaderboard" className="text-gray-600 hover:text-blue-600">Leaderboard</Link>
           <span className="text-gray-600">{user?.name}</span>

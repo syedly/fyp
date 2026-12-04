@@ -18,12 +18,12 @@
 
 | Phase | Backend | Frontend | Overall |
 |---|---|---|---|
-| 0 — Scaffolding | ✅ | 🟡 no shadcn/ui | 🟡 |
+| 0 — Scaffolding | ✅ | 🟡 no shadcn/ui (lucide-react icons now used) | 🟡 |
 | 1 — Auth & RBAC | ✅ | ✅ | ✅ (no tests) |
 | 2 — Courses, Lectures, Attendance | ✅ | 🟡 no enrol UI; check-in fixed 30 Nov 2026 | 🟡 |
-| 3 — AI quiz generation | ✅ all 4 sources verified 29 Nov 2026 (model fallback chain) | ❌ no UI at all | 🟡 |
-| 4 — Quiz engine | ✅ end-quiz and access checks added 30 Nov 2026 | 🟡 no create / go-live / share UI | 🟡 |
-| 5 — Realtime & anti-cheat | ✅ | 🟡 live monitor unreachable | 🟡 |
+| 3 — AI quiz generation | ✅ all 4 sources verified 29 Nov 2026 (model fallback chain) | 🟡 create page built 2 Dec 2026, not browser-tested | 🟡 |
+| 4 — Quiz engine | ✅ end-quiz and access checks added 30 Nov 2026; lists, results, share 2 Dec 2026 | 🟡 create / manage / results / lists built 2 Dec 2026, not browser-tested | 🟡 |
+| 5 — Realtime & anti-cheat | ✅ | 🟡 live monitor linked from Manage, shows names (2 Dec 2026), not browser-tested | 🟡 |
 | 6 — Marketplace & payments | 🟡 no products / seed | ✅ | 🟡 |
 | 7 — Chatbot | ✅ | ✅ | ✅ (untested) |
 | 8 — Leaderboard & gamification | 🟡 streak fixed 30 Nov 2026; study minutes never set | 🟡 course filter does nothing | 🟡 |
@@ -46,7 +46,7 @@
 |---|---|---|
 | Monorepo layout (client / server / ai-engine) | ✅ | Matches doc 01 |
 | Client: Vite + React + Tailwind | ✅ | `client/vite.config.js`, `client/src/index.css` |
-| Client: shadcn/ui | ❌ | Not installed; pages use plain Tailwind. `lucide-react` is installed but not used anywhere |
+| Client: shadcn/ui | ❌ | Not installed; pages use plain Tailwind. `lucide-react` icons are used on the new quiz pages (2 Dec 2026). Shared bits (nav, loading/empty/error states, copy button) live in `components/ui.jsx` |
 | Client: routing shell with every route from doc 08 | ✅ | `client/src/App.jsx` has all 13 routes |
 | Server: Express + Mongoose + `GET /api/health` | ✅ | `server/src/app.js`, `server/src/config/db.js`. **Verified 28 Nov 2026:** boots, connects to Atlas, `/api/health` → `{"status":"ok"}` |
 | Server: standard error shape middleware | ✅ | `server/src/middleware/errorHandler.js` |
@@ -112,7 +112,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | …**PDF source** | ✅ | `aiEngineClient.js` forwards `req.file` as multipart with built-in `FormData`/`Blob`. **Verified 29 Nov 2026** with a 2.2 MB arxiv PDF |
 | Input validation on `/quizzes/generate` | ✅ | `sourceType`, the matching input, `numQuestions` 1–20 and `difficulty`. Teachers can only attach their own course. **Verified 29 Nov 2026:** pdf without a file → 400. The other validation branches are written but were not each tested |
 | AI engine errors passed through by the server | ✅ | `{ error, code }` with the AI engine's status. **Verified 29 Nov 2026:** AI engine stopped → 503 `AI_ENGINE_DOWN`; `INVALID_URL` 422 passed through. Axios timeout 300 s > AI engine 240 s limit |
-| Client UI to generate a quiz | ❌ | **No page calls `/quizzes/generate`** |
+| Client UI to generate a quiz | 🟡 | `pages/QuizCreate.jsx` (`/quiz/create`): AI tabs for topic / web page / YouTube / PDF (.pdf, 20 MB max), difficulty, 1–20 questions, a course dropdown for teachers (required, preselected from `?courseId=`), a practice-quiz note for students, a spinner with elapsed seconds, and friendly error messages (`friendlyError` in `lib/api.js`). Teachers also get a "Write manually" builder. built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet**. Real AI generation through the server **Verified 2 Dec 2026** (script through the server): "photosynthesis", 3 questions, 3.4 s, 3.5-flash-lite |
 | **Checkpoint** (all 4 sources + a huge PDF) | 🟡 | All 4 sources verified through the server on 29 Nov 2026. "Huge PDF" was only tested with a 15-page paper (11 116 tokens: 3 chunks under the old threshold, no chunking now); no PDF over 100 000 tokens yet |
 | Gemini free tier, model chain | 🟡 | **Decision (30 Nov 2026): free tier only, no billing.** Each model has its own rate limit, so the chain adds them up, and lighter models go first because they allow more requests per minute (3.5-flash-lite 15/min vs 3.6-flash 5/min, per Google's published free-tier limits; not measured by us): `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash`. **Probed 30 Nov 2026:** 3.1-flash-lite answers with MINIMAL (22.3 s on a cold call), LOW (1.0 s) and budget 0. On 29 Nov, after about 12 generations, 3.6-flash and 3.5-flash returned 429 for several minutes. Quality of the Lite answers looked correct in the 30 Nov checks, but heavy class use could still hit the daily limits |
 
@@ -123,7 +123,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Unique 6-digit access code for teacher-led quizzes | ✅ | `quizController.js` → `uniqueAccessCode` |
 | Manual quiz creation endpoint | ✅ | `POST /quizzes` (no UI) |
 | Join by code | ✅ | `joinQuiz` validates the 6-digit code and requires enrolment in the quiz's course. **Verified 30 Nov 2026** (script through the server): enrolled student1 → 200, not-enrolled student → 403 |
-| Share by email (peer-to-peer) | 🟡 | `shareQuiz` + `services/email.js`. Needs SMTP settings. **No UI** |
+| Share by email (peer-to-peer) | ✅ | `shareQuiz` validates, lowercases and de-duplicates emails (400 on invalid), only for peer-to-peer quizzes, and always returns `shareLink`. Email is only sent when `SMTP_HOST` is set, reported as `emailSent`. **Verified 2 Dec 2026** (script through the server): invalid → 400, duplicates merged, teacher-led → 400, `emailSent: false` (SMTP not configured); the email path itself was not tested |
 | `GET /quizzes/:id` access rules | ✅ | `quizAccess` in `quizController.js`: the creator and the course-owner teacher see everything; enrolled students (teacher-led) or invited emails (peer-to-peer) see the quiz without `correctOptionIndex`/`explanation` until they've submitted; everyone else → 403. **Verified 30 Nov 2026** (script through the server): student1 before submitting → no answers, after → answers; another teacher → 403. The peer-to-peer branch was not tested |
 | Server-side scoring (`services/scoring.js`) | ✅ | Shared utility as specified. A quiz with 0 questions is rejected with 400 before scoring (submit and go-live) |
 | Submit endpoint | ✅ | Validates `answers` (array of in-range integer `{ questionIndex, selectedOptionIndex }`, no duplicates → 400). Teacher-led: must be live (403 "This quiz is not live") and the student enrolled (403). Peer-to-peer: creator or invited email (403). A second submission → 409 "You have already submitted this quiz" (Mongo 11000). **Verified 30 Nov 2026** (script through the server): not live → 403, bad answers → 400, 4/5 correct → score 80, again → 409. The peer-to-peer branch was not tested |
@@ -132,26 +132,28 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Go live | 🟡 | Only teacher-led quizzes with a course (400 otherwise; also 400 for 0 questions). **Verified 30 Nov 2026** (script through the server): seeded quiz → live; quiz without a course → 400. **No UI button yet** |
 | End live quiz / auto-close | 🟡 | New `POST /quizzes/:id/end` (creator only): `isLive: false`, sets `endedAt`, emits `quiz-ended` to `quiz:<id>`. Submissions are accepted for 30 s after the end so auto-submits get through. "End quiz" button on `LiveQuizMonitor`; `QuizTaker` auto-submits on `quiz-ended`. **Verified 30 Nov 2026** (script through the server): isLive false, a student socket received `quiz-ended`, an auto-submit right after → 200, another teacher → 403. The two pages were only checked with `npm run build`. **No auto-close after a set time** (doc 06 step 9) |
 | Quiz mode from request body | ✅ | Mode comes from the role only in `/quizzes/generate` (29 Nov 2026) and in `createQuizManual` (30 Nov 2026), which now also validates the title and the questions (text, exactly 4 options, `correctOptionIndex` 0–3) and requires owning the given course. **Verified 30 Nov 2026** (script through the server): body `mode: peer-to-peer` ignored → teacher-led; 3 options → 400; another teacher's course → 403 |
-| Teacher view of quiz results | 🟡 | `GET /quizzes/:id/results` exists, no UI |
+| Teacher view of quiz results | 🟡 | `GET /quizzes/:id/results` (creator or course owner, students too for their practice quizzes) returns name, email, score, flagged, tab switches, auto-submitted, submitted at, plus a summary (count, average, flagged). **Verified 2 Dec 2026** (script through the server): seeded quiz count 2 / average 60 / flagged 0 matches the database; non-creator → 403. `pages/QuizResults.jsx` built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet** |
 | Client `QuizTaker` | ✅ | `pages/QuizTaker.jsx` (one question at a time) |
 | Client join-by-code page | ✅ | `pages/QuizJoin.jsx` |
-| Client share-by-email UI | ❌ | |
-| **Checkpoint** (both flows end to end) | ⬜ unverified, **cannot pass yet**: there is no UI to create or go live with a quiz | |
+| Client share-by-email UI | 🟡 | On `/quiz/:id/manage` for practice quizzes: emails box, share link with a copy button, and "email sent / not sent". built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet** |
+| Quiz lists (`/quizzes/mine`, `/quizzes/shared-with-me`, `/courses/:id/quizzes`) | ✅ | **Verified 2 Dec 2026** (script through the server): the teacher's list has course title, counts and code; student2 sees student1's shared quiz and then their score, the teacher doesn't; the course list shows the code to the owner, never to students (title, live, own score only); non-enrolled → 403. Peer-to-peer take/submit: invited student2 → 100, a third user → 403 |
+| Known UI glitch | 🟡 | `pages/QuizJoin.jsx` shows a garbled back arrow ("â†") instead of "←" (file encoding). Not fixed in Step 2 because it is unrelated |
+| **Checkpoint** (both flows end to end) | ⬜ unverified in the UI | All screens now exist (2 Dec 2026). Both flows pass through the API; the manual browser checklist from Step 2 is still to do |
 
 ## Phase 5 — Realtime & anti-cheat
 
 | Item | Status | Evidence / notes |
 |---|---|---|
 | Socket.io with JWT handshake | ✅ | `server/src/sockets/index.js` |
-| Rooms `quiz:<id>` / `attendance:<id>` | 🟡 | Exist, but **anyone logged in can join any room** (no ownership check), so a student could listen to another class's events |
+| Rooms `quiz:<id>` / `attendance:<id>` | 🟡 | Anyone logged in can still join these two rooms. Since 2 Dec 2026 the live monitor's data (names, scores, flags) goes to a separate `quiz-monitor:<id>` room that only the creator or course owner can join (`join-quiz-monitor`). **Verified 2 Dec 2026** (script through the server): teacher allowed, student refused, a student in `quiz:<id>` did not receive `submission-update`. Doc 09 lists these events on `quiz:<id>`; we deliberately moved them |
 | Events `submission-update`, `student-flagged`, `checkin-update` | ✅ | Emitted in `quizController.js` and `attendanceController.js` |
 | `useBlurDetection` hook in `QuizTaker` | ✅ | `client/src/hooks/useBlurDetection.js` |
 | Warning toast + auto-submit modal at 3 blurs | ✅ | `QuizTaker.jsx` |
 | Server sets `flaggedForCheating` itself | ✅ | `submitQuiz`, threshold 3 |
-| `LiveQuizMonitor` page | 🟡 | `pages/LiveQuizMonitor.jsx` now has an "End quiz" button and shows load errors. **Nothing links to it yet**, and flagged students show as raw IDs, not names |
+| `LiveQuizMonitor` page | 🟡 | Linked from the Manage page. Shows the access code with a copy button, student **names**, a live list of submissions (name + score), flagged students and an "End quiz" button; loads earlier submissions from `/results`. built 2 Dec 2026; `npm run build` passes, the APIs behind it pass a script, but the screens have **not been clicked through in a browser yet**. The name and score in `submission-update` **Verified 2 Dec 2026** (script through the server) |
 | Live attendance tracker | ✅ | `AttendancePage.jsx` (teacher side) |
 | Socket after token expiry | 🟡 | The socket is created with the access token at login. If it disconnects after 15 min, the reconnect uses the expired token and fails |
-| **Checkpoint** (3 tab switches → auto-submit → flag on monitor) | ⬜ unverified, cannot pass until go-live exists in the UI | |
+| **Checkpoint** (3 tab switches → auto-submit → flag on monitor) | ⬜ unverified | Go-live now exists in the UI (2 Dec 2026), so this can be tested in a browser |
 
 ## Phase 6 — Marketplace & payments
 
@@ -204,8 +206,8 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 
 ## Missing screens (not in the roadmap list, but needed for a usable demo)
 
-- [ ] Quiz creation page (AI generate + manual), with go-live, end and share
-- [ ] Teacher: quiz list per course, and quiz results page
+- [x] Quiz creation page (AI generate + manual), with go-live, end and share: built 2 Dec 2026 (`/quiz/create`, `/quiz/:id/manage`), not browser-tested yet
+- [x] Quiz list per course (Course page "Quizzes"), "My quizzes" (`/quizzes`, with "Shared with me" for students) and the results page: built 2 Dec 2026, not browser-tested yet
 - [ ] Student: browse and enrol in courses
 - [ ] Student: "My grades" page (`GET /courses/:id/gradebook/me` exists, no UI)
 - [ ] Teacher: course roster and attendance history
@@ -235,7 +237,7 @@ Notes: each message is sent without the earlier conversation, so the bot has no 
 
 1. Fix the leaked credentials; get all three services running; add a seed script (users, a course, products) and a README.
 2. ~~Fix PDF generation, YouTube extraction and student check-in.~~ Done (29 and 30 Nov 2026).
-3. Build the quiz creation flow (generate → preview → go live → end → share) and link the live monitor.
+3. ~~Build the quiz creation flow (generate → preview → go live → end → share) and link the live monitor.~~ Built 2 Dec 2026; browser test pending.
 4. Security pass (the list above) and the streak logic.
 5. Missing screens (enrolment, my grades, results, roster).
 6. Walk through every roadmap checkpoint end to end and tick them off in this file.
