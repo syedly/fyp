@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { setAccessToken, setUnauthorizedHandler, apiJSON, silentRefresh } from '../lib/api';
 import { connectSocket, disconnectSocket } from '../lib/socket';
+import { can as canFor } from '../lib/permissions';
 
 const AuthContext = createContext(null);
 
@@ -25,6 +26,12 @@ export function AuthProvider({ children }) {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
+
+    const onPasswordChangeRequired = () => {
+      apiJSON('/auth/me').then((data) => setUser(data.user)).catch(() => {});
+    };
+    window.addEventListener('feham:password-change-required', onPasswordChangeRequired);
+    return () => window.removeEventListener('feham:password-change-required', onPasswordChangeRequired);
   }, []);
 
   async function login(email, password) {
@@ -49,6 +56,25 @@ export function AuthProvider({ children }) {
     return user;
   }
 
+  async function changePassword(currentPassword, newPassword) {
+    const { accessToken, user } = await apiJSON('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+    setAccessToken(accessToken);
+    setUser(user);
+    disconnectSocket();
+    connectSocket(); // reconnect with the new token
+    return user;
+  }
+
+  // Re-reads the account (e.g. after an admin changed this user's permissions).
+  const refreshUser = useCallback(async () => {
+    const data = await apiJSON('/auth/me');
+    setUser(data.user);
+    return data.user;
+  }, []);
+
   async function logout() {
     await apiJSON('/auth/logout', { method: 'POST' }).catch(() => {});
     setAccessToken(null);
@@ -56,8 +82,10 @@ export function AuthProvider({ children }) {
     disconnectSocket();
   }
 
+  const can = useCallback((...perms) => canFor(user, ...perms), [user]);
+
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, logout, changePassword, refreshUser, can }}>
       {children}
     </AuthContext.Provider>
   );

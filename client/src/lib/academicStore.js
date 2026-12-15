@@ -68,7 +68,15 @@ export const dropEnrollment = (id) => apiJSON(`${base}/enrollments/${id}/drop`, 
 export const listUsers = (p) => apiJSON(`${base}/users${qs(p)}`);
 export const createUser = (body) => apiJSON(`${base}/users`, { method: 'POST', body: JSON.stringify(body) });
 export const updateUser = (id, body) => apiJSON(`${base}/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+// Leave password empty to have the server generate a one-time password (returned as temporaryPassword).
 export const resetUserPassword = (id, password) => apiJSON(`${base}/users/${id}/reset-password`, {
   method: 'POST',
-  body: JSON.stringify({ password }),
+  body: JSON.stringify(password ? { password } : {}),
 });
+export const setUserStatus = (id, status, reason = '') => apiJSON(`${base}/users/${id}/status`, {
+  method: 'PATCH',
+  body: JSON.stringify({ status, reason }),
+});
+
+export const listAuditLogs = (p) => apiJSON(`/audit-logs${qs(p)}`);
+export const auditExportPath = (p) => `/audit-logs/export${qs(p)}`;

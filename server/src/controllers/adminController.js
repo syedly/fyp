@@ -13,6 +13,7 @@ const CatalogCourse = require('../models/CatalogCourse');
 const CourseOffering = require('../models/CourseOffering');
 const CourseEnrollment = require('../models/CourseEnrollment');
 const { syncAssignedCourses } = require('../services/facultyCourseSync');
+const { generateTempPassword } = require('../services/passwords');
 
 function agendaMinutes(timeStr = '') {
   const raw = String(timeStr || '');
@@ -386,8 +387,8 @@ async function createFaculty(req, res, next) {
       ? { facultyId: body.facultyId, employeeId: body.employeeId }
       : await nextIds();
 
-    // Teacher login: Feham official email + Faculty ID as password
-    const loginPassword = ids.facultyId;
+    // Teacher login: official email + a random one-time password (shown once); it must be changed at first login.
+    const loginPassword = generateTempPassword();
     const passwordHash = await bcrypt.hash(loginPassword, 12);
     const displayName = buildDisplayName(personal, professional.designation);
 
@@ -400,6 +401,8 @@ async function createFaculty(req, res, next) {
         return res.status(409).json({ error: 'Email is already registered under another role' });
       }
       user.passwordHash = passwordHash;
+      user.mustChangePassword = true;
+      user.refreshTokenHash = null;
       user.name = displayName.replace(/^(Dr\.|Engr\.)\s+/i, '') || user.name;
       if (departmentId) user.departmentId = departmentId;
       if (programId) user.programId = programId;
@@ -409,6 +412,7 @@ async function createFaculty(req, res, next) {
         name: displayName.replace(/^(Dr\.|Engr\.)\s+/i, ''),
         email: officialEmail,
         passwordHash,
+        mustChangePassword: true,
         role: 'Teacher',
         ...(departmentId ? { departmentId } : {}),
         ...(programId ? { programId } : {}),
@@ -466,7 +470,8 @@ async function createFaculty(req, res, next) {
     res.status(201).json({
       faculty: toListItem(doc.toObject()),
       temporaryPassword: loginPassword,
-      message: `Faculty created. Teacher login — Email: ${officialEmail} · Password: Faculty ID (${loginPassword})`,
+      loginEmail: officialEmail,
+      message: `Faculty created. Teacher login — Email: ${officialEmail} · One-time password: ${loginPassword} (must be changed at first login)`,
     });
   } catch (err) {
     if (err.code === 11000) {

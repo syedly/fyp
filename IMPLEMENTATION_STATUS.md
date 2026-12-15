@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): 30 end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026.
+- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -47,6 +47,40 @@ How things were verified:
 | 9 — Polish & hardening | ✅ (security pass 4 Dec, production check 5 Dec 2026) | ✅ (titles, favicon, phone layout, console clean, 5 Dec 2026) | 🟡 see Known limitations |
 
 **In short:** every feature in the roadmap is built. Everything except the items marked 🟡 above was verified by the automated suite, unit tests or the owner's browser checklists. What remains is a real Stripe test purchase, a very large PDF, and rehearsing the three-tab-switch anti-cheat flow in a browser.
+
+---
+
+## University Management System (UMS) — phases from the 16 Dec 2026 spec
+
+The LMS above is being extended into a university management system (4 roles, one database). Branch `feature/ums-rbac`. Deliberate design changes are in `architecture/12-as-built-changes.md` ("University Management System" sections).
+
+| UMS phase | Backend | Frontend | Overall |
+|---|---|---|---|
+| 1 — RBAC completion (Sub Admin offices, presets, enforcement, audit log, activate/deactivate) | ✅ `npm run verify` (11 new checks, 16 Dec 2026) | 🟡 builds and compiles; owner's browser check pending | 🟡 |
+| 2 — Teaching & learning (materials, assignments, course announcements, attendance %, merged classes) | ❌ | ❌ | ❌ |
+| 3 — Examination (schedule, marks, publish, GPA/CGPA, transcript) | ❌ | ❌ | ❌ |
+| 4 — Finance (fee structures, vouchers, payments) | ❌ | ❌ | ❌ |
+| 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ❌ | ❌ | ❌ |
+| 6 — Admission, Library, HR, IT, System Settings, Reports | ❌ | ❌ | ❌ |
+| 7 — Dashboards (Super Admin, Sub Admin, Teacher, Student portal) | ❌ | ❌ | ❌ |
+
+### UMS Phase 1 — RBAC completion
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| Admin types SuperAdmin / SubAdmin (+ office) / DepartmentCoordinator | ✅ | `models/User.js` (`adminType`, `subAdminOffice`). Legacy `AdminStaff` and untyped admins migrated to SubAdmin + Academic by `npm run seed:admin` (ran on the dev database 16 Dec 2026: 0 legacy accounts found) |
+| Permission groups exams, finance, library, admission, student_affairs, hr, it, audit, announcements, messaging | ✅ | `constants/permissions.js` (121 keys, `MODULE_GROUPS`). verify: "catalog has 9 offices and the new module groups" |
+| Office presets; Super Admin picks a preset, then adjusts | ✅ | `OFFICE_PRESETS`; Users page loads the preset when the office changes. verify: Examination Sub Admin gets its preset; Super Admin adds `admin.departments.view` and it works on the next request with the same token; `*`, unknown and teacher keys are dropped |
+| `requirePermission` on every admin route; Super Admin bypass; no bypass for untyped admins | ✅ | `routes/academic.js`, `routes/admin.js`, `routes/audit.js`. verify: Exam Sub Admin offerings 200 / departments, faculty create, audit, stats 403; untyped admin 403; teachers and students 403 on `/academic`, `/admin`, `/audit-logs`. Smoke test on the dev server (16 Dec 2026): `exams@feham.com` offerings 200, departments/stats/audit 403; Super Admin stats/audit 200 |
+| Only the Super Admin manages admin accounts | ✅ | `userManagementController.js`. verify: a Sub Admin with all user rights gets 403 `SUPER_ADMIN_ONLY` for creating an admin, promoting a student, editing the Super Admin, resetting an admin's password, and editing its own permissions; creating a student works |
+| Client hides menus and pages the user lacks | 🟡 | `lib/permissions.js` page map used by `AdminDashLayout` (sidebar) and `AdminRoute` (route guard → "You don't have access"); dashboard buttons and shortcuts filtered. `npm run build` passes and every changed module compiles in Vite; **not yet clicked through in a browser** |
+| AuditLog model + middleware (who / what / when / IP) | ✅ | `models/AuditLog.js`, `middleware/audit.js` (all authenticated create/update/delete in every module), logins / failed logins / password changes from `authController.js`. verify: create→update→delete of a faculty logged with actor, IP `127.0.0.1` and record id; password redacted; failed login logged; outcome filter; CSV export |
+| Audit Logs page with filters | 🟡 | `/admin/audit-logs` (search, action, module, role, outcome, date range, pagination, details dialog, CSV). API verified; page not yet browser-tested |
+| Activate / deactivate; deactivated users can't log in | ✅ | `PATCH /academic/users/:id/status`; `requireAuth` and the socket handshake re-check the account. verify: after deactivation the old access token → 401 `ACCOUNT_INACTIVE`, refresh → 401, login → 403; reactivation works; self-deactivation 403 |
+| One-time passwords + forced change | ✅ | Admin-created users, faculty profiles (was: password = Faculty ID) and resets get `Fh-xxxx-xxxx` with `mustChangePassword`. verify: other endpoints 403 `PASSWORD_CHANGE_REQUIRED`, wrong/weak 400, change works, old password 401. Client: `/change-password`, redirect from every protected page |
+| Self sign-up closed | ✅ | `POST /auth/register` → 403 `REGISTRATION_CLOSED` (dev switch `ALLOW_SELF_REGISTRATION=true`, students only). verify: student and teacher 403, `/auth/config` false. Login page hides "Create one" |
+| Validation on admin / academic / teacher routes | ✅ | `middleware/fieldRules.js` + `validate`. verify: bad id, operator object, repeated query, bad email, bad enum, bad day, non-object profile → 400 `VALIDATION_ERROR` |
+| Seed: one Sub Admin per office | ✅ | `npm run seed:admin` created the 9 office accounts on the dev database (16 Dec 2026); refuses in production; existing passwords kept unless `--reset-passwords` |
 
 ---
 
@@ -244,7 +278,7 @@ Notes: since 4 Dec 2026 the client sends the last 10 messages as `history` (the 
 6. ✅ SSRF on the URL source (4 Dec 2026): only http/https on ports 80/443, no credentials in the URL, every resolved IP must be public (private, loopback, link-local, reserved, multicast, unspecified and IPv4-mapped forms blocked), redirects are followed manually with the same check on each hop (max 5), non-HTML and pages over 5 MB are refused. **Verified 4 Dec 2026** (security script through the server and AI engine, 24/24): localhost:5000, 127.0.0.1, 169.254.169.254, 10.0.0.1 and file:// → 422 INVALID_URL; Wikipedia still generates (9.6 s). Known limit: `requests` resolves the hostname again after the check (DNS-rebinding window); pin the checked IP if the AI engine is ever exposed publicly.
 7. ✅ Express hardening (4 Dec 2026): `helmet` (verified: nosniff and CSP headers, no X-Powered-By), JSON bodies limited to 1 MB (verified: 1.2 MB → 413), and the error handler logs 500s and hides their message in production (`NODE_ENV=production`, **not tested at runtime**). Multer, CastError and bad-JSON errors now return 4xx instead of 500.
 8. ✅ **Self-enrolment in paid courses blocked (4 Dec 2026, your decision).** `POST /courses/:id/enroll` now returns 403 `PURCHASE_REQUIRED` when a marketplace `course-access` product grants that course; those courses are only joined by buying them (the Stripe webhook enrols the buyer). Free courses can still be joined directly, and an already-enrolled student gets 200 with no change. This narrows doc 04, which allows "direct enroll" for every course. **Verified 4 Dec 2026** through the server: seeded (paid) course → 403 with nothing changed; a temporary free course → 200; already enrolled → 200.
-9. 🟡 Anyone can register as a Teacher (the role is chosen on the sign-up form, as doc 03 describes). Fine for a demo; a real deployment would need approval for teacher accounts.
+9. ✅ ~~Anyone can register as a Teacher.~~ Self sign-up is closed since UMS Phase 1 (16 Dec 2026); accounts are created by admins.
 10. Note on re-running the Step 1B script: its "auto-submit right after end" check now gets 409, because student2 already has a submission on the seeded quiz from 30 Nov. The same grace-period path passed on a fresh quiz on 4 Dec 2026.
 
 ## Final pass (5 Dec 2026)
@@ -267,6 +301,7 @@ Notes: since 4 Dec 2026 the client sends the last 10 messages as `history` (the 
 - **No automatic close** of a live quiz after a set time (doc 06 step 9); teachers end it manually.
 - **Live socket token:** the socket keeps the access token from login; after about 15 minutes a reconnect fails until the page is reloaded.
 - **Chatbot formatting:** answers containing Markdown/LaTeX (`**bold**`, `$2^0$`) are shown as plain text.
-- **Single-process limits:** rate limits and the chat limit are in memory; the URL fetcher has a small DNS-rebinding window; anyone can register as a Teacher.
+- **Single-process limits:** rate limits and the chat limit are in memory; the URL fetcher has a small DNS-rebinding window.
+- **AI engine and deactivated users:** the server rejects a deactivated account at once, but the AI engine (unchanged) accepts its access token until it expires (at most 15 minutes) for the chatbot.
 - **Leaked password (top of file):** the old Atlas password is still in git history; changing it in Atlas is the owner's step and is not verified here.
 - **No unit tests for the server or client:** the server is covered by the end-to-end `npm run verify` suite instead.

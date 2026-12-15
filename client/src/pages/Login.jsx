@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { apiJSON } from '../lib/api';
 import AuthShell from '../components/AuthShell';
 
 export default function Login() {
@@ -11,14 +12,19 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [selfRegistration, setSelfRegistration] = useState(false);
+
+  useEffect(() => {
+    apiJSON('/auth/config').then((c) => setSelfRegistration(!!c.selfRegistration)).catch(() => {});
+  }, []);
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      await login(form.email, form.password);
-      navigate('/dashboard');
+      const user = await login(form.email, form.password);
+      navigate(user.mustChangePassword ? '/change-password' : '/dashboard');
     } catch (err) {
       setError(err.message);
     } finally {
@@ -30,11 +36,13 @@ export default function Login() {
     <AuthShell
       title="Welcome back!"
       subtitle="Log in to your Feham account."
-      footer={(
+      footer={selfRegistration ? (
         <p>
           No account?{' '}
           <Link to="/register" className="feham-auth-link">Create one</Link>
         </p>
+      ) : (
+        <p>Accounts are created by the university. Contact the Admission office if you don&apos;t have one.</p>
       )}
     >
       {error && (

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { apiJSON } from '../lib/api';
 import AuthShell from '../components/AuthShell';
 
 export default function Register() {
@@ -11,6 +12,26 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState(null); // null = checking
+
+  useEffect(() => {
+    apiJSON('/auth/config').then((c) => setOpen(!!c.selfRegistration)).catch(() => setOpen(false));
+  }, []);
+
+  if (open === false) {
+    return (
+      <AuthShell
+        title="Sign-up is closed"
+        subtitle="Feham accounts are created by the university."
+        footer={<p>Already have an account? <Link to="/login" className="feham-auth-link">Log in</Link></p>}
+      >
+        <p className="feham-alert text-sm" role="status">
+          Students receive their login from the Admission office; teachers and staff from the administration.
+          If you were given a one-time password, log in with it and you will be asked to choose your own.
+        </p>
+      </AuthShell>
+    );
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -29,7 +50,7 @@ export default function Register() {
   return (
     <AuthShell
       title="Create account"
-      subtitle="Join Feham as a student or teacher."
+      subtitle="Create a student account (development mode)."
       footer={(
         <p>
           Already have an account?{' '}
@@ -97,18 +118,6 @@ export default function Register() {
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
           </span>
-        </label>
-
-        <label className="feham-label">
-          I am a
-          <select
-            className="feham-field mt-1.5"
-            value={form.role}
-            onChange={(e) => setForm((f) => ({ ...f, role: e.target.value }))}
-          >
-            <option value="Student">Student</option>
-            <option value="Teacher">Teacher</option>
-          </select>
         </label>
 
         <button className="feham-btn feham-auth-submit w-full" type="submit" disabled={loading}>

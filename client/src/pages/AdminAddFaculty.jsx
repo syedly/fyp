@@ -13,6 +13,8 @@ import {
 import AdminDashLayout from '../components/AdminDashLayout';
 import { createFaculty } from '../lib/adminStore';
 import { fetchLookups } from '../lib/academicStore';
+import { Modal } from '../components/admin/AcademicUI';
+import { CopyButton } from '../components/ui';
 
 const STEPS = [
   { key: 'personal', label: 'Personal Info' },
@@ -120,6 +122,7 @@ export default function AdminAddFaculty() {
   const [step, setStep] = useState(0);
   const [toast, setToast] = useState('');
   const [saving, setSaving] = useState(false);
+  const [creds, setCreds] = useState(null); // one-time teacher login, shown once after saving
   const [photoPreview, setPhotoPreview] = useState(draft?.photoPreview || '');
   const [facultyId] = useState(draft?.facultyId || `FAC-2026-${String(Math.floor(90 + Math.random() * 90)).padStart(3, '0')}`);
   const [employeeId] = useState(draft?.employeeId || `EMP-2026-${String(Math.floor(300 + Math.random() * 99)).padStart(3, '0')}`);
@@ -402,8 +405,12 @@ export default function AdminAddFaculty() {
         },
       });
       localStorage.removeItem(DRAFT_KEY);
-      flash(res.message || 'Faculty saved to database');
-      window.setTimeout(() => navigate('/admin/teachers'), 900);
+      if (res.temporaryPassword) {
+        setCreds({ email: res.loginEmail, password: res.temporaryPassword });
+      } else {
+        flash(res.message || 'Faculty saved to database');
+        window.setTimeout(() => navigate('/admin/teachers'), 900);
+      }
     } catch (e) {
       flash(e.message || 'Could not save faculty to database');
     } finally {
@@ -1169,6 +1176,22 @@ export default function AdminAddFaculty() {
           </footer>
         </section>
       </div>
+      {creds && (
+        <Modal title="Faculty saved — teacher login" subtitle="Shown only once. Share it securely with the teacher." onClose={() => navigate('/admin/teachers')}>
+          <div className="space-y-3 text-sm">
+            <p><span className="tdash-muted">Login email:</span> <strong>{creds.email}</strong></p>
+            <p className="flex items-center gap-3 flex-wrap">
+              <span className="tdash-muted">One-time password:</span>
+              <code className="px-2 py-1 rounded bg-[#eef5f4] font-bold tracking-wide">{creds.password}</code>
+              <CopyButton text={creds.password} />
+            </p>
+            <p className="tdash-muted text-xs">The teacher must choose their own password at first login.</p>
+          </div>
+          <footer className="afac-modal-foot">
+            <button type="button" className="tdash-btn-primary" onClick={() => navigate('/admin/teachers')}>Done</button>
+          </footer>
+        </Modal>
+      )}
     </AdminDashLayout>
   );
 }

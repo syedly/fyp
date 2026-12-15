@@ -28,8 +28,11 @@ import {
   Shield,
   Link2,
   UserPlus,
+  ScrollText,
+  KeyRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
 import { fetchAdminExtras } from '../lib/adminStore';
 import BrandMark from './BrandMark';
 import { MiniCalendar } from './TeacherDashLayout';
@@ -107,10 +110,18 @@ const NAV_SECTIONS = [
     title: 'System',
     items: [
       { to: '/admin/reports', label: 'Reports & Analytics', icon: Trophy },
-      { to: '/admin/settings', label: 'LMS Settings', icon: Settings },
+      { to: '/admin/audit-logs', label: 'Audit Logs', icon: ScrollText },
+      { to: '/admin/settings', label: 'System Settings', icon: Settings },
     ],
   },
 ];
+
+/** Only the sections and links this admin may open (same permission map as the route guards). */
+function visibleSections(user) {
+  return NAV_SECTIONS
+    .map((s) => ({ ...s, items: s.items.filter((item) => can(user, ADMIN_PAGE_PERMS[item.to])) }))
+    .filter((s) => s.items.length);
+}
 
 export default function AdminDashLayout({
   children,
@@ -175,7 +186,7 @@ export default function AdminDashLayout({
         <BrandMark size="sm" variant="light" className="rounded-lg shrink-0" to="/dashboard" />
         <div className="min-w-0 adash-brand-text">
           <p className="tdash-brand-name">FEHAM</p>
-          <p className="tdash-brand-sub">Admin Portal · Active module</p>
+          <p className="tdash-brand-sub">Admin Portal · {adminTitle(user)}</p>
         </div>
         <button
           type="button"
@@ -189,7 +200,7 @@ export default function AdminDashLayout({
       </div>
 
       <nav className="tdash-side-nav" aria-label="Admin">
-        {NAV_SECTIONS.map((section, si) => (
+        {visibleSections(user).map((section, si) => (
           <div key={section.title || `sec-${si}`} className="adash-nav-section">
             {section.title && <p className="adash-nav-label">{section.title}</p>}
             {section.items.map(({ to, label, icon: Icon, exact }) => (
@@ -263,7 +274,7 @@ export default function AdminDashLayout({
 
           <div className="tdash-top-actions">
             <Link
-              to="/admin/teachers"
+              to={can(user, ADMIN_PAGE_PERMS['/admin/teachers']) ? '/admin/teachers' : '/dashboard'}
               className="tdash-icon-btn"
               aria-label="Notifications"
               title={pendingLeaves > 0 ? `${pendingLeaves} pending leave request(s)` : 'Alerts'}
@@ -278,9 +289,12 @@ export default function AdminDashLayout({
               <span className="tdash-avatar" aria-hidden="true">{initials(user?.name)}</span>
               <span className="adash-user-meta">
                 <span className="tdash-user-name">{user?.name || 'Admin'}</span>
-                <span className="adash-role">Admin</span>
+                <span className="adash-role">{adminTitle(user)}</span>
               </span>
             </span>
+            <Link to="/change-password" className="tdash-icon-btn" aria-label="Change password" title="Change password">
+              <KeyRound className="w-4 h-4" />
+            </Link>
             {headerActions}
             <button type="button" className="tdash-logout" onClick={logout}>
               <LogOut className="w-4 h-4" />

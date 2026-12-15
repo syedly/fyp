@@ -69,6 +69,8 @@ export async function apiJSON(path, options = {}) {
     const err = new Error(data.error || `Request failed (HTTP ${res.status})`);
     err.code = data.code;
     err.status = res.status;
+    // An admin reset this password while the user was logged in: AuthContext reloads the user and redirects.
+    if (data.code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('feham:password-change-required'));
     throw err;
   }
   return data;
@@ -93,6 +95,11 @@ const FRIENDLY_MESSAGES = {
   NOT_PURCHASED: 'Buy this product to download it.',
   PAYMENTS_NOT_CONFIGURED: 'Payments are not set up yet. Please try again later.',
   LOCATION_REQUIRED: 'This class checks your location. Allow location access and try again.',
+  MISSING_PERMISSION: "Your account doesn't have permission for this. Ask the Super Admin if you need it.",
+  SUPER_ADMIN_ONLY: 'Only the Super Admin can do this.',
+  ACCOUNT_INACTIVE: 'This account is deactivated. Please contact the administration.',
+  PASSWORD_CHANGE_REQUIRED: 'Please choose a new password first.',
+  REGISTRATION_CLOSED: 'Accounts are created by the university. Please contact the Admission office.',
 };
 
 // Starts a purchase: our server returns a Stripe Checkout URL (or the demo checkout page in development).

@@ -7,13 +7,21 @@ import {
   GraduationCap,
   Megaphone,
   Plus,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import { fetchAdminStats } from '../lib/adminStore';
 import { useAuth } from '../context/AuthContext';
+import { adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
 import AdminDashLayout from './AdminDashLayout';
 import { ErrorState, LoadingState } from './ui';
+
+const OPS = [
+  ['/admin/faculties', 'Faculties'], ['/admin/departments', 'Departments'], ['/admin/programs', 'Degree programs'],
+  ['/admin/courses', 'Catalog courses'], ['/admin/offerings', 'Course offerings'], ['/admin/allocation', 'Teacher allocation'],
+  ['/admin/enrollment', 'Enrollment'], ['/admin/teachers', 'Teachers'], ['/admin/students', 'Students'],
+  ['/admin/sessions', 'Sessions'], ['/admin/reports', 'Analytics'], ['/admin/exams', 'Examinations'],
+  ['/admin/users', 'Users'], ['/admin/audit-logs', 'Audit logs'],
+];
 
 function formatCount(n) {
   if (n == null) return '—';
@@ -21,12 +29,16 @@ function formatCount(n) {
 }
 
 export default function AdminDashboard() {
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // University-wide numbers need the reports permission; other Sub Admins see their office card (Phase 7 adds widgets).
+  const canSeeStats = can('admin.reports.view', 'dept.dashboard.view');
+  const show = (to) => can(ADMIN_PAGE_PERMS[to]);
 
   function load() {
+    if (!canSeeStats) { setLoading(false); return; }
     setLoading(true);
     setError('');
     fetchAdminStats()
@@ -86,21 +98,26 @@ export default function AdminDashboard() {
           </p>
         </div>
         <div className="tdash-page-actions adash-actions">
-          <Link to="/admin/announcements" className="tdash-btn-ghost">
-            <Megaphone className="w-4 h-4" /> Announcements
-          </Link>
-          <Link to="/admin/ai" className="tdash-btn-ghost">
-            <Sparkles className="w-4 h-4" /> AI Settings
-          </Link>
-          <Link to="/admin/teachers/add" className="tdash-btn-primary">
-            <Plus className="w-4 h-4" /> Add Teacher
-          </Link>
-          <Link to="/admin/students" className="tdash-btn-primary">
-            <Plus className="w-4 h-4" /> Add Student
-          </Link>
-          <Link to="/admin/courses" className="tdash-btn-ghost">
-            <Plus className="w-4 h-4" /> New Course
-          </Link>
+          {show('/admin/announcements') && (
+            <Link to="/admin/announcements" className="tdash-btn-ghost">
+              <Megaphone className="w-4 h-4" /> Announcements
+            </Link>
+          )}
+          {show('/admin/teachers/add') && (
+            <Link to="/admin/teachers/add" className="tdash-btn-primary">
+              <Plus className="w-4 h-4" /> Add Teacher
+            </Link>
+          )}
+          {show('/admin/students') && (
+            <Link to="/admin/students" className="tdash-btn-primary">
+              <Plus className="w-4 h-4" /> Add Student
+            </Link>
+          )}
+          {show('/admin/courses') && (
+            <Link to="/admin/courses" className="tdash-btn-ghost">
+              <Plus className="w-4 h-4" /> New Course
+            </Link>
+          )}
         </div>
       </div>
 
@@ -113,9 +130,11 @@ export default function AdminDashboard() {
           <p className="tdash-hero-text">
             Your faculties, admissions, semester schedules, and AI governance — unified in one command center.
           </p>
-          <Link to="/admin/faculties" className="tdash-btn-primary tdash-btn-on-hero">
-            Manage University →
-          </Link>
+          {show('/admin/faculties') && (
+            <Link to="/admin/faculties" className="tdash-btn-primary tdash-btn-on-hero">
+              Manage University →
+            </Link>
+          )}
         </div>
         <div className="tdash-hero-art">
           <img
@@ -129,7 +148,18 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {loading && !stats ? (
+      {!canSeeStats ? (
+        <section className="tdash-card" aria-label="Your office">
+          <div className="tdash-card-head">
+            <h2>{adminTitle(user)}</h2>
+            <Users className="w-4 h-4 text-[#0d8f84]" />
+          </div>
+          <p className="tdash-muted text-sm">
+            You are signed in with {(user?.effectivePermissions || []).length} permission(s) assigned by the Super Admin.
+            Your modules are in the sidebar; office widgets arrive with the later phases.
+          </p>
+        </section>
+      ) : loading && !stats ? (
         <LoadingState text="Loading university metrics…" />
       ) : (
         <section className="tdash-metrics adash-metrics" aria-label="University overview">
@@ -157,18 +187,9 @@ export default function AdminDashboard() {
           <Building2 className="w-4 h-4 text-[#0d8f84]" />
         </div>
         <div className="adash-ops-grid">
-          <Link to="/admin/faculties" className="adash-ops-item">Faculties</Link>
-          <Link to="/admin/departments" className="adash-ops-item">Departments</Link>
-          <Link to="/admin/programs" className="adash-ops-item">Degree programs</Link>
-          <Link to="/admin/courses" className="adash-ops-item">Catalog courses</Link>
-          <Link to="/admin/offerings" className="adash-ops-item">Course offerings</Link>
-          <Link to="/admin/allocation" className="adash-ops-item">Teacher allocation</Link>
-          <Link to="/admin/enrollment" className="adash-ops-item">Enrollment</Link>
-          <Link to="/admin/teachers" className="adash-ops-item">Teachers</Link>
-          <Link to="/admin/students" className="adash-ops-item">Students</Link>
-          <Link to="/admin/sessions" className="adash-ops-item">Sessions</Link>
-          <Link to="/admin/reports" className="adash-ops-item">Analytics</Link>
-          <Link to="/admin/exams" className="adash-ops-item">Examinations</Link>
+          {OPS.filter(([to]) => show(to)).map(([to, label]) => (
+            <Link key={to} to={to} className="adash-ops-item">{label}</Link>
+          ))}
         </div>
       </section>
     </AdminDashLayout>

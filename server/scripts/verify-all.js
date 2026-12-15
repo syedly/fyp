@@ -17,6 +17,7 @@ const { spawn } = require('child_process');
 const SERVER_DIR = path.join(__dirname, '..');
 require('dotenv').config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 const mongoose = require('mongoose');
+const bcrypt = require('bcryptjs');
 const { resolveMongoUri } = require('../src/config/db');
 
 const User = require('../src/models/User');
@@ -78,7 +79,7 @@ function startServer(uri) {
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '' },
+    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -111,14 +112,30 @@ async function dropVerifyDatabase() {
 async function runChecks() {
   const stamp = Date.now();
   const email = (who) => `verify-${who}-${stamp}@feham.test`;
-  const register = (who, role) => call('POST', '/auth/register', null, { name: `Verify ${who}`, email: email(who), password: PASSWORD, role });
+  const login = (who, password = PASSWORD) => call('POST', '/auth/login', null, { email: email(who), password });
   const ctx = {};
 
-  // ----- auth
-  await check('auth: register teacher, second teacher, 2 students and an outsider', async () => {
-    const r = await Promise.all([register('teacher', 'Teacher'), register('teacher2', 'Teacher'), register('s1', 'Student'), register('s2', 'Student'), register('outsider', 'Student')]);
-    [ctx.teacher, ctx.teacher2, ctx.s1, ctx.s2, ctx.outsider] = r.map((x) => x.data.accessToken);
-    return pass(r.every((x) => x.status === 201 && x.data.accessToken), r.map((x) => x.status).join(' '));
+  // ----- auth (accounts are created by the Super Admin; self sign-up is closed)
+  await check('auth: Super Admin logs in and creates teacher, second teacher, 2 students and an outsider', async () => {
+    await User.create({
+      name: 'Verify Super Admin', email: email('super'), passwordHash: await bcrypt.hash(PASSWORD, 12),
+      role: 'Admin', adminType: 'SuperAdmin',
+    });
+    const su = await login('super');
+    ctx.super = su.data.accessToken;
+    const make = (who, role) => call('POST', '/academic/users', ctx.super, { name: `Verify ${who}`, email: email(who), password: PASSWORD, role, mustChangePassword: false });
+    const created = await Promise.all([make('teacher', 'Teacher'), make('teacher2', 'Teacher'), make('s1', 'Student'), make('s2', 'Student'), make('outsider', 'Student')]);
+    const logins = await Promise.all(['teacher', 'teacher2', 's1', 's2', 'outsider'].map((w) => login(w)));
+    [ctx.teacher, ctx.teacher2, ctx.s1, ctx.s2, ctx.outsider] = logins.map((x) => x.data.accessToken);
+    ctx.ids = Object.fromEntries(['teacher', 'teacher2', 's1', 's2', 'outsider'].map((w, i) => [w, created[i].data.user?._id]));
+    return pass(su.status === 200 && created.every((x) => x.status === 201) && logins.every((x) => x.status === 200 && x.data.accessToken),
+      `super ${su.status}, create ${created.map((x) => x.status).join(' ')}, login ${logins.map((x) => x.status).join(' ')}`);
+  });
+  await check('auth: self sign-up is closed (student and teacher -> 403 REGISTRATION_CLOSED; /auth/config says so)', async () => {
+    const reg = (role) => call('POST', '/auth/register', null, { name: 'x', email: email(`reg-${role}`), password: PASSWORD, role });
+    const [st, te, cfg] = await Promise.all([reg('Student'), reg('Teacher'), call('GET', '/auth/config')]);
+    return pass(st.status === 403 && st.data.code === 'REGISTRATION_CLOSED' && te.status === 403 && cfg.data.selfRegistration === false,
+      `student ${st.status} ${st.data.code}, teacher ${te.status}, config ${JSON.stringify(cfg.data)}`);
   });
   await check('auth: login sets a refresh cookie; refresh works', async () => {
     const login = await call('POST', '/auth/login', null, { email: email('s1'), password: PASSWORD });
@@ -372,6 +389,158 @@ async function runChecks() {
     ]);
     return pass(h.headers.get('x-content-type-options') === 'nosniff' && !h.headers.get('x-powered-by') && big.status === 413 && v.every((r) => r.status === 400 && r.data.code === 'VALIDATION_ERROR'),
       `nosniff ${h.headers.get('x-content-type-options')}, 1.2 MB -> ${big.status}, validation ${v.map((r) => r.status).join('/')}`);
+  });
+
+  await phase1Checks(ctx, { email, login });
+}
+
+// ---------------------------------------------------------------------------- Phase 1: RBAC, accounts, audit log
+
+const settle = () => new Promise((r) => setTimeout(r, 400)); // audit rows are written just after the response
+
+async function phase1Checks(ctx, { email, login }) {
+  const mkUser = (who, body) => call('POST', '/academic/users', ctx.super, { name: `Verify ${who}`, email: email(who), password: PASSWORD, mustChangePassword: false, ...body });
+
+  await check('rbac: Super Admin has every permission; catalog has 9 offices and the new module groups', async () => {
+    const [me, cat] = await Promise.all([call('GET', '/auth/me', ctx.super), call('GET', '/academic/permissions-catalog', ctx.super)]);
+    ctx.superId = me.data.user?._id;
+    const all = Object.keys(cat.data.permissions || {});
+    const groups = (cat.data.moduleGroups || []).map((g) => g.key);
+    const wanted = ['exams', 'finance', 'library', 'admission', 'student_affairs', 'hr', 'it', 'audit', 'announcements', 'messaging'];
+    return pass(me.data.user?.effectivePermissions?.length === all.length && cat.data.offices?.length === 9 && wanted.every((g) => groups.includes(g)),
+      `effective ${me.data.user?.effectivePermissions?.length}/${all.length}, offices ${cat.data.offices?.length}, missing groups ${wanted.filter((g) => !groups.includes(g)).join(',') || 'none'}`);
+  });
+
+  await check('rbac: Examination Sub Admin gets its preset; offerings 200, departments/faculty create/audit/stats 403', async () => {
+    const made = await mkUser('exam', { role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Examination' });
+    ctx.examId = made.data.user?._id;
+    const perms = made.data.user?.permissions || [];
+    ctx.exam = (await login('exam')).data.accessToken;
+    const [off, dep, fac, aud, stats] = await Promise.all([
+      call('GET', '/academic/offerings', ctx.exam),
+      call('GET', '/academic/departments', ctx.exam),
+      call('POST', '/academic/faculties', ctx.exam, { name: 'Nope', code: 'NOPE' }),
+      call('GET', '/audit-logs', ctx.exam),
+      call('GET', '/admin/stats', ctx.exam),
+    ]);
+    return pass(made.status === 201 && perms.includes('exam.results.publish') && !perms.includes('admin.departments.view')
+      && off.status === 200 && dep.status === 403 && dep.data.code === 'MISSING_PERMISSION' && fac.status === 403 && aud.status === 403 && stats.status === 403,
+    `create ${made.status} (${perms.length} perms), offerings ${off.status}, departments ${dep.status} ${dep.data.code}, faculty create ${fac.status}, audit ${aud.status}, stats ${stats.status}`);
+  });
+
+  await check('rbac: Super Admin adjusts checkboxes (takes effect at once; "*", unknown and teacher keys dropped)', async () => {
+    const before = await call('GET', '/academic/departments', ctx.exam);
+    const cur = (await call('GET', '/auth/me', ctx.exam)).data.user.permissions;
+    const upd = await call('PATCH', `/academic/users/${ctx.examId}`, ctx.super, { permissions: [...cur, 'admin.departments.view', '*', 'not.a.permission', 'teacher.dashboard'] });
+    const p = upd.data.user?.permissions || [];
+    const after = await call('GET', '/academic/departments', ctx.exam); // same token: permissions are read fresh
+    return pass(before.status === 403 && upd.status === 200 && p.includes('admin.departments.view') && !p.includes('*') && !p.includes('not.a.permission') && !p.includes('teacher.dashboard') && after.status === 200,
+      `before ${before.status}, update ${upd.status}, stored "*" ${p.includes('*')}, after ${after.status}`);
+  });
+
+  await check('rbac: an admin with no adminType and no permissions gets no bypass (403)', async () => {
+    await User.collection.insertOne({ name: 'Verify Untyped', email: email('untyped'), passwordHash: await bcrypt.hash(PASSWORD, 12), role: 'Admin', roles: ['Admin'], permissions: [], status: 'Active', createdAt: new Date() });
+    const tok = (await login('untyped')).data.accessToken;
+    const [dep, users, me] = await Promise.all([call('GET', '/academic/departments', tok), call('GET', '/academic/users', tok), call('GET', '/auth/me', tok)]);
+    return pass(dep.status === 403 && users.status === 403 && me.data.user?.effectivePermissions?.length === 0,
+      `departments ${dep.status}, users ${users.status}, effective ${me.data.user?.effectivePermissions?.length}, type ${me.data.user?.adminType}`);
+  });
+
+  await check('rbac: only the Super Admin manages admins (Sub Admin with user rights: admin create/promote/edit super/reset admin -> 403; student 201)', async () => {
+    const cat = await call('GET', '/academic/permissions-catalog', ctx.super);
+    const made = await mkUser('acad', { role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Academic',
+      permissions: [...cat.data.officePresets.Academic, 'admin.users.view', 'admin.users.create', 'admin.users.edit', 'admin.users.status'] });
+    ctx.acadId = made.data.user?._id;
+    ctx.acad = (await login('acad')).data.accessToken;
+    const [mkAdmin, promote, editSuper, resetAdmin, selfPerm, student] = await Promise.all([
+      call('POST', '/academic/users', ctx.acad, { name: 'x', email: email('evil'), password: PASSWORD, role: 'Admin', adminType: 'SuperAdmin' }),
+      call('PATCH', `/academic/users/${ctx.ids.s1}`, ctx.acad, { role: 'Admin' }),
+      call('PATCH', `/academic/users/${ctx.superId}`, ctx.acad, { name: 'Hacked' }),
+      call('POST', `/academic/users/${ctx.examId}/reset-password`, ctx.acad, {}),
+      call('PATCH', `/academic/users/${ctx.acadId}`, ctx.acad, { permissions: ['audit.logs.view'] }),
+      call('POST', '/academic/users', ctx.acad, { name: 'Verify Temp Student', email: email('temp'), role: 'Student' }),
+    ]);
+    ctx.tempPassword = student.data.temporaryPassword;
+    const denied = [mkAdmin, promote, editSuper, resetAdmin, selfPerm];
+    return pass(made.status === 201 && denied.every((r) => r.status === 403) && student.status === 201 && /^Fh-/.test(ctx.tempPassword || '') && student.data.user?.mustChangePassword === true,
+      `denied ${denied.map((r) => `${r.status}${r.data.code ? ` ${r.data.code}` : ''}`).join(', ')}; student ${student.status}, temp password ${ctx.tempPassword ? 'issued' : 'missing'}`);
+  });
+
+  await check('accounts: a temporary password must be changed first (403 PASSWORD_CHANGE_REQUIRED, wrong/weak 400, then works)', async () => {
+    const first = await login('temp', ctx.tempPassword);
+    const tok = first.data.accessToken;
+    const [blocked, me] = await Promise.all([call('GET', '/courses/catalog', tok), call('GET', '/auth/me', tok)]);
+    const wrong = await call('POST', '/auth/change-password', tok, { currentPassword: 'Wrong12345', newPassword: 'NewPass123' });
+    const weak = await call('POST', '/auth/change-password', tok, { currentPassword: ctx.tempPassword, newPassword: 'short' });
+    const ok = await call('POST', '/auth/change-password', tok, { currentPassword: ctx.tempPassword, newPassword: 'NewPass123' });
+    const after = await call('GET', '/courses/catalog', ok.data.accessToken);
+    const oldPw = await login('temp', ctx.tempPassword);
+    return pass(first.data.user?.mustChangePassword === true && blocked.status === 403 && blocked.data.code === 'PASSWORD_CHANGE_REQUIRED' && me.status === 200
+      && wrong.status === 400 && weak.status === 400 && ok.status === 200 && ok.data.user?.mustChangePassword === false && after.status === 200 && oldPw.status === 401,
+    `blocked ${blocked.status} ${blocked.data.code}, me ${me.status}, wrong ${wrong.status}, weak ${weak.status}, change ${ok.status}, after ${after.status}, old password ${oldPw.status}`);
+  });
+
+  await check('accounts: deactivation ends sessions at once (token 401, refresh 401, login 403); reactivate works; no self-deactivation', async () => {
+    const before = await login('outsider');
+    const cookie = refreshCookie(before);
+    const off = await call('PATCH', `/academic/users/${ctx.ids.outsider}/status`, ctx.super, { status: 'Inactive', reason: 'verify' });
+    const [tokenUse, refresh, relogin] = await Promise.all([
+      call('GET', '/auth/me', before.data.accessToken),
+      call('POST', '/auth/refresh', null, undefined, { headers: { Cookie: cookie } }),
+      login('outsider'),
+    ]);
+    const on = await call('PATCH', `/academic/users/${ctx.ids.outsider}/status`, ctx.super, { status: 'Active' });
+    const back = await login('outsider');
+    ctx.outsider = back.data.accessToken;
+    const self = await call('PATCH', `/academic/users/${ctx.superId}/status`, ctx.super, { status: 'Inactive' });
+    return pass(off.status === 200 && tokenUse.status === 401 && tokenUse.data.code === 'ACCOUNT_INACTIVE' && refresh.status === 401
+      && relogin.status === 403 && relogin.data.code === 'ACCOUNT_INACTIVE' && on.status === 200 && back.status === 200 && self.status === 403,
+    `deactivate ${off.status}, old token ${tokenUse.status} ${tokenUse.data.code}, refresh ${refresh.status}, login ${relogin.status}, reactivate ${on.status}, login ${back.status}, self ${self.status}`);
+  });
+
+  await check('rbac: teachers and students get 403 on /academic, /admin and /audit-logs', async () => {
+    const r = await Promise.all([
+      call('GET', '/academic/users', ctx.teacher), call('GET', '/admin/stats', ctx.teacher), call('GET', '/audit-logs', ctx.teacher),
+      call('GET', '/academic/departments', ctx.s1), call('POST', '/academic/users', ctx.s1, { name: 'x', email: email('x'), role: 'Admin' }),
+    ]);
+    return pass(r.every((x) => x.status === 403), r.map((x) => x.status).join(' '));
+  });
+
+  await check('audit: create/update/delete logged with actor, IP and id; secrets redacted; logins and failures logged; filters and CSV', async () => {
+    const fac = await call('POST', '/academic/faculties', ctx.super, { name: 'Verify Faculty', code: `VF${String(Date.now()).slice(-5)}` });
+    const fid = fac.data.item?._id;
+    await call('PATCH', `/academic/faculties/${fid}`, ctx.super, { deanName: 'Dr Verify' });
+    await call('DELETE', `/academic/faculties/${fid}`, ctx.super);
+    await login('s1', 'WrongPassword1');
+    await settle();
+    const [trail, users, failed, onlyFailed, csv] = await Promise.all([
+      call('GET', `/audit-logs?resource=academic/faculties&search=${fid}`, ctx.super),
+      call('GET', '/audit-logs?resource=academic/users&action=create&limit=50', ctx.super),
+      call('GET', `/audit-logs?resource=auth&action=login-failed&search=${encodeURIComponent(email('s1'))}`, ctx.super),
+      call('GET', '/audit-logs?outcome=failed&limit=100', ctx.super),
+      call('GET', '/audit-logs/export?resource=academic/faculties', ctx.super, undefined, { raw: true }),
+    ]);
+    const actions = (trail.data.items || []).map((l) => l.action).sort();
+    const sample = (trail.data.items || [])[0] || {};
+    const redacted = (users.data.items || []).some((l) => l.changes?.password === '[redacted]');
+    const csvText = csv.data.toString('utf8');
+    return pass(fac.status === 201 && actions.join() === 'create,delete,update' && sample.actorEmail === email('super') && sample.ip && sample.resourceId === fid
+      && redacted && failed.data.items?.length >= 1 && (onlyFailed.data.items || []).every((l) => l.success === false)
+      && /text\/csv/.test(csv.headers.get('content-type')) && csvText.startsWith('time,actor'),
+    `actions [${actions}], actor ${sample.actorEmail === email('super')}, ip "${sample.ip}", redacted ${redacted}, login-failed ${failed.data.items?.length}, csv ${csv.status}`);
+  });
+
+  await check('validation: admin and teacher routes reject bad input (bad id, operator object, repeated query, bad enum) with 400', async () => {
+    const r = await Promise.all([
+      call('GET', '/academic/courses/not-an-id', ctx.super),
+      call('POST', '/academic/departments', ctx.super, { name: { $gt: '' }, code: 'X', facultyId: 'x' }),
+      call('GET', '/academic/users?role=Admin&role=Teacher', ctx.super),
+      call('POST', '/academic/users', ctx.super, { name: 'x', email: 'bad', role: 'Student' }),
+      call('PATCH', `/academic/users/${ctx.ids.s2}/status`, ctx.super, { status: 'Gone' }),
+      call('POST', '/teacher/timetable', ctx.teacher, { time: '9', day: 9 }),
+      call('POST', '/admin/faculty', ctx.super, { personal: 'not-an-object' }),
+    ]);
+    return pass(r.every((x) => x.status === 400 && x.data.code === 'VALIDATION_ERROR'), r.map((x) => x.status).join(' '));
   });
 }
 

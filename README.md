@@ -124,6 +124,7 @@ macOS/Linux: `openssl rand -hex 32`
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures | `whsec_PLACEHOLDER` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Optional: email quiz invites. Without `SMTP_HOST` sharing still works by link | `smtp.example.com`, `587`, … |
 | `NODE_ENV` | `production` turns off demo payments and the demo seeds and hides internal error messages | (unset in development) |
+| `ALLOW_SELF_REGISTRATION` | `true` re-opens **student** self sign-up (development only). Teachers never self-register | (unset = closed) |
 | `VERIFY_DB_NAME`, `VERIFY_PORT` | Optional overrides for `npm run verify` | `feham_verify`, `5055` |
 
 ### `ai-engine/.env`
@@ -156,12 +157,14 @@ With `MONGODB_URI` set in `server/.env`:
 
 ```powershell
 cd server
+npm run seed:admin  # Super Admin + one Sub Admin per office (Admission, Examination, … IT)
 npm run seed        # demo teacher, 2 students, 2 courses (one paid, one free), lectures, a quiz, 3 products
 npm run seed:demo   # optional: 6 more students, past attendance, 2 finished quizzes with results, streaks
 cd ..
 ```
 
-- Both seeds can be run again safely: they only add what is missing and never overwrite or delete data. Each prints what was created and what already existed.
+- `seed:admin` also migrates old `AdminStaff` admins to Sub Admin (Academic office). It never changes an existing password unless you run `npm run seed:admin -- --reset-passwords`.
+- The seeds can be run again safely: they only add what is missing and never overwrite or delete data. Each prints what was created and what already existed.
 - `seed:demo` needs `npm run seed` first. It makes the roster, results, gradebook and leaderboard look realistic for a demo.
 - The demo accounts are for local development only: their password is published here, so both seeds refuse to run when `NODE_ENV` is `production` (unless `ALLOW_DEMO_SEED=true`).
 - The textbook and study guide get small sample PDFs, stored in `server/storage/products/`. That folder is not publicly served: only buyers can download the files.
@@ -193,7 +196,7 @@ cd server
 npm run verify
 ```
 
-`npm run verify` is an end-to-end check of the API (30 checks: auth and token types, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, and the main 400/403 security rules).
+`npm run verify` is an end-to-end check of the API (41 checks: auth and token types, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, the main 400/403 security rules, and the admin RBAC: Sub Admin presets and permission checks, Super-Admin-only rules, deactivation, one-time passwords, audit log and validation).
 
 - It uses a **separate database** on the same cluster (`feham_verify`) and starts its own server on port 5055, so your data is never touched. Everything it creates is deleted at the end.
 - Start the AI engine first (`npm run dev:ai`) for the AI checks; if it isn't running, or Gemini is busy, those checks show as SKIPPED instead of FAIL.
@@ -209,7 +212,26 @@ cd ai-engine
 
 ## Demo accounts
 
-All demo accounts use the password `Password123`. For a full presentation script, see [DEMO.md](DEMO.md).
+All demo accounts use the password `Password123`. For a full presentation script, see [DEMO.md](DEMO.md). Self sign-up is closed: new accounts are created on the admin **Users** page and get a one-time password that must be changed at first login.
+
+Admin accounts (`npm run seed:admin`; an existing `admin@feham.com` keeps its current password):
+
+| Role | Email | Sees |
+|---|---|---|
+| Super Admin | `admin@feham.com` | Everything, including Users, Roles & Permissions and Audit Logs |
+| Sub Admin — Admission | `admission@feham.com` | Admission permissions (students, programs, enrollment) |
+| Sub Admin — Examination | `exams@feham.com` | Exam permissions (offerings, courses, students) |
+| Sub Admin — Student Affairs | `studentaffairs@feham.com` | Student affairs permissions |
+| Sub Admin — Coordination | `coordination@feham.com` | Sections, offerings, allocation, enrollment |
+| Sub Admin — Accounts | `accounts@feham.com` | Finance permissions |
+| Sub Admin — HR | `hr@feham.com` | Staff records, teachers |
+| Sub Admin — Academic | `academic@feham.com` | University structure, courses, sessions, offerings |
+| Sub Admin — Library | `library@feham.com` | Library permissions |
+| Sub Admin — IT | `it@feham.com` | Users list, activate/deactivate, password resets |
+
+Modules of later phases (exams, fees, library, …) appear as they are built; until then those offices see only the existing pages their permissions allow.
+
+Teacher and student accounts (`npm run seed`, `npm run seed:demo`):
 
 | Role | Email | Name |
 |---|---|---|
@@ -227,7 +249,8 @@ All demo accounts use the password `Password123`. For a full presentation script
 - **The chatbot shows Markdown as plain text** (for example `**bold**` or `$2^0$`).
 - **The live socket uses the access token from login.** After about 15 minutes, a reconnect fails until the page is reloaded.
 - **Geolocation** in the browser only works on `localhost` or HTTPS.
-- **Not production-hardened:** rate limits and the chat limit are in memory (one server process), anyone can sign up as a Teacher, and the URL fetcher has a small DNS-rebinding window (see the as-built notes).
+- **Not production-hardened:** rate limits and the chat limit are in memory (one server process), and the URL fetcher has a small DNS-rebinding window (see the as-built notes).
+- **Deactivated users and the chatbot:** the server rejects a deactivated account immediately, but the AI engine accepts its last access token for up to 15 minutes.
 
 ## Troubleshooting
 

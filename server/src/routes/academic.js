@@ -1,82 +1,149 @@
 const express = require('express');
 const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
-const requirePermission = require('../middleware/requirePermission');
+const { requirePermission, requireActiveAdmin } = require('../middleware/requirePermission');
+const { validate, body, idParam, oneOf } = require('../middleware/validate');
+const { plainQuery, str, id, ids, strs, num, date, bool, status } = require('../middleware/fieldRules');
+const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
 const ac = require('../controllers/academicController');
 const um = require('../controllers/userManagementController');
 
 const router = express.Router();
 
-router.use(requireAuth, requireRole('Admin'));
+router.use(requireAuth, requireRole('Admin'), plainQuery);
+// Every :id route validates the id (400 instead of a cast error) plus its body rules.
+const withId = (...chains) => validate(idParam('id'), ...chains);
 
-router.get('/lookups', requirePermission('admin.courses.view', 'admin.faculties.view', 'admin.departments.view', 'dept.courses.view'), ac.academicLookups);
-router.get('/permissions-catalog', um.permissionCatalog);
+const ACTIVE = ['Active', 'Inactive', 'Archived'];
+const TERM = ['Upcoming', 'Active', 'Completed', 'Archived'];
+
+const facultyRules = [str('name', 120), str('code', 20), str('description', 2000), str('deanName', 120), status(ACTIVE)];
+const departmentRules = [str('name', 120), str('code', 20), id('facultyId'), str('description', 2000), id('coordinatorId'), status(ACTIVE)];
+const programRules = [
+  str('name', 160), str('code', 20), id('departmentId'),
+  oneOf('degreeLevel', ['BS', 'MS', 'PhD', 'Associate', 'Diploma', 'Other'], { optional: true }),
+  num('durationYears', 1, 10), num('totalSemesters', 1, 20), str('description', 2000), status(ACTIVE),
+];
+const courseRules = [
+  str('code', 20), str('title', 200), str('shortName', 60), str('description', 4000), str('category', 80),
+  oneOf('level', ['Undergraduate', 'Graduate', 'Doctoral', 'Other'], { optional: true }),
+  oneOf('courseType', ['Core', 'Elective', 'General Education', 'University Required'], { optional: true }),
+  id('facultyId'), id('departmentId'), ...ids('programIds'), ...ids('prerequisites'),
+  num('recommendedSemester', 1, 20), num('creditHours', 0, 30), num('theoryCreditHours', 0, 30),
+  num('labCreditHours', 0, 30), num('durationWeeks', 1, 60), ...strs('learningOutcomes', 500),
+  str('objectives', 4000), str('recommendedBooks', 4000), str('referenceMaterials', 4000),
+  status(['Active', 'Inactive', 'Archived']),
+];
+const sessionRules = [str('name', 120), date('startDate'), date('endDate'), status(TERM)];
+const semesterRules = [
+  str('name', 120), id('sessionId'), num('semesterNumber', 1, 20), date('startDate'), date('endDate'),
+  date('registrationStart'), date('registrationEnd'), status(TERM),
+];
+const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('semesterId'), num('maxCapacity', 1, 1000), status(ACTIVE)];
+const offeringRules = [
+  id('catalogCourseId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'), id('teacherId'),
+  oneOf('teachingType', ['Theory', 'Lab', 'Both'], { optional: true }), str('scheduleNote', 300),
+  status(['Planned', 'Active', 'Completed', 'Cancelled', 'Archived']),
+];
+const allocationRules = [
+  id('offeringId'), id('teacherId'), oneOf('teachingType', ['Theory', 'Lab', 'Both'], { optional: true }),
+  str('scheduleNote', 300), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'),
+];
+const enrollmentRules = [id('studentId'), id('offeringId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId')];
+
+const USER_STATUS = ['Active', 'Inactive', 'Suspended'];
+const userRules = (creating) => [
+  creating ? body('name').isString().withMessage('is required').bail().trim().isLength({ min: 1, max: 100 }).withMessage('must be 1–100 characters') : str('name', 100),
+  (creating ? body('email').exists().withMessage('is required') : body('email').optional())
+    .isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 254 }),
+  body('password').optional({ values: 'falsy' }).isString().withMessage('must be text').bail()
+    .isLength({ min: 8, max: 128 }).withMessage('must be 8–128 characters')
+    .matches(/^(?=.*[a-zA-Z])(?=.*\d)/).withMessage('must contain a letter and a number'),
+  oneOf('role', ['Admin', 'Teacher', 'Student'], { optional: !creating }),
+  body('adminType').optional({ values: 'null' }).isIn(['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', '']).withMessage('is not a valid admin type'),
+  body('subAdminOffice').optional({ values: 'null' }).isIn([...SUB_ADMIN_OFFICES, '']).withMessage(`must be one of: ${SUB_ADMIN_OFFICES.join(', ')}`),
+  ...strs('permissions', 80, 300),
+  id('departmentId'), id('programId'),
+  oneOf('status', USER_STATUS, { optional: true }),
+  bool('mustChangePassword'),
+];
+
+router.get('/lookups', requireActiveAdmin, ac.academicLookups);
+router.get('/permissions-catalog', requireActiveAdmin, um.permissionCatalog);
 
 /* Faculties */
 router.get('/faculties', requirePermission('admin.faculties.view', 'dept.courses.view'), ac.listFaculties);
-router.post('/faculties', requirePermission('admin.faculties.create'), ac.createFaculty);
-router.patch('/faculties/:id', requirePermission('admin.faculties.edit'), ac.updateFaculty);
-router.delete('/faculties/:id', requirePermission('admin.faculties.delete'), ac.deleteFaculty);
+router.post('/faculties', requirePermission('admin.faculties.create'), validate(...facultyRules), ac.createFaculty);
+router.patch('/faculties/:id', requirePermission('admin.faculties.edit'), withId(...facultyRules), ac.updateFaculty);
+router.delete('/faculties/:id', requirePermission('admin.faculties.delete'), withId(), ac.deleteFaculty);
 
 /* Departments */
 router.get('/departments', requirePermission('admin.departments.view', 'dept.dashboard.view'), ac.listDepartments);
-router.post('/departments', requirePermission('admin.departments.create'), ac.createDepartment);
-router.patch('/departments/:id', requirePermission('admin.departments.edit'), ac.updateDepartment);
-router.delete('/departments/:id', requirePermission('admin.departments.delete'), ac.deleteDepartment);
+router.post('/departments', requirePermission('admin.departments.create'), validate(...departmentRules), ac.createDepartment);
+router.patch('/departments/:id', requirePermission('admin.departments.edit'), withId(...departmentRules), ac.updateDepartment);
+router.delete('/departments/:id', requirePermission('admin.departments.delete'), withId(), ac.deleteDepartment);
 
 /* Programs */
 router.get('/programs', requirePermission('admin.programs.view', 'dept.courses.view'), ac.listPrograms);
-router.post('/programs', requirePermission('admin.programs.create'), ac.createProgram);
-router.patch('/programs/:id', requirePermission('admin.programs.edit'), ac.updateProgram);
-router.delete('/programs/:id', requirePermission('admin.programs.delete'), ac.deleteProgram);
+router.post('/programs', requirePermission('admin.programs.create'), validate(...programRules), ac.createProgram);
+router.patch('/programs/:id', requirePermission('admin.programs.edit'), withId(...programRules), ac.updateProgram);
+router.delete('/programs/:id', requirePermission('admin.programs.delete'), withId(), ac.deleteProgram);
 
 /* Catalog courses */
 router.get('/courses', requirePermission('admin.courses.view', 'dept.courses.view'), ac.listCatalogCourses);
-router.get('/courses/:id', requirePermission('admin.courses.view', 'dept.courses.view'), ac.getCatalogCourse);
-router.post('/courses', requirePermission('admin.courses.create', 'dept.courses.manage'), ac.createCatalogCourse);
-router.patch('/courses/:id', requirePermission('admin.courses.edit', 'dept.courses.manage'), ac.updateCatalogCourse);
-router.post('/courses/:id/archive', requirePermission('admin.courses.edit'), ac.archiveCatalogCourse);
-router.post('/courses/:id/duplicate', requirePermission('admin.courses.create'), ac.duplicateCatalogCourse);
-router.delete('/courses/:id', requirePermission('admin.courses.delete'), ac.deleteCatalogCourse);
+router.get('/courses/:id', requirePermission('admin.courses.view', 'dept.courses.view'), withId(), ac.getCatalogCourse);
+router.post('/courses', requirePermission('admin.courses.create', 'dept.courses.manage'), validate(...courseRules), ac.createCatalogCourse);
+router.patch('/courses/:id', requirePermission('admin.courses.edit', 'dept.courses.manage'), withId(...courseRules), ac.updateCatalogCourse);
+router.post('/courses/:id/archive', requirePermission('admin.courses.edit'), withId(), ac.archiveCatalogCourse);
+router.post('/courses/:id/duplicate', requirePermission('admin.courses.create'), withId(), ac.duplicateCatalogCourse);
+router.delete('/courses/:id', requirePermission('admin.courses.delete'), withId(), ac.deleteCatalogCourse);
 
 /* Sessions */
 router.get('/sessions', requirePermission('admin.sessions.view'), ac.listSessions);
-router.post('/sessions', requirePermission('admin.sessions.create'), ac.createSession);
-router.patch('/sessions/:id', requirePermission('admin.sessions.edit'), ac.updateSession);
-router.delete('/sessions/:id', requirePermission('admin.sessions.delete'), ac.deleteSession);
+router.post('/sessions', requirePermission('admin.sessions.create'), validate(...sessionRules), ac.createSession);
+router.patch('/sessions/:id', requirePermission('admin.sessions.edit'), withId(...sessionRules), ac.updateSession);
+router.delete('/sessions/:id', requirePermission('admin.sessions.delete'), withId(), ac.deleteSession);
 
 /* Semesters */
 router.get('/semesters', requirePermission('admin.semesters.view', 'admin.sessions.view'), ac.listSemesters);
-router.post('/semesters', requirePermission('admin.semesters.create'), ac.createSemester);
-router.patch('/semesters/:id', requirePermission('admin.semesters.edit'), ac.updateSemester);
-router.delete('/semesters/:id', requirePermission('admin.semesters.delete'), ac.deleteSemester);
+router.post('/semesters', requirePermission('admin.semesters.create'), validate(...semesterRules), ac.createSemester);
+router.patch('/semesters/:id', requirePermission('admin.semesters.edit'), withId(...semesterRules), ac.updateSemester);
+router.delete('/semesters/:id', requirePermission('admin.semesters.delete'), withId(), ac.deleteSemester);
 
 /* Sections */
 router.get('/sections', requirePermission('admin.sections.view'), ac.listSections);
-router.post('/sections', requirePermission('admin.sections.create'), ac.createSection);
-router.patch('/sections/:id', requirePermission('admin.sections.edit'), ac.updateSection);
-router.delete('/sections/:id', requirePermission('admin.sections.delete'), ac.deleteSection);
+router.post('/sections', requirePermission('admin.sections.create'), validate(...sectionRules), ac.createSection);
+router.patch('/sections/:id', requirePermission('admin.sections.edit'), withId(...sectionRules), ac.updateSection);
+router.delete('/sections/:id', requirePermission('admin.sections.delete'), withId(), ac.deleteSection);
 
 /* Offerings */
 router.get('/offerings', requirePermission('admin.offerings.view', 'dept.offerings.view'), ac.listOfferings);
-router.post('/offerings', requirePermission('admin.offerings.create'), ac.createOffering);
-router.patch('/offerings/:id', requirePermission('admin.offerings.edit'), ac.updateOffering);
-router.delete('/offerings/:id', requirePermission('admin.offerings.delete'), ac.deleteOffering);
+router.post('/offerings', requirePermission('admin.offerings.create'), validate(...offeringRules), ac.createOffering);
+router.patch('/offerings/:id', requirePermission('admin.offerings.edit'), withId(...offeringRules), ac.updateOffering);
+router.delete('/offerings/:id', requirePermission('admin.offerings.delete'), withId(), ac.deleteOffering);
 
 /* Allocation */
 router.get('/allocations', requirePermission('admin.allocation.view', 'dept.allocation.review'), ac.listAllocations);
-router.post('/allocations', requirePermission('admin.allocation.manage'), ac.createAllocation);
-router.delete('/allocations/:id', requirePermission('admin.allocation.manage'), ac.deleteAllocation);
+router.post('/allocations', requirePermission('admin.allocation.manage'), validate(...allocationRules), ac.createAllocation);
+router.delete('/allocations/:id', requirePermission('admin.allocation.manage'), withId(), ac.deleteAllocation);
 
 /* Enrollment */
 router.get('/enrollments', requirePermission('admin.enrollment.view'), ac.listEnrollments);
-router.post('/enrollments', requirePermission('admin.enrollment.manage'), ac.createEnrollment);
-router.patch('/enrollments/:id/drop', requirePermission('admin.enrollment.manage'), ac.dropEnrollment);
+router.post('/enrollments', requirePermission('admin.enrollment.manage'), validate(...enrollmentRules), ac.createEnrollment);
+router.patch('/enrollments/:id/drop', requirePermission('admin.enrollment.manage'), withId(), ac.dropEnrollment);
 
-/* Users */
+/* Users (only the Super Admin can create or change admin accounts — enforced in the controller) */
 router.get('/users', requirePermission('admin.users.view', 'admin.teachers.view', 'admin.students.view'), um.listUsers);
-router.post('/users', requirePermission('admin.users.create'), um.createUser);
-router.patch('/users/:id', requirePermission('admin.users.edit'), um.updateUser);
-router.post('/users/:id/reset-password', requirePermission('admin.users.edit'), um.resetPassword);
+router.post('/users', requirePermission('admin.users.create'), validate(...userRules(true)), um.createUser);
+router.patch('/users/:id', requirePermission('admin.users.edit'), withId(...userRules(false)), um.updateUser);
+router.patch('/users/:id/status', requirePermission('admin.users.status', 'admin.users.edit'), withId(
+  oneOf('status', USER_STATUS),
+  str('reason', 300),
+), um.setUserStatus);
+router.post('/users/:id/reset-password', requirePermission('admin.users.edit', 'it.accounts.reset'), withId(
+  body('password').optional({ values: 'falsy' }).isString().withMessage('must be text').bail()
+    .isLength({ min: 8, max: 128 }).withMessage('must be 8–128 characters')
+    .matches(/^(?=.*[a-zA-Z])(?=.*\d)/).withMessage('must contain a letter and a number'),
+), um.resetPassword);
 
 module.exports = router;

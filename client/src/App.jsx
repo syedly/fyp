@@ -67,6 +67,10 @@ import {
   AdminUsersManagePage,
   AdminRolesPermissionsPage,
 } from './pages/admin/AdminUsersManage';
+import AdminAuditLogsPage from './pages/admin/AdminAuditLogs';
+import ChangePassword from './pages/ChangePassword';
+import Forbidden from './pages/Forbidden';
+import { can, ADMIN_PAGE_PERMS } from './lib/permissions';
 
 // Browser tab title per route: "Feham — <page>".
 const PAGE_TITLES = [
@@ -105,6 +109,8 @@ const PAGE_TITLES = [
   [/^\/admin\/students$/, 'Students'],
   [/^\/admin\/users$/, 'All Users'],
   [/^\/admin\/roles$/, 'Roles & Permissions'],
+  [/^\/admin\/audit-logs$/, 'Audit Logs'],
+  [/^\/change-password$/, 'Change password'],
   [/^\/admin\/faculties$/, 'Faculties'],
   [/^\/admin\/departments$/, 'Departments'],
   [/^\/admin\/programs$/, 'Degree Programs'],
@@ -132,12 +138,21 @@ function PageTitle() {
   return null;
 }
 
-function ProtectedRoute({ children, roles }) {
+// Hides pages the user may not open. The server checks the same permissions on every request.
+function ProtectedRoute({ children, roles, perms }) {
   const { user, loading } = useAuth();
+  const { pathname } = useLocation();
   if (loading) return <div className="flex items-center justify-center h-screen text-gray-500">Loading…</div>;
   if (!user) return <Navigate to="/login" replace />;
+  if (user.mustChangePassword && pathname !== '/change-password') return <Navigate to="/change-password" replace />;
   if (roles && !roles.includes(user.role)) return <Navigate to="/dashboard" replace />;
+  if (perms && !can(user, perms)) return <Forbidden />;
   return children;
+}
+
+// Admin page guard: the permissions come from the shared page map (also used by the sidebar).
+function AdminRoute({ path, children }) {
+  return <ProtectedRoute roles={['Admin']} perms={ADMIN_PAGE_PERMS[path]}>{children}</ProtectedRoute>;
 }
 
 function AppRoutes() {
@@ -177,27 +192,29 @@ function AppRoutes() {
         <Route path="/teacher/leave" element={<ProtectedRoute roles={['Teacher']}><TeacherLeavePage /></ProtectedRoute>} />
         <Route path="/teacher/reports" element={<ProtectedRoute roles={['Teacher']}><TeacherReportsPage /></ProtectedRoute>} />
         <Route path="/teacher/settings" element={<ProtectedRoute roles={['Teacher']}><TeacherSettingsPage /></ProtectedRoute>} />
-        <Route path="/admin/faculties" element={<ProtectedRoute roles={['Admin']}><AdminFacultiesManagePage /></ProtectedRoute>} />
-        <Route path="/admin/departments" element={<ProtectedRoute roles={['Admin']}><AdminDepartmentsPage /></ProtectedRoute>} />
-        <Route path="/admin/programs" element={<ProtectedRoute roles={['Admin']}><AdminProgramsManagePage /></ProtectedRoute>} />
-        <Route path="/admin/courses" element={<ProtectedRoute roles={['Admin']}><AdminCatalogCoursesPage /></ProtectedRoute>} />
-        <Route path="/admin/courses/archived" element={<ProtectedRoute roles={['Admin']}><AdminArchivedCoursesPage /></ProtectedRoute>} />
-        <Route path="/admin/courses/:id" element={<ProtectedRoute roles={['Admin']}><AdminCatalogCourseDetailPage /></ProtectedRoute>} />
-        <Route path="/admin/sessions" element={<ProtectedRoute roles={['Admin']}><AdminSessionsManagePage /></ProtectedRoute>} />
-        <Route path="/admin/sections" element={<ProtectedRoute roles={['Admin']}><AdminSectionsPage /></ProtectedRoute>} />
-        <Route path="/admin/offerings" element={<ProtectedRoute roles={['Admin']}><AdminOfferingsPage /></ProtectedRoute>} />
-        <Route path="/admin/allocation" element={<ProtectedRoute roles={['Admin']}><AdminAllocationPage /></ProtectedRoute>} />
-        <Route path="/admin/enrollment" element={<ProtectedRoute roles={['Admin']}><AdminEnrollmentPage /></ProtectedRoute>} />
-        <Route path="/admin/users" element={<ProtectedRoute roles={['Admin']}><AdminUsersManagePage /></ProtectedRoute>} />
-        <Route path="/admin/roles" element={<ProtectedRoute roles={['Admin']}><AdminRolesPermissionsPage /></ProtectedRoute>} />
-        <Route path="/admin/teachers" element={<ProtectedRoute roles={['Admin']}><AdminTeachersDashboard /></ProtectedRoute>} />
-        <Route path="/admin/teachers/add" element={<ProtectedRoute roles={['Admin']}><AdminAddFaculty /></ProtectedRoute>} />
-        <Route path="/admin/students" element={<ProtectedRoute roles={['Admin']}><AdminStudentsPage /></ProtectedRoute>} />
-        <Route path="/admin/exams" element={<ProtectedRoute roles={['Admin']}><AdminExamsPage /></ProtectedRoute>} />
-        <Route path="/admin/attendance" element={<ProtectedRoute roles={['Admin']}><AdminAttendancePage /></ProtectedRoute>} />
-        <Route path="/admin/announcements" element={<ProtectedRoute roles={['Admin']}><AdminAnnouncementsPage /></ProtectedRoute>} />
-        <Route path="/admin/reports" element={<ProtectedRoute roles={['Admin']}><AdminReportsPage /></ProtectedRoute>} />
-        <Route path="/admin/settings" element={<ProtectedRoute roles={['Admin']}><AdminSettingsPage /></ProtectedRoute>} />
+        <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
+        <Route path="/admin/faculties" element={<AdminRoute path="/admin/faculties"><AdminFacultiesManagePage /></AdminRoute>} />
+        <Route path="/admin/departments" element={<AdminRoute path="/admin/departments"><AdminDepartmentsPage /></AdminRoute>} />
+        <Route path="/admin/programs" element={<AdminRoute path="/admin/programs"><AdminProgramsManagePage /></AdminRoute>} />
+        <Route path="/admin/courses" element={<AdminRoute path="/admin/courses"><AdminCatalogCoursesPage /></AdminRoute>} />
+        <Route path="/admin/courses/archived" element={<AdminRoute path="/admin/courses"><AdminArchivedCoursesPage /></AdminRoute>} />
+        <Route path="/admin/courses/:id" element={<AdminRoute path="/admin/courses"><AdminCatalogCourseDetailPage /></AdminRoute>} />
+        <Route path="/admin/sessions" element={<AdminRoute path="/admin/sessions"><AdminSessionsManagePage /></AdminRoute>} />
+        <Route path="/admin/sections" element={<AdminRoute path="/admin/sections"><AdminSectionsPage /></AdminRoute>} />
+        <Route path="/admin/offerings" element={<AdminRoute path="/admin/offerings"><AdminOfferingsPage /></AdminRoute>} />
+        <Route path="/admin/allocation" element={<AdminRoute path="/admin/allocation"><AdminAllocationPage /></AdminRoute>} />
+        <Route path="/admin/enrollment" element={<AdminRoute path="/admin/enrollment"><AdminEnrollmentPage /></AdminRoute>} />
+        <Route path="/admin/users" element={<AdminRoute path="/admin/users"><AdminUsersManagePage /></AdminRoute>} />
+        <Route path="/admin/roles" element={<AdminRoute path="/admin/roles"><AdminRolesPermissionsPage /></AdminRoute>} />
+        <Route path="/admin/audit-logs" element={<AdminRoute path="/admin/audit-logs"><AdminAuditLogsPage /></AdminRoute>} />
+        <Route path="/admin/teachers" element={<AdminRoute path="/admin/teachers"><AdminTeachersDashboard /></AdminRoute>} />
+        <Route path="/admin/teachers/add" element={<AdminRoute path="/admin/teachers/add"><AdminAddFaculty /></AdminRoute>} />
+        <Route path="/admin/students" element={<AdminRoute path="/admin/students"><AdminStudentsPage /></AdminRoute>} />
+        <Route path="/admin/exams" element={<AdminRoute path="/admin/exams"><AdminExamsPage /></AdminRoute>} />
+        <Route path="/admin/attendance" element={<AdminRoute path="/admin/attendance"><AdminAttendancePage /></AdminRoute>} />
+        <Route path="/admin/announcements" element={<AdminRoute path="/admin/announcements"><AdminAnnouncementsPage /></AdminRoute>} />
+        <Route path="/admin/reports" element={<AdminRoute path="/admin/reports"><AdminReportsPage /></AdminRoute>} />
+        <Route path="/admin/settings" element={<AdminRoute path="/admin/settings"><AdminSettingsPage /></AdminRoute>} />
       </Routes>
       {user && <FloatingChatbot />}
     </>

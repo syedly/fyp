@@ -9,6 +9,7 @@ const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const connectDB = require('./config/db');
 const errorHandler = require('./middleware/errorHandler');
+const { auditTrail } = require('./middleware/audit');
 
 const authRoutes = require('./routes/auth');
 const courseRoutes = require('./routes/courses');
@@ -22,6 +23,7 @@ const leaderboardRoutes = require('./routes/leaderboard');
 const teacherRoutes = require('./routes/teacher');
 const adminRoutes = require('./routes/admin');
 const academicRoutes = require('./routes/academic');
+const auditRoutes = require('./routes/audit');
 
 const app = express();
 
@@ -46,6 +48,9 @@ app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: 
 
 app.use(express.json({ limit: '1mb' }));
 
+// Who / what / when / IP for every authenticated create, update and delete (see middleware/audit.js).
+app.use(auditTrail);
+
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
 
 app.use('/api/auth', authRoutes);
@@ -63,6 +68,7 @@ app.use('/api/leaderboard', leaderboardRoutes);
 app.use('/api/teacher', teacherRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/academic', academicRoutes);
+app.use('/api/audit-logs', auditRoutes);
 
 app.use(errorHandler);
 

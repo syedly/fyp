@@ -1,6 +1,15 @@
 const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
 const User = require('../models/User');
-const { PERMISSIONS, ROLE_PRESETS, PERMISSION_GROUPS } = require('../constants/permissions');
+const Department = require('../models/Department');
+const {
+  PERMISSIONS, ROLE_PRESETS, PERMISSION_GROUPS, MODULE_GROUPS, OFFICE_PRESETS, SUB_ADMIN_OFFICES,
+  ADMIN_ASSIGNABLE, sanitizePermissions, isSuperAdmin, hasPermission,
+} = require('../constants/permissions');
+const { passwordProblem, generateTempPassword } = require('../services/passwords');
+const { disconnectUser } = require('../sockets');
+
+const ADMIN_TYPES = ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator'];
 
 function escapeRegex(s = '') {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -15,21 +24,92 @@ function publicUser(u) {
 }
 
 function permissionCatalog(req, res) {
-  res.json({ permissions: PERMISSIONS, presets: ROLE_PRESETS, groups: PERMISSION_GROUPS });
+  res.json({
+    permissions: PERMISSIONS,
+    presets: ROLE_PRESETS,
+    groups: PERMISSION_GROUPS,
+    moduleGroups: MODULE_GROUPS,
+    offices: SUB_ADMIN_OFFICES,
+    officePresets: OFFICE_PRESETS,
+    adminAssignable: ADMIN_ASSIGNABLE,
+  });
+}
+
+/** Which account roles the acting admin may see in the user list. */
+function visibleRoles(actor) {
+  if (isSuperAdmin(actor) || hasPermission(actor, 'admin.users.view')) return ['Admin', 'Teacher', 'Student'];
+  const roles = [];
+  if (hasPermission(actor, 'admin.teachers.view')) roles.push('Teacher');
+  if (hasPermission(actor, 'admin.students.view')) roles.push('Student');
+  return roles;
+}
+
+/**
+ * Only the Super Admin may touch admin accounts; other admins manage Teachers and Students.
+ * Returns an error message, or null when allowed.
+ */
+function guardTarget(actor, target) {
+  if (isSuperAdmin(actor)) return null;
+  if (target.role === 'Admin') return 'Only the Super Admin can manage admin accounts';
+  return null;
+}
+
+/** Validates and normalises admin-type fields. Returns { error } or { fields }. */
+async function adminFields(body, existing = {}) {
+  const adminType = body.adminType ?? existing.adminType ?? 'SubAdmin';
+  if (!ADMIN_TYPES.includes(adminType)) return { error: `adminType must be one of: ${ADMIN_TYPES.join(', ')}` };
+  const fields = { adminType, subAdminOffice: undefined };
+
+  if (adminType === 'SubAdmin') {
+    const office = body.subAdminOffice ?? existing.subAdminOffice;
+    if (!SUB_ADMIN_OFFICES.includes(office)) return { error: `A Sub Admin needs an office: ${SUB_ADMIN_OFFICES.join(', ')}` };
+    fields.subAdminOffice = office;
+  }
+  if (adminType === 'DepartmentCoordinator') {
+    const departmentId = body.departmentId !== undefined ? body.departmentId : existing.departmentId;
+    if (!departmentId || !(await Department.exists({ _id: departmentId }))) {
+      return { error: 'A Department Coordinator needs a valid department' };
+    }
+    fields.departmentId = departmentId;
+  }
+
+  if (adminType === 'SuperAdmin') {
+    fields.permissions = [];
+  } else if (Array.isArray(body.permissions)) {
+    fields.permissions = sanitizePermissions(body.permissions, ADMIN_ASSIGNABLE);
+  } else if (!existing._id || body.adminType || body.subAdminOffice) {
+    // New account, or type/office changed without explicit checkboxes: start from the preset.
+    fields.permissions = adminType === 'SubAdmin' ? OFFICE_PRESETS[fields.subAdminOffice] : ROLE_PRESETS[adminType];
+  }
+  return { fields };
+}
+
+/** Ends every session of a user: refresh token cleared (no new access tokens) and live sockets dropped. */
+function endSessions(req, user) {
+  user.refreshTokenHash = null;
+  disconnectUser(req.app.get('io'), user._id);
 }
 
 async function listUsers(req, res, next) {
   try {
+    const actor = req.adminUser;
+    const allowed = visibleRoles(actor);
     const q = {};
-    if (req.query.role) q.role = req.query.role;
+    if (req.query.role) {
+      if (!allowed.includes(req.query.role)) return res.json({ items: [] });
+      q.role = req.query.role;
+    } else {
+      q.role = mongoose.trusted({ $in: allowed });
+    }
     if (req.query.status) q.status = req.query.status;
     if (req.query.adminType) q.adminType = req.query.adminType;
+    if (req.query.subAdminOffice) q.subAdminOffice = req.query.subAdminOffice;
     if (req.query.search) {
       const r = new RegExp(escapeRegex(req.query.search), 'i');
-      q.$or = [{ name: r }, { email: r }];
+      q.$or = mongoose.trusted([{ name: r }, { email: r }]);
     }
-    if (req.adminUser?.adminType === 'DepartmentCoordinator' && req.adminUser.departmentId) {
-      q.departmentId = req.adminUser.departmentId;
+    if (actor?.adminType === 'DepartmentCoordinator' && actor.departmentId) {
+      q.departmentId = actor.departmentId;
     }
     const items = await User.find(q)
       .select('-passwordHash -refreshTokenHash')
@@ -43,36 +123,46 @@ async function listUsers(req, res, next) {
 
 async function createUser(req, res, next) {
   try {
-    const {
-      name, email, password, role, roles, adminType, permissions, departmentId, programId, status,
-    } = req.body || {};
-    if (!name?.trim() || !email?.trim() || !password || !role) {
-      return res.status(400).json({ error: 'Name, email, password, and role are required' });
-    }
-    if (!['Student', 'Teacher', 'Admin'].includes(role)) {
-      return res.status(400).json({ error: 'Invalid primary role' });
-    }
-    if (role === 'Admin' && adminType === 'SuperAdmin' && req.adminUser?.adminType !== 'SuperAdmin') {
-      return res.status(403).json({ error: 'Only Super Admin can create Super Admin accounts' });
+    const actor = req.adminUser;
+    const body = req.body;
+    const role = body.role;
+    if (role === 'Admin' && !isSuperAdmin(actor)) {
+      return res.status(403).json({ error: 'Only the Super Admin can create admin accounts', code: 'SUPER_ADMIN_ONLY' });
     }
 
-    const exists = await User.findOne({ email: email.trim().toLowerCase() });
-    if (exists) return res.status(409).json({ error: 'Email already registered' });
+    const email = body.email.trim().toLowerCase();
+    if (await User.exists({ email })) return res.status(409).json({ error: 'Email already registered' });
 
-    const passwordHash = await bcrypt.hash(String(password), 12);
-    const user = await User.create({
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      passwordHash,
+    let temporaryPassword = null;
+    let password = body.password;
+    if (!password) {
+      temporaryPassword = generateTempPassword();
+      password = temporaryPassword;
+    }
+    const problem = passwordProblem(password);
+    if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
+
+    const doc = {
+      name: body.name.trim(),
+      email,
+      passwordHash: await bcrypt.hash(String(password), 12),
       role,
-      roles: Array.isArray(roles) && roles.length ? roles : [role],
-      adminType: role === 'Admin' ? (adminType || 'AdminStaff') : null,
-      permissions: Array.isArray(permissions) ? permissions : (ROLE_PRESETS[adminType || role] || []),
-      departmentId: departmentId || null,
-      programId: programId || null,
-      status: status || 'Active',
-    });
-    res.status(201).json({ user: publicUser(user) });
+      roles: [role],
+      departmentId: body.departmentId || null,
+      programId: role === 'Student' ? body.programId || null : null,
+      status: body.status || 'Active',
+      mustChangePassword: body.mustChangePassword !== false,
+    };
+    if (role === 'Admin') {
+      const r = await adminFields(body);
+      if (r.error) return res.status(400).json({ error: r.error, code: 'VALIDATION_ERROR' });
+      Object.assign(doc, r.fields);
+    } else {
+      doc.permissions = ROLE_PRESETS[role];
+    }
+
+    const user = await User.create(doc);
+    res.status(201).json({ user: publicUser(user), temporaryPassword });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Email already registered' });
     next(err);
@@ -81,39 +171,61 @@ async function createUser(req, res, next) {
 
 async function updateUser(req, res, next) {
   try {
+    const actor = req.adminUser;
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
+    const denied = guardTarget(actor, user);
+    if (denied) return res.status(403).json({ error: denied, code: 'SUPER_ADMIN_ONLY' });
 
-    if (String(user._id) === String(req.user.sub) && req.body.permissions) {
-      // prevent self privilege escalation of permission list by non-super
-      if (req.adminUser?.adminType !== 'SuperAdmin') {
-        return res.status(403).json({ error: 'You cannot change your own permissions' });
+    const body = req.body;
+    const isSelf = String(user._id) === String(req.user.sub);
+    const wasAdmin = user.role === 'Admin';
+    const nextRole = body.role || user.role;
+    if ((nextRole === 'Admin') !== wasAdmin && !isSuperAdmin(actor)) {
+      return res.status(403).json({ error: 'Only the Super Admin can grant or remove admin access', code: 'SUPER_ADMIN_ONLY' });
+    }
+    if (isSelf) {
+      const samePerms = !Array.isArray(body.permissions) || isSuperAdmin(user)
+        || [...body.permissions].sort().join() === [...(user.permissions || [])].sort().join();
+      const changes = (body.role && body.role !== user.role)
+        || (body.adminType && body.adminType !== user.adminType)
+        || (body.subAdminOffice && body.subAdminOffice !== user.subAdminOffice)
+        || (body.status && body.status !== user.status)
+        || !samePerms;
+      if (changes) {
+        return res.status(403).json({ error: 'You cannot change your own role, permissions or status', code: 'SELF_CHANGE' });
       }
+      // Own profile edit: keep role / type / permissions exactly as they are.
+      delete body.role; delete body.adminType; delete body.subAdminOffice; delete body.permissions; delete body.status;
     }
 
-    const body = req.body || {};
     if (body.name != null) user.name = body.name.trim();
     if (body.email != null) user.email = body.email.trim().toLowerCase();
-    if (body.role && ['Student', 'Teacher', 'Admin'].includes(body.role)) user.role = body.role;
-    if (Array.isArray(body.roles)) user.roles = body.roles;
-    if (body.adminType !== undefined) {
-      if (body.adminType === 'SuperAdmin' && req.adminUser?.adminType !== 'SuperAdmin') {
-        return res.status(403).json({ error: 'Only Super Admin can assign Super Admin' });
-      }
-      user.adminType = user.role === 'Admin' ? body.adminType : null;
-    }
-    if (Array.isArray(body.permissions)) {
-      if (req.adminUser?.adminType !== 'SuperAdmin' && String(user._id) === String(req.user.sub)) {
-        return res.status(403).json({ error: 'Cannot grant yourself permissions' });
-      }
-      user.permissions = body.permissions;
-    }
-    if (body.departmentId !== undefined) user.departmentId = body.departmentId || null;
     if (body.programId !== undefined) user.programId = body.programId || null;
-    if (body.status) user.status = body.status;
+    if (body.departmentId !== undefined) user.departmentId = body.departmentId || null;
+    user.role = nextRole;
+    user.roles = [nextRole];
+
+    if (nextRole === 'Admin') {
+      const r = await adminFields(body, wasAdmin ? user : {});
+      if (r.error) return res.status(400).json({ error: r.error, code: 'VALIDATION_ERROR' });
+      Object.assign(user, r.fields);
+    } else {
+      user.permissions = ROLE_PRESETS[nextRole];
+    }
+
+    if (body.status && body.status !== user.status) {
+      user.status = body.status;
+      user.statusChangedAt = new Date();
+      user.statusChangedBy = req.user.sub;
+      if (body.status !== 'Active') endSessions(req, user);
+    }
     if (body.password) {
+      const problem = passwordProblem(body.password);
+      if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
       user.passwordHash = await bcrypt.hash(String(body.password), 12);
-      user.refreshTokenHash = null;
+      user.mustChangePassword = !isSelf;
+      endSessions(req, user);
     }
     await user.save();
     res.json({ user: publicUser(user) });
@@ -123,18 +235,52 @@ async function updateUser(req, res, next) {
   }
 }
 
-async function resetPassword(req, res, next) {
+/** Activate / deactivate / suspend. A non-active user cannot log in and is logged out everywhere at once. */
+async function setUserStatus(req, res, next) {
   try {
-    const { password } = req.body || {};
-    if (!password || String(password).length < 4) {
-      return res.status(400).json({ error: 'Password must be at least 4 characters' });
-    }
+    const actor = req.adminUser;
     const user = await User.findById(req.params.id);
     if (!user) return res.status(404).json({ error: 'User not found' });
-    user.passwordHash = await bcrypt.hash(String(password), 12);
-    user.refreshTokenHash = null;
+    if (String(user._id) === String(req.user.sub)) {
+      return res.status(403).json({ error: 'You cannot change your own status', code: 'SELF_CHANGE' });
+    }
+    const denied = guardTarget(actor, user);
+    if (denied) return res.status(403).json({ error: denied, code: 'SUPER_ADMIN_ONLY' });
+
+    const { status, reason } = req.body;
+    user.status = status;
+    user.statusReason = (reason || '').trim();
+    user.statusChangedAt = new Date();
+    user.statusChangedBy = req.user.sub;
+    if (status !== 'Active') endSessions(req, user);
     await user.save();
-    res.json({ success: true, message: 'Password reset' });
+    res.json({ user: publicUser(user) });
+  } catch (err) { next(err); }
+}
+
+/** Sets a new password (given, or a generated one returned once). The user must change it at next login. */
+async function resetPassword(req, res, next) {
+  try {
+    const actor = req.adminUser;
+    const user = await User.findById(req.params.id);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const denied = guardTarget(actor, user);
+    if (denied) return res.status(403).json({ error: denied, code: 'SUPER_ADMIN_ONLY' });
+
+    let temporaryPassword = null;
+    let password = req.body.password;
+    if (!password) {
+      temporaryPassword = generateTempPassword();
+      password = temporaryPassword;
+    }
+    const problem = passwordProblem(password);
+    if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
+
+    user.passwordHash = await bcrypt.hash(String(password), 12);
+    user.mustChangePassword = true;
+    endSessions(req, user);
+    await user.save();
+    res.json({ success: true, message: 'Password reset. The user must choose a new one at next login.', temporaryPassword });
   } catch (err) { next(err); }
 }
 
@@ -143,5 +289,6 @@ module.exports = {
   listUsers,
   createUser,
   updateUser,
+  setUserStatus,
   resetPassword,
 };
