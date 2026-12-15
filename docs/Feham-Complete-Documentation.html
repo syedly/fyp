@@ -1,0 +1,679 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Feham — Complete Web Documentation</title>
+  <style>
+    @page { size: A4; margin: 18mm 16mm; }
+    :root {
+      --teal: #0d8f84;
+      --teal-bright: #14a89a;
+      --teal-deep: #0b726b;
+      --navy: #1e2f4d;
+      --bg: #f3f6f8;
+      --line: #d9e2ee;
+      --muted: #5a6b7d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Source Sans 3", Arial, sans-serif;
+      color: var(--navy);
+      line-height: 1.55;
+      font-size: 10.5pt;
+      background: #fff;
+    }
+    h1, h2, h3, h4 {
+      font-family: "Segoe UI Semibold", "Manrope", Arial, sans-serif;
+      color: var(--navy);
+      line-height: 1.25;
+      page-break-after: avoid;
+    }
+    h1 { font-size: 22pt; margin: 0 0 8pt; }
+    h2 {
+      font-size: 14pt;
+      margin: 22pt 0 8pt;
+      padding-bottom: 4pt;
+      border-bottom: 2px solid var(--teal);
+    }
+    h3 { font-size: 11.5pt; margin: 14pt 0 6pt; color: var(--teal-deep); }
+    h4 { font-size: 10.5pt; margin: 10pt 0 4pt; }
+    p { margin: 0 0 8pt; }
+    ul, ol { margin: 0 0 10pt; padding-left: 18pt; }
+    li { margin-bottom: 3pt; }
+    a { color: var(--teal); text-decoration: none; }
+    .cover {
+      min-height: 240mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 24pt;
+      border: 1px solid var(--line);
+      border-radius: 12pt;
+      background:
+        radial-gradient(700px 320px at 10% 0%, rgba(46, 191, 176, 0.18), transparent 55%),
+        linear-gradient(180deg, #f7fafb 0%, #fff 100%);
+      page-break-after: always;
+    }
+    .cover-badge {
+      display: inline-block;
+      background: #e7f7f5;
+      color: var(--teal-deep);
+      font-weight: 700;
+      font-size: 9pt;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 4pt 10pt;
+      border-radius: 999px;
+      margin-bottom: 14pt;
+    }
+    .cover h1 { font-size: 28pt; }
+    .cover .subtitle { font-size: 13pt; color: var(--muted); max-width: 420pt; }
+    .cover-meta {
+      margin-top: 28pt;
+      display: grid;
+      gap: 4pt;
+      font-size: 10pt;
+      color: var(--muted);
+    }
+    .logo-row {
+      display: flex;
+      gap: 16pt;
+      align-items: center;
+      margin: 18pt 0 8pt;
+      flex-wrap: wrap;
+    }
+    .logo-row img {
+      max-height: 64px;
+      width: auto;
+      object-fit: contain;
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 8pt;
+      padding: 6pt 10pt;
+    }
+    .toc { page-break-after: always; }
+    .toc ol { font-size: 11pt; }
+    .toc li { margin-bottom: 5pt; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0 0 12pt;
+      font-size: 9.5pt;
+      page-break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid var(--line);
+      padding: 6pt 7pt;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #eef8f7;
+      color: var(--navy);
+      font-weight: 700;
+    }
+    tr:nth-child(even) td { background: #fafcfd; }
+    .swatch {
+      display: inline-block;
+      width: 14pt;
+      height: 14pt;
+      border-radius: 3pt;
+      border: 1px solid rgba(0,0,0,0.12);
+      vertical-align: middle;
+      margin-right: 6pt;
+    }
+    .callout {
+      background: #eef8f7;
+      border-left: 3pt solid var(--teal);
+      padding: 8pt 10pt;
+      margin: 10pt 0;
+      border-radius: 0 6pt 6pt 0;
+    }
+    .warn {
+      background: #fff7e8;
+      border-left-color: #f59e0b;
+    }
+    .tree {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 8.5pt;
+      background: #f7fafb;
+      border: 1px solid var(--line);
+      border-radius: 8pt;
+      padding: 10pt 12pt;
+      white-space: pre;
+      overflow: hidden;
+      line-height: 1.4;
+      page-break-inside: avoid;
+    }
+    .kpi {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8pt;
+      margin: 10pt 0 14pt;
+    }
+    .kpi div {
+      border: 1px solid var(--line);
+      border-radius: 8pt;
+      padding: 8pt 10pt;
+      background: #fff;
+    }
+    .kpi strong { display: block; font-size: 12pt; color: var(--teal-deep); }
+    .kpi span { font-size: 9pt; color: var(--muted); }
+    .footer-note {
+      margin-top: 18pt;
+      font-size: 8.5pt;
+      color: var(--muted);
+      border-top: 1px solid var(--line);
+      padding-top: 8pt;
+    }
+    .section { page-break-inside: avoid; }
+  </style>
+</head>
+<body>
+
+  <!-- COVER -->
+  <section class="cover">
+    <div class="cover-badge">Final Year Project Documentation</div>
+    <div class="logo-row">
+      <img src="../client/public/feham-logo.png" alt="Feham logo" />
+      <img src="../client/public/favicon.svg" alt="Feham favicon mark" style="height:48px;padding:8pt;" />
+    </div>
+    <h1>Feham Web Platform</h1>
+    <p class="subtitle">
+      Complete product, branding, design-system, architecture, feature, and file-structure documentation
+      for the Feham Learning Management System with AI Quiz Generation.
+    </p>
+    <div class="cover-meta">
+      <div><strong>Product name:</strong> Feham</div>
+      <div><strong>Type:</strong> Web LMS + AI Quiz Platform (Teacher &amp; Student portals)</div>
+      <div><strong>Stack:</strong> React (Vite) · Node/Express · MongoDB · FastAPI/Gemini</div>
+      <div><strong>Document version:</strong> 1.0 · December 2026</div>
+      <div><strong>Audience:</strong> FYP evaluators, developers, and project maintainers</div>
+    </div>
+  </section>
+
+  <!-- TOC -->
+  <section class="toc">
+    <h1>Table of Contents</h1>
+    <ol>
+      <li>Project Overview</li>
+      <li>Brand Identity (Name, Logo, Meaning)</li>
+      <li>Colour System &amp; Visual Design</li>
+      <li>Typography &amp; UI Language</li>
+      <li>System Architecture</li>
+      <li>User Roles &amp; Portals</li>
+      <li>Feature Catalogue (Teacher)</li>
+      <li>Feature Catalogue (Student)</li>
+      <li>AI Capabilities (Feham AI)</li>
+      <li>Screens &amp; Routes Map</li>
+      <li>Complete File Structure</li>
+      <li>Database Models</li>
+      <li>APIs &amp; Realtime Services</li>
+      <li>Environment &amp; Ports</li>
+      <li>Demo Accounts &amp; Running the App</li>
+      <li>Security &amp; HCI Notes</li>
+      <li>Known Limitations</li>
+      <li>Glossary</li>
+    </ol>
+  </section>
+
+  <!-- 1 -->
+  <h2>1. Project Overview</h2>
+  <p>
+    <strong>Feham</strong> is a full-stack Learning Management System (LMS) built as a Final Year Project.
+    It helps teachers run courses, lectures, attendance, live quizzes, gradebooks, timetables and student risk tracking,
+    while students join courses, take quizzes, check in for attendance, track grades/streaks, shop in a marketplace,
+    and chat with an AI study assistant.
+  </p>
+  <div class="kpi">
+    <div><strong>3 services</strong><span>React client · Express API · FastAPI AI engine</span></div>
+    <div><strong>2 portals</strong><span>Teacher dashboard · Student dashboard</span></div>
+    <div><strong>AI-first quizzes</strong><span>Topic, PDF, URL, YouTube → Gemini</span></div>
+    <div><strong>Realtime</strong><span>Socket.io live quiz monitor &amp; attendance</span></div>
+  </div>
+  <div class="callout">
+    <strong>Product promise:</strong> one Feham workspace where teaching operations, assessment, and AI assistance stay connected —
+    without needing separate tools for quizzes, attendance, and tutoring chat.
+  </div>
+
+  <!-- 2 -->
+  <h2>2. Brand Identity</h2>
+  <h3>2.1 Name</h3>
+  <p>
+    <strong>Feham</strong> (Arabic/Urdu-rooted sense of “understanding / comprehension”) signals that the platform is about
+    <em>understanding</em>, not just content delivery. The wordmark is always written <strong>Feham</strong> (title case) in UI,
+    and <strong>FEHAM</strong> in uppercase lockups where the logo plate is shown.
+  </p>
+
+  <h3>2.2 Logo assets (files)</h3>
+  <table>
+    <thead>
+      <tr><th>Asset</th><th>Path</th><th>Use</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Primary logo (transparent)</td>
+        <td><code>client/public/feham-logo.png</code></td>
+        <td>Default BrandMark in dashboards &amp; chrome</td>
+      </tr>
+      <tr>
+        <td>Light-plate logo</td>
+        <td><code>client/public/feham-logo-light.png</code></td>
+        <td>Auth / light backgrounds (<code>BrandMark variant="light"</code>)</td>
+      </tr>
+      <tr>
+        <td>Original dark logo</td>
+        <td><code>client/public/feham-logo-original-dark.png</code></td>
+        <td>Archive / alternate dark treatment</td>
+      </tr>
+      <tr>
+        <td>Favicon / app icon</td>
+        <td><code>client/public/favicon.svg</code></td>
+        <td>Browser tab icon — chart rising with teal accent arrow</td>
+      </tr>
+      <tr>
+        <td>Teacher hero imagery</td>
+        <td><code>feham-teacher-hero.png / .jpg</code></td>
+        <td>Marketing / teacher visual surfaces</td>
+      </tr>
+      <tr>
+        <td>Feham AI robot</td>
+        <td><code>client/public/feham-ai-robot.jpg</code></td>
+        <td>Floating “Ask Feham AI” assistant identity</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="logo-row">
+    <img src="../client/public/feham-logo.png" alt="Feham primary logo" />
+    <img src="../client/public/feham-logo-light.png" alt="Feham light logo" />
+    <img src="../client/public/favicon.svg" alt="Favicon" style="height:52px;" />
+  </div>
+
+  <h3>2.3 Logo design language</h3>
+  <ul>
+    <li><strong>Mark idea:</strong> an upward performance chart (learning progress) with a teal growth arrow.</li>
+    <li><strong>Favicon geometry:</strong> rounded square plate <code>#eef8f7</code>; navy path nodes; teal peak + arrow.</li>
+    <li><strong>Component:</strong> <code>BrandMark.jsx</code> sizes — <code>sm</code>, <code>md</code>, <code>lg</code>, <code>hero</code>, <code>panel</code>.</li>
+    <li><strong>Accessibility:</strong> image <code>alt="Feham"</code>; linked marks use visible focus ring in teal.</li>
+  </ul>
+
+  <h3>2.4 Brand voice in UI</h3>
+  <ul>
+    <li>Friendly, direct teacher/student language (e.g. “Salaam”, “Ask Feham AI”).</li>
+    <li>Action labels are concrete: “Take Attendance”, “Create New Class”, “Open Gradebook”.</li>
+    <li>Status chips are plain English: On Track, High Risk, Top Performer, Needs Attention.</li>
+  </ul>
+
+  <!-- 3 -->
+  <h2>3. Colour System &amp; Visual Design</h2>
+  <p>
+    Feham uses a <strong>navy + teal</strong> design system (HCI-friendly density, soft cards, light gray canvas).
+    Primary interactive colour is teal; structure/text colour is navy.
+  </p>
+
+  <h3>3.1 Core brand colours</h3>
+  <table>
+    <thead><tr><th>Token / role</th><th>Hex</th><th>Sample</th><th>Where used</th></tr></thead>
+    <tbody>
+      <tr><td>Teal primary</td><td><code>#0d8f84</code></td><td><span class="swatch" style="background:#0d8f84"></span> Active nav, links, charts</td></tr>
+      <tr><td>Teal bright</td><td><code>#14a89a</code></td><td><span class="swatch" style="background:#14a89a"></span> Buttons, gradients, accents</td></tr>
+      <tr><td>Teal deep</td><td><code>#0b726b</code></td><td><span class="swatch" style="background:#0b726b"></span> Hover / emphasis text</td></tr>
+      <tr><td>Teal mid (scale)</td><td><code>#2ebfb0</code></td><td><span class="swatch" style="background:#2ebfb0"></span> Favicon peak, highlights</td></tr>
+      <tr><td>Navy</td><td><code>#1e2f4d</code></td><td><span class="swatch" style="background:#1e2f4d"></span> Headings, body text, favicon base</td></tr>
+      <tr><td>Canvas / page bg</td><td><code>#f3f6f8</code></td><td><span class="swatch" style="background:#f3f6f8"></span> Dashboard background</td></tr>
+      <tr><td>Card white</td><td><code>#ffffff</code></td><td><span class="swatch" style="background:#ffffff"></span> Panels, tables, metric cards</td></tr>
+      <tr><td>Mint wash</td><td><code>#e7f7f5</code> / <code>#eef8f7</code></td><td><span class="swatch" style="background:#e7f7f5"></span> Icon chips, favicon plate</td></tr>
+      <tr><td>Muted text</td><td><code>#5a6b7d</code></td><td><span class="swatch" style="background:#5a6b7d"></span> Subtitles, hints</td></tr>
+      <tr><td>Hairline / borders</td><td><code>rgba(30,47,77,0.08)</code></td><td>Card edges, dividers</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.2 Semantic / status colours</h3>
+  <table>
+    <thead><tr><th>Meaning</th><th>Hex</th><th>UI examples</th></tr></thead>
+    <tbody>
+      <tr><td>Success / On Track</td><td><code>#0d8f84</code> on <code>#e7f7f5</code></td><td>Attendance good bars, success pills</td></tr>
+      <tr><td>Warning / Needs Attention</td><td><code>#f59e0b</code> / <code>#b45309</code></td><td>Risk warning chips, amber reminders</td></tr>
+      <tr><td>Danger / High Risk</td><td><code>#ef4444</code> / <code>#b91c1c</code></td><td>Low attendance bars, high-risk status</td></tr>
+      <tr><td>Top performer accent</td><td>Indigo-ish <code>#4338ca</code> on soft wash</td><td>Top Performer status pills</td></tr>
+      <tr><td>Logout / destructive text</td><td>Red family</td><td>Logout control in teacher top bar</td></tr>
+    </tbody>
+  </table>
+
+  <h3>3.3 Gradients &amp; atmosphere</h3>
+  <ul>
+    <li><strong>Primary button gradient:</strong> <code>linear-gradient(135deg, #14a89a, #0d8f84)</code></li>
+    <li><strong>Avatar / brand chip:</strong> <code>linear-gradient(135deg, #14a89a, #1e2f4d)</code></li>
+    <li><strong>Page atmosphere:</strong> soft teal + navy radial washes over light gray vertical gradient (see <code>index.css</code> body).</li>
+  </ul>
+
+  <h3>3.4 Layout chrome (Teacher portal)</h3>
+  <ul>
+    <li><strong>Left sidebar:</strong> white/light panel, active item = solid teal fill + white label.</li>
+    <li><strong>Top bar:</strong> sticky frosted white, pill search, icons, user chip, optional “+ Add Student”, Logout.</li>
+    <li><strong>Main:</strong> metrics, tabs, tables/cards.</li>
+    <li><strong>Right rail (≥1100px):</strong> Calendar, insights charts, reminders / activities.</li>
+    <li><strong>FAB:</strong> “Ask Feham AI ✨” floating assistant.</li>
+  </ul>
+
+  <!-- 4 -->
+  <h2>4. Typography &amp; UI Language</h2>
+  <table>
+    <thead><tr><th>Role</th><th>Font</th><th>Usage</th></tr></thead>
+    <tbody>
+      <tr><td>Body / UI</td><td><strong>Source Sans 3</strong></td><td>Paragraphs, forms, tables, navigation</td></tr>
+      <tr><td>Display / titles</td><td><strong>Manrope</strong> (500–800)</td><td>Page titles, metric numbers, brand wordmarks</td></tr>
+      <tr><td>Urdu support</td><td><strong>Noto Nastaliq Urdu</strong></td><td>Loaded for bilingual / Urdu content needs</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Icons: <strong>lucide-react</strong> (thin line icons).</li>
+    <li>Corner radius: typically 8–16px on cards; pills for tabs/status.</li>
+    <li>Shadows: soft diffused drops (not heavy multi-layer glow).</li>
+    <li>Motion: light hover lift (~2px) on metric/class cards; image zoom ~1.03 in lecture thumbs.</li>
+  </ul>
+
+  <!-- 5 -->
+  <h2>5. System Architecture</h2>
+  <p>Feham is three cooperating services:</p>
+  <table>
+    <thead><tr><th>Service</th><th>Tech</th><th>Default port</th><th>Responsibility</th></tr></thead>
+    <tbody>
+      <tr><td>Client</td><td>React 19, Vite, Tailwind v4, React Router</td><td>5173</td><td>All UI (Teacher + Student)</td></tr>
+      <tr><td>API Server</td><td>Node 22+, Express 5, Mongoose, Socket.io, JWT</td><td>5000</td><td>Auth, data, payments, realtime</td></tr>
+      <tr><td>AI Engine</td><td>Python 3.12, FastAPI, Gemini</td><td>8000</td><td>Quiz generation + chatbot SSE (stateless)</td></tr>
+      <tr><td>Database</td><td>MongoDB (Atlas or local)</td><td>—</td><td>Source of truth for all persisted data</td></tr>
+    </tbody>
+  </table>
+  <div class="callout">
+    <strong>Important design rule:</strong> the AI engine never writes to MongoDB. The Node server owns persistence.
+    Client → Server for CRUD; Client → AI engine for chat streaming; Server → AI engine for quiz generation.
+    Both server and AI engine verify the same <code>JWT_SECRET</code>.
+  </div>
+
+  <!-- 6 -->
+  <h2>6. User Roles &amp; Portals</h2>
+  <h3>6.1 Teacher</h3>
+  <ul>
+    <li>Shell: <code>TeacherDashLayout</code> (sidebar + top bar + optional right rail).</li>
+    <li>Home: Teacher Dashboard with schedule, reminders, quick actions.</li>
+    <li>Deep modules: My Classes, Students &amp; Roster, Attendance, Lessons, Quizzes, Gradebook, Timetable, Leave, Reports, Settings.</li>
+  </ul>
+  <h3>6.2 Student</h3>
+  <ul>
+    <li>Shell: student dashboard / AppShell patterns.</li>
+    <li>Browse/join courses, take quizzes, check in, view grades, marketplace, leaderboard, AI chat.</li>
+  </ul>
+  <h3>6.3 Auth</h3>
+  <ul>
+    <li>Register / Login with JWT access token + HttpOnly refresh cookie.</li>
+    <li>Role-based route guards in <code>App.jsx</code> (<code>ProtectedRoute</code>).</li>
+  </ul>
+
+  <!-- 7 -->
+  <h2>7. Feature Catalogue — Teacher</h2>
+  <table>
+    <thead><tr><th>Feature</th><th>What it does</th><th>Key UI / route</th></tr></thead>
+    <tbody>
+      <tr><td>Dashboard</td><td>Overview, today’s schedule, reminders, quick links</td><td><code>/dashboard</code></td></tr>
+      <tr><td>My Classes</td><td>Class metrics, overview cards, lectures/attendance/grade tabs, insights rail</td><td><code>/teacher/classes</code></td></tr>
+      <tr><td>Course workspace</td><td>Per-course lectures, quizzes, roster, attendance, gradebook</td><td><code>/courses/:id</code></td></tr>
+      <tr><td>Students &amp; Roster</td><td>Cross-course roster, risk status, filters, CSV export, enrol by email</td><td><code>/teacher/students</code></td></tr>
+      <tr><td>Attendance</td><td>Open timed check-in window + optional geofence; live check-ins</td><td><code>/courses/:id/attendance</code></td></tr>
+      <tr><td>Lesson Plans</td><td>Aggregate lectures across courses</td><td><code>/teacher/lessons</code></td></tr>
+      <tr><td>AI / Live quizzes</td><td>Create manual or AI quizzes; go live with code; live monitor</td><td><code>/quiz/create</code>, live monitor</td></tr>
+      <tr><td>Gradebook</td><td>Course scores + manual overrides</td><td><code>/gradebook/:courseId</code></td></tr>
+      <tr><td>Timetable</td><td>Weekly slots feeding dashboard calendar/schedule</td><td><code>/teacher/timetable</code></td></tr>
+      <tr><td>Leave management</td><td>Pending leave requests approve/reject</td><td><code>/teacher/leave</code></td></tr>
+      <tr><td>Reports / Settings</td><td>Analytics hub + teacher preferences</td><td><code>/teacher/reports</code>, <code>/settings</code></td></tr>
+      <tr><td>Feham AI FAB</td><td>Floating assistant panel for teaching help</td><td>Global floating UI</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 8 -->
+  <h2>8. Feature Catalogue — Student</h2>
+  <table>
+    <thead><tr><th>Feature</th><th>What it does</th><th>Route</th></tr></thead>
+    <tbody>
+      <tr><td>Dashboard</td><td>Streak, study minutes, enrolled courses, actions</td><td><code>/dashboard</code></td></tr>
+      <tr><td>Browse courses</td><td>Catalogue; join free / buy paid</td><td><code>/courses/browse</code></td></tr>
+      <tr><td>Take quiz</td><td>Timed/live attempt; tab-switch anti-cheat</td><td><code>/quiz/:id/take</code></td></tr>
+      <tr><td>Join by code</td><td>Enter 6-digit live quiz code</td><td><code>/quiz/join</code></td></tr>
+      <tr><td>My grades</td><td>Per-course averages</td><td><code>/grades</code></td></tr>
+      <tr><td>Attendance check-in</td><td>Code + optional geolocation</td><td><code>/courses/:id/attendance</code></td></tr>
+      <tr><td>Marketplace</td><td>Books/guides/course access; demo or Stripe checkout</td><td><code>/marketplace</code></td></tr>
+      <tr><td>Leaderboard</td><td>Global / course rankings</td><td><code>/leaderboard</code></td></tr>
+      <tr><td>Study chatbot</td><td>SSE chat; refuses answers during active quiz</td><td>Floating chatbot</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 9 -->
+  <h2>9. AI Capabilities (Feham AI)</h2>
+  <ul>
+    <li><strong>Quiz generation inputs:</strong> topic text, PDF upload, web URL scrape, YouTube captions.</li>
+    <li><strong>Model:</strong> Google Gemini via <code>google-genai</code> with a fallback model chain.</li>
+    <li><strong>Chatbot:</strong> streams answers (SSE); keeps short conversation memory; concept help only during quizzes.</li>
+    <li><strong>Identity:</strong> robot avatar + “Ask Feham AI ✨” pill; sidebar promo card “Meet Feham AI”.</li>
+  </ul>
+
+  <!-- 10 -->
+  <h2>10. Screens &amp; Routes Map</h2>
+  <table>
+    <thead><tr><th>Path</th><th>Audience</th><th>Screen</th></tr></thead>
+    <tbody>
+      <tr><td><code>/login</code>, <code>/register</code></td><td>Public</td><td>Auth</td></tr>
+      <tr><td><code>/dashboard</code></td><td>Both</td><td>Role-specific dashboard</td></tr>
+      <tr><td><code>/teacher/classes</code></td><td>Teacher</td><td>My Classes</td></tr>
+      <tr><td><code>/teacher/students</code></td><td>Teacher</td><td>Students &amp; Roster</td></tr>
+      <tr><td><code>/teacher/attendance</code></td><td>Teacher</td><td>Attendance hub</td></tr>
+      <tr><td><code>/teacher/lessons</code></td><td>Teacher</td><td>Lesson plans</td></tr>
+      <tr><td><code>/teacher/gradebook</code></td><td>Teacher</td><td>Gradebook hub</td></tr>
+      <tr><td><code>/teacher/timetable</code></td><td>Teacher</td><td>Timetable editor</td></tr>
+      <tr><td><code>/teacher/leave</code></td><td>Teacher</td><td>Leave management</td></tr>
+      <tr><td><code>/teacher/reports</code></td><td>Teacher</td><td>Reports</td></tr>
+      <tr><td><code>/teacher/settings</code></td><td>Teacher</td><td>Settings</td></tr>
+      <tr><td><code>/courses/:id</code></td><td>Both</td><td>Course detail / teacher workspace</td></tr>
+      <tr><td><code>/courses/:id/attendance</code></td><td>Both</td><td>Attendance open / check-in</td></tr>
+      <tr><td><code>/gradebook/:courseId</code></td><td>Teacher</td><td>Course gradebook</td></tr>
+      <tr><td><code>/quiz/create</code></td><td>Teacher/Student</td><td>Quiz builder (AI/manual)</td></tr>
+      <tr><td><code>/quiz/:id/live-monitor</code></td><td>Teacher</td><td>Live submissions monitor</td></tr>
+      <tr><td><code>/marketplace</code></td><td>Public/Auth</td><td>Storefront</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 11 -->
+  <h2>11. Complete File Structure</h2>
+  <p>Repository root: <code>fyp/</code> (Feham monorepo).</p>
+  <div class="tree">fyp/
+├── README.md                 # Setup, features, troubleshooting
+├── DEMO.md                   # Presentation / demo script
+├── IMPLEMENTATION_STATUS.md  # Build status checklist
+├── package.json              # Root scripts (concurrently: server+client+ai)
+├── start-feham.ps1           # Windows helper start
+├── architecture/             # Design docs 00–12
+│   ├── 00-README.md
+│   ├── 01-architecture.md
+│   ├── 02-database-schemas.md
+│   ├── 03-auth-and-rbac.md
+│   ├── 04-node-backend-api.md
+│   ├── 05-ai-engine-fastapi.md
+│   ├── 06-quiz-engine-flows.md
+│   ├── 07-payments-stripe.md
+│   ├── 08-frontend-react.md
+│   ├── 09-realtime-websockets-anticheat.md
+│   ├── 10-environment-config.md
+│   ├── 11-implementation-roadmap.md
+│   └── 12-as-built-changes.md
+├── docs/                     # This documentation pack
+├── client/                   # React SPA
+│   ├── public/
+│   │   ├── favicon.svg
+│   │   ├── feham-logo.png
+│   │   ├── feham-logo-light.png
+│   │   ├── feham-logo-original-dark.png
+│   │   ├── feham-ai-robot.jpg
+│   │   └── feham-teacher-hero.*
+│   ├── src/
+│   │   ├── App.jsx           # Routes + guards
+│   │   ├── main.jsx
+│   │   ├── index.css         # Design system + portal CSS
+│   │   ├── components/
+│   │   │   ├── BrandMark.jsx
+│   │   │   ├── TeacherDashLayout.jsx
+│   │   │   ├── TeacherDashboard.jsx
+│   │   │   ├── StudentDashboard.jsx
+│   │   │   ├── FloatingChatbot.jsx
+│   │   │   ├── AuthShell.jsx / AppShell.jsx
+│   │   │   └── ui.jsx
+│   │   ├── pages/            # All screens (see list above)
+│   │   ├── context/          # AuthContext, SocketContext
+│   │   ├── hooks/
+│   │   └── lib/              # api.js, teacherStore.js, youtube.js
+│   └── package.json
+├── server/                   # Express API
+│   ├── src/
+│   │   ├── index.js / app.js
+│   │   ├── config/db.js
+│   │   ├── models/           # User, Course, Quiz, …
+│   │   ├── routes/           # REST routers
+│   │   ├── controllers/
+│   │   ├── middleware/       # auth, rbac, validate
+│   │   ├── services/         # email, fulfilment, quizAccess
+│   │   ├── sockets/          # Socket.io rooms
+│   │   └── scripts/          # seed.js, seed-demo.js
+│   └── storage/products/     # Sample marketplace files
+└── ai-engine/                # FastAPI
+    ├── app/
+    │   ├── main.py
+    │   ├── core/             # auth, config, rate_limit
+    │   ├── routers/          # chatbot, quiz_generation
+    │   ├── schemas/
+    │   └── services/         # gemini, pdf, url, youtube
+    └── requirements.txt</div>
+
+  <h3>11.1 Key frontend pages (Teacher dashboards)</h3>
+  <ul>
+    <li><code>TeacherClassesDashboard.jsx</code> — My Classes (metrics, class cards, insights).</li>
+    <li><code>TeacherStudentsDashboard.jsx</code> — Students &amp; Roster (table, risk, export, enrol).</li>
+    <li><code>TeacherCourseDashboard.jsx</code> — Per-subject course workspace.</li>
+    <li><code>TeacherPortal.jsx</code> — Additional teacher hubs (attendance, lessons, leave, …).</li>
+  </ul>
+
+  <!-- 12 -->
+  <h2>12. Database Models</h2>
+  <table>
+    <thead><tr><th>Model file</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td>User.js</td><td>Accounts, roles, streaks, enrolments</td></tr>
+      <tr><td>Course.js</td><td>Courses, teacher ownership, enrolled students, lectures</td></tr>
+      <tr><td>Lecture.js</td><td>Lecture content (text / YouTube / file)</td></tr>
+      <tr><td>Quiz.js / QuizSubmission.js</td><td>Quizzes + attempts / anti-cheat flags</td></tr>
+      <tr><td>Attendance.js</td><td>Sessions, codes, geofence, present students</td></tr>
+      <tr><td>GradebookEntry.js</td><td>Scores + overrides</td></tr>
+      <tr><td>LeaderboardEntry.js</td><td>Ranking data</td></tr>
+      <tr><td>Product.js / PurchaseLedger.js</td><td>Marketplace catalogue &amp; purchases</td></tr>
+      <tr><td>TimetableSlot.js</td><td>Teacher weekly schedule</td></tr>
+      <tr><td>LeaveRequest.js</td><td>Student leave requests for teachers</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 13 -->
+  <h2>13. APIs &amp; Realtime Services</h2>
+  <h3>13.1 REST (prefix <code>/api</code>)</h3>
+  <ul>
+    <li><strong>Auth:</strong> register, login, refresh, me, logout</li>
+    <li><strong>Courses:</strong> CRUD, catalogue, enrol, roster, teacher enrol-by-email</li>
+    <li><strong>Lectures / Quizzes / Attendance / Gradebook / Marketplace / Payments</strong></li>
+    <li><strong>Teacher tools:</strong> <code>/api/teacher/timetable</code>, <code>/leaves</code>, <code>/dashboard-extras</code></li>
+  </ul>
+  <h3>13.2 Realtime (Socket.io on API :5000)</h3>
+  <ul>
+    <li>Live quiz monitor updates (submissions, flags)</li>
+    <li>Quiz ended events</li>
+    <li>Attendance-related live updates where implemented</li>
+  </ul>
+  <h3>13.3 AI engine (:8000)</h3>
+  <ul>
+    <li>Quiz generation endpoints (topic / PDF / URL / YouTube)</li>
+    <li>Chatbot SSE stream</li>
+  </ul>
+
+  <!-- 14 -->
+  <h2>14. Environment &amp; Ports</h2>
+  <table>
+    <thead><tr><th>Service</th><th>Env file</th><th>Critical variables</th></tr></thead>
+    <tbody>
+      <tr><td>Client</td><td><code>client/.env</code></td><td><code>VITE_API_URL</code>, <code>VITE_AI_ENGINE_URL</code>, <code>VITE_SOCKET_URL</code></td></tr>
+      <tr><td>Server</td><td><code>server/.env</code></td><td><code>PORT</code>, <code>MONGODB_URI</code>, <code>JWT_SECRET</code>, <code>CLIENT_URL</code>, Stripe/SMTP optional</td></tr>
+      <tr><td>AI</td><td><code>ai-engine/.env</code></td><td><code>JWT_SECRET</code> (same), Gemini API key / model list</td></tr>
+    </tbody>
+  </table>
+  <div class="callout warn">
+    Never commit real <code>.env</code> secrets. Use the <code>.env.example</code> files as templates only.
+  </div>
+
+  <!-- 15 -->
+  <h2>15. Demo Accounts &amp; Running the App</h2>
+  <p>After seeding (<code>npm run seed</code> / <code>seed:demo</code>), default password for demo users is <strong>Password123</strong>.</p>
+  <table>
+    <thead><tr><th>Role</th><th>Email</th><th>Name</th></tr></thead>
+    <tbody>
+      <tr><td>Teacher</td><td>teacher@feham.test</td><td>Demo Teacher</td></tr>
+      <tr><td>Student</td><td>student1@feham.test</td><td>Demo Student One</td></tr>
+      <tr><td>Student</td><td>student2@feham.test</td><td>Demo Student Two</td></tr>
+    </tbody>
+  </table>
+  <p><strong>Start (from <code>fyp/</code>):</strong> <code>npm run dev</code> runs API + client + AI together via concurrently.</p>
+  <ul>
+    <li>Client: <code>http://localhost:5173</code></li>
+    <li>API: <code>http://localhost:5000</code></li>
+    <li>AI: <code>http://localhost:8000</code></li>
+  </ul>
+
+  <!-- 16 -->
+  <h2>16. Security &amp; HCI Notes</h2>
+  <ul>
+    <li>JWT access tokens + rotating refresh cookies.</li>
+    <li>RBAC: Teacher vs Student route and API checks.</li>
+    <li>Ownership checks on courses, roster, gradebook, attendance.</li>
+    <li>Quiz anti-cheat: tab-switch counting; flag / auto-submit thresholds.</li>
+    <li>Chatbot refuses to leak quiz answers during an active attempt.</li>
+    <li>HCI: loading / empty / error states; breadcrumbs; clear primary actions; status colour coding.</li>
+  </ul>
+
+  <!-- 17 -->
+  <h2>17. Known Limitations</h2>
+  <ul>
+    <li>Gemini free-tier rate limits may return “AI is busy”.</li>
+    <li>Stripe real checkout is implemented but primarily demo-tested.</li>
+    <li>Email invites require SMTP; link sharing works without email.</li>
+    <li>Geolocation attendance needs localhost or HTTPS.</li>
+    <li>Socket access token can expire (~15 min) until page reload.</li>
+    <li>Not fully production-hardened (in-memory rate limits, open teacher signup).</li>
+  </ul>
+
+  <!-- 18 -->
+  <h2>18. Glossary</h2>
+  <table>
+    <thead><tr><th>Term</th><th>Meaning in Feham</th></tr></thead>
+    <tbody>
+      <tr><td>My Classes</td><td>Teacher overview of all taught courses with metrics and actions</td></tr>
+      <tr><td>Roster</td><td>Enrolled students for a course with attendance % and averages</td></tr>
+      <tr><td>Live quiz</td><td>Timed session joined by access code with realtime monitor</td></tr>
+      <tr><td>Gradebook</td><td>Course score sheet with optional teacher overrides</td></tr>
+      <tr><td>Feham AI</td><td>Gemini-powered quiz builder + study chatbot identity</td></tr>
+      <tr><td>Right rail</td><td>Sticky side panel (calendar / insights / reminders)</td></tr>
+      <tr><td>BrandMark</td><td>Reusable React component that renders the Feham logo</td></tr>
+    </tbody>
+  </table>
+
+  <p class="footer-note">
+    End of document — Feham Web Platform Complete Documentation v1.0.
+    Generated for FYP delivery. Source of truth for implementation details also lives in
+    <code>README.md</code>, <code>architecture/</code>, and the application source tree.
+  </p>
+
+</body>
+</html>

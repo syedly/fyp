@@ -7,7 +7,9 @@
     "dev": "nodemon src/index.js",
     "start": "node src/index.js",
     "seed": "node src/scripts/seed.js",
+    "seed:admin": "node src/scripts/seed-admin.js",
     "seed:demo": "node src/scripts/seed-demo.js",
+    "clear-db": "node src/scripts/clear-db.js",
     "verify": "node scripts/verify-all.js"
   },
   "keywords": [],

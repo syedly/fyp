@@ -11,7 +11,7 @@ async function sendQuizShareEmail(toEmails, quizId, senderName) {
   await transporter.sendMail({
     from: process.env.EMAIL_FROM,
     to: toEmails.join(','),
-    subject: `${senderName} shared a quiz with you on EduPulse`,
+    subject: `${senderName} shared a quiz with you on Feham`,
     html: `<p>${senderName} invited you to take a quiz.</p><p><a href="${link}">Click here to take the quiz</a></p>`,
   });
 }

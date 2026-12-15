@@ -1,0 +1,1013 @@
+const mongoose = require('mongoose');
+const AcademicFaculty = require('../models/AcademicFaculty');
+const Department = require('../models/Department');
+const DegreeProgram = require('../models/DegreeProgram');
+const CatalogCourse = require('../models/CatalogCourse');
+const AcademicSession = require('../models/AcademicSession');
+const Semester = require('../models/Semester');
+const ClassSection = require('../models/ClassSection');
+const CourseOffering = require('../models/CourseOffering');
+const CourseAllocation = require('../models/CourseAllocation');
+const CourseEnrollment = require('../models/CourseEnrollment');
+const Course = require('../models/Course');
+const User = require('../models/User');
+const { nextCodedId, nextSimpleId } = require('../services/idGen');
+
+function escapeRegex(s = '') {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function deptScopeFilter(req) {
+  if (req.adminUser?.adminType === 'DepartmentCoordinator' && req.adminUser.departmentId) {
+    return { departmentId: req.adminUser.departmentId };
+  }
+  return {};
+}
+
+/* ───────── Faculties ───────── */
+
+async function listFaculties(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.status) q.status = req.query.status;
+    if (req.query.search) {
+      const r = new RegExp(escapeRegex(req.query.search), 'i');
+      q.$or = mongoose.trusted([{ name: r }, { code: r }, { facultyId: r }, { deanName: r }]);
+    }
+    const items = await AcademicFaculty.find(q).sort({ name: 1 }).lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createFaculty(req, res, next) {
+  try {
+    const { name, code, description, deanName, status } = req.body || {};
+    if (!name?.trim() || !code?.trim()) return res.status(400).json({ error: 'Name and code are required' });
+    const facultyId = await nextCodedId(AcademicFaculty, 'facultyId', 'FAC');
+    const item = await AcademicFaculty.create({
+      facultyId,
+      name: name.trim(),
+      code: code.trim().toUpperCase(),
+      description: (description || '').trim(),
+      deanName: (deanName || '').trim(),
+      status: status || 'Active',
+    });
+    res.status(201).json({ item });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Faculty code already exists' });
+    next(err);
+  }
+}
+
+async function updateFaculty(req, res, next) {
+  try {
+    const item = await AcademicFaculty.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Faculty not found' });
+    const { name, code, description, deanName, status } = req.body || {};
+    if (name != null) item.name = name.trim();
+    if (code != null) item.code = code.trim().toUpperCase();
+    if (description != null) item.description = description.trim();
+    if (deanName != null) item.deanName = deanName.trim();
+    if (status) item.status = status;
+    await item.save();
+    res.json({ item });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Faculty code already exists' });
+    next(err);
+  }
+}
+
+async function deleteFaculty(req, res, next) {
+  try {
+    const item = await AcademicFaculty.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Faculty not found' });
+    const deps = await Department.countDocuments({ facultyId: item._id });
+    if (deps > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Faculty has departments — archived instead of deleted' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+/* ───────── Departments ───────── */
+
+async function listDepartments(req, res, next) {
+  try {
+    const q = { ...deptScopeFilter(req) };
+    if (req.query.facultyId) q.facultyId = req.query.facultyId;
+    if (req.query.status) q.status = req.query.status;
+    if (req.query.search) {
+      const r = new RegExp(escapeRegex(req.query.search), 'i');
+      q.$or = mongoose.trusted([{ name: r }, { code: r }, { departmentId: r }]);
+    }
+    const items = await Department.find(q)
+      .populate('facultyId', 'name code facultyId')
+      .populate('coordinatorId', 'name email')
+      .sort({ name: 1 })
+      .lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createDepartment(req, res, next) {
+  try {
+    const { name, code, facultyId, description, coordinatorId, status } = req.body || {};
+    if (!name?.trim() || !code?.trim() || !facultyId) {
+      return res.status(400).json({ error: 'Name, code, and faculty are required' });
+    }
+    const faculty = await AcademicFaculty.findById(facultyId);
+    if (!faculty) return res.status(400).json({ error: 'Faculty not found' });
+    const departmentId = await nextCodedId(Department, 'departmentId', 'DEP');
+    const item = await Department.create({
+      departmentId,
+      name: name.trim(),
+      code: code.trim().toUpperCase(),
+      facultyId,
+      description: (description || '').trim(),
+      coordinatorId: coordinatorId || null,
+      status: status || 'Active',
+    });
+    const populated = await Department.findById(item._id)
+      .populate('facultyId', 'name code facultyId')
+      .populate('coordinatorId', 'name email')
+      .lean();
+    res.status(201).json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Department code already exists in this faculty' });
+    next(err);
+  }
+}
+
+async function updateDepartment(req, res, next) {
+  try {
+    const item = await Department.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Department not found' });
+    const { name, code, facultyId, description, coordinatorId, status } = req.body || {};
+    if (name != null) item.name = name.trim();
+    if (code != null) item.code = code.trim().toUpperCase();
+    if (facultyId) item.facultyId = facultyId;
+    if (description != null) item.description = description.trim();
+    if (coordinatorId !== undefined) item.coordinatorId = coordinatorId || null;
+    if (status) item.status = status;
+    await item.save();
+    const populated = await Department.findById(item._id)
+      .populate('facultyId', 'name code facultyId')
+      .populate('coordinatorId', 'name email')
+      .lean();
+    res.json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Department code already exists in this faculty' });
+    next(err);
+  }
+}
+
+async function deleteDepartment(req, res, next) {
+  try {
+    const item = await Department.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Department not found' });
+    const programs = await DegreeProgram.countDocuments({ departmentId: item._id });
+    if (programs > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Department has programs — archived' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+/* ───────── Programs ───────── */
+
+async function listPrograms(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.departmentId) q.departmentId = req.query.departmentId;
+    if (req.query.status) q.status = req.query.status;
+    if (req.query.search) {
+      const r = new RegExp(escapeRegex(req.query.search), 'i');
+      q.$or = mongoose.trusted([{ name: r }, { code: r }, { programId: r }]);
+    }
+    if (req.adminUser?.adminType === 'DepartmentCoordinator' && req.adminUser.departmentId) {
+      q.departmentId = req.adminUser.departmentId;
+    }
+    const items = await DegreeProgram.find(q)
+      .populate({ path: 'departmentId', populate: { path: 'facultyId', select: 'name code' } })
+      .sort({ name: 1 })
+      .lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createProgram(req, res, next) {
+  try {
+    const {
+      name, code, departmentId, degreeLevel, durationYears, totalSemesters, description, status,
+    } = req.body || {};
+    if (!name?.trim() || !code?.trim() || !departmentId) {
+      return res.status(400).json({ error: 'Name, code, and department are required' });
+    }
+    const dept = await Department.findById(departmentId);
+    if (!dept) return res.status(400).json({ error: 'Department not found' });
+    const programId = await nextCodedId(DegreeProgram, 'programId', 'PRG');
+    const item = await DegreeProgram.create({
+      programId,
+      name: name.trim(),
+      code: code.trim().toUpperCase(),
+      departmentId,
+      degreeLevel: degreeLevel || 'BS',
+      durationYears: Number(durationYears) || 4,
+      totalSemesters: Number(totalSemesters) || 8,
+      description: (description || '').trim(),
+      status: status || 'Active',
+    });
+    const populated = await DegreeProgram.findById(item._id)
+      .populate({ path: 'departmentId', populate: { path: 'facultyId', select: 'name code' } })
+      .lean();
+    res.status(201).json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Program code already exists in this department' });
+    next(err);
+  }
+}
+
+async function updateProgram(req, res, next) {
+  try {
+    const item = await DegreeProgram.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Program not found' });
+    const body = req.body || {};
+    ['name', 'description', 'degreeLevel', 'status'].forEach((k) => {
+      if (body[k] != null) item[k] = typeof body[k] === 'string' ? body[k].trim() : body[k];
+    });
+    if (body.code) item.code = body.code.trim().toUpperCase();
+    if (body.departmentId) item.departmentId = body.departmentId;
+    if (body.durationYears != null) item.durationYears = Number(body.durationYears) || 4;
+    if (body.totalSemesters != null) item.totalSemesters = Number(body.totalSemesters) || 8;
+    await item.save();
+    const populated = await DegreeProgram.findById(item._id)
+      .populate({ path: 'departmentId', populate: { path: 'facultyId', select: 'name code' } })
+      .lean();
+    res.json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Program code already exists' });
+    next(err);
+  }
+}
+
+async function deleteProgram(req, res, next) {
+  try {
+    const item = await DegreeProgram.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Program not found' });
+    const linked = await CatalogCourse.countDocuments({ programIds: item._id });
+    const sections = await ClassSection.countDocuments({ programId: item._id });
+    if (linked > 0 || sections > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Program in use — archived' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+/* ───────── Catalog Courses ───────── */
+
+async function listCatalogCourses(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.status) q.status = req.query.status;
+    else if (req.query.archived === '1') q.status = 'Archived';
+    else if (req.query.archived !== 'all') q.status = mongoose.trusted({ $in: ['Active', 'Inactive'] });
+
+    if (req.query.facultyId) q.facultyId = req.query.facultyId;
+    if (req.query.departmentId) q.departmentId = req.query.departmentId;
+    if (req.query.programId) q.programIds = req.query.programId;
+    if (req.query.semester) q.recommendedSemester = Number(req.query.semester);
+    if (req.query.search) {
+      const r = new RegExp(escapeRegex(req.query.search), 'i');
+      q.$or = mongoose.trusted([{ title: r }, { code: r }, { courseId: r }, { shortName: r }]);
+    }
+    Object.assign(q, deptScopeFilter(req));
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
+    const total = await CatalogCourse.countDocuments(q);
+    const items = await CatalogCourse.find(q)
+      .populate('facultyId', 'name code')
+      .populate('departmentId', 'name code')
+      .populate('programIds', 'name code')
+      .populate('prerequisites', 'code title')
+      .sort({ code: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean();
+    res.json({ items, total, page, pages: Math.ceil(total / limit) || 1 });
+  } catch (err) { next(err); }
+}
+
+async function getCatalogCourse(req, res, next) {
+  try {
+    const item = await CatalogCourse.findById(req.params.id)
+      .populate('facultyId', 'name code facultyId')
+      .populate('departmentId', 'name code departmentId')
+      .populate('programIds', 'name code programId')
+      .populate('prerequisites', 'code title courseId')
+      .lean();
+    if (!item) return res.status(404).json({ error: 'Course not found' });
+    const usedIn = await CourseOffering.countDocuments({ catalogCourseId: item._id });
+    res.json({ item, offeringsCount: usedIn });
+  } catch (err) { next(err); }
+}
+
+function parseCourseBody(body = {}) {
+  return {
+    code: (body.code || '').trim().toUpperCase(),
+    title: (body.title || '').trim(),
+    shortName: (body.shortName || '').trim(),
+    description: (body.description || '').trim(),
+    category: (body.category || 'General').trim(),
+    level: body.level || 'Undergraduate',
+    courseType: body.courseType || 'Core',
+    facultyId: body.facultyId,
+    departmentId: body.departmentId,
+    programIds: Array.isArray(body.programIds) ? body.programIds.filter(Boolean) : [],
+    recommendedSemester: Number(body.recommendedSemester) || 1,
+    creditHours: Number(body.creditHours) || 0,
+    theoryCreditHours: Number(body.theoryCreditHours) || 0,
+    labCreditHours: Number(body.labCreditHours) || 0,
+    durationWeeks: Number(body.durationWeeks) || 16,
+    prerequisites: Array.isArray(body.prerequisites) ? body.prerequisites.filter(Boolean) : [],
+    learningOutcomes: Array.isArray(body.learningOutcomes)
+      ? body.learningOutcomes.map((s) => String(s).trim()).filter(Boolean)
+      : [],
+    objectives: (body.objectives || '').trim(),
+    recommendedBooks: (body.recommendedBooks || '').trim(),
+    referenceMaterials: (body.referenceMaterials || '').trim(),
+    status: body.status || 'Active',
+  };
+}
+
+async function createCatalogCourse(req, res, next) {
+  try {
+    const data = parseCourseBody(req.body);
+    if (!data.code || !data.title || !data.facultyId || !data.departmentId) {
+      return res.status(400).json({ error: 'Code, title, faculty, and department are required' });
+    }
+    const courseId = await nextCodedId(CatalogCourse, 'courseId', 'CRS');
+    const item = await CatalogCourse.create({ ...data, courseId });
+    const populated = await CatalogCourse.findById(item._id)
+      .populate('facultyId', 'name code')
+      .populate('departmentId', 'name code')
+      .populate('programIds', 'name code')
+      .populate('prerequisites', 'code title')
+      .lean();
+    res.status(201).json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Course code already exists' });
+    next(err);
+  }
+}
+
+async function updateCatalogCourse(req, res, next) {
+  try {
+    const item = await CatalogCourse.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Course not found' });
+    const data = parseCourseBody({ ...item.toObject(), ...req.body });
+    Object.assign(item, data);
+    await item.save();
+    const populated = await CatalogCourse.findById(item._id)
+      .populate('facultyId', 'name code')
+      .populate('departmentId', 'name code')
+      .populate('programIds', 'name code')
+      .populate('prerequisites', 'code title')
+      .lean();
+    res.json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Course code already exists' });
+    next(err);
+  }
+}
+
+async function archiveCatalogCourse(req, res, next) {
+  try {
+    const item = await CatalogCourse.findByIdAndUpdate(
+      req.params.id,
+      { status: 'Archived' },
+      { new: true },
+    );
+    if (!item) return res.status(404).json({ error: 'Course not found' });
+    res.json({ item });
+  } catch (err) { next(err); }
+}
+
+async function duplicateCatalogCourse(req, res, next) {
+  try {
+    const src = await CatalogCourse.findById(req.params.id).lean();
+    if (!src) return res.status(404).json({ error: 'Course not found' });
+    const courseId = await nextCodedId(CatalogCourse, 'courseId', 'CRS');
+    const code = `${src.code}-COPY`;
+    const item = await CatalogCourse.create({
+      ...src,
+      _id: undefined,
+      courseId,
+      code,
+      title: `${src.title} (Copy)`,
+      status: 'Inactive',
+      createdAt: undefined,
+      updatedAt: undefined,
+    });
+    res.status(201).json({ item });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Duplicate code conflict — rename source code first' });
+    next(err);
+  }
+}
+
+async function deleteCatalogCourse(req, res, next) {
+  try {
+    const item = await CatalogCourse.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Course not found' });
+    const offerings = await CourseOffering.countDocuments({ catalogCourseId: item._id });
+    if (offerings > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Course has offerings — archived' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+/* ───────── Sessions / Semesters / Sections ───────── */
+
+async function listSessions(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.status) q.status = req.query.status;
+    if (req.query.search) {
+      const r = new RegExp(escapeRegex(req.query.search), 'i');
+      q.$or = mongoose.trusted([{ name: r }, { sessionId: r }]);
+    }
+    const items = await AcademicSession.find(q).sort({ startDate: -1 }).lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createSession(req, res, next) {
+  try {
+    const { name, startDate, endDate, status } = req.body || {};
+    if (!name?.trim() || !startDate || !endDate) {
+      return res.status(400).json({ error: 'Name, start date, and end date are required' });
+    }
+    const sessionId = await nextSimpleId(AcademicSession, 'sessionId', 'SES');
+    const item = await AcademicSession.create({
+      sessionId,
+      name: name.trim(),
+      startDate: new Date(startDate),
+      endDate: new Date(endDate),
+      status: status || 'Upcoming',
+    });
+    res.status(201).json({ item });
+  } catch (err) { next(err); }
+}
+
+async function updateSession(req, res, next) {
+  try {
+    const item = await AcademicSession.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Session not found' });
+    const { name, startDate, endDate, status } = req.body || {};
+    if (name != null) item.name = name.trim();
+    if (startDate) item.startDate = new Date(startDate);
+    if (endDate) item.endDate = new Date(endDate);
+    if (status) item.status = status;
+    await item.save();
+    res.json({ item });
+  } catch (err) { next(err); }
+}
+
+async function deleteSession(req, res, next) {
+  try {
+    const item = await AcademicSession.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Session not found' });
+    const semis = await Semester.countDocuments({ sessionId: item._id });
+    if (semis > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Session has semesters — archived' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+async function listSemesters(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.sessionId) q.sessionId = req.query.sessionId;
+    if (req.query.status) q.status = req.query.status;
+    const items = await Semester.find(q).populate('sessionId', 'name sessionId').sort({ startDate: -1 }).lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createSemester(req, res, next) {
+  try {
+    const {
+      name, sessionId, semesterNumber, startDate, endDate, registrationStart, registrationEnd, status,
+    } = req.body || {};
+    if (!name?.trim() || !sessionId || !startDate || !endDate) {
+      return res.status(400).json({ error: 'Name, session, and dates are required' });
+    }
+    const semesterId = await nextSimpleId(Semester, 'semesterId', 'SEM');
+    const item = await Semester.create({
+      semesterId,
+      name: name.trim(),
+      sessionId,
+      semesterNumber: Number(semesterNumber) || 1,
+      startDate: new Date(startDate),
+      endDate: new Date(endDate),
+      registrationStart: registrationStart ? new Date(registrationStart) : null,
+      registrationEnd: registrationEnd ? new Date(registrationEnd) : null,
+      status: status || 'Upcoming',
+    });
+    const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
+    res.status(201).json({ item: populated });
+  } catch (err) { next(err); }
+}
+
+async function updateSemester(req, res, next) {
+  try {
+    const item = await Semester.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Semester not found' });
+    const body = req.body || {};
+    if (body.name != null) item.name = body.name.trim();
+    if (body.sessionId) item.sessionId = body.sessionId;
+    if (body.semesterNumber != null) item.semesterNumber = Number(body.semesterNumber) || 1;
+    if (body.startDate) item.startDate = new Date(body.startDate);
+    if (body.endDate) item.endDate = new Date(body.endDate);
+    if (body.registrationStart !== undefined) {
+      item.registrationStart = body.registrationStart ? new Date(body.registrationStart) : null;
+    }
+    if (body.registrationEnd !== undefined) {
+      item.registrationEnd = body.registrationEnd ? new Date(body.registrationEnd) : null;
+    }
+    if (body.status) item.status = body.status;
+    await item.save();
+    const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
+    res.json({ item: populated });
+  } catch (err) { next(err); }
+}
+
+async function deleteSemester(req, res, next) {
+  try {
+    const item = await Semester.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Semester not found' });
+    const used = await ClassSection.countDocuments({ semesterId: item._id })
+      + await CourseOffering.countDocuments({ semesterId: item._id });
+    if (used > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Semester in use — archived' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+async function listSections(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.programId) q.programId = req.query.programId;
+    if (req.query.sessionId) q.sessionId = req.query.sessionId;
+    if (req.query.semesterId) q.semesterId = req.query.semesterId;
+    if (req.query.status) q.status = req.query.status;
+    const items = await ClassSection.find(q)
+      .populate('programId', 'name code')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .sort({ name: 1 })
+      .lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createSection(req, res, next) {
+  try {
+    const { name, programId, sessionId, semesterId, maxCapacity, status } = req.body || {};
+    if (!name?.trim() || !programId || !sessionId || !semesterId) {
+      return res.status(400).json({ error: 'Name, program, session, and semester are required' });
+    }
+    const sectionId = await nextSimpleId(ClassSection, 'sectionId', 'SEC');
+    const item = await ClassSection.create({
+      sectionId,
+      name: name.trim(),
+      programId,
+      sessionId,
+      semesterId,
+      maxCapacity: Number(maxCapacity) || 50,
+      status: status || 'Active',
+    });
+    const populated = await ClassSection.findById(item._id)
+      .populate('programId', 'name code')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .lean();
+    res.status(201).json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Section already exists for this program/semester' });
+    next(err);
+  }
+}
+
+async function updateSection(req, res, next) {
+  try {
+    const item = await ClassSection.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Section not found' });
+    const body = req.body || {};
+    if (body.name != null) item.name = body.name.trim();
+    if (body.programId) item.programId = body.programId;
+    if (body.sessionId) item.sessionId = body.sessionId;
+    if (body.semesterId) item.semesterId = body.semesterId;
+    if (body.maxCapacity != null) item.maxCapacity = Number(body.maxCapacity) || 50;
+    if (body.status) item.status = body.status;
+    await item.save();
+    const populated = await ClassSection.findById(item._id)
+      .populate('programId', 'name code')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .lean();
+    res.json({ item: populated });
+  } catch (err) { next(err); }
+}
+
+async function deleteSection(req, res, next) {
+  try {
+    const item = await ClassSection.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Section not found' });
+    const used = await CourseOffering.countDocuments({ sectionId: item._id });
+    if (used > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Section has offerings — archived' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+/* ───────── Offerings / Allocation / Enrollment ───────── */
+
+async function ensureLmsCourse(offering, catalog, teacherId) {
+  if (!teacherId || !catalog) return null;
+  const title = `${catalog.code} ${catalog.title}`.trim();
+  let lms = offering.lmsCourseId
+    ? await Course.findById(offering.lmsCourseId)
+    : await Course.findOne({ teacherId, title });
+  if (!lms) {
+    lms = await Course.create({
+      title,
+      description: `Offering ${offering.offeringId} · Assigned by Admin`,
+      teacherId,
+    });
+    await User.findByIdAndUpdate(teacherId, { $addToSet: { teachingCourses: lms._id } });
+  } else if (String(lms.teacherId) !== String(teacherId)) {
+    lms.teacherId = teacherId;
+    await lms.save();
+    await User.findByIdAndUpdate(teacherId, { $addToSet: { teachingCourses: lms._id } });
+  }
+  return lms._id;
+}
+
+async function listOfferings(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.sessionId) q.sessionId = req.query.sessionId;
+    if (req.query.semesterId) q.semesterId = req.query.semesterId;
+    if (req.query.programId) q.programId = req.query.programId;
+    if (req.query.sectionId) q.sectionId = req.query.sectionId;
+    if (req.query.catalogCourseId) q.catalogCourseId = req.query.catalogCourseId;
+    if (req.query.status) q.status = req.query.status;
+    const items = await CourseOffering.find(q)
+      .populate('catalogCourseId', 'code title courseId creditHours')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .populate('programId', 'name code')
+      .populate('sectionId', 'name')
+      .populate('teacherId', 'name email')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createOffering(req, res, next) {
+  try {
+    const {
+      catalogCourseId, sessionId, semesterId, programId, sectionId, teacherId, teachingType, scheduleNote, status,
+    } = req.body || {};
+    if (!catalogCourseId || !sessionId || !semesterId) {
+      return res.status(400).json({ error: 'Catalog course, session, and semester are required' });
+    }
+    const catalog = await CatalogCourse.findById(catalogCourseId);
+    if (!catalog) return res.status(400).json({ error: 'Catalog course not found' });
+    const offeringId = await nextSimpleId(CourseOffering, 'offeringId', 'OFF');
+    const item = new CourseOffering({
+      offeringId,
+      catalogCourseId,
+      sessionId,
+      semesterId,
+      programId: programId || null,
+      sectionId: sectionId || null,
+      teacherId: teacherId || null,
+      teachingType: teachingType || 'Theory',
+      scheduleNote: (scheduleNote || '').trim(),
+      status: status || 'Planned',
+    });
+    if (teacherId) {
+      item.lmsCourseId = await ensureLmsCourse(item, catalog, teacherId);
+      item.status = status || 'Active';
+    }
+    await item.save();
+    const populated = await CourseOffering.findById(item._id)
+      .populate('catalogCourseId', 'code title courseId creditHours')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .populate('programId', 'name code')
+      .populate('sectionId', 'name')
+      .populate('teacherId', 'name email')
+      .lean();
+    res.status(201).json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester' });
+    next(err);
+  }
+}
+
+async function updateOffering(req, res, next) {
+  try {
+    const item = await CourseOffering.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Offering not found' });
+    const body = req.body || {};
+    ['catalogCourseId', 'sessionId', 'semesterId', 'programId', 'sectionId', 'teacherId', 'teachingType', 'status'].forEach((k) => {
+      if (body[k] !== undefined) item[k] = body[k] || null;
+    });
+    if (body.scheduleNote != null) item.scheduleNote = body.scheduleNote.trim();
+    if (item.teacherId) {
+      const catalog = await CatalogCourse.findById(item.catalogCourseId);
+      item.lmsCourseId = await ensureLmsCourse(item, catalog, item.teacherId);
+    }
+    await item.save();
+    const populated = await CourseOffering.findById(item._id)
+      .populate('catalogCourseId', 'code title courseId creditHours')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .populate('programId', 'name code')
+      .populate('sectionId', 'name')
+      .populate('teacherId', 'name email')
+      .lean();
+    res.json({ item: populated });
+  } catch (err) { next(err); }
+}
+
+async function deleteOffering(req, res, next) {
+  try {
+    const item = await CourseOffering.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Offering not found' });
+    const enrolled = await CourseEnrollment.countDocuments({ offeringId: item._id, status: 'Enrolled' });
+    if (enrolled > 0) {
+      item.status = 'Archived';
+      await item.save();
+      return res.json({ item, archived: true, message: 'Offering has enrollments — archived' });
+    }
+    await item.deleteOne();
+    res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+async function listAllocations(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.sessionId) q.sessionId = req.query.sessionId;
+    if (req.query.semesterId) q.semesterId = req.query.semesterId;
+    if (req.query.teacherId) q.teacherId = req.query.teacherId;
+    if (req.query.status) q.status = req.query.status;
+    const items = await CourseAllocation.find(q)
+      .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
+      .populate('teacherId', 'name email')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .populate('programId', 'name code')
+      .populate('sectionId', 'name')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createAllocation(req, res, next) {
+  try {
+    const {
+      offeringId, teacherId, teachingType, scheduleNote, sessionId, semesterId, programId, sectionId,
+    } = req.body || {};
+    if (!offeringId || !teacherId) {
+      return res.status(400).json({ error: 'Offering and teacher are required' });
+    }
+    const offering = await CourseOffering.findById(offeringId);
+    if (!offering) return res.status(404).json({ error: 'Offering not found' });
+    const teacher = await User.findOne({ _id: teacherId, role: 'Teacher' });
+    if (!teacher) return res.status(400).json({ error: 'Teacher user not found' });
+
+    await CourseAllocation.updateMany(
+      { offeringId, status: 'Active' },
+      { status: 'Replaced' },
+    );
+
+    const allocationId = await nextSimpleId(CourseAllocation, 'allocationId', 'ALC');
+    const allocation = await CourseAllocation.create({
+      allocationId,
+      offeringId,
+      teacherId,
+      sessionId: sessionId || offering.sessionId,
+      semesterId: semesterId || offering.semesterId,
+      programId: programId || offering.programId,
+      sectionId: sectionId || offering.sectionId,
+      teachingType: teachingType || offering.teachingType || 'Theory',
+      scheduleNote: (scheduleNote || offering.scheduleNote || '').trim(),
+      status: 'Active',
+      assignedBy: req.user.sub,
+    });
+
+    offering.teacherId = teacherId;
+    offering.teachingType = allocation.teachingType;
+    offering.scheduleNote = allocation.scheduleNote;
+    const catalog = await CatalogCourse.findById(offering.catalogCourseId);
+    offering.lmsCourseId = await ensureLmsCourse(offering, catalog, teacherId);
+    if (offering.status === 'Planned') offering.status = 'Active';
+    await offering.save();
+
+    const populated = await CourseAllocation.findById(allocation._id)
+      .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
+      .populate('teacherId', 'name email')
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .populate('programId', 'name code')
+      .populate('sectionId', 'name')
+      .lean();
+    res.status(201).json({ item: populated });
+  } catch (err) { next(err); }
+}
+
+async function deleteAllocation(req, res, next) {
+  try {
+    const item = await CourseAllocation.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Allocation not found' });
+    item.status = 'Cancelled';
+    await item.save();
+    if (item.status === 'Cancelled') {
+      const offering = await CourseOffering.findById(item.offeringId);
+      if (offering && String(offering.teacherId) === String(item.teacherId)) {
+        const other = await CourseAllocation.findOne({
+          offeringId: offering._id,
+          status: 'Active',
+          _id: { $ne: item._id },
+        }).sort({ createdAt: -1 });
+        offering.teacherId = other?.teacherId || null;
+        await offering.save();
+      }
+    }
+    res.json({ item });
+  } catch (err) { next(err); }
+}
+
+async function listEnrollments(req, res, next) {
+  try {
+    const q = {};
+    if (req.query.studentId) q.studentId = req.query.studentId;
+    if (req.query.offeringId) q.offeringId = req.query.offeringId;
+    if (req.query.sessionId) q.sessionId = req.query.sessionId;
+    if (req.query.semesterId) q.semesterId = req.query.semesterId;
+    if (req.query.status) q.status = req.query.status;
+    if (req.query.search) {
+      const r = new RegExp(escapeRegex(req.query.search), 'i');
+      const users = await User.find({
+        role: 'Student',
+        $or: mongoose.trusted([{ name: r }, { email: r }]),
+      }).select('_id').lean();
+      q.studentId = mongoose.trusted({ $in: users.map((u) => u._id) });
+    }
+    const items = await CourseEnrollment.find(q)
+      .populate('studentId', 'name email')
+      .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .populate('programId', 'name code')
+      .populate('sectionId', 'name')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createEnrollment(req, res, next) {
+  try {
+    const { studentId, offeringId, sessionId, semesterId, programId, sectionId } = req.body || {};
+    if (!studentId || !offeringId) {
+      return res.status(400).json({ error: 'Student and offering are required' });
+    }
+    const student = await User.findOne({ _id: studentId, role: 'Student' });
+    if (!student) return res.status(400).json({ error: 'Student not found' });
+    const offering = await CourseOffering.findById(offeringId);
+    if (!offering) return res.status(404).json({ error: 'Offering not found' });
+
+    const existing = await CourseEnrollment.findOne({ studentId, offeringId, status: 'Enrolled' });
+    if (existing) return res.status(409).json({ error: 'Student already enrolled in this offering' });
+
+    const enrollmentId = await nextSimpleId(CourseEnrollment, 'enrollmentId', 'ENR');
+    const item = await CourseEnrollment.create({
+      enrollmentId,
+      studentId,
+      offeringId,
+      sessionId: sessionId || offering.sessionId,
+      semesterId: semesterId || offering.semesterId,
+      programId: programId || offering.programId,
+      sectionId: sectionId || offering.sectionId,
+      status: 'Enrolled',
+      enrolledBy: req.user.sub,
+    });
+
+    if (offering.lmsCourseId) {
+      await Course.findByIdAndUpdate(offering.lmsCourseId, {
+        $addToSet: { enrolledStudents: studentId },
+      });
+      await User.findByIdAndUpdate(studentId, {
+        $addToSet: { enrolledCourses: offering.lmsCourseId },
+      });
+    }
+
+    const populated = await CourseEnrollment.findById(item._id)
+      .populate('studentId', 'name email')
+      .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
+      .populate('sessionId', 'name')
+      .populate('semesterId', 'name')
+      .populate('programId', 'name code')
+      .populate('sectionId', 'name')
+      .lean();
+    res.status(201).json({ item: populated });
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Duplicate enrollment' });
+    next(err);
+  }
+}
+
+async function dropEnrollment(req, res, next) {
+  try {
+    const item = await CourseEnrollment.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Enrollment not found' });
+    item.status = 'Dropped';
+    await item.save();
+    const offering = await CourseOffering.findById(item.offeringId);
+    if (offering?.lmsCourseId) {
+      await Course.findByIdAndUpdate(offering.lmsCourseId, {
+        $pull: { enrolledStudents: item.studentId },
+      });
+      await User.findByIdAndUpdate(item.studentId, {
+        $pull: { enrolledCourses: offering.lmsCourseId },
+      });
+    }
+    res.json({ item });
+  } catch (err) { next(err); }
+}
+
+async function academicLookups(req, res, next) {
+  try {
+    const [faculties, departments, programs, sessions, semesters, sections, teachers, students, courses] = await Promise.all([
+      AcademicFaculty.find({ status: 'Active' }).select('name code facultyId').sort({ name: 1 }).lean(),
+      Department.find({ status: 'Active' }).select('name code facultyId departmentId').sort({ name: 1 }).lean(),
+      DegreeProgram.find({ status: 'Active' }).select('name code departmentId programId').sort({ name: 1 }).lean(),
+      AcademicSession.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId').sort({ startDate: -1 }).lean(),
+      Semester.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId semesterId').sort({ startDate: -1 }).lean(),
+      ClassSection.find({ status: 'Active' }).select('name programId sessionId semesterId sectionId').sort({ name: 1 }).lean(),
+      User.find({ role: 'Teacher', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
+      User.find({ role: 'Student', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
+      CatalogCourse.find({ status: 'Active' }).select('code title courseId departmentId facultyId creditHours').sort({ code: 1 }).lean(),
+    ]);
+    res.json({ faculties, departments, programs, sessions, semesters, sections, teachers, students, courses });
+  } catch (err) { next(err); }
+}
+
+module.exports = {
+  listFaculties, createFaculty, updateFaculty, deleteFaculty,
+  listDepartments, createDepartment, updateDepartment, deleteDepartment,
+  listPrograms, createProgram, updateProgram, deleteProgram,
+  listCatalogCourses, getCatalogCourse, createCatalogCourse, updateCatalogCourse,
+  archiveCatalogCourse, duplicateCatalogCourse, deleteCatalogCourse,
+  listSessions, createSession, updateSession, deleteSession,
+  listSemesters, createSemester, updateSemester, deleteSemester,
+  listSections, createSection, updateSection, deleteSection,
+  listOfferings, createOffering, updateOffering, deleteOffering,
+  listAllocations, createAllocation, deleteAllocation,
+  listEnrollments, createEnrollment, dropEnrollment,
+  academicLookups,
+};

@@ -1,0 +1,624 @@
+const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
+const User = require('../models/User');
+const Course = require('../models/Course');
+const Quiz = require('../models/Quiz');
+const LeaveRequest = require('../models/LeaveRequest');
+const FacultyMember = require('../models/FacultyMember');
+const AdminAgenda = require('../models/AdminAgenda');
+const AcademicFaculty = require('../models/AcademicFaculty');
+const Department = require('../models/Department');
+const DegreeProgram = require('../models/DegreeProgram');
+const CatalogCourse = require('../models/CatalogCourse');
+const CourseOffering = require('../models/CourseOffering');
+const CourseEnrollment = require('../models/CourseEnrollment');
+const { syncAssignedCourses } = require('../services/facultyCourseSync');
+
+function agendaMinutes(timeStr = '') {
+  const raw = String(timeStr || '');
+  const [hPart, mPart] = raw.replace(/(AM|PM)/i, '').trim().split(':');
+  let h = Number(hPart) || 0;
+  const m = Number(mPart) || 0;
+  if (/PM/i.test(raw) && h !== 12) h += 12;
+  if (/AM/i.test(raw) && h === 12) h = 0;
+  return h * 60 + m;
+}
+
+function markAgendaNow(items) {
+  if (!items.length) return items;
+  const nowMins = new Date().getHours() * 60 + new Date().getMinutes();
+  let best = 0;
+  items.forEach((row, i) => {
+    if (agendaMinutes(row.time) <= nowMins) best = i;
+  });
+  return items.map((row, i) => ({ ...row, now: i === best }));
+}
+
+function deptShort(department = '') {
+  const map = {
+    'Computer Science': 'CS',
+    'Artificial Intelligence': 'AI',
+    'Software Engineering': 'SE',
+    'Electrical Engineering': 'EE',
+    'Business Administration': 'BBA',
+  };
+  return map[department] || String(department).slice(0, 3).toUpperCase() || 'GEN';
+}
+
+function facultyLabel(faculty = '') {
+  return String(faculty).replace(/^Faculty of\s+/i, '').trim() || faculty || 'General';
+}
+
+function tabKeysFor(doc) {
+  const keys = ['all'];
+  const unit = `${doc.professional?.faculty || ''} ${doc.professional?.department || ''}`.toLowerCase();
+  if (/comput|cs|ai|software/.test(unit)) keys.push('computing');
+  if (/engineer|ee|electrical/.test(unit)) keys.push('engineering');
+  if (/business|bba|mba/.test(unit)) keys.push('business');
+  if (doc.academic?.researchSupervisor) keys.push('research');
+  return keys;
+}
+
+function mapCourse(c = {}) {
+  const name = c.name || `${c.code || ''} ${c.title || ''}`.trim();
+  const code = c.code || (name.split(/\s+/)[0] || 'CRS');
+  const title = c.title || name.replace(/^\S+\s*/, '') || name;
+  return {
+    code,
+    title,
+    name,
+    type: c.type || 'Theory',
+    credits: Number(c.credits) || 0,
+    cr: Number(c.credits) || 0,
+    section: c.section || '',
+  };
+}
+
+function toListItem(doc) {
+  const courses = (doc.academic?.courses || []).map(mapCourse);
+  const credits = courses.reduce((n, c) => n + (Number(c.credits) || 0), 0);
+  const roles = [];
+  if (doc.academic?.academicAdvisor) roles.push('Academic Advisor');
+  if (doc.academic?.researchSupervisor) roles.push('Research Supervisor');
+  const faculty = facultyLabel(doc.professional?.faculty);
+  const dept = deptShort(doc.professional?.department);
+  const designation = doc.professional?.designation || '';
+  const empType = doc.professional?.empType || '';
+
+  return {
+    _id: doc._id,
+    id: doc.facultyId,
+    facultyId: doc.facultyId,
+    employeeId: doc.employeeId,
+    userId: doc.userId,
+    name: doc.displayName,
+    email: doc.personal?.officialEmail || '',
+    mobile: doc.personal?.mobile || '',
+    office: doc.professional?.office || '',
+    faculty,
+    dept,
+    facultyDept: `${faculty} — ${dept}`,
+    designation,
+    empType,
+    designationType: [designation, empType].filter(Boolean).join(' — '),
+    coursesCount: courses.length,
+    credits,
+    status: doc.status || (doc.professional?.statusActive === false ? 'Inactive' : 'Active'),
+    tabKeys: tabKeysFor(doc),
+    courses,
+    roles,
+    orcid: doc.research?.orcid || '—',
+    specialization: doc.research?.specialization || doc.professional?.specialization || '—',
+    pubs: {
+      journals: doc.research?.journalCount || 0,
+      conferences: doc.research?.conferenceCount || 0,
+    },
+    recentPaper: doc.research?.recentPaper || '—',
+    photo: doc.photo || '',
+    personal: doc.personal,
+    professional: doc.professional,
+    qualifications: doc.qualifications || [],
+    academic: doc.academic,
+    research: doc.research,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+  };
+}
+
+function buildDisplayName(personal = {}, designation = '') {
+  const full = [personal.firstName, personal.middleName, personal.lastName].filter(Boolean).join(' ').trim();
+  let prefix = '';
+  if (/^lecturer/i.test(designation)) prefix = 'Engr.';
+  else if (/professor/i.test(designation)) prefix = 'Dr.';
+  return `${prefix} ${full}`.replace(/\s+/g, ' ').trim() || full || personal.officialEmail;
+}
+
+async function nextIds() {
+  const year = new Date().getFullYear();
+  const count = await FacultyMember.countDocuments();
+  const n = String(count + 1).padStart(3, '0');
+  return {
+    facultyId: `FAC-${year}-${n}`,
+    employeeId: `EMP-${year}-${300 + count + 1}`,
+  };
+}
+
+async function getAdminStats(req, res, next) {
+  try {
+    const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const [
+      students,
+      teachers,
+      facultyProfiles,
+      activeFaculty,
+      facultyDocs,
+      academicFaculties,
+      departments,
+      programs,
+      catalogCourses,
+      activeCatalogCourses,
+      lmsCourses,
+      activeOfferings,
+      activeEnrollments,
+      quizzes,
+      pendingLeaves,
+      newStudentsLast30d,
+    ] = await Promise.all([
+      User.countDocuments({ role: 'Student' }),
+      User.countDocuments({ role: 'Teacher' }),
+      FacultyMember.countDocuments(),
+      FacultyMember.countDocuments({ status: 'Active' }),
+      FacultyMember.find().select('professional.empType').lean(),
+      AcademicFaculty.countDocuments({ status: 'Active' }),
+      Department.countDocuments({ status: 'Active' }),
+      DegreeProgram.countDocuments({ status: 'Active' }),
+      CatalogCourse.countDocuments(),
+      CatalogCourse.countDocuments({ status: 'Active' }),
+      Course.countDocuments(),
+      CourseOffering.countDocuments({ status: mongoose.trusted({ $in: ['Planned', 'Active'] }) }),
+      CourseEnrollment.countDocuments({ status: 'Enrolled' }),
+      Quiz.countDocuments(),
+      LeaveRequest.countDocuments({ status: 'pending' }),
+      User.countDocuments({ role: 'Student', createdAt: { $gte: since30d } }),
+    ]);
+
+    const permanent = facultyDocs.filter((f) =>
+      /permanent|full-time/i.test(f.professional?.empType || ''),
+    ).length;
+    const visiting = facultyDocs.filter((f) =>
+      /visiting|adjunct|part/i.test(f.professional?.empType || ''),
+    ).length;
+
+    res.json({
+      stats: {
+        students,
+        teachers: Math.max(teachers, facultyProfiles),
+        facultyProfiles,
+        activeFaculty,
+        permanent,
+        visiting,
+        faculties: academicFaculties,
+        departments,
+        programs,
+        courses: activeCatalogCourses,
+        catalogCourses,
+        lmsCourses,
+        offerings: activeOfferings,
+        enrollments: activeEnrollments,
+        enrollmentSeats: activeEnrollments,
+        quizzes,
+        pendingLeaves,
+        newStudentsLast30d,
+        newAdmissions: newStudentsLast30d,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getDashboardExtras(req, res, next) {
+  try {
+    const today = new Date().getDay();
+    const [
+      agenda,
+      pendingLeaves,
+      recentLeaves,
+      facultyCount,
+      studentCount,
+      academicFacultyCount,
+      departmentCount,
+      catalogCount,
+      unassignedOfferings,
+    ] = await Promise.all([
+      AdminAgenda.find().sort({ time: 1 }).limit(40).lean(),
+      LeaveRequest.countDocuments({ status: 'pending' }),
+      LeaveRequest.find({ status: 'pending' }).sort({ createdAt: -1 }).limit(5).lean(),
+      FacultyMember.countDocuments(),
+      User.countDocuments({ role: 'Student' }),
+      AcademicFaculty.countDocuments({ status: 'Active' }),
+      Department.countDocuments({ status: 'Active' }),
+      CatalogCourse.countDocuments({ status: 'Active' }),
+      CourseOffering.countDocuments({
+        status: mongoose.trusted({ $in: ['Planned', 'Active'] }),
+        $or: mongoose.trusted([{ teacherId: null }, { teacherId: { $exists: false } }]),
+      }),
+    ]);
+
+    const todaySchedule = markAgendaNow(
+      agenda
+        .filter((a) => a.day == null || a.day === today)
+        .map((a, i) => ({
+          id: a._id,
+          time: a.time,
+          title: a.title,
+          meta: a.meta || '',
+          accent: a.accent || ['teal', 'blue', 'amber'][i % 3],
+          now: false,
+        })),
+    );
+
+    const markedDays = [];
+    const now = new Date();
+    agenda.forEach((a) => {
+      if (a.day == null) return;
+      const diff = a.day - now.getDay();
+      const markDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+      if (markDate.getMonth() === now.getMonth()) {
+        markedDays.push(markDate.getDate());
+      }
+    });
+    if (todaySchedule.length && !markedDays.includes(now.getDate())) {
+      markedDays.push(now.getDate());
+    }
+
+    const reminders = [];
+    if (pendingLeaves > 0) {
+      reminders.push({
+        id: 'leaves',
+        tone: 'amber',
+        title: 'Pending leave requests',
+        detail: `${pendingLeaves} request${pendingLeaves === 1 ? '' : 's'} waiting for review`,
+      });
+    }
+    if (unassignedOfferings > 0) {
+      reminders.push({
+        id: 'offerings',
+        tone: 'amber',
+        title: 'Offerings need teachers',
+        detail: `${unassignedOfferings} active offering${unassignedOfferings === 1 ? '' : 's'} without allocation`,
+      });
+    }
+    if (academicFacultyCount === 0 || departmentCount === 0) {
+      reminders.push({
+        id: 'structure',
+        tone: 'navy',
+        title: 'Complete university structure',
+        detail: 'Add faculties and departments under University Structure',
+      });
+    }
+    if (catalogCount === 0) {
+      reminders.push({
+        id: 'catalog',
+        tone: 'teal',
+        title: 'No catalog courses yet',
+        detail: 'Create courses under Academic Management → Courses',
+      });
+    }
+    if (facultyCount === 0) {
+      reminders.push({
+        id: 'faculty',
+        tone: 'navy',
+        title: 'No faculty profiles yet',
+        detail: 'Add your first faculty member from Teachers / Faculty',
+      });
+    }
+    if (studentCount === 0) {
+      reminders.push({
+        id: 'students',
+        tone: 'teal',
+        title: 'No students registered',
+        detail: 'Student accounts will appear under Students',
+      });
+    }
+    recentLeaves.slice(0, 2).forEach((l) => {
+      reminders.push({
+        id: `leave-${l._id}`,
+        tone: 'amber',
+        title: `Leave: ${l.studentName}`,
+        detail: `${l.courseTitle || 'General'} · ${l.from} → ${l.to}`,
+      });
+    });
+
+    res.json({
+      todaySchedule,
+      reminders: reminders.slice(0, 6),
+      pendingLeaves,
+      markedDays: [...new Set(markedDays)].sort((a, b) => a - b),
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function listFaculty(req, res, next) {
+  try {
+    const docs = await FacultyMember.find().sort({ createdAt: -1 }).lean();
+    res.json({ faculty: docs.map(toListItem) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function getFaculty(req, res, next) {
+  try {
+    const doc = await FacultyMember.findById(req.params.id).lean();
+    if (!doc) return res.status(404).json({ error: 'Faculty member not found' });
+    res.json({ faculty: toListItem(doc) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function createFaculty(req, res, next) {
+  try {
+    const body = req.body || {};
+    const personal = body.personal || {};
+    const professional = body.professional || {};
+    const academic = body.academic || {};
+    const research = body.research || {};
+    const qualifications = Array.isArray(body.qualifications) ? body.qualifications : [];
+
+    const officialEmail = String(personal.officialEmail || '').trim().toLowerCase();
+    if (!personal.firstName || !personal.lastName || !officialEmail) {
+      return res.status(400).json({ error: 'First name, last name, and official email are required' });
+    }
+    if (!professional.faculty || !professional.department || !professional.designation) {
+      return res.status(400).json({ error: 'Faculty, department, and designation are required' });
+    }
+
+    const existingFaculty = await FacultyMember.findOne({ 'personal.officialEmail': officialEmail });
+    if (existingFaculty) {
+      return res.status(409).json({ error: 'A faculty profile with this email already exists' });
+    }
+
+    const ids = body.facultyId && body.employeeId
+      ? { facultyId: body.facultyId, employeeId: body.employeeId }
+      : await nextIds();
+
+    // Teacher login: Feham official email + Faculty ID as password
+    const loginPassword = ids.facultyId;
+    const passwordHash = await bcrypt.hash(loginPassword, 12);
+    const displayName = buildDisplayName(personal, professional.designation);
+
+    const departmentId = body.departmentId || professional.departmentId || null;
+    const programId = body.programId || (Array.isArray(academic.programIds) && academic.programIds[0]) || null;
+
+    let user = await User.findOne({ email: officialEmail });
+    if (user) {
+      if (user.role !== 'Teacher') {
+        return res.status(409).json({ error: 'Email is already registered under another role' });
+      }
+      user.passwordHash = passwordHash;
+      user.name = displayName.replace(/^(Dr\.|Engr\.)\s+/i, '') || user.name;
+      if (departmentId) user.departmentId = departmentId;
+      if (programId) user.programId = programId;
+      await user.save();
+    } else {
+      user = await User.create({
+        name: displayName.replace(/^(Dr\.|Engr\.)\s+/i, ''),
+        email: officialEmail,
+        passwordHash,
+        role: 'Teacher',
+        ...(departmentId ? { departmentId } : {}),
+        ...(programId ? { programId } : {}),
+      });
+    }
+
+    const status = professional.statusActive === false ? 'Inactive' : (body.status || 'Active');
+    const courses = (academic.courses || []).map(mapCourse);
+
+    const doc = await FacultyMember.create({
+      facultyId: ids.facultyId,
+      employeeId: ids.employeeId,
+      userId: user._id,
+      photo: body.photo || '',
+      displayName: buildDisplayName(personal, professional.designation),
+      status,
+      personal: {
+        ...personal,
+        officialEmail,
+      },
+      professional: {
+        ...professional,
+        experience: Number(professional.experience) || 0,
+        statusActive: professional.statusActive !== false,
+      },
+      qualifications,
+      academic: {
+        faculty: academic.faculty || professional.faculty,
+        department: academic.department || professional.department,
+        session: academic.session || '',
+        programs: academic.programs || [],
+        semesters: academic.semesters || [],
+        sections: academic.sections || [],
+        courses,
+        teachingType: academic.teachingType || 'Theory + Lab',
+        academicAdvisor: !!academic.academicAdvisor,
+        researchSupervisor: !!academic.researchSupervisor,
+        officeHours: academic.officeHours || [],
+      },
+      research: {
+        orcid: research.orcid || '',
+        googleScholar: research.googleScholar || '',
+        researchGate: research.researchGate || '',
+        specialization: research.specialization || professional.specialization || '',
+        interests: research.interests || '',
+        journalCount: Number(research.journalCount) || 0,
+        conferenceCount: Number(research.conferenceCount) || 0,
+        recentPaper: research.recentPaper || '',
+        hIndex: Number(research.hIndex) || 0,
+      },
+    });
+
+    await syncAssignedCourses(user._id, courses);
+
+    res.status(201).json({
+      faculty: toListItem(doc.toObject()),
+      temporaryPassword: loginPassword,
+      message: `Faculty created. Teacher login — Email: ${officialEmail} · Password: Faculty ID (${loginPassword})`,
+    });
+  } catch (err) {
+    if (err.code === 11000) {
+      return res.status(409).json({ error: 'Faculty or employee ID already exists' });
+    }
+    next(err);
+  }
+}
+
+async function updateFaculty(req, res, next) {
+  try {
+    const doc = await FacultyMember.findById(req.params.id);
+    if (!doc) return res.status(404).json({ error: 'Faculty member not found' });
+
+    const body = req.body || {};
+    if (body.photo !== undefined) doc.photo = body.photo;
+    if (body.status) doc.status = body.status;
+    if (body.personal) {
+      doc.personal = { ...doc.personal.toObject?.() || doc.personal, ...body.personal };
+      if (body.personal.officialEmail) {
+        doc.personal.officialEmail = String(body.personal.officialEmail).toLowerCase().trim();
+      }
+    }
+    if (body.professional) {
+      doc.professional = { ...doc.professional.toObject?.() || doc.professional, ...body.professional };
+      if (body.professional.experience != null) {
+        doc.professional.experience = Number(body.professional.experience) || 0;
+      }
+    }
+    if (body.qualifications) doc.qualifications = body.qualifications;
+    if (body.academic) {
+      const academic = { ...doc.academic.toObject?.() || doc.academic, ...body.academic };
+      if (body.academic.courses) academic.courses = body.academic.courses.map(mapCourse);
+      doc.academic = academic;
+    }
+    if (body.research) {
+      doc.research = {
+        ...doc.research.toObject?.() || doc.research,
+        ...body.research,
+        journalCount: Number(body.research.journalCount ?? doc.research.journalCount) || 0,
+        conferenceCount: Number(body.research.conferenceCount ?? doc.research.conferenceCount) || 0,
+        hIndex: Number(body.research.hIndex ?? doc.research.hIndex) || 0,
+      };
+    }
+
+    doc.displayName = buildDisplayName(doc.personal, doc.professional?.designation);
+    if (body.status) {
+      doc.status = body.status;
+      if (body.professional?.statusActive === undefined) {
+        doc.professional.statusActive = body.status === 'Active';
+      }
+    } else if (doc.professional?.statusActive === false && doc.status === 'Active') {
+      doc.status = 'Inactive';
+    } else if (doc.professional?.statusActive !== false && doc.status === 'Inactive') {
+      doc.status = 'Active';
+    }
+
+    await doc.save();
+
+    if (doc.userId && doc.academic?.courses?.length) {
+      await syncAssignedCourses(doc.userId, doc.academic.courses);
+    }
+
+    res.json({ faculty: toListItem(doc.toObject()) });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function deleteFaculty(req, res, next) {
+  try {
+    const doc = await FacultyMember.findByIdAndDelete(req.params.id);
+    if (!doc) return res.status(404).json({ error: 'Faculty member not found' });
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Legacy list of Teacher users (accounts only). Prefer /faculty for profiles. */
+async function listTeachers(req, res, next) {
+  try {
+    const teachers = await User.find({ role: 'Teacher' })
+      .select('name email teachingCourses createdAt')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ teachers });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function listStudents(req, res, next) {
+  try {
+    const students = await User.find({ role: 'Student' })
+      .select('name email enrolledCourses createdAt streak')
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ students });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function listAgenda(req, res, next) {
+  try {
+    const items = await AdminAgenda.find().sort({ time: 1 }).lean();
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function createAgenda(req, res, next) {
+  try {
+    const { title, time, meta, day, accent } = req.body || {};
+    if (!title || !time) return res.status(400).json({ error: 'title and time are required' });
+    const item = await AdminAgenda.create({
+      title: String(title).trim(),
+      time: String(time).trim(),
+      meta: (meta || '').trim(),
+      day: day == null || day === '' ? null : Number(day),
+      accent: accent || 'teal',
+      createdBy: req.user.sub,
+    });
+    res.status(201).json({ item });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function deleteAgenda(req, res, next) {
+  try {
+    const item = await AdminAgenda.findByIdAndDelete(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Agenda item not found' });
+    res.json({ success: true });
+  } catch (err) {
+    next(err);
+  }
+}
+
+module.exports = {
+  getAdminStats,
+  getDashboardExtras,
+  listFaculty,
+  getFaculty,
+  createFaculty,
+  updateFaculty,
+  deleteFaculty,
+  listTeachers,
+  listStudents,
+  listAgenda,
+  createAgenda,
+  deleteAgenda,
+};

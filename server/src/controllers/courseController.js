@@ -140,4 +140,34 @@ async function getRoster(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { createCourse, getCourses, getCatalog, getCourse, updateCourse, deleteCourse, enrollCourse, getRoster };
+// Teacher: enrol an existing student account into this course by email.
+async function enrollStudentByTeacher(req, res, next) {
+  try {
+    const course = await Course.findById(req.params.id);
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+    if (course.teacherId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your course' });
+
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const student = await User.findOne({ email, role: 'Student' }).select('_id name email');
+    if (!student) return res.status(404).json({ error: 'No student account found with that email' });
+
+    const already = course.enrolledStudents.some((id) => id.toString() === student._id.toString());
+    if (already) return res.json({ success: true, alreadyEnrolled: true, student });
+
+    await Course.findByIdAndUpdate(course._id, { $addToSet: { enrolledStudents: student._id } });
+    await User.findByIdAndUpdate(student._id, { $addToSet: { enrolledCourses: course._id } });
+    res.status(201).json({ success: true, alreadyEnrolled: false, student });
+  } catch (err) { next(err); }
+}
+
+module.exports = {
+  createCourse,
+  getCourses,
+  getCatalog,
+  getCourse,
+  updateCourse,
+  deleteCourse,
+  enrollCourse,
+  getRoster,
+  enrollStudentByTeacher,
+};

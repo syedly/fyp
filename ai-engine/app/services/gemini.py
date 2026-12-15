@@ -13,7 +13,7 @@ from google.genai import errors, types
 from ..core.config import settings
 from ..core.errors import AIError
 
-log = logging.getLogger("edupulse.ai")
+log = logging.getLogger("feham.ai")
 
 BUSY_MESSAGE = "AI is busy right now, please try again in a few minutes."
 LEVELS = ["minimal", "low", "medium", "high"]

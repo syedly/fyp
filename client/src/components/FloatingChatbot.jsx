@@ -1,30 +1,158 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
+import {
+  BookOpen,
+  ClipboardCheck,
+  HelpCircle,
+  Maximize2,
+  MessageSquare,
+  Mic,
+  Minimize2,
+  Paperclip,
+  Send,
+  Wand2,
+  X,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { friendlyError, getAccessToken, silentRefresh } from '../lib/api';
 
 const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
-const HISTORY_LIMIT = 10; // the AI engine accepts at most 10 earlier messages
+const HISTORY_LIMIT = 10;
 const MAX_CHARS = 4000;
 
+const TEACHER_SUGGESTIONS = [
+  'Generate a quiz on Python OOP',
+  'Draft a 50-minute lesson plan',
+  'Analyze class performance',
+  'Draft student feedback',
+];
+
+const STUDENT_SUGGESTIONS = [
+  'Explain this lecture simply',
+  'Give me practice questions',
+  'Help me revise for a quiz',
+  'Break this topic into steps',
+];
+
+const LESSON_TOOLS = [
+  { label: 'Lesson outline', prompt: 'Draft a clear lesson outline with objectives, activities, and a short exit ticket.' },
+  { label: 'Warm-up activity', prompt: 'Suggest a 5-minute warm-up activity that activates prior knowledge.' },
+  { label: 'Homework set', prompt: 'Create a short homework set with 5 questions and brief answer keys.' },
+  { label: 'Discussion prompts', prompt: 'Write 6 classroom discussion prompts that deepen understanding.' },
+];
+
+const GRADING_TOOLS = [
+  { label: 'Rubric builder', prompt: 'Build a fair grading rubric with criteria, levels, and point weights.' },
+  { label: 'Feedback draft', prompt: 'Draft constructive student feedback that is specific and encouraging.' },
+  { label: 'Score summary', prompt: 'Explain how to summarize class quiz scores and spot students who need support.' },
+  { label: 'Regrade note', prompt: 'Write a short note a teacher can send after a regrade decision.' },
+];
+
+function clamp(n, min, max) {
+  return Math.min(max, Math.max(min, n));
+}
+
 export default function FloatingChatbot() {
+  const { user } = useAuth();
+  const location = useLocation();
+  const isTeacher = user?.role === 'Teacher' || user?.role === 'Admin';
+  const firstName = user?.name?.split(' ')[0] || user?.name || 'there';
+
   const [open, setOpen] = useState(false);
-  // greeting: shown only, never sent as history. error: a failed reply, also not sent as history.
-  const [messages, setMessages] = useState([{ role: 'assistant', content: 'Hi! I\'m your EduPulse study companion. How can I help?', greeting: true }]);
+  const [expanded, setExpanded] = useState(false);
+  const [tab, setTab] = useState('chat');
+  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [streaming, setStreaming] = useState(false);
-  const location = useLocation();
-  const messagesEndRef = useRef(null);
+  const [listening, setListening] = useState(false);
+  const [attachNote, setAttachNote] = useState('');
+  const [pos, setPos] = useState(null);
+  const [dragging, setDragging] = useState(false);
 
-  // Only the quiz-taking page counts as an active test (not manage, results or the live monitor).
+  const messagesEndRef = useRef(null);
+  const fileRef = useRef(null);
+  const dragRef = useRef(null);
+  const recognitionRef = useRef(null);
+
   const isActiveTest = /^\/quiz\/[^/]+\/take\/?$/.test(location.pathname);
   const contextView = { type: 'page', id: location.pathname };
+  const suggestions = isTeacher ? TEACHER_SUGGESTIONS : STUDENT_SUGGESTIONS;
+
+  const greeting = useMemo(() => {
+    if (isTeacher) {
+      return `Salaam ${firstName}! I'm your Feham teaching assistant — ready to help with quizzes, lesson plans, grading, and class insights.`;
+    }
+    return `Salaam ${firstName}! I'm your Feham study companion. Ask me to explain topics, practise questions, or revise for quizzes.`;
+  }, [firstName, isTeacher]);
+
+  useEffect(() => {
+    setMessages([{ role: 'assistant', content: greeting, greeting: true }]);
+  }, [greeting]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, open, tab]);
+
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener('feham:open-assistant', onOpen);
+    return () => window.removeEventListener('feham:open-assistant', onOpen);
+  }, []);
+
+  useEffect(() => {
+    if (!dragging) return undefined;
+    function onMove(e) {
+      const point = e.touches?.[0] || e;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setPos({
+        x: clamp(point.clientX - (dragRef.current?.offsetX || 28), 8, w - 72),
+        y: clamp(point.clientY - (dragRef.current?.offsetY || 28), 8, h - 72),
+      });
+    }
+    function onUp() {
+      setDragging(false);
+    }
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('touchend', onUp);
+    };
+  }, [dragging]);
+
+  const fabStyle = pos
+    ? { left: pos.x, top: pos.y, right: 'auto', bottom: 'auto' }
+    : { right: '1.25rem', bottom: '1.25rem' };
+
+  function startDrag(e) {
+    if (open) return;
+    const point = e.touches?.[0] || e;
+    const rect = e.currentTarget.getBoundingClientRect();
+    dragRef.current = {
+      offsetX: point.clientX - rect.left,
+      offsetY: point.clientY - rect.top,
+      moved: false,
+      startX: point.clientX,
+      startY: point.clientY,
+    };
+    setDragging(true);
+  }
+
+  function onFabClick(e) {
+    const d = dragRef.current;
+    if (d && (Math.abs((e.clientX || 0) - d.startX) > 6 || Math.abs((e.clientY || 0) - d.startY) > 6)) {
+      return;
+    }
+    setOpen((v) => !v);
+  }
 
   function updateLast(fn) {
-    setMessages(m => {
+    setMessages((m) => {
       const updated = [...m];
       updated[updated.length - 1] = fn(updated[updated.length - 1]);
       return updated;
@@ -39,36 +167,47 @@ export default function FloatingChatbot() {
     });
   }
 
-  async function sendMessage(e) {
-    e.preventDefault();
-    if (!input.trim() || streaming) return;
+  const sendText = useCallback(async (rawText) => {
+    const trimmed = String(rawText || '').trim();
+    if (!trimmed || streaming) return;
 
-    const userMsg = input.trim().slice(0, MAX_CHARS);
+    const userMsg = trimmed.slice(0, MAX_CHARS);
     const history = messages
-      .filter(m => !m.greeting && !m.error && m.content)
+      .filter((m) => !m.greeting && !m.error && m.content)
       .slice(-HISTORY_LIMIT)
-      .map(m => ({ role: m.role, text: m.content.slice(0, MAX_CHARS) }));
+      .map((m) => ({ role: m.role, text: m.content.slice(0, MAX_CHARS) }));
+
     setInput('');
-    setMessages(m => [...m, { role: 'user', content: userMsg }, { role: 'assistant', content: '' }]);
+    setAttachNote('');
+    setTab('chat');
+    setMessages((m) => [...m, { role: 'user', content: userMsg }, { role: 'assistant', content: '' }]);
     setStreaming(true);
 
-    const showError = (message) => updateLast(last => ({
+    const showError = (message) => updateLast((last) => ({
       role: 'assistant',
       content: last.content ? `${last.content}\n\n(${message})` : message,
       error: !last.content,
     }));
 
     try {
-      const body = { message: userMsg, contextView, isActiveTest, history };
+      const body = {
+        message: userMsg,
+        contextView,
+        isActiveTest,
+        history,
+        roleHint: user?.role || 'Student',
+      };
       let res = await post(body, getAccessToken());
       if (res.status === 401) {
-        const token = await silentRefresh(); // access tokens last 15 minutes
+        const token = await silentRefresh();
         if (token) res = await post(body, token);
       }
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         const detail = typeof data.detail === 'object' && !Array.isArray(data.detail) ? data.detail : {};
-        const fallback = res.status === 401 ? 'Your session has expired. Please refresh the page.' : `The assistant is unavailable (HTTP ${res.status}).`;
+        const fallback = res.status === 401
+          ? 'Your session has expired. Please refresh the page.'
+          : `The assistant is unavailable (HTTP ${res.status}).`;
         showError(friendlyError({ code: detail.code, message: detail.error || fallback }));
         return;
       }
@@ -82,15 +221,22 @@ export default function FloatingChatbot() {
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const events = buffer.split('\n\n');
-        buffer = events.pop(); // keep a partial event for the next read
+        buffer = events.pop();
         for (const event of events) {
           if (!event.startsWith('data: ')) continue;
           const data = event.slice(6);
-          if (data === '[DONE]') { finished = true; break; }
+          if (data === '[DONE]') {
+            finished = true;
+            break;
+          }
           let parsed;
-          try { parsed = JSON.parse(data); } catch { continue; }
+          try {
+            parsed = JSON.parse(data);
+          } catch {
+            continue;
+          }
           if (parsed.error) showError(friendlyError({ code: parsed.code, message: parsed.error }));
-          else if (parsed.text) updateLast(last => ({ ...last, content: last.content + parsed.text }));
+          else if (parsed.text) updateLast((last) => ({ ...last, content: last.content + parsed.text }));
         }
       }
     } catch {
@@ -98,40 +244,234 @@ export default function FloatingChatbot() {
     } finally {
       setStreaming(false);
     }
+  }, [streaming, messages, contextView, isActiveTest, user?.role]);
+
+  function sendMessage(e) {
+    e.preventDefault();
+    const text = attachNote ? `${input.trim()}\n\n${attachNote}`.trim() : input.trim();
+    sendText(text);
   }
 
+  async function onFileChange(e) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const lower = file.name.toLowerCase();
+    if (/\.(txt|md|csv|json)$/.test(lower)) {
+      const text = await file.text();
+      const snippet = text.slice(0, 2500);
+      setAttachNote(`[Attached file: ${file.name}]\n${snippet}${text.length > 2500 ? '\n…' : ''}`);
+      setInput((prev) => prev || `Please review this material (${file.name}) and help me use it.`);
+    } else {
+      setAttachNote(`[Attached file: ${file.name} · ${(file.size / 1024).toFixed(1)} KB]`);
+      setInput((prev) => prev || `I uploaded ${file.name}. Help me plan teaching / study from this material.`);
+    }
+  }
+
+  function toggleMic() {
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRecognition) {
+      setAttachNote('Voice input is not supported in this browser. Type your question instead.');
+      return;
+    }
+    if (listening && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const rec = new SpeechRecognition();
+    recognitionRef.current = rec;
+    rec.lang = 'en-US';
+    rec.interimResults = false;
+    rec.onresult = (ev) => {
+      const said = ev.results?.[0]?.[0]?.transcript || '';
+      if (said) setInput((prev) => (prev ? `${prev} ${said}` : said));
+    };
+    rec.onerror = () => setListening(false);
+    rec.onend = () => setListening(false);
+    setListening(true);
+    rec.start();
+  }
+
+  const panelWidth = expanded ? 'min(34rem, calc(100vw - 1.5rem))' : 'min(24rem, calc(100vw - 1.5rem))';
+  const panelHeight = expanded ? 'min(40rem, calc(100vh - 5.5rem))' : 'min(32rem, calc(100vh - 5.5rem))';
+
   return (
-    <div className="fixed bottom-6 right-6 z-40">
+    <div className="feham-fab-root" style={fabStyle}>
       {open && (
-        <div className="bg-white rounded-xl shadow-2xl border w-80 h-96 flex flex-col mb-3">
-          <div className="bg-blue-600 text-white px-4 py-3 rounded-t-xl flex justify-between items-center">
-            <span className="font-semibold text-sm">EduPulse Assistant</span>
-            {isActiveTest && <span className="text-xs bg-red-500 px-2 py-0.5 rounded">Quiz Mode</span>}
-          </div>
-          <div className="flex-1 overflow-y-auto p-3 space-y-2" aria-live="polite">
-            {messages.map((m, i) => (
-              <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[80%] px-3 py-2 rounded-lg text-sm whitespace-pre-wrap ${m.role === 'user' ? 'bg-blue-600 text-white' : m.error ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-800'}`}>
-                  {m.content || (streaming && i === messages.length - 1 ? '...' : '')}
-                </div>
+        <div
+          className={`feham-ai-panel ${expanded ? 'is-expanded' : ''}`}
+          style={{ width: panelWidth, height: panelHeight, maxHeight: 'calc(100vh - 5.5rem)' }}
+          role="dialog"
+          aria-label="Feham AI Assistant"
+        >
+          <header className="feham-ai-head">
+            <div className="feham-ai-head-main">
+              <div className="feham-ai-avatar">
+                <img src="/feham-ai-robot.jpg" alt="" width={44} height={44} />
               </div>
-            ))}
-            <div ref={messagesEndRef} />
+              <div className="min-w-0">
+                <p className="feham-ai-title">
+                  Feham AI Assistant
+                  <span className="feham-ai-online" title="Online">
+                    <i /> Online
+                  </span>
+                </p>
+                <p className="feham-ai-sub">
+                  {isTeacher ? 'Your 24/7 Teacher Copilot & Lesson Assistant.' : 'Your 24/7 study companion.'}
+                </p>
+              </div>
+            </div>
+            <div className="feham-ai-head-actions">
+              <button type="button" className="feham-ai-icon-btn" aria-label="Help" title="Help" onClick={() => sendText('What can you help me with in Feham?')}>
+                <HelpCircle className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                className="feham-ai-icon-btn"
+                aria-label={expanded ? 'Shrink' : 'Expand'}
+                title={expanded ? 'Shrink' : 'Expand'}
+                onClick={() => setExpanded((v) => !v)}
+              >
+                {expanded ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
+              <button type="button" className="feham-ai-icon-btn" aria-label="Close assistant" onClick={() => setOpen(false)}>
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </header>
+
+          {isTeacher && (
+            <div className="feham-ai-tabs" role="tablist" aria-label="Assistant modes">
+              <button type="button" role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'is-active' : ''} onClick={() => setTab('chat')}>
+                <MessageSquare className="w-3.5 h-3.5" /> Chat
+              </button>
+              <button type="button" role="tab" aria-selected={tab === 'lesson'} className={tab === 'lesson' ? 'is-active' : ''} onClick={() => setTab('lesson')}>
+                <BookOpen className="w-3.5 h-3.5" /> Lesson Tools
+              </button>
+              <button type="button" role="tab" aria-selected={tab === 'grading'} className={tab === 'grading' ? 'is-active' : ''} onClick={() => setTab('grading')}>
+                <ClipboardCheck className="w-3.5 h-3.5" /> Grading
+              </button>
+            </div>
+          )}
+
+          <div className="feham-ai-body" aria-live="polite">
+            {tab === 'chat' && (
+              <>
+                {messages.map((m, i) => (
+                  <div key={i} className={`feham-ai-row ${m.role === 'user' ? 'is-user' : 'is-bot'}`}>
+                    {m.role !== 'user' && (
+                      <span className="feham-ai-bubble-avatar" aria-hidden="true">
+                        <img src="/feham-ai-robot.jpg" alt="" />
+                      </span>
+                    )}
+                    <div className={`feham-ai-bubble ${m.error ? 'is-error' : ''}`}>
+                      {m.content || (streaming && i === messages.length - 1 ? '…' : '')}
+                    </div>
+                  </div>
+                ))}
+
+                {messages.length <= 2 && !streaming && (
+                  <div className="feham-ai-suggest">
+                    <p className="feham-ai-suggest-title">
+                      Quick Suggestions / Prompt for {isTeacher ? 'TEACHERS' : 'STUDENTS'}:
+                    </p>
+                    <div className="feham-ai-chips">
+                      {suggestions.map((s) => (
+                        <button key={s} type="button" onClick={() => sendText(s)} disabled={streaming}>
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div ref={messagesEndRef} />
+              </>
+            )}
+
+            {tab === 'lesson' && (
+              <div className="feham-ai-tools">
+                <p className="feham-ai-tools-lead">Lesson Tools — tap a tool to generate with Feham AI.</p>
+                {LESSON_TOOLS.map((t) => (
+                  <button key={t.label} type="button" className="feham-ai-tool-card" onClick={() => sendText(t.prompt)} disabled={streaming}>
+                    <BookOpen className="w-4 h-4" />
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {tab === 'grading' && (
+              <div className="feham-ai-tools">
+                <p className="feham-ai-tools-lead">Grading helpers — generate rubrics, feedback, and score guidance.</p>
+                {GRADING_TOOLS.map((t) => (
+                  <button key={t.label} type="button" className="feham-ai-tool-card" onClick={() => sendText(t.prompt)} disabled={streaming}>
+                    <ClipboardCheck className="w-4 h-4" />
+                    <span>{t.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-          <form onSubmit={sendMessage} className="border-t p-2 flex gap-2">
-            <input className="flex-1 border rounded px-2 py-1 text-sm" placeholder="Ask anything..." maxLength={MAX_CHARS}
-              value={input} onChange={e => setInput(e.target.value)} disabled={streaming} />
-            <button type="submit" disabled={streaming || !input.trim()}
-              className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700 disabled:opacity-50">
-              Send
+
+          {isActiveTest && (
+            <p className="feham-ai-quiz-banner">Quiz mode on — Feham will guide you without revealing answers.</p>
+          )}
+
+          <div className="feham-ai-composer">
+            <button type="button" className="feham-ai-upload" onClick={() => fileRef.current?.click()} disabled={streaming}>
+              <Paperclip className="w-3.5 h-3.5" />
+              Upload syllabus, student answers, materials
             </button>
-          </form>
+            <input ref={fileRef} type="file" className="hidden" onChange={onFileChange} accept=".txt,.md,.csv,.json,.pdf,.doc,.docx,image/*" />
+            {attachNote && <p className="feham-ai-attach-note">{attachNote.split('\n')[0]}</p>}
+
+            <form onSubmit={sendMessage} className="feham-ai-input-row">
+              <button type="button" className={`feham-ai-mic ${listening ? 'is-on' : ''}`} aria-label="Voice input" onClick={toggleMic} disabled={streaming}>
+                <Mic className="w-4 h-4" />
+              </button>
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder={isTeacher ? 'Ask Feham to plan, quiz, or grade…' : 'Ask Feham anything…'}
+                maxLength={MAX_CHARS}
+                disabled={streaming}
+                aria-label="Message"
+              />
+              <button
+                type="button"
+                className="feham-ai-wand"
+                aria-label="Improve prompt"
+                title="Improve prompt"
+                disabled={streaming || !input.trim()}
+                onClick={() => setInput((v) => (v ? `Improve and expand this teaching request clearly: ${v}` : v))}
+              >
+                <Wand2 className="w-4 h-4" />
+              </button>
+              <button type="submit" className="feham-ai-send" disabled={streaming || (!input.trim() && !attachNote)} aria-label="Send">
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
         </div>
       )}
-      <button onClick={() => setOpen(!open)} aria-label={open ? 'Close assistant' : 'Open assistant'}
-        className="bg-blue-600 text-white w-14 h-14 rounded-full shadow-lg flex items-center justify-center hover:bg-blue-700 text-2xl">
-        {open ? '✕' : '💬'}
-      </button>
+
+      {!open && (
+        <button
+          type="button"
+          className={`feham-fab ${dragging ? 'is-dragging' : ''}`}
+          aria-label="Ask Feham AI"
+          onPointerDown={startDrag}
+          onClick={onFabClick}
+        >
+          <span className="feham-fab-label">
+            Ask Feham AI <span aria-hidden="true">✨</span>
+          </span>
+          <span className="feham-fab-orb" aria-hidden="true">
+            <img src="/feham-ai-robot.jpg" alt="" className="feham-fab-robot" />
+          </span>
+        </button>
+      )}
     </div>
   );
 }

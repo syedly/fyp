@@ -52,7 +52,18 @@ export async function apiFetch(path, options = {}) {
 }
 
 export async function apiJSON(path, options = {}) {
-  const res = await apiFetch(path, options);
+  let res;
+  try {
+    res = await apiFetch(path, options);
+  } catch (e) {
+    const err = new Error(
+      e?.message === 'Failed to fetch'
+        ? 'Could not reach the Feham server. Make sure the API is running, then try again.'
+        : (e?.message || 'Network error'),
+    );
+    err.code = 'NETWORK_ERROR';
+    throw err;
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (HTTP ${res.status})`);

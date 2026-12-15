@@ -1,0 +1,27 @@
+const { Schema, model } = require('mongoose');
+
+/** Delivery of a catalog course in a session/semester/section. */
+const courseOfferingSchema = new Schema(
+  {
+    offeringId: { type: String, required: true, unique: true, trim: true, index: true },
+    catalogCourseId: { type: Schema.Types.ObjectId, ref: 'CatalogCourse', required: true, index: true },
+    sessionId: { type: Schema.Types.ObjectId, ref: 'AcademicSession', required: true, index: true },
+    semesterId: { type: Schema.Types.ObjectId, ref: 'Semester', required: true, index: true },
+    programId: { type: Schema.Types.ObjectId, ref: 'DegreeProgram', default: null, index: true },
+    sectionId: { type: Schema.Types.ObjectId, ref: 'ClassSection', default: null, index: true },
+    teacherId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
+    teachingType: { type: String, enum: ['Theory', 'Lab', 'Both'], default: 'Theory' },
+    scheduleNote: { type: String, trim: true, default: '' },
+    /** Linked LMS teaching Course (for lectures/quizzes/attendance). */
+    lmsCourseId: { type: Schema.Types.ObjectId, ref: 'Course', default: null },
+    status: { type: String, enum: ['Planned', 'Active', 'Completed', 'Cancelled', 'Archived'], default: 'Planned', index: true },
+  },
+  { timestamps: true },
+);
+
+courseOfferingSchema.index(
+  { catalogCourseId: 1, semesterId: 1, sectionId: 1 },
+  { unique: true, partialFilterExpression: { sectionId: { $type: 'objectId' } } },
+);
+
+module.exports = model('CourseOffering', courseOfferingSchema);

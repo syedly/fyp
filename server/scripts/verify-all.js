@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * EduPulse end-to-end API verification (`npm run verify` in server/).
+ * Feham end-to-end API verification (`npm run verify` in server/).
  *
- * - Uses a SEPARATE database on the same cluster ("edupulse_verify", or VERIFY_DB_NAME), derived from MONGODB_URI.
+ * - Uses a SEPARATE database on the same cluster ("feham_verify", or VERIFY_DB_NAME), derived from MONGODB_URI.
  *   It refuses to run against the main database or when NODE_ENV=production.
  * - Starts its own server on VERIFY_PORT (default 5055) pointed at that database, with Stripe and SMTP switched off
  *   (so demo payments are used and no email is sent), creates everything it needs, and deletes it all afterwards.
@@ -16,8 +16,8 @@ const { spawn } = require('child_process');
 
 const SERVER_DIR = path.join(__dirname, '..');
 require('dotenv').config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
-const dns = require('dns');
 const mongoose = require('mongoose');
+const { resolveMongoUri } = require('../src/config/db');
 
 const User = require('../src/models/User');
 const Quiz = require('../src/models/Quiz');
@@ -26,7 +26,7 @@ const Product = require('../src/models/Product');
 const PurchaseLedger = require('../src/models/PurchaseLedger');
 const Attendance = require('../src/models/Attendance');
 
-const VERIFY_DB = process.env.VERIFY_DB_NAME || 'edupulse_verify';
+const VERIFY_DB = process.env.VERIFY_DB_NAME || 'feham_verify';
 const PORT = process.env.VERIFY_PORT || '5055';
 const API = `http://localhost:${PORT}/api`;
 const AI_URL = process.env.AI_ENGINE_URL || 'http://localhost:8000';
@@ -110,7 +110,7 @@ async function dropVerifyDatabase() {
 
 async function runChecks() {
   const stamp = Date.now();
-  const email = (who) => `verify-${who}-${stamp}@edupulse.test`;
+  const email = (who) => `verify-${who}-${stamp}@feham.test`;
   const register = (who, role) => call('POST', '/auth/register', null, { name: `Verify ${who}`, email: email(who), password: PASSWORD, role });
   const ctx = {};
 
@@ -381,15 +381,14 @@ async function runChecks() {
   if (process.env.NODE_ENV === 'production') { console.error('Refusing to run: NODE_ENV is "production".'); process.exit(1); }
   if (!process.env.MONGODB_URI) { console.error('MONGODB_URI is not set in server/.env'); process.exit(1); }
   const mainDb = databaseName(process.env.MONGODB_URI);
-  if (VERIFY_DB === 'edupulse' || VERIFY_DB === mainDb) {
+  if (VERIFY_DB === 'feham' || VERIFY_DB === mainDb) {
     console.error(`Refusing to run: the verify database "${VERIFY_DB}" must not be the main database ("${mainDb}").`);
     process.exit(1);
   }
-  const uri = withDatabase(process.env.MONGODB_URI, VERIFY_DB);
-  console.log(`EduPulse verification — database "${VERIFY_DB}" (main database "${mainDb}" is not touched), test server on port ${PORT}\n`);
+  const uri = withDatabase(await resolveMongoUri(process.env.MONGODB_URI), VERIFY_DB);
+  console.log(`Feham verification — database "${VERIFY_DB}" (main database "${mainDb}" is not touched), test server on port ${PORT}\n`);
 
-  dns.setServers(['8.8.8.8', '8.8.4.4']);
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000 });
+  await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000, family: 4 });
   await dropVerifyDatabase(); // leftovers from an interrupted run
   await Promise.all([User.init(), Quiz.init(), QuizSubmission.init(), PurchaseLedger.init()]); // unique indexes (409 / duplicates)
 

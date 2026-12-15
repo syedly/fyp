@@ -3,6 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { apiJSON } from '../lib/api';
 import { useBlurDetection } from '../hooks/useBlurDetection';
 import { getSocket } from '../lib/socket';
+import BrandMark from '../components/BrandMark';
+import { LoadingState } from '../components/ui';
 
 export default function QuizTaker() {
   const { id } = useParams();
@@ -18,23 +20,22 @@ export default function QuizTaker() {
   const [toast, setToast] = useState('');
   const [endedMessage, setEndedMessage] = useState('');
   const [alreadySubmitted, setAlreadySubmitted] = useState(false);
-  const submitRef = useRef(null); // latest doSubmit, so the socket handler sees current answers
-  const startedAt = useRef(Date.now()); // for study time (the server clamps it to 0–3 h)
+  const submitRef = useRef(null);
+  const startedAt = useRef(Date.now());
 
   useEffect(() => {
     apiJSON(`/quizzes/${id}`)
-      .then(d => {
+      .then((d) => {
         setQuiz(d.quiz);
-        setAlreadySubmitted(!!d.submitted); // each quiz can be taken once
-        startedAt.current = Date.now(); // the clock starts once the questions are shown
+        setAlreadySubmitted(!!d.submitted);
+        startedAt.current = Date.now();
         const socket = getSocket();
         if (socket) socket.emit('join-quiz-room', id);
       })
-      .catch(e => setError(e.message))
+      .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }, [id]);
 
-  // Teacher ended the quiz: submit whatever the student has answered so far.
   useEffect(() => {
     const socket = getSocket();
     if (!socket) return;
@@ -50,7 +51,7 @@ export default function QuizTaker() {
     if (submitted) return;
     setSubmitted(true);
     const answersArr = Object.entries(answers).map(([qi, si]) => ({
-      questionIndex: parseInt(qi),
+      questionIndex: parseInt(qi, 10),
       selectedOptionIndex: si,
     }));
     try {
@@ -64,7 +65,9 @@ export default function QuizTaker() {
         }),
       });
       setResult(data);
-    } catch (err) { setError(err.message); }
+    } catch (err) {
+      setError(err.message);
+    }
   }
   submitRef.current = doSubmit;
 
@@ -80,17 +83,34 @@ export default function QuizTaker() {
     },
   });
 
-  if (loading) return <div className="flex items-center justify-center h-screen">Loading quiz...</div>;
-  if (error) return <div className="flex items-center justify-center h-screen text-red-500">{error}</div>;
+  if (loading) {
+    return (
+      <div className="feham-shell flex items-center justify-center">
+        <LoadingState text="Loading quiz…" />
+      </div>
+    );
+  }
+  if (error) {
+    return (
+      <div className="feham-shell flex items-center justify-center p-4">
+        <div className="feham-panel max-w-sm w-full text-center text-red-600" role="alert">
+          {error}
+        </div>
+      </div>
+    );
+  }
   if (!quiz) return null;
 
   if (alreadySubmitted && !result) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-xl shadow p-8 text-center max-w-sm w-full">
-          <p className="font-semibold text-lg mb-2">{quiz.title}</p>
-          <p className="text-gray-600 mb-6">You have already submitted this quiz. Your score is on the course page and in My grades.</p>
-          <button onClick={() => navigate('/dashboard')} className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">
+      <div className="feham-shell flex items-center justify-center p-4">
+        <div className="feham-panel text-center max-w-sm w-full space-y-4" data-enter>
+          <BrandMark size="sm" variant="light" className="mx-auto rounded-lg" />
+          <p className="font-display font-bold text-lg">{quiz.title}</p>
+          <p className="text-gray-600 text-sm">
+            You have already submitted this quiz. Your score is on the course page and in My grades.
+          </p>
+          <button type="button" onClick={() => navigate('/dashboard')} className="feham-btn w-full">
             Back to Dashboard
           </button>
         </div>
@@ -100,17 +120,25 @@ export default function QuizTaker() {
 
   if (result) {
     return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="bg-white rounded-xl shadow p-8 text-center max-w-sm w-full">
-          <p className="text-5xl font-bold text-blue-600 mb-2">{result.score}%</p>
-          <p className="text-gray-600 mb-4">Quiz submitted!</p>
-          {endedMessage && <p className="text-orange-600 text-sm mb-4">{endedMessage}</p>}
-          {result.streak > 0 && <p className="text-gray-500 text-sm mb-4">Streak: {result.streak} day{result.streak === 1 ? '' : 's'}</p>}
-          {result.studyMinutesAdded > 0 && <p className="text-gray-500 text-sm mb-4">+{result.studyMinutesAdded} study minute{result.studyMinutesAdded === 1 ? '' : 's'}</p>}
-          {result.submission?.flaggedForCheating && (
-            <p className="text-red-500 text-sm mb-4">Flagged for tab-switching during quiz.</p>
+      <div className="feham-shell flex items-center justify-center p-4">
+        <div className="feham-panel text-center max-w-sm w-full space-y-3" data-enter>
+          <p className="font-display text-5xl font-extrabold text-blue-600">{result.score}%</p>
+          <p className="text-gray-600 font-medium">Quiz submitted</p>
+          {endedMessage && <p className="text-orange-600 text-sm">{endedMessage}</p>}
+          {result.streak > 0 && (
+            <p className="text-gray-500 text-sm">
+              Streak: {result.streak} day{result.streak === 1 ? '' : 's'}
+            </p>
           )}
-          <button onClick={() => navigate('/dashboard')} className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">
+          {result.studyMinutesAdded > 0 && (
+            <p className="text-gray-500 text-sm">
+              +{result.studyMinutesAdded} study minute{result.studyMinutesAdded === 1 ? '' : 's'}
+            </p>
+          )}
+          {result.submission?.flaggedForCheating && (
+            <p className="text-red-500 text-sm">Flagged for tab-switching during quiz.</p>
+          )}
+          <button type="button" onClick={() => navigate('/dashboard')} className="feham-btn w-full mt-2">
             Back to Dashboard
           </button>
         </div>
@@ -119,58 +147,88 @@ export default function QuizTaker() {
   }
 
   const q = quiz.questions[current];
+  const progress = ((current + 1) / quiz.questions.length) * 100;
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="feham-shell">
       {toast && (
-        <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-yellow-500 text-white px-6 py-3 rounded-lg shadow-lg z-50">
+        <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-amber-500 text-white px-5 py-3 rounded-xl shadow-lg z-50 text-sm font-semibold max-w-[90vw]" role="status">
           {toast}
         </div>
       )}
       {autoSubmitModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-          <div className="bg-white rounded-xl p-8 max-w-sm text-center shadow-xl">
-            <p className="text-red-500 font-bold text-lg mb-2">Quiz Auto-Submitted</p>
-            <p className="text-gray-600 mb-4">You switched tabs too many times. Your quiz has been submitted automatically.</p>
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="feham-panel max-w-sm w-full text-center space-y-3">
+            <p className="text-red-600 font-display font-bold text-lg">Quiz auto-submitted</p>
+            <p className="text-gray-600 text-sm">You switched tabs too many times. Your quiz was submitted automatically.</p>
             {result && <p className="text-2xl font-bold text-blue-600">Score: {result.score}%</p>}
-            <button onClick={() => navigate('/dashboard')} className="mt-4 bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700">
+            <button type="button" onClick={() => navigate('/dashboard')} className="feham-btn w-full">
               Back to Dashboard
             </button>
           </div>
         </div>
       )}
 
-      <div className="max-w-2xl mx-auto p-6">
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="font-bold text-lg">{quiz.title}</h2>
-          <span className="text-gray-500 text-sm">{current + 1} / {quiz.questions.length}</span>
-        </div>
-        <div className="w-full bg-gray-200 rounded-full h-2 mb-6">
-          <div className="bg-blue-600 h-2 rounded-full" style={{ width: `${((current + 1) / quiz.questions.length) * 100}%` }} />
+      <div className="feham-page max-w-2xl" data-enter>
+        <div className="flex justify-between items-end gap-3 mb-3">
+          <div>
+            <p className="feham-kicker mb-2">Live quiz</p>
+            <h1 className="font-display font-bold text-xl text-gray-700">{quiz.title}</h1>
+          </div>
+          <span className="text-gray-500 text-sm font-semibold tabular-nums shrink-0">
+            {current + 1} / {quiz.questions.length}
+          </span>
         </div>
 
-        <div className="bg-white rounded-xl shadow p-6">
-          <p className="font-semibold text-lg mb-6">{q.questionText}</p>
-          <div className="space-y-3">
-            {q.options.map((opt, i) => (
-              <button key={i} onClick={() => setAnswers(a => ({ ...a, [current]: i }))}
-                className={`w-full text-left border rounded-lg px-4 py-3 transition-colors ${answers[current] === i ? 'border-blue-500 bg-blue-50' : 'hover:bg-gray-50'}`}>
-                <span className="font-medium mr-2">{String.fromCharCode(65 + i)}.</span>{opt}
-              </button>
-            ))}
+        <div className="w-full bg-gray-200/80 rounded-full h-2 mb-6" aria-hidden="true">
+          <div className="bg-blue-600 h-2 rounded-full transition-[width] duration-300" style={{ width: `${progress}%` }} />
+        </div>
+
+        <div className="feham-panel">
+          <p className="font-semibold text-lg mb-6 leading-snug">{q.questionText}</p>
+          <div className="space-y-2.5" role="radiogroup" aria-label="Answer choices">
+            {q.options.map((opt, i) => {
+              const selected = answers[current] === i;
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setAnswers((a) => ({ ...a, [current]: i }))}
+                  className={`w-full text-left border rounded-xl px-4 py-3.5 transition-colors font-medium ${
+                    selected
+                      ? 'border-blue-500 bg-blue-50 text-blue-900 shadow-sm'
+                      : 'border-gray-200 hover:border-blue-200 hover:bg-blue-50/40'
+                  }`}
+                >
+                  <span className="font-bold mr-2 text-gray-500">{String.fromCharCode(65 + i)}.</span>
+                  {opt}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="flex justify-between mt-6">
-            <button onClick={() => setCurrent(c => Math.max(0, c - 1))} disabled={current === 0}
-              className="border px-4 py-2 rounded disabled:opacity-40">Previous</button>
+          <div className="flex justify-between gap-3 mt-7">
+            <button
+              type="button"
+              onClick={() => setCurrent((c) => Math.max(0, c - 1))}
+              disabled={current === 0}
+              className="feham-btn-ghost feham-btn disabled:opacity-40"
+            >
+              Previous
+            </button>
             {current < quiz.questions.length - 1 ? (
-              <button onClick={() => setCurrent(c => c + 1)} className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
+              <button type="button" onClick={() => setCurrent((c) => c + 1)} className="feham-btn">
                 Next
               </button>
             ) : (
-              <button onClick={() => doSubmit(false)}
-                className="bg-green-600 text-white px-6 py-2 rounded hover:bg-green-700">
-                Submit Quiz
+              <button
+                type="button"
+                onClick={() => doSubmit(false)}
+                className="inline-flex items-center justify-center gap-2 bg-emerald-600 text-white px-6 py-2.5 rounded-xl font-bold hover:bg-emerald-700"
+              >
+                Submit quiz
               </button>
             )}
           </div>

@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { apiJSON, friendlyError } from '../lib/api';
-import { EmptyState, ErrorState, LoadingState } from '../components/ui';
+import { EmptyState, ErrorState, LoadingState, PageNav } from '../components/ui';
 
 export default function Leaderboard() {
   const [entries, setEntries] = useState([]);
@@ -11,12 +10,11 @@ export default function Leaderboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // The user's own courses (teacher: taught, student: enrolled) for the course filter.
   useEffect(() => {
     apiJSON('/courses')
       .then(d => {
-        setCourses(d.courses);
-        if (d.courses.length) setCourseId(d.courses[0]._id);
+        setCourses(d.courses || []);
+        if (d.courses?.length) setCourseId(d.courses[0]._id);
       })
       .catch(() => setCourses([]));
   }, []);
@@ -27,7 +25,7 @@ export default function Leaderboard() {
     setError('');
     const query = scope === 'course' ? `scope=course&courseId=${courseId}` : 'scope=global';
     apiJSON(`/leaderboard?${query}`)
-      .then(d => setEntries(d.entries))
+      .then(d => setEntries(d.entries || []))
       .catch(e => setError(friendlyError(e)))
       .finally(() => setLoading(false));
   }
@@ -36,41 +34,63 @@ export default function Leaderboard() {
   const medals = ['🥇', '🥈', '🥉'];
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white shadow px-6 py-3 flex justify-between items-center">
-        <Link to="/dashboard" className="font-bold text-blue-700">← Dashboard</Link>
-        <span className="font-semibold text-gray-700">Leaderboard</span>
-      </nav>
-      <div className="max-w-2xl mx-auto p-6">
-        <div className="flex flex-wrap gap-3 mb-6 items-center">
+    <div className="feham-shell">
+      <PageNav title="Leaderboard" />
+
+      <div className="feham-page" data-enter>
+        <div className="feham-hero">
+          <span className="feham-kicker">Progress</span>
+          <h1 className="feham-title">Leaderboard</h1>
+          <p className="feham-subtitle">See who is leading by quiz score, streak, and study time.</p>
+        </div>
+
+        <div className="feham-tabs mb-5 items-center" role="tablist" aria-label="Leaderboard scope">
           {['global', 'course'].map(s => (
-            <button key={s} onClick={() => setScope(s)}
-              className={`px-4 py-2 rounded-lg font-medium transition-colors ${scope === s ? 'bg-blue-600 text-white' : 'bg-white border hover:bg-gray-50 text-gray-700'}`}>
+            <button
+              key={s}
+              type="button"
+              role="tab"
+              aria-selected={scope === s}
+              onClick={() => setScope(s)}
+              className="feham-tab"
+            >
               {s === 'global' ? 'Global' : 'Course'}
             </button>
           ))}
           {scope === 'course' && courses.length > 0 && (
-            <select value={courseId} onChange={e => setCourseId(e.target.value)} className="border rounded-lg px-3 py-2 bg-white" aria-label="Course">
+            <select
+              value={courseId}
+              onChange={e => setCourseId(e.target.value)}
+              className="feham-field !w-auto ml-1"
+              aria-label="Course"
+            >
               {courses.map(c => <option key={c._id} value={c._id}>{c.title}</option>)}
             </select>
           )}
         </div>
+
         <ErrorState message={error} onRetry={load} />
+
         {scope === 'course' && courses.length === 0 ? (
-          <div className="bg-white rounded-xl shadow"><EmptyState>You're not in any course yet, so there's no course leaderboard.</EmptyState></div>
-        ) : loading ? <LoadingState text="Loading leaderboard..." /> : !error && (
-          <div className="space-y-3">
+          <EmptyState title="No course yet">Join or create a course to see a course leaderboard.</EmptyState>
+        ) : loading ? (
+          <LoadingState text="Loading leaderboard…" />
+        ) : !error && (
+          <div className="space-y-3 max-w-2xl">
             {entries.map((e, i) => (
-              <div key={e.user?._id || i} className={`bg-white rounded-xl shadow p-4 flex items-center gap-4 ${i < 3 ? 'border-l-4 border-blue-400' : ''}`}>
-                <span className="text-2xl w-8 text-center">{medals[i] || `#${i + 1}`}</span>
-                <div className="flex-1">
-                  <p className="font-semibold">{e.user?.name || 'Unknown'}</p>
+              <article
+                key={e.user?._id || i}
+                className={`feham-card p-4 flex items-center gap-4 ${i < 3 ? 'border-l-4 border-blue-400' : ''}`}
+              >
+                <span className="text-2xl w-8 text-center" aria-hidden="true">{medals[i] || `#${i + 1}`}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="font-semibold text-gray-700 truncate">{e.user?.name || 'Unknown'}</p>
                   <p className="text-gray-500 text-sm">{e.streak} day streak · {e.studyMinutes} min</p>
                 </div>
-                <span className="text-xl font-bold text-blue-600">{e.totalScore}</span>
-              </div>
+                <span className="font-display text-xl font-bold text-blue-700">{e.totalScore}</span>
+              </article>
             ))}
-            {entries.length === 0 && <div className="bg-white rounded-xl shadow"><EmptyState>No quiz results yet.</EmptyState></div>}
+            {entries.length === 0 && <EmptyState title="No results yet">Quiz scores will appear here after submissions.</EmptyState>}
           </div>
         )}
       </div>

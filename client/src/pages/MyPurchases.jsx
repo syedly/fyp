@@ -31,7 +31,7 @@ export default function MyPurchases() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="feham-shell">
       <PageNav>
         <Link to="/marketplace" className="text-gray-600 hover:text-blue-600">Marketplace</Link>
       </PageNav>

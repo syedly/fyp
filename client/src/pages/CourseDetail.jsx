@@ -3,7 +3,9 @@ import { useParams, Link } from 'react-router-dom';
 import { ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { apiJSON, friendlyError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { EmptyState, ErrorState, LiveBadge, LoadingState, formatDate } from '../components/ui';
+import { EmptyState, ErrorState, LiveBadge, LoadingState, PageNav, formatDate } from '../components/ui';
+import { toYouTubeEmbedUrl } from '../lib/youtube';
+import TeacherCourseDashboard from './TeacherCourseDashboard';
 
 const EMPTY_LECTURE = { title: '', type: 'video', contentUrl: '', richTextBody: '' };
 
@@ -29,7 +31,7 @@ function LectureForm({ initial, onSave, onCancel, saveLabel }) {
     try { await onSave(lecture); } finally { setSaving(false); }
   }
   return (
-    <form onSubmit={submit} className="bg-white rounded-xl shadow p-5 mb-6 space-y-3">
+    <form onSubmit={submit} className="feham-panel mb-6 space-y-3">
       <input className="w-full border rounded px-3 py-2" placeholder="Lecture title" value={lecture.title}
         onChange={e => setLecture(l => ({ ...l, title: e.target.value }))} required maxLength={200} />
       <select className="w-full border rounded px-3 py-2" value={lecture.type}
@@ -40,8 +42,15 @@ function LectureForm({ initial, onSave, onCancel, saveLabel }) {
         <option value="richtext">Rich Text</option>
       </select>
       {lecture.type !== 'richtext' && (
-        <input type="url" className="w-full border rounded px-3 py-2" placeholder="Content URL (https://...)"
-          value={lecture.contentUrl || ''} onChange={e => setLecture(l => ({ ...l, contentUrl: e.target.value }))} />
+        <input
+          type="url"
+          className="w-full border rounded px-3 py-2"
+          placeholder={lecture.type === 'youtube'
+            ? 'https://www.youtube.com/watch?v=... or https://youtu.be/...'
+            : 'Content URL (https://...)'}
+          value={lecture.contentUrl || ''}
+          onChange={e => setLecture(l => ({ ...l, contentUrl: e.target.value }))}
+        />
       )}
       {lecture.type === 'richtext' && (
         <textarea className="w-full border rounded px-3 py-2 h-32" placeholder="Content..."
@@ -57,12 +66,12 @@ function LectureForm({ initial, onSave, onCancel, saveLabel }) {
 
 function LectureCard({ lec, index, isOwner, onEdit, onDelete }) {
   return (
-    <div className="bg-white rounded-xl shadow p-4">
+    <div className="feham-card p-4">
       <div className="flex justify-between items-start gap-3">
         <div>
           <span className="text-gray-400 text-sm mr-2">{index + 1}.</span>
-          <span className="font-medium">{lec.title}</span>
-          <span className="ml-2 text-xs text-blue-600 bg-blue-50 px-2 py-0.5 rounded">{lec.type}</span>
+          <span className="font-medium text-gray-700">{lec.title}</span>
+          <span className="ml-2 feham-chip">{lec.type}</span>
         </div>
         {isOwner && (
           <div className="flex gap-2 shrink-0">
@@ -71,11 +80,29 @@ function LectureCard({ lec, index, isOwner, onEdit, onDelete }) {
           </div>
         )}
       </div>
-      {lec.type === 'youtube' && lec.contentUrl && (
-        <div className="mt-3 aspect-video">
-          <iframe className="w-full h-full rounded" src={lec.contentUrl.replace('watch?v=', 'embed/')} allowFullScreen title={lec.title} />
-        </div>
-      )}
+      {lec.type === 'youtube' && lec.contentUrl && (() => {
+        const embed = toYouTubeEmbedUrl(lec.contentUrl);
+        if (!embed) {
+          return (
+            <p className="mt-2 text-sm text-red-600">
+              This YouTube link could not be embedded. Paste a normal watch or youtu.be URL, or{' '}
+              <a href={lec.contentUrl} target="_blank" rel="noopener noreferrer" className="underline">open it on YouTube</a>.
+            </p>
+          );
+        }
+        return (
+          <div className="mt-3 aspect-video bg-black/5 rounded overflow-hidden">
+            <iframe
+              className="w-full h-full rounded"
+              src={embed}
+              title={lec.title}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
+            />
+          </div>
+        );
+      })()}
       {lec.type === 'richtext' && lec.richTextBody && (
         <p className="mt-2 text-gray-700 text-sm whitespace-pre-wrap">{lec.richTextBody}</p>
       )}
@@ -255,26 +282,39 @@ export default function CourseDetail() {
     } catch (err) { setError(friendlyError(err)); }
   }
 
-  if (loading) return <div className="min-h-screen bg-gray-50"><LoadingState text="Loading course..." /></div>;
+  if (loading) return <div className="feham-shell"><PageNav /><LoadingState text="Loading course…" /></div>;
   if (!course) {
     return (
-      <div className="min-h-screen bg-gray-50">
-        <nav className="bg-white shadow px-6 py-3"><Link to="/dashboard" className="font-bold text-blue-700">← Dashboard</Link></nav>
-        <div className="max-w-4xl mx-auto p-6"><ErrorState message={error || 'Course not found'} /></div>
+      <div className="feham-shell">
+        <PageNav />
+        <div className="feham-page"><ErrorState message={error || 'Course not found'} /></div>
       </div>
     );
   }
 
-  const isOwner = user?.role === 'Teacher' && String(course.teacherId) === String(user._id);
+  const teacherId = course.teacherId?._id ?? course.teacherId;
+  const isOwner = user?.role === 'Teacher' && String(teacherId) === String(user._id || user?.id);
   const lectures = course.lectures || [];
 
+  if (isOwner) {
+    return (
+      <TeacherCourseDashboard
+        course={course}
+        setCourse={setCourse}
+        courseId={id}
+        error={error}
+        setError={setError}
+      />
+    );
+  }
+
   const lecturesSection = (
-    <section className="mb-10">
-      <div className="flex justify-between items-center mb-4">
-        <h3 className="text-xl font-bold">Lectures</h3>
+    <section className="mb-8">
+      <div className="flex justify-between items-center mb-4 gap-3">
+        <h3 className="font-display font-bold text-lg text-gray-700">Lectures</h3>
         {isOwner && !addingLecture && (
-          <button onClick={() => setAddingLecture(true)} className="inline-flex items-center gap-1 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">
-            <Plus className="w-4 h-4" /> Add Lecture
+          <button onClick={() => setAddingLecture(true)} className="feham-btn text-sm px-3 py-2">
+            <Plus className="w-4 h-4" /> Add lecture
           </button>
         )}
       </div>
@@ -283,7 +323,7 @@ export default function CourseDetail() {
         {lectures.map((lec, i) => (editingId === lec._id
           ? <LectureForm key={lec._id} initial={lec} saveLabel="Save changes" onSave={saveLecture} onCancel={() => setEditingId(null)} />
           : <LectureCard key={lec._id} lec={lec} index={i} isOwner={isOwner} onEdit={() => setEditingId(lec._id)} onDelete={() => deleteLecture(lec)} />))}
-        {lectures.length === 0 && <div className="bg-white rounded-xl shadow"><EmptyState>No lectures yet.</EmptyState></div>}
+        {lectures.length === 0 && <EmptyState title="No lectures yet">Add a lecture so students have something to study.</EmptyState>}
       </div>
     </section>
   );
@@ -291,27 +331,33 @@ export default function CourseDetail() {
   const TABS = [['lectures', 'Lectures'], ['quizzes', 'Quizzes'], ['roster', 'Roster'], ['attendance', 'Attendance']];
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white shadow px-6 py-3 flex justify-between items-center">
-        <Link to="/dashboard" className="font-bold text-blue-700">← Dashboard</Link>
-        <span className="text-gray-600 font-semibold">{course.title}</span>
-      </nav>
+    <div className="feham-shell">
+      <PageNav title={course.title} />
 
-      <div className="max-w-4xl mx-auto p-6">
-        <h2 className="text-2xl font-bold">{course.title}</h2>
-        {course.description && <p className="text-gray-600 mt-1">{course.description}</p>}
-        <div className="mt-4"><ErrorState message={error} /></div>
+      <div className="feham-page" data-enter>
+        <div className="feham-hero">
+          <span className="feham-kicker">{isOwner ? 'Teaching' : 'Studying'}</span>
+          <h1 className="feham-title">{course.title}</h1>
+          {course.description && <p className="feham-subtitle">{course.description}</p>}
+        </div>
+        <ErrorState message={error} />
 
         {isOwner ? (
           <>
-            <div className="flex flex-wrap gap-2 my-6" role="tablist">
+            <div className="feham-tabs my-5" role="tablist" aria-label="Course sections">
               {TABS.map(([key, label]) => (
-                <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
-                  className={`px-4 py-2 rounded-lg text-sm border ${tab === key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white hover:bg-gray-50'}`}>
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === key}
+                  onClick={() => setTab(key)}
+                  className="feham-tab"
+                >
                   {label}
                 </button>
               ))}
-              <Link to={`/gradebook/${id}`} className="px-4 py-2 rounded-lg text-sm border bg-white hover:bg-gray-50">Gradebook</Link>
+              <Link to={`/gradebook/${id}`} className="feham-tab">Gradebook</Link>
             </div>
             {tab === 'lectures' && lecturesSection}
             {tab === 'quizzes' && <QuizzesSection courseId={id} isOwner />}
@@ -319,7 +365,7 @@ export default function CourseDetail() {
             {tab === 'attendance' && <AttendanceTab courseId={id} />}
           </>
         ) : (
-          <div className="mt-6">
+          <div className="mt-2">
             {lecturesSection}
             <QuizzesSection courseId={id} isOwner={false} />
           </div>

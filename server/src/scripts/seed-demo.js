@@ -21,7 +21,7 @@ const STUDENTS = [
   { n: 6, name: 'Hamza Ali', streak: 1, minutes: 40 },
   { n: 7, name: 'Sara Malik', streak: 4, minutes: 180 },
   { n: 8, name: 'Usman Tariq', streak: 0, minutes: 25 },
-].map((s) => ({ ...s, email: `demo.student${s.n}@edupulse.test` }));
+].map((s) => ({ ...s, email: `demo.student${s.n}@feham.test` }));
 
 // Fixed dates so re-runs find the same sessions and quizzes.
 const SESSIONS = [
@@ -67,10 +67,10 @@ const answersFor = (questions, correct) => questions.map((q, i) => ({
 }));
 
 async function seedDemo() {
-  const teacher = await User.findOne({ email: 'teacher@edupulse.test' });
+  const teacher = await User.findOne({ email: 'teacher@feham.test' });
   const course = teacher && await Course.findOne({ title: 'Introduction to Computer Science', teacherId: teacher._id });
-  const s1 = await User.findOne({ email: 'student1@edupulse.test' });
-  const s2 = await User.findOne({ email: 'student2@edupulse.test' });
+  const s1 = await User.findOne({ email: 'student1@feham.test' });
+  const s2 = await User.findOne({ email: 'student2@feham.test' });
   if (!course || !s1 || !s2) throw new Error('Run "npm run seed" first: the demo teacher, students and Intro course are missing.');
 
   const passwordHash = await bcrypt.hash(PASSWORD, 12);
@@ -136,7 +136,7 @@ async function seedDemo() {
     groups.set(kind, g);
   }
   console.table([...groups.values()]);
-  console.log(`Demo students: demo.student3@edupulse.test ... demo.student8@edupulse.test (password ${PASSWORD})`);
+  console.log(`Demo students: demo.student3@feham.test ... demo.student8@feham.test (password ${PASSWORD})`);
 }
 
 runSeed('seed:demo', seedDemo);

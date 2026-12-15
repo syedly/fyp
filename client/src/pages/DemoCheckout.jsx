@@ -36,7 +36,7 @@ export default function DemoCheckout() {
   }
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="feham-shell">
       <PageNav back="/marketplace" backLabel="Marketplace" />
       <div className="max-w-md mx-auto p-6">
         <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-4 mb-6 flex gap-3">

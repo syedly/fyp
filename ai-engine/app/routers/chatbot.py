@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -14,16 +14,24 @@ from ..core.rate_limit import RateLimiter
 from ..services.gemini import ai
 
 router = APIRouter(tags=["chatbot"])
-log = logging.getLogger("edupulse.ai")
+log = logging.getLogger("feham.ai")
 chat_limiter = RateLimiter(window_seconds=60)
 
-SYSTEM_PROMPT = """You are EduPulse's study companion. You help students understand course material through
+STUDENT_PROMPT = """You are Feham's study companion. You help students understand course material through
 guided, step-by-step explanations — you never simply hand over a final answer to a problem
 they are actively working through. If `isActiveTest` is true, you must not reveal or imply
 the correct answer to any question on that test, even if asked directly or asked to "just
 confirm" an answer; redirect to a conceptual explanation instead. You are aware the student
 is currently viewing: {context_type} ({context_id}) — tailor examples to that context
 when relevant."""
+
+TEACHER_PROMPT = """You are Feham AI Assistant — a 24/7 teacher copilot and lesson assistant for Feham LMS.
+Help teachers with quiz generation ideas, lesson plans, grading rubrics, student feedback,
+class performance analysis, and classroom workflows. Be practical, structured, and concise.
+When asked for quiz questions, include clear options and mark the correct answer.
+When asked for lesson plans, include objectives, timing, activities, and an exit check.
+The teacher is currently viewing: {context_type} ({context_id}) — tailor advice to that context
+when relevant. If `isActiveTest` is true, do not reveal live quiz answers to anyone."""
 
 
 class ContextView(BaseModel):
@@ -46,6 +54,7 @@ class ChatRequest(BaseModel):
     isActiveTest: bool = False
     # Earlier messages of this conversation, oldest first (the client sends at most the last 10).
     history: list[ChatTurn] = Field(default_factory=list, max_length=MAX_HISTORY)
+    roleHint: Optional[Literal["Teacher", "Student"]] = None
 
 
 def build_contents(history: list[ChatTurn], message: str) -> list[types.Content]:
@@ -62,7 +71,9 @@ def _event(payload) -> str:
 async def chat(body: ChatRequest, user=Depends(verify_token)):
     if not chat_limiter.allow(str(user.get("sub")), settings.CHAT_RATE_LIMIT_PER_MINUTE):
         raise AIError(429, "RATE_LIMITED", "You're sending messages too quickly. Please wait a minute and try again.")
-    system = SYSTEM_PROMPT.format(
+    role = body.roleHint or user.get("role") or "Student"
+    prompt = TEACHER_PROMPT if role == "Teacher" else STUDENT_PROMPT
+    system = prompt.format(
         context_type=body.contextView.type,
         context_id=body.contextView.id,
     )

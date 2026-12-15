@@ -1,4 +1,4 @@
-# EduPulse — demo script (about 12–15 minutes)
+# Feham — demo script (about 12–15 minutes)
 
 A step-by-step presentation using the seeded demo accounts. Every password is `Password123`.
 
@@ -8,15 +8,15 @@ A step-by-step presentation using the seeded demo accounts. Every password is `P
 2. From the repository root: `npm run dev` (server :5000, client :5173, AI engine :8000).
 3. Make sure the data is there: `cd server`, then `npm run seed` and `npm run seed:demo` (both are safe to re-run).
 4. Open two browser windows side by side:
-   - **Window A (normal):** log in as the teacher, `teacher@edupulse.test`.
-   - **Window B (incognito / another profile):** log in as `student1@edupulse.test`.
+   - **Window A (normal):** log in as the teacher, `teacher@feham.test`.
+   - **Window B (incognito / another profile):** log in as `student1@feham.test`.
 5. Have a short PDF or a YouTube link with captions ready (for example `https://www.youtube.com/watch?v=SzJ46YA_RaA`).
 6. Optional warm-up: generate one quiz so you know the AI is answering today. If not, see "If something goes wrong".
 
 ## 1. Introduction (1 min) — Window A
 
 **Show:** the teacher dashboard.
-**Say:** "EduPulse is a learning platform with three parts: a React app, a Node server with MongoDB, and a separate Python AI engine that uses Google Gemini to turn any material into a quiz. Teachers run courses, attendance and live quizzes; students learn, take quizzes and track their progress."
+**Say:** "Feham is a learning platform with three parts: a React app, a Node server with MongoDB, and a separate Python AI engine that uses Google Gemini to turn any material into a quiz. Teachers run courses, attendance and live quizzes; students learn, take quizzes and track their progress."
 
 ## 2. AI quiz from a PDF or YouTube (2 min) — Window A
 

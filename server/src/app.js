@@ -19,13 +19,25 @@ const gradebookRoutes = require('./routes/gradebook');
 const marketplaceRoutes = require('./routes/marketplace');
 const paymentRoutes = require('./routes/payments');
 const leaderboardRoutes = require('./routes/leaderboard');
+const teacherRoutes = require('./routes/teacher');
+const adminRoutes = require('./routes/admin');
+const academicRoutes = require('./routes/academic');
 
 const app = express();
 
 connectDB();
 
 app.disable('x-powered-by');
-app.use(helmet());
+app.use(helmet({
+  // Allow the React client to embed YouTube lectures in iframes.
+  contentSecurityPolicy: {
+    useDefaults: true,
+    directives: {
+      frameSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com'],
+      childSrc: ["'self'", 'https://www.youtube.com', 'https://www.youtube-nocookie.com'],
+    },
+  },
+}));
 app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
 app.use(cookieParser());
 
@@ -48,6 +60,9 @@ app.use('/api/courses', gradebookRoutes);
 app.use('/api/marketplace', marketplaceRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/leaderboard', leaderboardRoutes);
+app.use('/api/teacher', teacherRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/academic', academicRoutes);
 
 app.use(errorHandler);
 

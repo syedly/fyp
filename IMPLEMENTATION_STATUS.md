@@ -1,4 +1,4 @@
-# EduPulse — Implementation Status
+# Feham — Implementation Status
 
 **First audit:** 26 Nov 2026 (by reading the code). **Final pass:** 5 Dec 2026, branch `step-5-final`, against `architecture/11-implementation-roadmap.md`. Deliberate differences from the design docs are listed in `architecture/12-as-built-changes.md`.
 
@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): 30 end-to-end API checks on a separate `edupulse_verify` database. 30/30 passed on 5 Dec 2026.
+- **`npm run verify`** (`server/scripts/verify-all.js`): 30 end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -52,7 +52,7 @@ How things were verified:
 
 ## 🚨 Fix before anything else
 
-- [ ] **Leaked database password.** `server/.env.example` contains a real MongoDB Atlas username and password, and the repo is public. Change the password in Atlas, then put a placeholder back in the file (`mongodb://localhost:27017/edupulse` as in doc 10). Removing it from the file alone does not help, because it stays in git history.
+- [ ] **Leaked database password.** `server/.env.example` contains a real MongoDB Atlas username and password, and the repo is public. Change the password in Atlas, then put a placeholder back in the file (`mongodb://localhost:27017/feham` as in doc 10). Removing it from the file alone does not help, because it stays in git history.
   - 28 Nov 2026: placeholder is back in `server/.env.example` (branch `step-0-setup`). **Still open:** the old password is in git history (commit `da10cde`); changing it in Atlas is not verified.
 
 ---
@@ -122,7 +122,7 @@ Notes: access and refresh tokens are signed with the same `JWT_SECRET` (the spec
 | Prompt input | ✅ | Separate topic prompt (`build_topic_prompt`). **Verified 29 Nov 2026:** "binary numbers", easy, 3 → questions about binary ("What base system do binary numbers use?"), not about "the material". Time: **1040 s before** (old code, `gemini-3.8-flash`) → **24.4 s after** (3.5-flash) → **3.0 s on 30 Nov 2026** (3.5-flash-lite, all 3 questions on topic: two digits, binary 10 = 2, "bit") |
 | Model fallback chain + cooldowns | ✅ | `services/gemini.py` (`ModelRouter`), used by quiz generation, chunk summaries and the chatbot. Falls through on 429 / 5xx / 404 / timeouts, raises on 400 (422 `AI_BAD_INPUT`) and 401/403 (502 `AI_CONFIG_ERROR`), cooldowns 429 → 60 s or Google's retryDelay, 5xx/timeouts → `GEMINI_OVERLOAD_COOLDOWN_SECONDS` (default raised 30 → 300 s on 30 Nov 2026, because an overloaded model cost ~20 s on every request each time a 30 s cooldown ran out), 404 → until restart. SDK retries are off (`HttpRetryOptions(attempts=1)`). **Verified 29 Nov 2026:** 16 pytest unit tests pass. A real run with a fake first model logged the 404, got 429s from 3.6-flash and 3.5-flash (quota), and 3.5-flash-lite answered |
 | Thinking level | ✅ | `GEMINI_THINKING_LEVEL=minimal` for quizzes and summaries, `low` for the chat. A model that rejects a level (3.7/3.8-flash reject MINIMAL) is retried one level up automatically |
-| AI engine error reporting | ✅ | Every failure is logged with model, HTTP status and Google's message (logger `edupulse.ai`), plus which model answered. Errors return `{"detail": {"error", "code"}}`: `AI_BUSY` 503, `AI_CONFIG_ERROR` 502, `AI_BAD_INPUT` 422, and the source-specific 422s. Doc 05 describes a flat `{ "error" }`, which we deliberately changed |
+| AI engine error reporting | ✅ | Every failure is logged with model, HTTP status and Google's message (logger `feham.ai`), plus which model answered. Errors return `{"detail": {"error", "code"}}`: `AI_BUSY` 503, `AI_CONFIG_ERROR` 502, `AI_BAD_INPUT` 422, and the source-specific 422s. Doc 05 describes a flat `{ "error" }`, which we deliberately changed |
 | Chunking (map-reduce) only above the threshold | ✅ | Summaries run concurrently, at most `GEMINI_MAX_CONCURRENCY` (3) at a time. **Threshold deliberately raised (30 Nov 2026)** from doc 05's example (~6000 tokens) to `CHUNK_TOKEN_THRESHOLD=100000` (chunk size 50 000, overlap 500). Modern Flash models accept very long inputs, and chunking at 6000 turned one quiz into up to 6 Gemini requests (slow and quota-hungry). Measured: on 29 Nov the arxiv PDF (11 116 tokens) made `chunks=3` → 4 requests, 159 s, and the Wikipedia page (15 652 tokens) made `chunks=5` → 6 requests, 133 s. **Verified 30 Nov 2026:** both now run as **1 request with no chunking**: PDF 7.9 s, Wikipedia 4.6 s. The chunking path itself was not re-run with the new threshold (no input over 100 000 tokens tested) |
 | Gemini structured output + Pydantic validation + one retry | ✅ | `services/gemini_client.py`, `schemas/quiz.py`. Also checks the question count is exact; `model` was added to the response |
 | Server `POST /quizzes/generate` → AI engine → save `Quiz` | ✅ | **Verified 29 Nov 2026** through the server as teacher, each quiz saved and read back. Times and answering models: (a) prompt 24.4 s, 3.5-flash; (b) url 132.9 s, 3.5-flash; (c) youtube 91.4 s, 3.5-flash; (d) pdf 159.2 s, 3.5-flash. 3.6-flash was mostly busy/timing out that day. **Re-verified 30 Nov 2026** with the Lite-first chain: (a) prompt 3.0 s, (b) url 4.6 s, (d) pdf 7.9 s, all answered by `gemini-3.5-flash-lite` on the first try (youtube not re-run). New `Quiz.aiModel` field stores the model (an addition to doc 02) |
@@ -251,11 +251,11 @@ Notes: since 4 Dec 2026 the client sends the last 10 messages as `history` (the 
 
 | Item | Status | Notes |
 |---|---|---|
-| `npm run verify` | ✅ | 30/30 passed, including one real Gemini generation; it creates its own data in `edupulse_verify` and deletes it. Without the AI engine, the AI checks show SKIPPED (tested) |
+| `npm run verify` | ✅ | 30/30 passed, including one real Gemini generation; it creates its own data in `feham_verify` and deletes it. Without the AI engine, the AI checks show SKIPPED (tested) |
 | `npm run seed` / `npm run seed:demo` | ✅ | Both run twice cleanly (second run: everything "already existed"); both refuse with `NODE_ENV=production` |
 | `npm run dev` | ✅ | Starts server, client and AI engine (`scripts/run-ai-engine.js` picks the venv Python on Windows/macOS/Linux); `start.txt` removed |
 | Production check | ✅ | `NODE_ENV=production` server: helmet headers (nosniff, CSP, HSTS, frame options; no X-Powered-By), checkout → 503 `PAYMENTS_NOT_CONFIGURED`, demo routes 404, seeds and verify refuse; a forced 500 through the real error handler returns only "Internal server error" (the same error shows its message in development) |
-| UI polish | ✅ | Tab titles "EduPulse — <page>", favicon, navs wrap on phones (student dashboard, course page and quiz page checked at 375 px: no sideways scrolling), no console errors on 9 student and 8 teacher pages. Fixed: logged-out pages logged four 401s (now `/auth/refresh` answers 204 without a cookie), concurrent token refreshes could log a user out (now shared), and an already-submitted quiz was offered again (now shows "already submitted") |
+| UI polish | ✅ | Tab titles "Feham — <page>", favicon, navs wrap on phones (student dashboard, course page and quiz page checked at 375 px: no sideways scrolling), no console errors on 9 student and 8 teacher pages. Fixed: logged-out pages logged four 401s (now `/auth/refresh` answers 204 without a cookie), concurrent token refreshes could log a user out (now shared), and an already-submitted quiz was offered again (now shows "already submitted") |
 | Documentation | ✅ | README (final), DEMO.md (presentation script), `architecture/12-as-built-changes.md` |
 
 ## Known limitations

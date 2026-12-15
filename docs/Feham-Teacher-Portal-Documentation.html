@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Feham — Teacher Portal Documentation</title>
+  <style>
+    @page { size: A4; margin: 16mm 14mm; }
+    :root {
+      --teal: #0d8f84;
+      --teal-bright: #14a89a;
+      --teal-deep: #0b726b;
+      --navy: #1e2f4d;
+      --bg: #f3f6f8;
+      --line: #d9e2ee;
+      --muted: #5a6b7d;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "Source Sans 3", Arial, sans-serif;
+      color: var(--navy);
+      line-height: 1.55;
+      font-size: 10pt;
+      background: #fff;
+    }
+    h1, h2, h3, h4 {
+      font-family: "Segoe UI Semibold", "Manrope", Arial, sans-serif;
+      color: var(--navy);
+      line-height: 1.25;
+      page-break-after: avoid;
+    }
+    h1 { font-size: 20pt; margin: 0 0 8pt; }
+    h2 {
+      font-size: 13pt;
+      margin: 20pt 0 8pt;
+      padding-bottom: 4pt;
+      border-bottom: 2px solid var(--teal);
+      page-break-before: always;
+    }
+    h2.first { page-break-before: avoid; }
+    h3 { font-size: 11pt; margin: 12pt 0 5pt; color: var(--teal-deep); }
+    h4 { font-size: 10pt; margin: 8pt 0 3pt; }
+    p { margin: 0 0 7pt; }
+    ul, ol { margin: 0 0 9pt; padding-left: 16pt; }
+    li { margin-bottom: 2.5pt; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0 0 10pt;
+      font-size: 9pt;
+      page-break-inside: avoid;
+    }
+    th, td {
+      border: 1px solid var(--line);
+      padding: 5pt 6pt;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #e7f7f5;
+      color: var(--teal-deep);
+      font-weight: 700;
+    }
+    tr:nth-child(even) td { background: #fafcfd; }
+    code, .mono {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 8.5pt;
+      background: #f0f4f7;
+      padding: 1pt 3pt;
+      border-radius: 3pt;
+    }
+    .cover {
+      min-height: 250mm;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 22pt;
+      border: 1px solid var(--line);
+      border-radius: 12pt;
+      background:
+        radial-gradient(700px 320px at 8% 0%, rgba(46, 191, 176, 0.2), transparent 55%),
+        linear-gradient(180deg, #f7fafb 0%, #fff 100%);
+      page-break-after: always;
+    }
+    .cover-badge {
+      display: inline-block;
+      background: #e7f7f5;
+      color: var(--teal-deep);
+      font-weight: 700;
+      font-size: 8.5pt;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 4pt 10pt;
+      border-radius: 999px;
+      margin-bottom: 12pt;
+    }
+    .cover h1 { font-size: 26pt; }
+    .cover .subtitle { font-size: 12pt; color: var(--muted); max-width: 420pt; }
+    .cover-meta { margin-top: 24pt; font-size: 9.5pt; color: var(--muted); display: grid; gap: 3pt; }
+    .swatch-row { display: flex; flex-wrap: wrap; gap: 8pt; margin: 8pt 0 12pt; }
+    .swatch {
+      width: 88pt;
+      border: 1px solid var(--line);
+      border-radius: 8pt;
+      overflow: hidden;
+      font-size: 8pt;
+      page-break-inside: avoid;
+    }
+    .swatch .chip { height: 28pt; }
+    .swatch .meta { padding: 5pt 6pt; }
+    .swatch .meta strong { display: block; color: var(--navy); }
+    .box {
+      border: 1px solid var(--line);
+      border-left: 3pt solid var(--teal);
+      border-radius: 6pt;
+      padding: 8pt 10pt;
+      margin: 0 0 10pt;
+      background: #fafcfd;
+      page-break-inside: avoid;
+    }
+    .box.navy { border-left-color: var(--navy); }
+    .box.warn { border-left-color: var(--amber); }
+    .flow {
+      font-family: Consolas, monospace;
+      font-size: 8.5pt;
+      background: #f0f4f7;
+      border: 1px solid var(--line);
+      border-radius: 6pt;
+      padding: 8pt 10pt;
+      white-space: pre-wrap;
+      margin: 0 0 10pt;
+      line-height: 1.45;
+    }
+    .toc ol { columns: 2; column-gap: 18pt; }
+    .toc li { margin-bottom: 4pt; }
+    .small { font-size: 8.5pt; color: var(--muted); }
+    .tag {
+      display: inline-block;
+      background: #e7f7f5;
+      color: var(--teal-deep);
+      font-size: 8pt;
+      font-weight: 700;
+      padding: 1pt 6pt;
+      border-radius: 999px;
+      margin-right: 3pt;
+    }
+    .tag.navy { background: #e8edf5; color: var(--navy); }
+    .tag.warn { background: #fff7e8; color: #9a6700; }
+    .footer-note {
+      margin-top: 16pt;
+      padding-top: 8pt;
+      border-top: 1px solid var(--line);
+      font-size: 8.5pt;
+      color: var(--muted);
+    }
+    .rel-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8pt;
+      margin-bottom: 10pt;
+    }
+    .rel-card {
+      border: 1px solid var(--line);
+      border-radius: 8pt;
+      padding: 8pt;
+      page-break-inside: avoid;
+    }
+    .rel-card h4 { margin-top: 0; color: var(--teal); }
+  </style>
+</head>
+<body>
+
+<!-- ===================== COVER ===================== -->
+<section class="cover">
+  <div class="cover-badge">Final Year Project · Teacher Portal Only</div>
+  <h1>FEHAM Teacher Portal<br/>Complete Documentation</h1>
+  <p class="subtitle">
+    Full detail of the teacher experience: sidebar dashboards, how each screen works,
+    how dashboards connect to each other, every modal / panel in use, brand colours,
+    and exactly how teacher data is stored in MongoDB (collections and field names).
+  </p>
+  <div class="cover-meta">
+    <div><strong>Product:</strong> Feham LMS — Learning Management System</div>
+    <div><strong>Scope of this PDF:</strong> Teacher role only (no student-portal docs)</div>
+    <div><strong>Layout shell:</strong> TeacherDashLayout (left sidebar + centre + optional right rail)</div>
+    <div><strong>Stack:</strong> React (Vite) · Express API · MongoDB · Socket.IO · Feham AI (Gemini)</div>
+    <div><strong>Document type:</strong> Functional + data documentation (no application source code)</div>
+  </div>
+</section>
+
+<!-- ===================== TOC ===================== -->
+<h2 class="first">Table of Contents</h2>
+<div class="toc">
+  <ol>
+    <li>What this document covers</li>
+    <li>Brand, logo &amp; colour system</li>
+    <li>Teacher portal layout (shell)</li>
+    <li>Complete sidebar menu (all names)</li>
+    <li>How dashboards relate to each other</li>
+    <li>Dashboard-by-dashboard detail</li>
+    <li>Course workspace (deep screen)</li>
+    <li>Modals, forms &amp; panels catalogue</li>
+    <li>Shared right rail &amp; global tools</li>
+    <li>MongoDB — how teacher data is stored</li>
+    <li>Collection field reference (columns)</li>
+    <li>Data relationships (ER-style)</li>
+    <li>Local storage used by teacher UI</li>
+    <li>Teacher file structure (relevant paths)</li>
+    <li>Glossary</li>
+  </ol>
+</div>
+
+<!-- ===================== 1 ===================== -->
+<h2>1. What this document covers</h2>
+<p>
+  This PDF describes <strong>only the Teacher Portal</strong> of Feham. It explains every sidebar
+  item a teacher sees, what each dashboard does, which buttons/modals open, how screens hand
+  off to other screens, and how records are saved in MongoDB.
+</p>
+<div class="box">
+  <strong>Included:</strong> Dashboard, My Classes, Students &amp; Roster, Attendance, Lesson Plans,
+  Live Quizzes &amp; AI Quiz Builder, Assignments, Gradebook &amp; Results, Timetable, Leave Management,
+  Reports &amp; Analytics, Settings, Course workspace tabs, Ask Feham AI, and Mongo collections used by teachers.
+  <br/><br/>
+  <strong>Excluded on purpose:</strong> Student portal screens, student checkout/shop flows, and
+  student-facing “how to use Feham” guides.
+</div>
+
+<!-- ===================== 2 ===================== -->
+<h2>2. Brand, logo &amp; colour system</h2>
+<h3>2.1 Product name</h3>
+<p><strong>FEHAM</strong> — shown in the teacher sidebar as brand name with subtitle
+<em>“Teacher Portal · Active module”</em>.</p>
+
+<h3>2.2 Logo assets (files in client public folder)</h3>
+<table>
+  <thead><tr><th>File</th><th>When used</th><th>Notes</th></tr></thead>
+  <tbody>
+    <tr><td><span class="mono">/feham-logo.png</span></td><td>Default / dark-friendly mark</td><td>Main brand mark on light pages</td></tr>
+    <tr><td><span class="mono">/feham-logo-light.png</span></td><td>Teacher sidebar (<span class="mono">BrandMark variant="light"</span>)</td><td>Readable on teal/navy sidebar</td></tr>
+    <tr><td><span class="mono">/feham-logo-original-dark.png</span></td><td>Alternate dark mark</td><td>Backup / print variants</td></tr>
+    <tr><td><span class="mono">/feham-ai-robot.jpg</span></td><td>Sidebar “Meet Feham AI” card</td><td>AI co-pilot illustration</td></tr>
+  </tbody>
+</table>
+
+<h3>2.3 Colour tokens (teacher UI)</h3>
+<div class="swatch-row">
+  <div class="swatch"><div class="chip" style="background:#0d8f84"></div><div class="meta"><strong>Primary Teal</strong>#0d8f84<br/>Buttons, active nav, links</div></div>
+  <div class="swatch"><div class="chip" style="background:#14a89a"></div><div class="meta"><strong>Bright Teal</strong>#14a89a<br/>Gradients, accents</div></div>
+  <div class="swatch"><div class="chip" style="background:#0b726b"></div><div class="meta"><strong>Deep Teal</strong>#0b726b<br/>Hover / emphasis</div></div>
+  <div class="swatch"><div class="chip" style="background:#1e2f4d"></div><div class="meta"><strong>Navy</strong>#1e2f4d<br/>Text, headings, navy pills</div></div>
+  <div class="swatch"><div class="chip" style="background:#f3f6f8"></div><div class="meta"><strong>Page BG</strong>#f3f6f8<br/>Teacher shell background</div></div>
+  <div class="swatch"><div class="chip" style="background:#ffffff;border-bottom:1px solid #d9e2ee"></div><div class="meta"><strong>Card White</strong>#ffffff<br/>Panels &amp; tables</div></div>
+  <div class="swatch"><div class="chip" style="background:#f59e0b"></div><div class="meta"><strong>Amber</strong>#f59e0b<br/>“Needs attention” / average slice</div></div>
+  <div class="swatch"><div class="chip" style="background:#ef4444"></div><div class="meta"><strong>Risk Red</strong>#ef4444<br/>High-risk students</div></div>
+</div>
+<p class="small">CSS variables on teacher shell: <span class="mono">--tdash-teal</span>, <span class="mono">--tdash-teal-deep</span>, <span class="mono">--tdash-navy</span>, <span class="mono">--tdash-bg</span>, <span class="mono">--tdash-card</span>.</p>
+
+<h3>2.4 Typography</h3>
+<table>
+  <thead><tr><th>Role</th><th>Font</th><th>Used for</th></tr></thead>
+  <tbody>
+    <tr><td>Display / headings</td><td>Manrope</td><td>Page titles, metric values, brand</td></tr>
+    <tr><td>Body / UI</td><td>Source Sans 3</td><td>Paragraphs, tables, forms</td></tr>
+    <tr><td>Urdu (where needed)</td><td>Noto Nastaliq Urdu</td><td>Localized labels if present</td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== 3 ===================== -->
+<h2>3. Teacher portal layout (shell)</h2>
+<p>Every teacher page sits inside <strong>TeacherDashLayout</strong>. The shell has three zones:</p>
+<table>
+  <thead><tr><th>Zone</th><th>What it contains</th></tr></thead>
+  <tbody>
+    <tr><td><strong>Left sidebar</strong></td><td>Logo + FEHAM brand, full navigation list, expandable “Your Courses”, Meet Feham AI card</td></tr>
+    <tr><td><strong>Centre column</strong></td><td>Top bar (search ⌘K, leave bell, Add Student) + page content for the active dashboard</td></tr>
+    <tr><td><strong>Right rail</strong> (optional)</td><td>Today’s schedule, mini calendar, reminders / leave alerts — used heavily on My Classes &amp; Students</td></tr>
+  </tbody>
+</table>
+<div class="box navy">
+  <strong>Auth gate:</strong> Teacher routes are wrapped in <span class="mono">ProtectedRoute roles=['Teacher']</span>.
+  Only accounts with <span class="mono">role = "Teacher"</span> in MongoDB <span class="mono">users</span> can open these screens.
+</div>
+
+<!-- ===================== 4 ===================== -->
+<h2>4. Complete sidebar menu (all names)</h2>
+<p>Exact labels as shown in the teacher sidebar, top to bottom:</p>
+<table>
+  <thead>
+    <tr><th>#</th><th>Sidebar label</th><th>Route</th><th>Purpose (one line)</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1</td><td>Dashboard</td><td><span class="mono">/dashboard</span></td><td>Home overview, metrics, quick links, recent activity</td></tr>
+    <tr><td>—</td><td>Your Courses <span class="tag">expandable</span></td><td><span class="mono">/courses/:id</span></td><td>Lists every class the teacher owns; opens Course Workspace</td></tr>
+    <tr><td>2</td><td>My Classes</td><td><span class="mono">/teacher/classes</span></td><td>Class cards, create class, attendance/grade snapshots</td></tr>
+    <tr><td>3</td><td>Students &amp; Roster</td><td><span class="mono">/teacher/students</span></td><td>Cross-course roster, risk filters, enrol by email</td></tr>
+    <tr><td>4</td><td>Attendance</td><td><span class="mono">/teacher/attendance</span></td><td>Hub to open live attendance per course</td></tr>
+    <tr><td>5</td><td>Lesson Plans</td><td><span class="mono">/teacher/lessons</span></td><td>All lectures across courses</td></tr>
+    <tr><td>6</td><td>Live Quizzes &amp; AI Quiz Builder</td><td><span class="mono">/quiz/create</span></td><td>Create quizzes manually or with Feham AI</td></tr>
+    <tr><td>7</td><td>Assignments</td><td><span class="mono">/quizzes</span></td><td>Teacher’s quiz list / results entry point</td></tr>
+    <tr><td>8</td><td>Gradebook &amp; Results</td><td><span class="mono">/teacher/gradebook</span></td><td>Pick a course → open gradebook override UI</td></tr>
+    <tr><td>9</td><td>Timetable</td><td><span class="mono">/teacher/timetable</span></td><td>Weekly slots; feeds dashboard calendar</td></tr>
+    <tr><td>10</td><td>Leave Management</td><td><span class="mono">/teacher/leave</span></td><td>Log / approve / reject leave requests</td></tr>
+    <tr><td>11</td><td>Reports &amp; Analytics</td><td><span class="mono">/teacher/reports</span></td><td>Teaching snapshot metrics + quiz activity</td></tr>
+    <tr><td>12</td><td>Settings</td><td><span class="mono">/teacher/settings</span></td><td>Profile readout + alert preference toggles</td></tr>
+  </tbody>
+</table>
+<p>Below the nav: <strong>Meet Feham AI</strong> card → opens the floating Ask Feham chatbot.</p>
+
+<!-- ===================== 5 ===================== -->
+<h2>5. How dashboards relate to each other</h2>
+<p>Teacher screens are not isolated. Data and navigation flow between them like this:</p>
+<div class="flow">Dashboard (home)
+  ├─ quick links → Students & Roster / Timetable / Lesson Plans
+  ├─ quick links → Attendance (course) / Assignments / Gradebook / AI Quiz Builder
+  ├─ course row actions → Course Workspace / Attendance page / Gradebook page
+  └─ right rail schedule ← Timetable collection
+
+My Classes
+  ├─ Create New Class → MongoDB courses
+  ├─ Open Class → Course Workspace (/courses/:id)
+  ├─ Take Attendance → /courses/:id/attendance
+  └─ metrics use roster + attendance + quizzes of each course
+
+Students & Roster
+  ├─ loads roster API for EVERY course the teacher owns
+  ├─ Add Student modal → enroll-student API → courses.enrolledStudents + users.enrolledCourses
+  ├─ row action → Course Workspace ?tab=roster
+  └─ risk badges computed from attendance % + average quiz score
+
+Attendance hub → per-course Attendance page
+  └─ opens session → attendances collection + live Socket.IO check-ins
+
+Lesson Plans → links into Course Workspace (lectures tab)
+  └─ lectures live in lectures collection linked by courseId
+
+Live Quizzes / Assignments
+  ├─ create quiz (optionally courseId) → quizzes collection
+  ├─ manage / results → quiz submissions → gradebookentries (auto)
+  └─ Reports page reads /quizzes/mine for activity
+
+Gradebook hub → /gradebook/:courseId
+  └─ override score → gradebookentries.source = manual-override
+
+Timetable ↔ Dashboard / My Classes right rail
+  └─ timetableslots by teacherId (day/time/room)
+
+Leave Management ↔ top-bar bell + right-rail reminders
+  └─ leaverequests by teacherId (pending / approved / rejected)
+
+Course Workspace (centre of teaching)
+  ├─ Lectures / Quizzes / Roster / Attendance / Announcements / Resources tabs
+  ├─ Add Lecture form → lectures
+  ├─ New quiz → Quiz Builder with courseId
+  └─ Gradebook button → course gradebook
+</div>
+
+<div class="rel-grid">
+  <div class="rel-card">
+    <h4>Shared data spine</h4>
+    <p>Almost every teacher screen starts from the teacher’s <strong>courses</strong> (where <span class="mono">teacherId</span> = logged-in user). Roster, attendance %, averages, lessons, and gradebooks hang off those course IDs.</p>
+  </div>
+  <div class="rel-card">
+    <h4>Shared chrome</h4>
+    <p>Sidebar, top bar ⌘K search, leave bell, Add Student shortcut, and Feham AI FAB appear across teacher pages so tools stay one click away from any dashboard.</p>
+  </div>
+</div>
+
+<!-- ===================== 6 ===================== -->
+<h2>6. Dashboard-by-dashboard detail</h2>
+
+<h3>6.1 Dashboard <span class="tag">/dashboard</span></h3>
+<div class="box">
+  <strong>Job:</strong> Teacher home — see teaching health at a glance and jump into work.<br/>
+  <strong>Data sources:</strong> Teacher courses list + <span class="mono">GET /api/teacher/dashboard-extras</span>
+  (timetable today, leaves, quiz stats, marked calendar days).
+</div>
+<p><strong>What it shows / does:</strong></p>
+<ul>
+  <li>Greeting + primary actions: Assignments, Leaderboard, Create Quiz</li>
+  <li>Metric tiles: today’s classes, enrolled students, quiz submissions</li>
+  <li>Quick links strip: Students, Timetable, Lessons, Attendance, Assignments, Gradebook, AI Quiz Builder</li>
+  <li>Course list with Open / Attendance / Gradebook pills</li>
+  <li>Recent quizzes (manage / results) and activity feed</li>
+  <li>Live quiz indicators from <span class="mono">quizzes.isLive</span></li>
+</ul>
+
+<h3>6.2 My Classes <span class="tag">/teacher/classes</span></h3>
+<div class="box">
+  <strong>Job:</strong> Manage every class the teacher runs — create, filter, open, take attendance.<br/>
+  <strong>Modals / overlays:</strong> <span class="tag warn">Create New Class</span> inline form (title → Save / Cancel).
+</div>
+<p><strong>Works:</strong></p>
+<ul>
+  <li><strong>Create New Class</strong> → <span class="mono">POST /api/courses</span> → new document in <span class="mono">courses</span></li>
+  <li>Metric strip: Total Classes, Total Enrolled, Avg Attendance, Avg Performance</li>
+  <li>Each class card: student count, lecture count, quiz count, attendance rate, top performers hint</li>
+  <li>Actions: Open Class (Course Workspace), Take Attendance</li>
+  <li>Filter by course dropdown</li>
+  <li>Right rail: schedule from Timetable + mini calendar + reminders</li>
+</ul>
+
+<h3>6.3 Students &amp; Roster <span class="tag">/teacher/students</span></h3>
+<div class="box">
+  <strong>Job:</strong> One place to see every enrolled learner across all of the teacher’s courses, spot risk, and enrol.<br/>
+  <strong>Modals:</strong> <span class="tag warn">Add Student / Enrol</span> (choose course + student email).
+</div>
+<p><strong>Works:</strong></p>
+<ul>
+  <li>Loads <span class="mono">GET /api/courses/:id/roster</span> for each course</li>
+  <li>Metrics: total students, average attendance, high-risk count</li>
+  <li>Performance donut: Top / Average / At Risk</li>
+  <li>Tabs: All Students, per-course, At Risk, Top Performers</li>
+  <li>Filters: course, performance level, attendance band; table search; pagination</li>
+  <li>Risk logic (teacher-side computation):
+    <ul>
+      <li><strong>Top Performer</strong> — average ≥ 85 and attendance ≥ 85 (when present)</li>
+      <li><strong>High Risk</strong> — attendance &lt; 75 or average &lt; 55</li>
+      <li><strong>Needs Attention</strong> — attendance &lt; 85 or average &lt; 70</li>
+      <li><strong>On Track</strong> — otherwise; also when no attendance/grades yet</li>
+    </ul>
+  </li>
+  <li>Row menu → Open roster on Course Workspace (<span class="mono">?tab=roster</span>)</li>
+  <li>Enrol uses <span class="mono">POST /api/courses/:id/enroll-student</span> with email of an existing student account</li>
+</ul>
+
+<h3>6.4 Attendance hub <span class="tag">/teacher/attendance</span></h3>
+<div class="box">
+  <strong>Job:</strong> Choose a class, then open its live attendance tool.<br/>
+  Each row → <span class="mono">/courses/:id/attendance</span> (Attendance page).
+</div>
+<p><strong>Attendance page works (teacher mode):</strong></p>
+<ul>
+  <li>Optional geofence: require students inside a radius (20–1000 m) around teacher’s GPS</li>
+  <li><strong>Open session</strong> → <span class="mono">POST /courses/:id/attendance/open</span> (default 15 minutes)</li>
+  <li>Creates <span class="mono">attendances</span> document with <span class="mono">sessionCode</span>, expiry, presentStudents[]</li>
+  <li>Live check-in counter via Socket.IO room <span class="mono">join-attendance-room</span> / event <span class="mono">checkin-update</span></li>
+  <li>Session history listed from course attendance API</li>
+</ul>
+
+<h3>6.5 Lesson Plans <span class="tag">/teacher/lessons</span></h3>
+<ul>
+  <li>Aggregates lectures from all courses</li>
+  <li>Each row links to Course Workspace to add/edit lectures</li>
+  <li>Does not create lectures itself — creation happens inside Course Workspace “Add lecture” form</li>
+</ul>
+
+<h3>6.6 Live Quizzes &amp; AI Quiz Builder <span class="tag">/quiz/create</span></h3>
+<ul>
+  <li>Teacher builds a quiz: manual questions or AI generation (PDF / URL / YouTube / prompt)</li>
+  <li>Can attach <span class="mono">courseId</span> so quiz appears under that course</li>
+  <li>Saves to <span class="mono">quizzes</span> with <span class="mono">creatorRole: Teacher</span>, <span class="mono">mode: teacher-led</span> (typical)</li>
+  <li>From course workspace: <span class="mono">/quiz/create?courseId=…</span></li>
+</ul>
+
+<h3>6.7 Assignments <span class="tag">/quizzes</span></h3>
+<ul>
+  <li>List of quizzes the teacher owns</li>
+  <li>Jump to Manage (<span class="mono">/quiz/:id/manage</span>) or Results (<span class="mono">/quiz/:id/results</span>)</li>
+  <li>Manage: go live / end live, share access code, watch submissions</li>
+</ul>
+
+<h3>6.8 Gradebook &amp; Results hub <span class="tag">/teacher/gradebook</span></h3>
+<ul>
+  <li>Lists courses → Open gradebook → <span class="mono">/gradebook/:courseId</span></li>
+  <li>Gradebook table: Student, Quiz, Score, Source (auto / manual-override)</li>
+  <li><strong>Edit</strong> inline → <span class="mono">PATCH /api/gradebook/:id</span> with new score</li>
+  <li>Also linked from Dashboard / My Classes / Course Workspace</li>
+</ul>
+
+<h3>6.9 Timetable <span class="tag">/teacher/timetable</span></h3>
+<div class="box">
+  <strong>Form (always visible, not a popup):</strong> Course, Day (Mon–Sun), Time, Room → Add slot.<br/>
+  <strong>List actions:</strong> Remove slot.
+</div>
+<ul>
+  <li>Persists in MongoDB <span class="mono">timetableslots</span></li>
+  <li>Today’s slots feed Dashboard extras and My Classes / Students right rail</li>
+  <li>Calendar marks weekdays that have any slot</li>
+</ul>
+
+<h3>6.10 Leave Management <span class="tag">/teacher/leave</span></h3>
+<div class="box">
+  <strong>Form:</strong> Student name, Course, From, To, Reason → Add leave request.<br/>
+  <strong>Row actions:</strong> Approve / Reject (pending only).
+</div>
+<ul>
+  <li>Stored in <span class="mono">leaverequests</span> with status <span class="mono">pending | approved | rejected</span></li>
+  <li>Pending count drives top-bar bell and right-rail reminders</li>
+</ul>
+
+<h3>6.11 Reports &amp; Analytics <span class="tag">/teacher/reports</span></h3>
+<ul>
+  <li>Snapshot metrics: Courses, Students, Quizzes, Submissions</li>
+  <li>Quiz activity list from <span class="mono">/quizzes/mine</span> with live flag</li>
+  <li>Link to Leaderboard</li>
+</ul>
+
+<h3>6.12 Settings <span class="tag">/teacher/settings</span></h3>
+<ul>
+  <li>Shows teacher profile fields from auth user: name, email, role</li>
+  <li>Alert toggles (Email digests, Quiz submission alerts, Attendance reminders)</li>
+  <li>Toggles saved in <strong>browser localStorage</strong> (not MongoDB) under key
+    <span class="mono">feham.teacher.&lt;userId&gt;.settings</span></li>
+</ul>
+
+<!-- ===================== 7 ===================== -->
+<h2>7. Course workspace (deep screen)</h2>
+<p>
+  Route: <span class="mono">/courses/:courseId</span> · Opened from sidebar “Your Courses”, My Classes,
+  Lessons, roster links, etc.
+</p>
+<table>
+  <thead><tr><th>Tab</th><th>What the teacher does</th><th>Mongo / API</th></tr></thead>
+  <tbody>
+    <tr><td>Lectures</td><td>Search/sort lectures; Add lecture; edit; delete (confirm)</td><td><span class="mono">lectures</span> + course.lectures[]</td></tr>
+    <tr><td>Quizzes</td><td>List course quizzes; New quiz; Manage / Results</td><td><span class="mono">quizzes</span> where courseId matches</td></tr>
+    <tr><td>Roster</td><td>See enrolled students with attendance % and average</td><td>roster API over course + attendance + gradebook</td></tr>
+    <tr><td>Attendance</td><td>Session history summary; Open attendance tool</td><td><span class="mono">attendances</span></td></tr>
+    <tr><td>Announcements</td><td>Course communication area in workspace</td><td>UI panel on course page</td></tr>
+    <tr><td>Resources &amp; Files</td><td>Lectures that have media/URL/rich text as resource library</td><td>Same <span class="mono">lectures</span> documents</td></tr>
+  </tbody>
+</table>
+<p><strong>Header actions:</strong> Add Lecture, Gradebook, Open Attendance. Breadcrumb: Dashboard / Your Courses / [title].</p>
+<p><strong>Lecture form fields:</strong> title, type (<span class="mono">video | richtext | file | youtube</span>), contentUrl or richTextBody.</p>
+
+<!-- ===================== 8 ===================== -->
+<h2>8. Modals, forms &amp; panels catalogue</h2>
+<p>Everything interactive a teacher uses across dashboards (inline bars count as modal-style overlays):</p>
+<table>
+  <thead><tr><th>UI name</th><th>Where it appears</th><th>Fields / actions</th><th>Result in database</th></tr></thead>
+  <tbody>
+    <tr><td>Create New Class</td><td>My Classes</td><td>Class title; Save / Cancel</td><td>Insert <span class="mono">courses</span></td></tr>
+    <tr><td>Add Student / Enrol</td><td>Students &amp; Roster (+ top bar)</td><td>Course select, student email; Enrol / Cancel</td><td>Push student into <span class="mono">courses.enrolledStudents</span>; push course into student’s <span class="mono">enrolledCourses</span></td></tr>
+    <tr><td>Add timetable slot</td><td>Timetable</td><td>Course, Day, Time, Room</td><td>Insert <span class="mono">timetableslots</span></td></tr>
+    <tr><td>Remove slot</td><td>Timetable</td><td>Confirm via button</td><td>Delete timetableslot</td></tr>
+    <tr><td>Add leave request</td><td>Leave Management</td><td>Student name, Course, From, To, Reason</td><td>Insert <span class="mono">leaverequests</span> (pending)</td></tr>
+    <tr><td>Approve / Reject</td><td>Leave Management</td><td>Status buttons</td><td>Update <span class="mono">leaverequests.status</span></td></tr>
+    <tr><td>Add / Edit lecture</td><td>Course Workspace</td><td>title, type, URL or rich text</td><td>Insert/update <span class="mono">lectures</span></td></tr>
+    <tr><td>Delete lecture</td><td>Course Workspace</td><td>Browser confirm dialog</td><td>Delete lecture + unlink from course</td></tr>
+    <tr><td>Open attendance session</td><td>Attendance page</td><td>Geofence toggle, radius, duration</td><td>Insert <span class="mono">attendances</span></td></tr>
+    <tr><td>Grade override Edit/Save</td><td>Gradebook page</td><td>New score 0–100</td><td>Update <span class="mono">gradebookentries</span></td></tr>
+    <tr><td>AI / Manual quiz builder</td><td>Quiz create</td><td>Source type, questions, course link</td><td>Insert <span class="mono">quizzes</span></td></tr>
+    <tr><td>Live quiz manage</td><td>Quiz manage</td><td>Go live / End; access code</td><td>Update <span class="mono">quizzes.isLive</span>, <span class="mono">endedAt</span></td></tr>
+    <tr><td>Ask Feham AI dialog</td><td>Global FAB / sidebar card</td><td>Chat messages</td><td>AI service (not a Mongo teacher collection)</td></tr>
+    <tr><td>Settings toggles</td><td>Settings</td><td>emailAlerts, quizAlerts, attendanceAlerts</td><td>localStorage only</td></tr>
+    <tr><td>Mobile sidebar</td><td>All teacher pages</td><td>Open/close menu</td><td>UI only</td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== 9 ===================== -->
+<h2>9. Shared right rail &amp; global tools</h2>
+<table>
+  <thead><tr><th>Element</th><th>Behaviour</th><th>Fed by</th></tr></thead>
+  <tbody>
+    <tr><td>Today’s schedule</td><td>Lists today’s timetable slots; link to Timetable</td><td><span class="mono">timetableslots</span> where day = today</td></tr>
+    <tr><td>Mini calendar</td><td>Marks days that match weekly slot weekdays</td><td>dashboard-extras <span class="mono">markedDays</span></td></tr>
+    <tr><td>Reminders</td><td>Pending leaves, live quizzes, pending evaluations</td><td>leaves + quiz stats</td></tr>
+    <tr><td>Top bell</td><td>Highlights when leave pending</td><td><span class="mono">pendingLeaves</span></td></tr>
+    <tr><td>⌘K / search</td><td>Quick find across teacher navigation</td><td>Client UI</td></tr>
+    <tr><td>Add Student (top)</td><td>Shortcut into enrol flow on Students page</td><td>Same enroll API</td></tr>
+    <tr><td>Floating Ask Feham</td><td>Teaching co-pilot chat</td><td>AI FastAPI + Gemini</td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== 10 ===================== -->
+<h2>10. MongoDB — how teacher data is stored</h2>
+<p>
+  Feham uses <strong>MongoDB</strong> through Mongoose. Each model becomes a <strong>collection</strong>
+  (pluralized, lowercase). Documents are JSON-like records; ObjectId fields act as foreign keys.
+</p>
+<div class="box">
+  <strong>Teacher identity:</strong> A teacher is a document in <span class="mono">users</span> with
+  <span class="mono">role: "Teacher"</span>. Their courses use <span class="mono">teacherId</span> pointing to that user.
+  Teaching list is also mirrored on the user as <span class="mono">teachingCourses[]</span>.
+</div>
+<p><strong>Write patterns the teacher triggers:</strong></p>
+<ol>
+  <li>Create class → insert Course → push course id onto teacher’s <span class="mono">teachingCourses</span></li>
+  <li>Enrol student by email → find Student user → push into <span class="mono">course.enrolledStudents</span> and student’s <span class="mono">enrolledCourses</span></li>
+  <li>Add lecture → insert Lecture → push id onto <span class="mono">course.lectures</span></li>
+  <li>Open attendance → insert Attendance with session code + optional geoFence</li>
+  <li>Student check-in (during live session) → push into <span class="mono">presentStudents[]</span></li>
+  <li>Create / go-live quiz → insert/update Quiz; submissions create QuizSubmission + GradebookEntry (auto)</li>
+  <li>Override grade → update GradebookEntry score/source/overriddenBy</li>
+  <li>Timetable / Leave → insert/update TimetableSlot or LeaveRequest scoped by <span class="mono">teacherId</span></li>
+</ol>
+
+<!-- ===================== 11 ===================== -->
+<h2>11. Collection field reference (columns)</h2>
+<p class="small">MongoDB has fields, not SQL columns. Below: collection name → field name → type / meaning. Only collections teachers rely on.</p>
+
+<h3>11.1 <span class="mono">users</span> (Teacher account fields used by portal)</h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning for teacher portal</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Teacher id (JWT sub); used as teacherId everywhere</td></tr>
+    <tr><td>name</td><td>String</td><td>Displayed in Settings / header</td></tr>
+    <tr><td>email</td><td>String (unique)</td><td>Login identity</td></tr>
+    <tr><td>passwordHash</td><td>String</td><td>Auth only (never shown in UI)</td></tr>
+    <tr><td>role</td><td>"Teacher" | "Student"</td><td>Must be Teacher for this portal</td></tr>
+    <tr><td>teachingCourses</td><td>[ObjectId → Course]</td><td>Courses this teacher owns</td></tr>
+    <tr><td>enrolledCourses</td><td>[ObjectId → Course]</td><td>Used when enrolling student accounts into a class</td></tr>
+    <tr><td>refreshTokenHash</td><td>String | null</td><td>Session refresh</td></tr>
+    <tr><td>createdAt</td><td>Date</td><td>Account creation</td></tr>
+  </tbody>
+</table>
+
+<h3>11.2 <span class="mono">courses</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Course / class id</td></tr>
+    <tr><td>title</td><td>String (required)</td><td>Class name on My Classes cards</td></tr>
+    <tr><td>description</td><td>String</td><td>Optional description</td></tr>
+    <tr><td>teacherId</td><td>ObjectId → User</td><td>Owning teacher</td></tr>
+    <tr><td>enrolledStudents</td><td>[ObjectId → User]</td><td>Roster membership</td></tr>
+    <tr><td>lectures</td><td>[ObjectId → Lecture]</td><td>Ordered lecture refs</td></tr>
+    <tr><td>createdAt</td><td>Date</td><td>When class was created</td></tr>
+  </tbody>
+</table>
+
+<h3>11.3 <span class="mono">lectures</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Lecture id</td></tr>
+    <tr><td>courseId</td><td>ObjectId → Course</td><td>Parent class</td></tr>
+    <tr><td>title</td><td>String</td><td>Lesson title</td></tr>
+    <tr><td>type</td><td>video | richtext | file | youtube</td><td>Content kind</td></tr>
+    <tr><td>contentUrl</td><td>String</td><td>Media / file / YouTube URL</td></tr>
+    <tr><td>richTextBody</td><td>String</td><td>Notes when type = richtext</td></tr>
+    <tr><td>order</td><td>Number</td><td>Sort order (default 0)</td></tr>
+    <tr><td>createdAt</td><td>Date</td><td>Created time</td></tr>
+  </tbody>
+</table>
+
+<h3>11.4 <span class="mono">attendances</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Session id (also Socket room)</td></tr>
+    <tr><td>courseId</td><td>ObjectId → Course</td><td>Which class</td></tr>
+    <tr><td>date</td><td>Date</td><td>Session day</td></tr>
+    <tr><td>sessionCode</td><td>String</td><td>Code students type to check in</td></tr>
+    <tr><td>sessionOpenedAt</td><td>Date</td><td>Open time</td></tr>
+    <tr><td>sessionExpiresAt</td><td>Date</td><td>Auto-close time</td></tr>
+    <tr><td>geoFence.enabled</td><td>Boolean</td><td>Location lock on/off</td></tr>
+    <tr><td>geoFence.centerLat / centerLng</td><td>Number</td><td>Teacher location when opened</td></tr>
+    <tr><td>geoFence.radiusMeters</td><td>Number</td><td>Allowed radius</td></tr>
+    <tr><td>presentStudents[].studentId</td><td>ObjectId → User</td><td>Who checked in</td></tr>
+    <tr><td>presentStudents[].checkedInAt</td><td>Date</td><td>Check-in timestamp</td></tr>
+  </tbody>
+</table>
+<p class="small">Index: <span class="mono">{ courseId: 1, date: 1 }</span></p>
+
+<h3>11.5 <span class="mono">quizzes</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Quiz id</td></tr>
+    <tr><td>title</td><td>String</td><td>Quiz name</td></tr>
+    <tr><td>accessCode</td><td>String (unique, sparse)</td><td>Join code for live quiz</td></tr>
+    <tr><td>creatorId</td><td>ObjectId → User</td><td>Teacher who created it</td></tr>
+    <tr><td>creatorRole</td><td>Student | Teacher</td><td>Teacher for portal quizzes</td></tr>
+    <tr><td>mode</td><td>teacher-led | peer-to-peer</td><td>Delivery mode</td></tr>
+    <tr><td>courseId</td><td>ObjectId | null</td><td>Optional link to a class</td></tr>
+    <tr><td>sourceType</td><td>pdf | url | youtube | prompt | manual</td><td>How questions were made</td></tr>
+    <tr><td>aiModel</td><td>String | null</td><td>Gemini model if AI-built</td></tr>
+    <tr><td>questions[].questionText</td><td>String</td><td>Stem</td></tr>
+    <tr><td>questions[].options</td><td>[String]</td><td>MCQ options</td></tr>
+    <tr><td>questions[].correctOptionIndex</td><td>Number</td><td>Correct choice</td></tr>
+    <tr><td>questions[].explanation</td><td>String</td><td>Optional explanation</td></tr>
+    <tr><td>sharedWithEmails</td><td>[String]</td><td>Shared recipients</td></tr>
+    <tr><td>isLive</td><td>Boolean</td><td>Currently running</td></tr>
+    <tr><td>endedAt</td><td>Date | null</td><td>When teacher ended live</td></tr>
+    <tr><td>createdAt</td><td>Date</td><td>Created time</td></tr>
+  </tbody>
+</table>
+
+<h3>11.6 <span class="mono">quizsubmissions</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Submission id</td></tr>
+    <tr><td>quizId</td><td>ObjectId → Quiz</td><td>Which quiz</td></tr>
+    <tr><td>studentId</td><td>ObjectId → User</td><td>Who submitted</td></tr>
+    <tr><td>answers[]</td><td>{ questionIndex, selectedOptionIndex }</td><td>Chosen answers</td></tr>
+    <tr><td>score</td><td>Number</td><td>Percent / points scored</td></tr>
+    <tr><td>flaggedForCheating</td><td>Boolean</td><td>Integrity flag</td></tr>
+    <tr><td>blurEventCount</td><td>Number</td><td>Focus-loss count</td></tr>
+    <tr><td>submittedAt</td><td>Date</td><td>Submit time</td></tr>
+    <tr><td>autoSubmitted</td><td>Boolean</td><td>Forced submit after end</td></tr>
+  </tbody>
+</table>
+<p class="small">Unique index: <span class="mono">{ quizId, studentId }</span></p>
+
+<h3>11.7 <span class="mono">gradebookentries</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Entry id</td></tr>
+    <tr><td>courseId</td><td>ObjectId → Course</td><td>Class gradebook</td></tr>
+    <tr><td>studentId</td><td>ObjectId → User</td><td>Learner</td></tr>
+    <tr><td>quizId</td><td>ObjectId → Quiz</td><td>Assessment</td></tr>
+    <tr><td>score</td><td>Number</td><td>Stored mark</td></tr>
+    <tr><td>source</td><td>auto | manual-override</td><td>How score was set</td></tr>
+    <tr><td>overriddenBy</td><td>ObjectId → User | null</td><td>Teacher who overrode</td></tr>
+    <tr><td>updatedAt</td><td>Date</td><td>Last change</td></tr>
+  </tbody>
+</table>
+
+<h3>11.8 <span class="mono">timetableslots</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Slot id</td></tr>
+    <tr><td>teacherId</td><td>ObjectId → User</td><td>Owner teacher (indexed)</td></tr>
+    <tr><td>courseId</td><td>ObjectId → Course | null</td><td>Linked class</td></tr>
+    <tr><td>title</td><td>String</td><td>Usually course title</td></tr>
+    <tr><td>time</td><td>String</td><td>e.g. "09:30 AM"</td></tr>
+    <tr><td>room</td><td>String</td><td>Room label (default Classroom)</td></tr>
+    <tr><td>day</td><td>Number 0–6</td><td>0=Sun … 6=Sat</td></tr>
+    <tr><td>createdAt / updatedAt</td><td>Date</td><td>Timestamps</td></tr>
+  </tbody>
+</table>
+
+<h3>11.9 <span class="mono">leaverequests</span></h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>_id</td><td>ObjectId</td><td>Request id</td></tr>
+    <tr><td>teacherId</td><td>ObjectId → User</td><td>Approving teacher (indexed)</td></tr>
+    <tr><td>studentName</td><td>String</td><td>Name recorded on request</td></tr>
+    <tr><td>courseTitle</td><td>String</td><td>Course label (default General)</td></tr>
+    <tr><td>reason</td><td>String</td><td>Leave reason</td></tr>
+    <tr><td>from</td><td>String</td><td>Start date</td></tr>
+    <tr><td>to</td><td>String</td><td>End date</td></tr>
+    <tr><td>status</td><td>pending | approved | rejected</td><td>Workflow state (indexed)</td></tr>
+    <tr><td>createdAt / updatedAt</td><td>Date</td><td>Timestamps</td></tr>
+  </tbody>
+</table>
+
+<h3>11.10 <span class="mono">leaderboardentries</span> (linked from Reports)</h3>
+<table>
+  <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+  <tbody>
+    <tr><td>userId</td><td>ObjectId → User</td><td>Participant</td></tr>
+    <tr><td>totalScore</td><td>Number</td><td>Aggregate score</td></tr>
+    <tr><td>streak</td><td>Number</td><td>Activity streak</td></tr>
+    <tr><td>studyMinutes</td><td>Number</td><td>Study time</td></tr>
+    <tr><td>rank</td><td>Number</td><td>Rank position</td></tr>
+    <tr><td>updatedAt</td><td>Date</td><td>Last update</td></tr>
+  </tbody>
+</table>
+
+<!-- ===================== 12 ===================== -->
+<h2>12. Data relationships (ER-style)</h2>
+<div class="flow">User (Teacher)
+   │  teacherId
+   ├──&lt; owns &gt;── Course
+   │                 │
+   │                 ├── enrolledStudents[] ──&gt; User (Student accounts)
+   │                 ├── lectures[] ──&gt; Lecture
+   │                 ├── Attendance (many sessions by courseId)
+   │                 ├── Quiz (optional courseId)
+   │                 └── GradebookEntry (by courseId)
+   │
+   ├──&lt; owns &gt;── TimetableSlot (teacherId)
+   ├──&lt; owns &gt;── LeaveRequest (teacherId)
+   └──&lt; creates &gt;── Quiz (creatorId)
+                       └── QuizSubmission (quizId)
+                              └── feeds GradebookEntry (auto score)
+</div>
+<p>
+  <strong>Roster “columns” the teacher sees</strong> are not a separate Mongo collection.
+  They are <em>computed</em> at read time from Course.enrolledStudents + Attendance present lists
+  + GradebookEntry averages, then shown as: name, email, course, attendancePercent, averageScore, risk status.
+</p>
+
+<!-- ===================== 13 ===================== -->
+<h2>13. Local storage used by teacher UI</h2>
+<table>
+  <thead><tr><th>Key pattern</th><th>Contents</th><th>Dashboard</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><span class="mono">feham.teacher.&lt;uid&gt;.settings</span></td>
+      <td><span class="mono">{ emailAlerts, quizAlerts, attendanceAlerts }</span></td>
+      <td>Settings</td>
+    </tr>
+  </tbody>
+</table>
+<p class="small">Timetable and leave used to be local-only; they are now Mongo-backed via <span class="mono">/api/teacher/*</span>.</p>
+
+<!-- ===================== 14 ===================== -->
+<h2>14. Teacher file structure (relevant paths)</h2>
+<div class="flow">fyp/
+├── client/
+│   ├── public/
+│   │   ├── feham-logo.png
+│   │   ├── feham-logo-light.png
+│   │   ├── feham-logo-original-dark.png
+│   │   └── feham-ai-robot.jpg
+│   └── src/
+│       ├── App.jsx                          ← teacher routes
+│       ├── index.css                        ← --tdash-* colours &amp; layouts
+│       ├── components/
+│       │   ├── TeacherDashLayout.jsx        ← sidebar + shell
+│       │   ├── TeacherDashboard.jsx         ← /dashboard home
+│       │   ├── BrandMark.jsx                ← logo component
+│       │   └── FloatingChatbot.jsx          ← Ask Feham AI
+│       ├── pages/
+│       │   ├── TeacherClassesDashboard.jsx  ← My Classes
+│       │   ├── TeacherStudentsDashboard.jsx ← Students &amp; Roster
+│       │   ├── TeacherCourseDashboard.jsx   ← Course workspace
+│       │   ├── TeacherPortal.jsx            ← Attendance/Lessons/Gradebook hubs,
+│       │   │                                  Timetable, Leave, Reports, Settings
+│       │   ├── AttendancePage.jsx           ← live attendance tool
+│       │   ├── Gradebook.jsx                ← score override table
+│       │   └── (quiz create / manage / results pages)
+│       └── lib/
+│           └── teacherStore.js              ← timetable/leave/settings helpers
+└── server/
+    ├── src/models/
+    │   ├── User.js · Course.js · Lecture.js · Attendance.js
+    │   ├── Quiz.js · QuizSubmission.js · GradebookEntry.js
+    │   ├── TimetableSlot.js · LeaveRequest.js · LeaderboardEntry.js
+    ├── src/routes/teacher.js
+    └── src/controllers/teacherToolsController.js
+</div>
+
+<!-- ===================== 15 ===================== -->
+<h2>15. Glossary</h2>
+<table>
+  <thead><tr><th>Term</th><th>Meaning in Feham teacher portal</th></tr></thead>
+  <tbody>
+    <tr><td>Class / Course</td><td>Same teaching unit; stored as a Course document</td></tr>
+    <tr><td>Roster</td><td>Enrolled students for a course with computed attendance &amp; averages</td></tr>
+    <tr><td>Session code</td><td>Short code for a live attendance window</td></tr>
+    <tr><td>Geofence</td><td>Optional GPS radius that limits who can check in</td></tr>
+    <tr><td>Go live</td><td>Teacher starts a quiz so learners can join with access code</td></tr>
+    <tr><td>Manual override</td><td>Teacher edits a gradebook score after auto marking</td></tr>
+    <tr><td>At Risk</td><td>Roster status from low attendance and/or low average</td></tr>
+    <tr><td>Right rail</td><td>Schedule + calendar + reminders column on selected dashboards</td></tr>
+    <tr><td>Feham AI</td><td>Teaching assistant for quiz generation and Q&amp;A</td></tr>
+  </tbody>
+</table>
+
+<div class="footer-note">
+  End of document — Feham Teacher Portal Documentation · Scope: teachers only ·
+  Includes sidebar map, dashboard relationships, modals/forms, brand colours, and MongoDB field reference.
+</div>
+
+</body>
+</html>

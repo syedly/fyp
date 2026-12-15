@@ -12,7 +12,7 @@ from .core.errors import AIError
 from .routers import quiz_generation, chatbot
 
 # Our own log lines (model failures, which model answered). Kept separate from uvicorn's loggers.
-_log = logging.getLogger("edupulse.ai")
+_log = logging.getLogger("feham.ai")
 if not _log.handlers:
     _handler = logging.StreamHandler()
     _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
@@ -20,7 +20,7 @@ if not _log.handlers:
     _log.setLevel(logging.INFO)
     _log.propagate = False
 
-app = FastAPI(title="EduPulse AI Engine")
+app = FastAPI(title="Feham AI Engine")
 
 # Only the client app may call the AI engine from a browser (the server calls it server-to-server).
 app.add_middleware(

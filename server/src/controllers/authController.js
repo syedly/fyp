@@ -53,6 +53,9 @@ async function login(req, res, next) {
     const user = await User.findOne({ email });
     if (!user || !(await bcrypt.compare(password, user.passwordHash)))
       return res.status(401).json({ error: 'Invalid credentials' });
+    if (user.status && user.status !== 'Active') {
+      return res.status(403).json({ error: `Account is ${user.status.toLowerCase()}` });
+    }
 
     const accessToken = signAccess(user);
     const refreshToken = signRefresh(user);
@@ -60,7 +63,20 @@ async function login(req, res, next) {
     await user.save();
 
     res.cookie('refreshToken', refreshToken, COOKIE_OPTS);
-    res.json({ accessToken, user: { _id: user._id, name: user.name, email: user.email, role: user.role } });
+    res.json({
+      accessToken,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        roles: user.roles || [user.role],
+        adminType: user.adminType || null,
+        permissions: user.permissions || [],
+        departmentId: user.departmentId || null,
+        status: user.status || 'Active',
+      },
+    });
   } catch (err) { next(err); }
 }
 

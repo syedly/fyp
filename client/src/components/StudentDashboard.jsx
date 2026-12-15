@@ -1,81 +1,142 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Compass, GraduationCap, ShoppingBag } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  BookOpen, Compass, Flame, GraduationCap, ShoppingBag, Timer, Trophy,
+} from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
+import AppShell from './AppShell';
+import { EmptyState, ErrorState, LoadingState } from './ui';
 
 export default function StudentDashboard() {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
+  const { user } = useAuth();
   const [courses, setCourses] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [stats, setStats] = useState(null); // fresh from /auth/me (the login copy goes stale after quizzes)
+  const [stats, setStats] = useState(null);
 
-  useEffect(() => {
-    apiJSON('/courses').then(d => setCourses(d.courses)).catch(e => setError(e.message)).finally(() => setLoading(false));
+  function loadDashboard() {
+    setLoading(true);
+    setError('');
+    apiJSON('/courses')
+      .then(d => setCourses(d.courses || []))
+      .catch(e => setError(e.message))
+      .finally(() => setLoading(false));
     apiJSON('/auth/me').then(d => setStats(d.stats)).catch(() => setStats(null));
-  }, []);
+  }
+
+  useEffect(() => { loadDashboard(); }, []);
+
+  const links = [
+    { to: '/quiz/create', label: 'Practice quiz', icon: <BookOpen className="w-4 h-4" /> },
+    { to: '/quizzes', label: 'My quizzes', icon: <BookOpen className="w-4 h-4" /> },
+    { to: '/marketplace', label: 'Marketplace', icon: <ShoppingBag className="w-4 h-4" /> },
+    { to: '/leaderboard', label: 'Leaderboard', icon: <Trophy className="w-4 h-4" /> },
+  ];
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white shadow px-4 sm:px-6 py-3 flex flex-wrap gap-x-4 gap-y-2 justify-between items-center">
-        <span className="font-bold text-xl text-blue-700">EduPulse</span>
-        <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
-          <Link to="/quiz/join" className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700">Join Quiz</Link>
-          <Link to="/quiz/create" className="text-gray-600 hover:text-blue-600">Create quiz</Link>
-          <Link to="/quizzes" className="text-gray-600 hover:text-blue-600">My quizzes</Link>
-          <Link to="/marketplace" className="text-gray-600 hover:text-blue-600">Marketplace</Link>
-          <Link to="/leaderboard" className="text-gray-600 hover:text-blue-600">Leaderboard</Link>
-          <span className="text-gray-600">{user?.name}</span>
-          <button onClick={logout} className="text-red-500 hover:underline text-sm">Logout</button>
-        </div>
-      </nav>
+    <AppShell
+      kicker="Student"
+      title={`Welcome back, ${user?.name?.split(' ')[0] || 'Learner'}`}
+      subtitle="Join a live quiz, keep your streak, and pick up where you left off."
+      links={links}
+      primaryAction={(
+        <Link to="/quiz/join" className="feham-btn px-3 py-1.5 text-sm">
+          Join quiz
+        </Link>
+      )}
+    >
+      {error && <ErrorState message={error} onRetry={loadDashboard} />}
 
-      <div className="max-w-4xl mx-auto p-4 sm:p-6">
-        <h2 className="text-2xl font-bold mb-6">Student Dashboard</h2>
-        {error && <p className="text-red-500 mb-4">{error}</p>}
-
-        <div className="mb-4 grid grid-cols-3 gap-3">
-          <div className="bg-white rounded-xl shadow p-4 text-center">
-            <p className="text-3xl font-bold text-blue-600">{stats?.streak ?? user?.streak ?? 0}</p>
-            <p className="text-gray-500 text-sm">Day Streak</p>
+      <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6" aria-label="Your progress">
+        <div className="feham-stat">
+          <div className="flex items-center gap-2 text-blue-700 mb-1">
+            <Flame className="w-4 h-4" />
+            <span className="text-xs font-bold uppercase tracking-wide">Streak</span>
           </div>
-          <div className="bg-white rounded-xl shadow p-4 text-center">
-            <p className="text-3xl font-bold text-green-600">{stats?.totalStudyMinutes ?? user?.totalStudyMinutes ?? 0}</p>
-            <p className="text-gray-500 text-sm">Study Minutes</p>
+          <p className="feham-stat-value">{stats?.streak ?? user?.streak ?? 0}</p>
+          <p className="feham-stat-label">Day streak</p>
+        </div>
+        <div className="feham-stat">
+          <div className="flex items-center gap-2 text-emerald-700 mb-1">
+            <Timer className="w-4 h-4" />
+            <span className="text-xs font-bold uppercase tracking-wide">Focus</span>
           </div>
-          <div className="bg-white rounded-xl shadow p-4 text-center">
-            <p className="text-3xl font-bold text-purple-600">{stats?.quizzesTaken ?? '–'}</p>
-            <p className="text-gray-500 text-sm">Quizzes Taken</p>
+          <p className="feham-stat-value">{stats?.totalStudyMinutes ?? user?.totalStudyMinutes ?? 0}</p>
+          <p className="feham-stat-label">Study minutes</p>
+        </div>
+        <div className="feham-stat">
+          <div className="flex items-center gap-2 text-[#2a4060] mb-1">
+            <Trophy className="w-4 h-4" />
+            <span className="text-xs font-bold uppercase tracking-wide">Quizzes</span>
           </div>
+          <p className="feham-stat-value">{stats?.quizzesTaken ?? '–'}</p>
+          <p className="feham-stat-label">Quizzes taken</p>
+        </div>
+      </section>
+
+      <section className="mb-8" aria-label="Quick actions">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <Link to="/courses/browse" className="feham-card p-4 flex items-center gap-3 hover:bg-blue-50/40">
+            <span className="feham-empty-icon !m-0 !w-10 !h-10"><Compass className="w-5 h-5" /></span>
+            <span>
+              <span className="block font-semibold text-gray-700">Browse courses</span>
+              <span className="text-sm text-gray-500">Find free classes to join</span>
+            </span>
+          </Link>
+          <Link to="/grades" className="feham-card p-4 flex items-center gap-3 hover:bg-blue-50/40">
+            <span className="feham-empty-icon !m-0 !w-10 !h-10"><GraduationCap className="w-5 h-5" /></span>
+            <span>
+              <span className="block font-semibold text-gray-700">My grades</span>
+              <span className="text-sm text-gray-500">Scores across courses</span>
+            </span>
+          </Link>
+          <Link to="/purchases" className="feham-card p-4 flex items-center gap-3 hover:bg-blue-50/40">
+            <span className="feham-empty-icon !m-0 !w-10 !h-10"><ShoppingBag className="w-5 h-5" /></span>
+            <span>
+              <span className="block font-semibold text-gray-700">My purchases</span>
+              <span className="text-sm text-gray-500">Books and course access</span>
+            </span>
+          </Link>
+        </div>
+      </section>
+
+      <section aria-labelledby="enrolled-heading">
+        <div className="flex items-center justify-between gap-3 mb-3">
+          <h2 id="enrolled-heading" className="font-display font-bold text-lg text-gray-700">Enrolled courses</h2>
+          <Link to="/courses/browse" className="text-sm font-semibold text-blue-700 hover:underline">Browse more</Link>
         </div>
 
-        <div className="mb-8 flex flex-wrap gap-2">
-          <Link to="/courses/browse" className="inline-flex items-center gap-2 bg-white border rounded-lg px-4 py-2 hover:bg-gray-50"><Compass className="w-4 h-4 text-blue-600" /> Browse courses</Link>
-          <Link to="/grades" className="inline-flex items-center gap-2 bg-white border rounded-lg px-4 py-2 hover:bg-gray-50"><GraduationCap className="w-4 h-4 text-green-600" /> My grades</Link>
-          <Link to="/purchases" className="inline-flex items-center gap-2 bg-white border rounded-lg px-4 py-2 hover:bg-gray-50"><ShoppingBag className="w-4 h-4 text-amber-600" /> My purchases</Link>
-        </div>
-
-        <h3 className="font-semibold text-lg mb-3">Enrolled Courses</h3>
-        {loading ? <p>Loading...</p> : (
-          <div className="grid gap-4">
+        {loading ? (
+          <LoadingState text="Loading enrolled courses…" />
+        ) : courses.length === 0 ? (
+          <EmptyState
+            title="Not enrolled yet"
+            action={(
+              <Link to="/courses/browse" className="feham-btn text-sm px-4 py-2">Browse courses</Link>
+            )}
+          >
+            Join a free course or visit the marketplace for paid access.
+          </EmptyState>
+        ) : (
+          <div className="grid gap-3">
             {courses.map(c => (
-              <div key={c._id} className="bg-white rounded-xl shadow p-5 flex flex-wrap gap-3 justify-between items-center">
-                <div>
-                  <h4 className="font-semibold">{c.title}</h4>
-                  <p className="text-gray-500 text-sm">{c.lectures?.length || 0} lectures</p>
+              <article key={c._id} className="feham-card p-4 sm:p-5 flex flex-wrap gap-3 justify-between items-center">
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-gray-700 truncate">{c.title}</h3>
+                  <p className="text-gray-500 text-sm mt-0.5">
+                    {c.lectures?.length || 0} lecture{(c.lectures?.length || 0) === 1 ? '' : 's'} ready
+                  </p>
                 </div>
-                <div className="flex gap-2">
-                  <Link to={`/courses/${c._id}`} className="bg-blue-50 text-blue-700 px-3 py-1 rounded text-sm hover:bg-blue-100">Study</Link>
-                  <Link to={`/courses/${c._id}/attendance`} className="bg-green-50 text-green-700 px-3 py-1 rounded text-sm hover:bg-green-100">Check In</Link>
+                <div className="flex flex-wrap gap-2">
+                  <Link to={`/courses/${c._id}`} className="feham-action feham-action-teal">Study</Link>
+                  <Link to={`/courses/${c._id}/attendance`} className="feham-action feham-action-green">Check in</Link>
                 </div>
-              </div>
+              </article>
             ))}
-            {courses.length === 0 && <p className="text-gray-500 text-center py-8">Not enrolled in any courses yet. <Link to="/courses/browse" className="text-blue-600 hover:underline">Browse courses</Link> or visit the <Link to="/marketplace" className="text-blue-600 hover:underline">Marketplace</Link>.</p>}
           </div>
         )}
-      </div>
-    </div>
+      </section>
+    </AppShell>
   );
 }

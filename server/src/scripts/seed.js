@@ -47,12 +47,12 @@ const QUESTIONS = [
 async function seed() {
   const passwordHash = await bcrypt.hash(PASSWORD, 12); // same cost as authController
 
-  const teacher = await upsert('User teacher@edupulse.test', User, { email: 'teacher@edupulse.test' },
-    { name: 'Demo Teacher', email: 'teacher@edupulse.test', passwordHash, role: 'Teacher' });
+  const teacher = await upsert('User teacher@feham.test', User, { email: 'teacher@feham.test' },
+    { name: 'Demo Teacher', email: 'teacher@feham.test', passwordHash, role: 'Teacher' });
   const students = [];
   for (const [email, name] of [
-    ['student1@edupulse.test', 'Demo Student One'],
-    ['student2@edupulse.test', 'Demo Student Two'],
+    ['student1@feham.test', 'Demo Student One'],
+    ['student2@feham.test', 'Demo Student Two'],
   ]) {
     students.push(await upsert(`User ${email}`, User, { email }, { name, email, passwordHash, role: 'Student' }));
   }

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 
 export default function MarketplaceCancelled() {
   return (
-    <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+    <div className="feham-shell flex items-center justify-center">
       <div className="bg-white rounded-xl shadow p-8 text-center max-w-sm w-full">
         <p className="text-gray-400 text-5xl mb-4">✕</p>
         <p className="font-bold text-xl">Payment Cancelled</p>

@@ -1,0 +1,38 @@
+const { Schema, model } = require('mongoose');
+
+/** Permanent university course catalog entry (not a teaching delivery). */
+const catalogCourseSchema = new Schema(
+  {
+    courseId: { type: String, required: true, unique: true, trim: true, index: true },
+    code: { type: String, required: true, uppercase: true, trim: true },
+    title: { type: String, required: true, trim: true },
+    shortName: { type: String, trim: true, default: '' },
+    description: { type: String, trim: true, default: '' },
+    category: { type: String, trim: true, default: 'General' },
+    level: { type: String, enum: ['Undergraduate', 'Graduate', 'Doctoral', 'Other'], default: 'Undergraduate' },
+    courseType: {
+      type: String,
+      enum: ['Core', 'Elective', 'General Education', 'University Required'],
+      default: 'Core',
+    },
+    facultyId: { type: Schema.Types.ObjectId, ref: 'AcademicFaculty', required: true, index: true },
+    departmentId: { type: Schema.Types.ObjectId, ref: 'Department', required: true, index: true },
+    programIds: [{ type: Schema.Types.ObjectId, ref: 'DegreeProgram' }],
+    recommendedSemester: { type: Number, default: 1, min: 1, max: 20 },
+    creditHours: { type: Number, default: 3, min: 0 },
+    theoryCreditHours: { type: Number, default: 3, min: 0 },
+    labCreditHours: { type: Number, default: 0, min: 0 },
+    durationWeeks: { type: Number, default: 16, min: 1 },
+    prerequisites: [{ type: Schema.Types.ObjectId, ref: 'CatalogCourse' }],
+    learningOutcomes: [{ type: String, trim: true }],
+    objectives: { type: String, trim: true, default: '' },
+    recommendedBooks: { type: String, trim: true, default: '' },
+    referenceMaterials: { type: String, trim: true, default: '' },
+    status: { type: String, enum: ['Active', 'Inactive', 'Archived'], default: 'Active', index: true },
+  },
+  { timestamps: true },
+);
+
+catalogCourseSchema.index({ code: 1 }, { unique: true });
+
+module.exports = model('CatalogCourse', catalogCourseSchema);

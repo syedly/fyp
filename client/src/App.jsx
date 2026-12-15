@@ -25,8 +25,50 @@ import DemoCheckout from './pages/DemoCheckout';
 import MyPurchases from './pages/MyPurchases';
 import MyGrades from './pages/MyGrades';
 import FloatingChatbot from './components/FloatingChatbot';
+import {
+  TeacherAttendanceHubPage,
+  TeacherGradebookHubPage,
+  TeacherLeavePage,
+  TeacherLessonsPage,
+  TeacherReportsPage,
+  TeacherSettingsPage,
+  TeacherTimetablePage,
+} from './pages/TeacherPortal';
+import TeacherClassesDashboard from './pages/TeacherClassesDashboard';
+import TeacherStudentsDashboard from './pages/TeacherStudentsDashboard';
+import {
+  AdminStudentsPage,
+  AdminExamsPage,
+  AdminAttendancePage,
+  AdminAnnouncementsPage,
+  AdminReportsPage,
+  AdminSettingsPage,
+} from './pages/AdminPortal';
+import AdminTeachersDashboard from './pages/AdminTeachersDashboard';
+import AdminAddFaculty from './pages/AdminAddFaculty';
+import {
+  AdminFacultiesManagePage,
+  AdminDepartmentsPage,
+  AdminProgramsManagePage,
+} from './pages/admin/AdminStructurePages';
+import {
+  AdminCatalogCoursesPage,
+  AdminCatalogCourseDetailPage,
+  AdminArchivedCoursesPage,
+} from './pages/admin/AdminCoursesManage';
+import {
+  AdminSessionsManagePage,
+  AdminSectionsPage,
+  AdminOfferingsPage,
+  AdminAllocationPage,
+  AdminEnrollmentPage,
+} from './pages/admin/AdminAcademicOpsPages';
+import {
+  AdminUsersManagePage,
+  AdminRolesPermissionsPage,
+} from './pages/admin/AdminUsersManage';
 
-// Browser tab title per route: "EduPulse — <page>".
+// Browser tab title per route: "Feham — <page>".
 const PAGE_TITLES = [
   [/^\/login$/, 'Log in'],
   [/^\/register$/, 'Sign up'],
@@ -49,20 +91,50 @@ const PAGE_TITLES = [
   [/^\/grades$/, 'My grades'],
   [/^\/leaderboard$/, 'Leaderboard'],
   [/^\/gradebook\/[^/]+$/, 'Gradebook'],
+  [/^\/teacher\/classes$/, 'My classes'],
+  [/^\/teacher\/students$/, 'Students & Roster'],
+  [/^\/teacher\/attendance$/, 'Attendance'],
+  [/^\/teacher\/lessons$/, 'Lesson plans'],
+  [/^\/teacher\/gradebook$/, 'Gradebook'],
+  [/^\/teacher\/timetable$/, 'Timetable'],
+  [/^\/teacher\/leave$/, 'Leave'],
+  [/^\/teacher\/reports$/, 'Reports'],
+  [/^\/teacher\/settings$/, 'Settings'],
+  [/^\/admin\/teachers$/, 'Teachers'],
+  [/^\/admin\/teachers\/add$/, 'Add Faculty'],
+  [/^\/admin\/students$/, 'Students'],
+  [/^\/admin\/users$/, 'All Users'],
+  [/^\/admin\/roles$/, 'Roles & Permissions'],
+  [/^\/admin\/faculties$/, 'Faculties'],
+  [/^\/admin\/departments$/, 'Departments'],
+  [/^\/admin\/programs$/, 'Degree Programs'],
+  [/^\/admin\/courses\/archived$/, 'Archived Courses'],
+  [/^\/admin\/courses\/[^/]+$/, 'Course Details'],
+  [/^\/admin\/courses$/, 'Courses'],
+  [/^\/admin\/sessions$/, 'Sessions & Semesters'],
+  [/^\/admin\/sections$/, 'Class Sections'],
+  [/^\/admin\/offerings$/, 'Course Offerings'],
+  [/^\/admin\/allocation$/, 'Course Allocation'],
+  [/^\/admin\/enrollment$/, 'Course Enrollment'],
+  [/^\/admin\/exams$/, 'Examinations'],
+  [/^\/admin\/attendance$/, 'Attendance'],
+  [/^\/admin\/announcements$/, 'Announcements'],
+  [/^\/admin\/reports$/, 'Reports'],
+  [/^\/admin\/settings$/, 'Settings'],
 ];
 
 function PageTitle() {
   const { pathname } = useLocation();
   useEffect(() => {
     const title = PAGE_TITLES.find(([re]) => re.test(pathname))?.[1];
-    document.title = title ? `EduPulse — ${title}` : 'EduPulse';
+    document.title = title ? `Feham — ${title}` : 'Feham';
   }, [pathname]);
   return null;
 }
 
 function ProtectedRoute({ children, roles }) {
   const { user, loading } = useAuth();
-  if (loading) return <div className="flex items-center justify-center h-screen text-gray-500">Loading...</div>;
+  if (loading) return <div className="flex items-center justify-center h-screen text-gray-500">Loading…</div>;
   if (!user) return <Navigate to="/login" replace />;
   if (roles && !roles.includes(user.role)) return <Navigate to="/dashboard" replace />;
   return children;
@@ -96,6 +168,36 @@ function AppRoutes() {
         <Route path="/grades" element={<ProtectedRoute roles={['Student']}><MyGrades /></ProtectedRoute>} />
         <Route path="/leaderboard" element={<ProtectedRoute><Leaderboard /></ProtectedRoute>} />
         <Route path="/gradebook/:courseId" element={<ProtectedRoute roles={['Teacher']}><Gradebook /></ProtectedRoute>} />
+        <Route path="/teacher/classes" element={<ProtectedRoute roles={['Teacher']}><TeacherClassesDashboard /></ProtectedRoute>} />
+        <Route path="/teacher/students" element={<ProtectedRoute roles={['Teacher']}><TeacherStudentsDashboard /></ProtectedRoute>} />
+        <Route path="/teacher/attendance" element={<ProtectedRoute roles={['Teacher']}><TeacherAttendanceHubPage /></ProtectedRoute>} />
+        <Route path="/teacher/lessons" element={<ProtectedRoute roles={['Teacher']}><TeacherLessonsPage /></ProtectedRoute>} />
+        <Route path="/teacher/gradebook" element={<ProtectedRoute roles={['Teacher']}><TeacherGradebookHubPage /></ProtectedRoute>} />
+        <Route path="/teacher/timetable" element={<ProtectedRoute roles={['Teacher']}><TeacherTimetablePage /></ProtectedRoute>} />
+        <Route path="/teacher/leave" element={<ProtectedRoute roles={['Teacher']}><TeacherLeavePage /></ProtectedRoute>} />
+        <Route path="/teacher/reports" element={<ProtectedRoute roles={['Teacher']}><TeacherReportsPage /></ProtectedRoute>} />
+        <Route path="/teacher/settings" element={<ProtectedRoute roles={['Teacher']}><TeacherSettingsPage /></ProtectedRoute>} />
+        <Route path="/admin/faculties" element={<ProtectedRoute roles={['Admin']}><AdminFacultiesManagePage /></ProtectedRoute>} />
+        <Route path="/admin/departments" element={<ProtectedRoute roles={['Admin']}><AdminDepartmentsPage /></ProtectedRoute>} />
+        <Route path="/admin/programs" element={<ProtectedRoute roles={['Admin']}><AdminProgramsManagePage /></ProtectedRoute>} />
+        <Route path="/admin/courses" element={<ProtectedRoute roles={['Admin']}><AdminCatalogCoursesPage /></ProtectedRoute>} />
+        <Route path="/admin/courses/archived" element={<ProtectedRoute roles={['Admin']}><AdminArchivedCoursesPage /></ProtectedRoute>} />
+        <Route path="/admin/courses/:id" element={<ProtectedRoute roles={['Admin']}><AdminCatalogCourseDetailPage /></ProtectedRoute>} />
+        <Route path="/admin/sessions" element={<ProtectedRoute roles={['Admin']}><AdminSessionsManagePage /></ProtectedRoute>} />
+        <Route path="/admin/sections" element={<ProtectedRoute roles={['Admin']}><AdminSectionsPage /></ProtectedRoute>} />
+        <Route path="/admin/offerings" element={<ProtectedRoute roles={['Admin']}><AdminOfferingsPage /></ProtectedRoute>} />
+        <Route path="/admin/allocation" element={<ProtectedRoute roles={['Admin']}><AdminAllocationPage /></ProtectedRoute>} />
+        <Route path="/admin/enrollment" element={<ProtectedRoute roles={['Admin']}><AdminEnrollmentPage /></ProtectedRoute>} />
+        <Route path="/admin/users" element={<ProtectedRoute roles={['Admin']}><AdminUsersManagePage /></ProtectedRoute>} />
+        <Route path="/admin/roles" element={<ProtectedRoute roles={['Admin']}><AdminRolesPermissionsPage /></ProtectedRoute>} />
+        <Route path="/admin/teachers" element={<ProtectedRoute roles={['Admin']}><AdminTeachersDashboard /></ProtectedRoute>} />
+        <Route path="/admin/teachers/add" element={<ProtectedRoute roles={['Admin']}><AdminAddFaculty /></ProtectedRoute>} />
+        <Route path="/admin/students" element={<ProtectedRoute roles={['Admin']}><AdminStudentsPage /></ProtectedRoute>} />
+        <Route path="/admin/exams" element={<ProtectedRoute roles={['Admin']}><AdminExamsPage /></ProtectedRoute>} />
+        <Route path="/admin/attendance" element={<ProtectedRoute roles={['Admin']}><AdminAttendancePage /></ProtectedRoute>} />
+        <Route path="/admin/announcements" element={<ProtectedRoute roles={['Admin']}><AdminAnnouncementsPage /></ProtectedRoute>} />
+        <Route path="/admin/reports" element={<ProtectedRoute roles={['Admin']}><AdminReportsPage /></ProtectedRoute>} />
+        <Route path="/admin/settings" element={<ProtectedRoute roles={['Admin']}><AdminSettingsPage /></ProtectedRoute>} />
       </Routes>
       {user && <FloatingChatbot />}
     </>
