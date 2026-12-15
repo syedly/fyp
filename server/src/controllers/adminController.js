@@ -180,7 +180,7 @@ async function getAdminStats(req, res, next) {
       CourseEnrollment.countDocuments({ status: 'Enrolled' }),
       Quiz.countDocuments(),
       LeaveRequest.countDocuments({ status: 'pending' }),
-      User.countDocuments({ role: 'Student', createdAt: { $gte: since30d } }),
+      User.countDocuments({ role: 'Student', createdAt: mongoose.trusted({ $gte: since30d }) }),
     ]);
 
     const permanent = facultyDocs.filter((f) =>

@@ -392,6 +392,7 @@ export function AdminOfferingsPage() {
         semesterId: selectValue(row.semesterId),
         programId: selectValue(row.programId),
         sectionId: selectValue(row.sectionId),
+        sectionIds: (row.sectionIds?.length ? row.sectionIds : [row.sectionId]).filter(Boolean).map(selectValue),
         teacherId: selectValue(row.teacherId),
         teachingType: row.teachingType || 'Theory',
         scheduleNote: row.scheduleNote || '',
@@ -403,6 +404,7 @@ export function AdminOfferingsPage() {
         semesterId: lookups.semesters?.[0]?._id || '',
         programId: '',
         sectionId: '',
+        sectionIds: [],
         teacherId: '',
         teachingType: 'Theory',
         scheduleNote: '',
@@ -417,7 +419,9 @@ export function AdminOfferingsPage() {
       const payload = {
         ...form,
         programId: form.programId || null,
-        sectionId: form.sectionId || null,
+        // Merged class: every ticked section shares this offering; the first one is the primary section.
+        sectionIds: form.sectionIds || [],
+        sectionId: form.sectionIds?.[0] || null,
         teacherId: form.teacherId || null,
       };
       if (editing === 'new') await api.createOffering(payload);
@@ -452,7 +456,13 @@ export function AdminOfferingsPage() {
             render: (r) => (r.catalogCourseId ? `${r.catalogCourseId.code} — ${r.catalogCourseId.title}` : '—'),
           },
           { key: 'sem', label: 'Semester', render: (r) => labelOf(r.semesterId) },
-          { key: 'sec', label: 'Section', render: (r) => labelOf(r.sectionId) },
+          {
+            key: 'sec',
+            label: 'Section',
+            render: (r) => (r.sectionIds?.length > 1
+              ? <span>{r.sectionIds.map(labelOf).join(', ')} <span className="feham-chip ml-1">merged</span></span>
+              : labelOf(r.sectionId)),
+          },
           { key: 'teacher', label: 'Teacher', render: (r) => labelOf(r.teacherId) },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
           {
@@ -504,11 +514,24 @@ export function AdminOfferingsPage() {
                   {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
                 </select>
               </Field>
-              <Field label="Section">
-                <select className="feham-field" value={form.sectionId || ''} onChange={(e) => setForm({ ...form, sectionId: e.target.value })}>
-                  <option value="">Optional</option>
-                  {(lookups.sections || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-                </select>
+              <Field label="Sections (tick two or more for a merged class)" className="afac-modal-span">
+                <div className="feham-field max-h-40 overflow-y-auto grid sm:grid-cols-2 gap-1">
+                  {(lookups.sections || []).length === 0 && <span className="text-sm text-gray-500">No sections yet</span>}
+                  {(lookups.sections || []).map((s) => {
+                    const ticked = (form.sectionIds || []).includes(s._id);
+                    return (
+                      <label key={s._id} className="text-sm flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={ticked}
+                          onChange={() => setForm({ ...form, sectionIds: ticked ? form.sectionIds.filter((x) => x !== s._id) : [...(form.sectionIds || []), s._id] })}
+                        />
+                        {s.name}
+                        {ticked && form.sectionIds[0] === s._id && form.sectionIds.length > 1 && <span className="text-xs text-gray-400">(primary)</span>}
+                      </label>
+                    );
+                  })}
+                </div>
               </Field>
               <Field label="Teacher">
                 <select className="feham-field" value={form.teacherId || ''} onChange={(e) => setForm({ ...form, teacherId: e.target.value })}>
@@ -680,7 +703,7 @@ export function AdminEnrollmentPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.createEnrollment(form);
+      await api.createEnrollment({ ...form, sectionId: form.sectionId || undefined });
       flash('Student enrolled');
       setOpen(false);
       load();
@@ -745,15 +768,27 @@ export function AdminEnrollmentPage() {
                 </select>
               </Field>
               <Field label="Course offering" required className="afac-modal-span">
-                <select className="feham-field" value={form.offeringId} onChange={(e) => setForm({ ...form, offeringId: e.target.value })} required>
+                <select className="feham-field" value={form.offeringId} onChange={(e) => setForm({ ...form, offeringId: e.target.value, sectionId: '' })} required>
                   <option value="">Select</option>
                   {offerings.map((o) => (
                     <option key={o._id} value={o._id}>
-                      {o.catalogCourseId?.code} · {labelOf(o.semesterId)} · {labelOf(o.sectionId)}
+                      {o.catalogCourseId?.code} · {labelOf(o.semesterId)} · {o.sectionIds?.length > 1 ? `${o.sectionIds.map(labelOf).join(' + ')} (merged)` : labelOf(o.sectionId)}
                     </option>
                   ))}
                 </select>
               </Field>
+              {(() => {
+                const chosen = offerings.find((o) => o._id === form.offeringId);
+                if (!chosen || !(chosen.sectionIds?.length > 1)) return null;
+                return (
+                  <Field label="Student's section (merged class)" className="afac-modal-span">
+                    <select className="feham-field" value={form.sectionId || ''} onChange={(e) => setForm({ ...form, sectionId: e.target.value })}>
+                      <option value="">Primary section ({labelOf(chosen.sectionId)})</option>
+                      {chosen.sectionIds.map((sec) => <option key={sec._id} value={sec._id}>{sec.name}</option>)}
+                    </select>
+                  </Field>
+                );
+              })()}
             </FormGrid>
             <FormActions onCancel={() => setOpen(false)} saving={saving} submitLabel="Enroll" />
           </form>

@@ -5,10 +5,13 @@ import {
   BookOpen,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   ClipboardList,
   Clock3,
   FileText,
   FolderOpen,
+  Megaphone,
+  Paperclip,
   MapPin,
   Pencil,
   Play,
@@ -22,6 +25,7 @@ import TeacherDashLayout, { useTeacherCourses } from '../components/TeacherDashL
 import { EmptyState, ErrorState, LiveBadge, LoadingState, formatDate } from '../components/ui';
 import { toYouTubeEmbedUrl, toYouTubeThumbUrl } from '../lib/youtube';
 import { fetchTimetable } from '../lib/teacherStore';
+import { AnnouncementsPanel, AssignmentsPanel, AttendanceSummaryPanel, MaterialsPanel } from '../components/course/Coursework';
 
 const EMPTY_LECTURE = { title: '', type: 'youtube', contentUrl: '', richTextBody: '' };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -443,7 +447,8 @@ export default function TeacherCourseDashboard({
   const [attPct, setAttPct] = useState(null);
   const [nextSlot, setNextSlot] = useState(null);
 
-  const lectures = course.lectures || [];
+  // Uploaded files live in the Materials tab.
+  const lectures = (course.lectures || []).filter((l) => l.type !== 'upload');
   const students = course.enrolledStudents?.length || 0;
 
   useEffect(() => {
@@ -538,6 +543,9 @@ export default function TeacherCourseDashboard({
 
   const tabs = [
     { key: 'lectures', label: 'Lectures', count: lectures.length, icon: BookOpen },
+    { key: 'materials', label: 'Materials', count: null, icon: Paperclip },
+    { key: 'assignments', label: 'Assignments', count: null, icon: ClipboardCheck },
+    { key: 'announcements', label: 'Announcements', count: null, icon: Megaphone },
     { key: 'quizzes', label: 'Quizzes', count: quizCount, icon: FileText },
     { key: 'roster', label: 'Roster', count: students, icon: Users },
     { key: 'attendance', label: 'Attendance', count: attPct != null ? `${attPct}%` : null, icon: ClipboardList },
@@ -717,7 +725,15 @@ export default function TeacherCourseDashboard({
 
         {tab === 'quizzes' && <QuizzesPanel courseId={courseId} />}
         {tab === 'roster' && <RosterPanel courseId={courseId} />}
-        {tab === 'attendance' && <AttendancePanel courseId={courseId} />}
+        {tab === 'attendance' && (
+          <>
+            <AttendanceSummaryPanel courseId={courseId} isOwner />
+            <AttendancePanel courseId={courseId} />
+          </>
+        )}
+        {tab === 'materials' && <section className="tcourse-section"><MaterialsPanel courseId={courseId} isOwner /></section>}
+        {tab === 'assignments' && <section className="tcourse-section"><AssignmentsPanel courseId={courseId} isOwner /></section>}
+        {tab === 'announcements' && <section className="tcourse-section"><AnnouncementsPanel courseId={courseId} isOwner /></section>}
         {tab === 'resources' && <ResourcesPanel lectures={lectures} />}
       </div>
     </TeacherDashLayout>

@@ -1,0 +1,173 @@
+// University Management System demo data: academic structure, teachers, students, offerings (one merged class),
+// allocations, enrollments and coursework. Run `npm run seed:admin` first for the admin accounts.
+// Safe to run repeatedly: inserts only what is missing, never overwrites or deletes.
+// Usage: npm run seed:ums
+const bcrypt = require('bcryptjs');
+const { PASSWORD, summary, upsert, runSeed } = require('./seedUtils');
+const { saveUpload } = require('../services/fileStorage');
+
+const User = require('../models/User');
+const Course = require('../models/Course');
+const Lecture = require('../models/Lecture');
+const Attendance = require('../models/Attendance');
+const AcademicFaculty = require('../models/AcademicFaculty');
+const Department = require('../models/Department');
+const DegreeProgram = require('../models/DegreeProgram');
+const CatalogCourse = require('../models/CatalogCourse');
+const AcademicSession = require('../models/AcademicSession');
+const Semester = require('../models/Semester');
+const ClassSection = require('../models/ClassSection');
+const CourseOffering = require('../models/CourseOffering');
+const CourseAllocation = require('../models/CourseAllocation');
+const CourseEnrollment = require('../models/CourseEnrollment');
+const Assignment = require('../models/Assignment');
+const Submission = require('../models/Submission');
+const Announcement = require('../models/Announcement');
+
+const DAY = 24 * 60 * 60 * 1000;
+
+const TEACHERS = [
+  { key: 't1', name: 'Dr. Imran Qureshi', email: 'ums.teacher1@feham.test' },
+  { key: 't2', name: 'Ms. Hina Raza', email: 'ums.teacher2@feham.test' },
+  { key: 't3', name: 'Mr. Kashif Javed', email: 'ums.teacher3@feham.test' },
+];
+// section: which class the student belongs to
+const STUDENTS = [
+  { key: 's1', name: 'Ali Hassan', email: 'ums.student1@feham.test', section: 'cs1a' },
+  { key: 's2', name: 'Maryam Siddiqui', email: 'ums.student2@feham.test', section: 'cs1a' },
+  { key: 's3', name: 'Zain Abbas', email: 'ums.student3@feham.test', section: 'cs1a' },
+  { key: 's4', name: 'Noor Fatima', email: 'ums.student4@feham.test', section: 'cs1b' },
+  { key: 's5', name: 'Omar Farooq', email: 'ums.student5@feham.test', section: 'cs1b' },
+  { key: 's6', name: 'Iqra Shah', email: 'ums.student6@feham.test', section: 'se1a' },
+];
+
+async function people() {
+  const hash = await bcrypt.hash(PASSWORD, 12);
+  const u = {};
+  for (const t of TEACHERS) {
+    u[t.key] = await upsert(`teacher ${t.email}`, User, { email: t.email }, { name: t.name, email: t.email, passwordHash: hash, role: 'Teacher', status: 'Active', mustChangePassword: false });
+  }
+  for (const s of STUDENTS) {
+    u[s.key] = await upsert(`student ${s.email}`, User, { email: s.email }, { name: s.name, email: s.email, passwordHash: hash, role: 'Student', status: 'Active', mustChangePassword: false });
+  }
+  return u;
+}
+
+async function structure() {
+  const fac = await upsert('faculty Computing', AcademicFaculty, { facultyId: 'FAC-UMS-01' }, { facultyId: 'FAC-UMS-01', name: 'Faculty of Computing', code: 'FOC', deanName: 'Prof. Saima Akhtar' });
+  const cs = await upsert('department CS', Department, { departmentId: 'DEP-UMS-CS' }, { departmentId: 'DEP-UMS-CS', name: 'Computer Science', code: 'CS', facultyId: fac._id });
+  const se = await upsert('department SE', Department, { departmentId: 'DEP-UMS-SE' }, { departmentId: 'DEP-UMS-SE', name: 'Software Engineering', code: 'SE', facultyId: fac._id });
+  const bscs = await upsert('program BSCS', DegreeProgram, { programId: 'PRG-UMS-BSCS' }, { programId: 'PRG-UMS-BSCS', name: 'BS Computer Science', code: 'BSCS', departmentId: cs._id, degreeLevel: 'BS', durationYears: 4, totalSemesters: 8 });
+  const bsse = await upsert('program BSSE', DegreeProgram, { programId: 'PRG-UMS-BSSE' }, { programId: 'PRG-UMS-BSSE', name: 'BS Software Engineering', code: 'BSSE', departmentId: se._id, degreeLevel: 'BS', durationYears: 4, totalSemesters: 8 });
+  const session = await upsert('session 2026-2027', AcademicSession, { sessionId: 'SES-UMS-2026' }, { sessionId: 'SES-UMS-2026', name: '2026–2027', startDate: new Date('2026-09-01'), endDate: new Date('2027-06-30'), status: 'Active' });
+  const fall = await upsert('semester Fall 2026', Semester, { semesterId: 'SEM-UMS-F26' }, { semesterId: 'SEM-UMS-F26', name: 'Fall 2026', sessionId: session._id, semesterNumber: 1, startDate: new Date('2026-09-01'), endDate: new Date('2027-01-31'), status: 'Active' });
+  const sec = async (id, name, prog) => upsert(`section ${name}`, ClassSection, { sectionId: id }, { sectionId: id, name, programId: prog._id, sessionId: session._id, semesterId: fall._id, maxCapacity: 50 });
+  const sections = { cs1a: await sec('SEC-UMS-CS1A', 'BSCS-1A', bscs), cs1b: await sec('SEC-UMS-CS1B', 'BSCS-1B', bscs), se1a: await sec('SEC-UMS-SE1A', 'BSSE-1A', bsse) };
+  const course = async (id, code, title, dept, programs, credits) => upsert(`catalog ${code}`, CatalogCourse, { courseId: id }, {
+    courseId: id, code, title, facultyId: fac._id, departmentId: dept._id, programIds: programs.map((p) => p._id), creditHours: credits, theoryCreditHours: credits, recommendedSemester: 1,
+  });
+  const catalog = {
+    pf: await course('CRS-UMS-CS101', 'CS101', 'Programming Fundamentals', cs, [bscs], 4),
+    dm: await course('CRS-UMS-CS102', 'CS102', 'Discrete Structures', cs, [bscs], 3),
+    eng: await course('CRS-UMS-GE101', 'GE101', 'English Composition', cs, [bscs, bsse], 3),
+  };
+  return { fac, cs, se, bscs, bsse, session, fall, sections, catalog };
+}
+
+// One offering per (course, sections, teacher), with its LMS course and an active allocation.
+async function offering(id, s, cat, sectionKeys, teacher, note) {
+  const title = `${cat.code} ${cat.title}`;
+  const lms = await upsert(`LMS course ${title}`, Course, { title, teacherId: teacher._id }, { title, description: `Offering ${id} · ${note}`, teacherId: teacher._id });
+  await User.updateOne({ _id: teacher._id }, { $addToSet: { teachingCourses: lms._id } });
+  const sectionIds = sectionKeys.map((k) => s.sections[k]._id);
+  const off = await upsert(`offering ${id}`, CourseOffering, { offeringId: id }, {
+    offeringId: id, catalogCourseId: cat._id, sessionId: s.session._id, semesterId: s.fall._id, programId: s.sections[sectionKeys[0]].programId,
+    sectionId: sectionIds[0], sectionIds, teacherId: teacher._id, lmsCourseId: lms._id, status: 'Active', scheduleNote: note,
+  });
+  await upsert(`allocation ${id}`, CourseAllocation, { allocationId: `ALC-${id}` }, {
+    allocationId: `ALC-${id}`, offeringId: off._id, teacherId: teacher._id, sessionId: s.session._id, semesterId: s.fall._id,
+    programId: off.programId, sectionId: off.sectionId, status: 'Active', scheduleNote: note,
+  });
+  return { off, lms };
+}
+
+async function enrol(s, o, student, sectionKey, admin) {
+  const id = `ENR-${o.off.offeringId}-${student.email.split('@')[0].replace(/\W/g, '')}`;
+  await upsert(`enrollment ${student.name} → ${o.off.offeringId}`, CourseEnrollment, { enrollmentId: id }, {
+    enrollmentId: id, studentId: student._id, offeringId: o.off._id, sessionId: s.session._id, semesterId: s.fall._id,
+    programId: s.sections[sectionKey].programId, sectionId: s.sections[sectionKey]._id, status: 'Enrolled', enrolledBy: admin?._id,
+  });
+  await Course.updateOne({ _id: o.lms._id }, { $addToSet: { enrolledStudents: student._id } });
+  await User.updateOne({ _id: student._id }, { $addToSet: { enrolledCourses: o.lms._id } });
+}
+
+async function coursework(o, teacher, studentsInClass) {
+  const lms = o.lms;
+  // Material: a small notes file stored like a real upload.
+  if (!(await Lecture.exists({ courseId: lms._id, title: 'Week 1 notes' }))) {
+    const text = `Week 1 notes — ${lms.title}\n\n1. Course outline\n2. Assessment policy\n3. Reading list\n`;
+    const file = await saveUpload('materials', { originalname: 'week1-notes.txt', mimetype: 'text/plain', size: Buffer.byteLength(text), buffer: Buffer.from(text) });
+    const lec = await Lecture.create({ courseId: lms._id, title: 'Week 1 notes', type: 'upload', category: 'material', file, richTextBody: 'Read before the first lab.' });
+    await Course.updateOne({ _id: lms._id }, { $push: { lectures: lec._id } });
+    summary.push({ item: `material ${lms.title}`, status: 'created' });
+  } else summary.push({ item: `material ${lms.title}`, status: 'already existed' });
+
+  await upsert(`assignment 1 ${lms.title}`, Assignment, { courseId: lms._id, title: 'Assignment 1' }, {
+    courseId: lms._id, title: 'Assignment 1', description: 'Solve the problems in the attached sheet and upload a PDF.', dueAt: new Date(Date.now() + 7 * DAY), totalMarks: 10, allowLate: true, createdBy: teacher._id,
+  });
+  const a0 = await upsert(`assignment 0 ${lms.title}`, Assignment, { courseId: lms._id, title: 'Warm-up exercise' }, {
+    courseId: lms._id, title: 'Warm-up exercise', description: 'Short warm-up.', dueAt: new Date(Date.now() - 3 * DAY), totalMarks: 5, allowLate: false, createdBy: teacher._id,
+  });
+  // First student: warm-up graded; second: warm-up submitted (waiting for grading).
+  const [first, second] = studentsInClass;
+  if (first) {
+    await upsert(`submission ${first.name} warm-up`, Submission, { assignmentId: a0._id, studentId: first._id }, {
+      assignmentId: a0._id, courseId: lms._id, studentId: first._id, text: 'My warm-up answers.', submittedAt: new Date(Date.now() - 4 * DAY),
+      status: 'Graded', marks: 4, feedback: 'Well done.', gradedAt: new Date(Date.now() - 2 * DAY), gradedBy: teacher._id,
+    });
+  }
+  if (second) {
+    await upsert(`submission ${second.name} warm-up`, Submission, { assignmentId: a0._id, studentId: second._id }, {
+      assignmentId: a0._id, courseId: lms._id, studentId: second._id, text: 'Submitted on time.', submittedAt: new Date(Date.now() - 4 * DAY),
+    });
+  }
+
+  await upsert(`announcement ${lms.title}`, Announcement, { scope: 'course', courseId: lms._id, title: 'Welcome to the course' }, {
+    scope: 'course', courseId: lms._id, title: 'Welcome to the course', body: 'Materials and Assignment 1 are up. Labs start next week.', pinned: true, authorId: teacher._id, authorName: teacher.name,
+  });
+
+  // Four past sessions; the last student in the class misses most of them (shortage demo).
+  const ids = studentsInClass.map((s) => s._id);
+  for (let i = 0; i < 4; i += 1) {
+    const date = new Date(Date.UTC(2026, 10, 2 + i * 7, 4, 30));
+    const present = ids.filter((_, j) => !(j === ids.length - 1 && i > 0)).map((studentId) => ({ studentId, checkedInAt: new Date(date.getTime() + 5 * 60000) }));
+    await upsert(`attendance ${lms.title} #${i + 1}`, Attendance, { courseId: lms._id, date }, {
+      courseId: lms._id, date, sessionCode: '0000', sessionOpenedAt: date, sessionExpiresAt: new Date(date.getTime() + 15 * 60000), geoFence: { enabled: false }, presentStudents: present,
+    });
+  }
+}
+
+runSeed('seed UMS demo data', async () => {
+  const u = await people();
+  const s = await structure();
+  const admin = await User.findOne({ role: 'Admin', adminType: 'SuperAdmin' }).select('_id').lean();
+
+  const pf = await offering('OFF-UMS-CS101-A', s, s.catalog.pf, ['cs1a'], u.t1, 'Mon/Wed 08:30 · Lab 2');
+  const pfB = await offering('OFF-UMS-CS101-B', s, s.catalog.pf, ['cs1b'], u.t3, 'Tue/Thu 10:00 · Lab 1');
+  const dm = await offering('OFF-UMS-CS102', s, s.catalog.dm, ['cs1a', 'cs1b'], u.t2, 'Merged CS-1A + CS-1B · Room 101');
+  const eng = await offering('OFF-UMS-GE101', s, s.catalog.eng, ['cs1a', 'se1a'], u.t2, 'Merged across departments: BSCS-1A + BSSE-1A · Hall A');
+
+  const by = (sec) => STUDENTS.filter((x) => x.section === sec).map((x) => u[x.key]);
+  for (const st of by('cs1a')) { await enrol(s, pf, st, 'cs1a', admin); await enrol(s, dm, st, 'cs1a', admin); await enrol(s, eng, st, 'cs1a', admin); }
+  for (const st of by('cs1b')) { await enrol(s, pfB, st, 'cs1b', admin); await enrol(s, dm, st, 'cs1b', admin); }
+  for (const st of by('se1a')) await enrol(s, eng, st, 'se1a', admin);
+
+  await coursework(pf, u.t1, by('cs1a'));
+  await coursework(dm, u.t2, [...by('cs1a'), ...by('cs1b')]);
+  await coursework(eng, u.t2, [...by('cs1a'), ...by('se1a')]);
+
+  console.table(summary);
+  console.log(`\nDemo logins (password ${PASSWORD}):`);
+  console.log('  Teachers: ums.teacher1@feham.test (CS101-A), ums.teacher2@feham.test (merged CS102 + GE101), ums.teacher3@feham.test (CS101-B)');
+  console.log('  Students: ums.student1..6@feham.test (student3, student5 and student6 are below the attendance threshold in one course each)');
+});

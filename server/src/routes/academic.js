@@ -2,7 +2,7 @@ const express = require('express');
 const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { requirePermission, requireActiveAdmin } = require('../middleware/requirePermission');
-const { validate, body, idParam, oneOf } = require('../middleware/validate');
+const { validate, body, query, idParam, oneOf } = require('../middleware/validate');
 const { plainQuery, str, id, ids, strs, num, date, bool, status } = require('../middleware/fieldRules');
 const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
 const ac = require('../controllers/academicController');
@@ -41,7 +41,7 @@ const semesterRules = [
 ];
 const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('semesterId'), num('maxCapacity', 1, 1000), status(ACTIVE)];
 const offeringRules = [
-  id('catalogCourseId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'), id('teacherId'),
+  id('catalogCourseId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'), ...ids('sectionIds', 20), id('teacherId'),
   oneOf('teachingType', ['Theory', 'Lab', 'Both'], { optional: true }), str('scheduleNote', 300),
   status(['Planned', 'Active', 'Completed', 'Cancelled', 'Archived']),
 ];
@@ -131,6 +131,12 @@ router.delete('/allocations/:id', requirePermission('admin.allocation.manage'), 
 router.get('/enrollments', requirePermission('admin.enrollment.view'), ac.listEnrollments);
 router.post('/enrollments', requirePermission('admin.enrollment.manage'), validate(...enrollmentRules), ac.createEnrollment);
 router.patch('/enrollments/:id/drop', requirePermission('admin.enrollment.manage'), withId(), ac.dropEnrollment);
+
+/* Reports */
+router.get('/reports/attendance-shortage', requirePermission('dept.attendance.view', 'admin.reports.view'), validate(
+  query('semesterId').optional().isMongoId().withMessage('must be a valid id'),
+  query('offeringId').optional().isMongoId().withMessage('must be a valid id'),
+), require('../controllers/attendanceController').shortageReport);
 
 /* Users (only the Super Admin can create or change admin accounts — enforced in the controller) */
 router.get('/users', requirePermission('admin.users.view', 'admin.teachers.view', 'admin.students.view'), um.listUsers);

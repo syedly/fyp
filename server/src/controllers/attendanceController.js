@@ -1,6 +1,9 @@
 const mongoose = require('mongoose');
 const Attendance = require('../models/Attendance');
 const Course = require('../models/Course');
+const User = require('../models/User');
+const CourseOffering = require('../models/CourseOffering');
+const { threshold, attendanceCounts, row } = require('../services/attendanceStats');
 
 function randomCode() {
   return String(Math.floor(1000 + Math.random() * 9000));
@@ -126,4 +129,63 @@ async function getAttendanceRecords(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { openAttendance, getActiveSession, checkIn, getAttendanceRecords };
+// Course owner: every enrolled student's percentage with shortage flags. Enrolled student: only their own row.
+async function getAttendanceSummary(req, res, next) {
+  try {
+    const course = await Course.findById(req.params.courseId).select('teacherId enrolledStudents title');
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+    const isOwner = course.teacherId.toString() === req.user.sub;
+    const isEnrolled = course.enrolledStudents.some((s) => s.toString() === req.user.sub);
+    if (!isOwner && !isEnrolled) return res.status(403).json({ error: 'You do not have access to this course' });
+    const [limit, counts] = await Promise.all([threshold(), attendanceCounts([course._id])]);
+    const c = counts[String(course._id)];
+    if (!isOwner) return res.json({ threshold: limit, totalSessions: c.held, me: row(c, req.user.sub, limit) });
+    const students = await User.find({ _id: mongoose.trusted({ $in: course.enrolledStudents }) }).select('name email').sort({ name: 1 }).lean();
+    const rows = students.map((st) => ({ _id: st._id, name: st.name, email: st.email, ...row(c, st._id, limit) }));
+    res.json({ threshold: limit, totalSessions: c.held, students: rows, shortCount: rows.filter((r) => r.short).length });
+  } catch (err) { next(err); }
+}
+
+// Student: attendance in each enrolled course, with shortage alerts.
+async function myAttendance(req, res, next) {
+  try {
+    const courses = await Course.find({ enrolledStudents: req.user.sub }).select('title teacherId').populate('teacherId', 'name').lean();
+    const [limit, counts] = await Promise.all([threshold(), attendanceCounts(courses.map((c) => c._id))]);
+    const rows = courses.map((c) => ({ courseId: c._id, title: c.title, teacher: c.teacherId?.name || '', ...row(counts[String(c._id)], req.user.sub, limit) }));
+    res.json({ threshold: limit, courses: rows, alerts: rows.filter((r) => r.short) });
+  } catch (err) { next(err); }
+}
+
+// Admin report: students below the threshold in academic offerings (optionally one offering / semester).
+async function shortageReport(req, res, next) {
+  try {
+    const q = { lmsCourseId: mongoose.trusted({ $ne: null }), status: mongoose.trusted({ $nin: ['Cancelled', 'Archived'] }) };
+    if (req.query.semesterId) q.semesterId = req.query.semesterId;
+    if (req.query.offeringId) q._id = req.query.offeringId;
+    const offerings = await CourseOffering.find(q).select('offeringId lmsCourseId catalogCourseId teacherId')
+      .populate('catalogCourseId', 'code title').populate('teacherId', 'name').lean();
+    const courses = await Course.find({ _id: mongoose.trusted({ $in: offerings.map((o) => o.lmsCourseId) }) }).select('enrolledStudents').lean();
+    const [limit, counts] = await Promise.all([threshold(), attendanceCounts(courses.map((c) => c._id))]);
+    const studentsById = {};
+    const allIds = [...new Set(courses.flatMap((c) => c.enrolledStudents.map(String)))];
+    (await User.find({ _id: mongoose.trusted({ $in: allIds }) }).select('name email').lean()).forEach((u) => { studentsById[String(u._id)] = u; });
+    const enrolledBy = Object.fromEntries(courses.map((c) => [String(c._id), c.enrolledStudents.map(String)]));
+    const rows = [];
+    for (const o of offerings) {
+      const c = counts[String(o.lmsCourseId)];
+      if (!c) continue;
+      for (const sid of enrolledBy[String(o.lmsCourseId)] || []) {
+        const r = row(c, sid, limit);
+        if (!r.short) continue;
+        rows.push({
+          offeringId: o.offeringId, course: `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim(), teacher: o.teacherId?.name || '',
+          student: { _id: sid, name: studentsById[sid]?.name, email: studentsById[sid]?.email }, ...r,
+        });
+      }
+    }
+    rows.sort((a, b) => a.percent - b.percent);
+    res.json({ threshold: limit, items: rows });
+  } catch (err) { next(err); }
+}
+
+module.exports = { getAttendanceSummary, myAttendance, shortageReport, openAttendance, getActiveSession, checkIn, getAttendanceRecords };

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  BookOpen, Compass, Flame, GraduationCap, ShoppingBag, Timer, Trophy,
+  AlertTriangle, BookOpen, ClipboardCheck, Compass, Flame, GraduationCap, ShoppingBag, Timer, Trophy,
 } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -14,6 +14,8 @@ export default function StudentDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [stats, setStats] = useState(null);
+  const [attendance, setAttendance] = useState(null);
+  const [dueSoon, setDueSoon] = useState([]);
 
   function loadDashboard() {
     setLoading(true);
@@ -23,6 +25,10 @@ export default function StudentDashboard() {
       .catch(e => setError(e.message))
       .finally(() => setLoading(false));
     apiJSON('/auth/me').then(d => setStats(d.stats)).catch(() => setStats(null));
+    apiJSON('/attendance/me').then(setAttendance).catch(() => setAttendance(null));
+    apiJSON('/assignments/mine')
+      .then(d => setDueSoon((d.assignments || []).filter(a => a.isOpen && !a.mySubmission).slice(0, 5)))
+      .catch(() => setDueSoon([]));
   }
 
   useEffect(() => { loadDashboard(); }, []);
@@ -47,6 +53,31 @@ export default function StudentDashboard() {
       )}
     >
       {error && <ErrorState message={error} onRetry={loadDashboard} />}
+
+      {attendance?.alerts?.length > 0 && (
+        <section className="feham-alert feham-alert-error mb-4" role="alert">
+          <p className="font-semibold flex items-center gap-2"><AlertTriangle className="w-4 h-4" /> Attendance shortage (minimum {attendance.threshold}%)</p>
+          <ul className="text-sm mt-1 space-y-0.5">
+            {attendance.alerts.map(a => (
+              <li key={a.courseId}><Link className="underline" to={`/courses/${a.courseId}?tab=attendance`}>{a.title}</Link>: {a.percent}% ({a.attended}/{a.held} sessions)</li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {dueSoon.length > 0 && (
+        <section className="feham-card p-4 mb-6" aria-label="Assignments due">
+          <p className="font-semibold text-gray-800 flex items-center gap-2 mb-2"><ClipboardCheck className="w-4 h-4" /> Assignments to submit</p>
+          <ul className="text-sm space-y-1">
+            {dueSoon.map(a => (
+              <li key={a._id} className="flex justify-between gap-3">
+                <Link className="text-blue-700 hover:underline" to={`/courses/${a.courseId}?tab=assignments`}>{a.title} <span className="text-gray-500">· {a.courseTitle}</span></Link>
+                <span className="text-gray-500 shrink-0">due {new Date(a.dueAt).toLocaleString()}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6" aria-label="Your progress">
         <div className="feham-stat">

@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { EmptyState, ErrorState, LiveBadge, LoadingState, PageNav, formatDate } from '../components/ui';
 import { toYouTubeEmbedUrl } from '../lib/youtube';
 import TeacherCourseDashboard from './TeacherCourseDashboard';
+import { AnnouncementsPanel, AssignmentsPanel, AttendanceSummaryPanel, MaterialsPanel } from '../components/course/Coursework';
 
 const EMPTY_LECTURE = { title: '', type: 'video', contentUrl: '', richTextBody: '' };
 
@@ -246,6 +247,7 @@ export default function CourseDetail() {
   const [addingLecture, setAddingLecture] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [tab, setTab] = useState('lectures');
+  const [studentTab, setStudentTab] = useState(() => new URLSearchParams(window.location.search).get('tab') || 'learn');
 
   useEffect(() => {
     apiJSON(`/courses/${id}`).then(d => setCourse(d.course)).catch(e => setError(friendlyError(e))).finally(() => setLoading(false));
@@ -294,7 +296,8 @@ export default function CourseDetail() {
 
   const teacherId = course.teacherId?._id ?? course.teacherId;
   const isOwner = user?.role === 'Teacher' && String(teacherId) === String(user._id || user?.id);
-  const lectures = course.lectures || [];
+  // Uploaded files are shown under Materials, not in the lecture list.
+  const lectures = (course.lectures || []).filter((l) => l.type !== 'upload');
 
   if (isOwner) {
     return (
@@ -328,6 +331,7 @@ export default function CourseDetail() {
     </section>
   );
 
+  const STUDENT_TABS = [['learn', 'Lectures & quizzes'], ['materials', 'Materials'], ['assignments', 'Assignments'], ['announcements', 'Announcements'], ['attendance', 'My attendance']];
   const TABS = [['lectures', 'Lectures'], ['quizzes', 'Quizzes'], ['roster', 'Roster'], ['attendance', 'Attendance']];
 
   return (
@@ -365,10 +369,25 @@ export default function CourseDetail() {
             {tab === 'attendance' && <AttendanceTab courseId={id} />}
           </>
         ) : (
-          <div className="mt-2">
-            {lecturesSection}
-            <QuizzesSection courseId={id} isOwner={false} />
-          </div>
+          <>
+            <div className="feham-tabs my-5" role="tablist" aria-label="Course sections">
+              {STUDENT_TABS.map(([key, label]) => (
+                <button key={key} type="button" role="tab" aria-selected={studentTab === key} onClick={() => setStudentTab(key)} className="feham-tab">
+                  {label}
+                </button>
+              ))}
+            </div>
+            {studentTab === 'learn' && (
+              <div className="mt-2">
+                {lecturesSection}
+                <QuizzesSection courseId={id} isOwner={false} />
+              </div>
+            )}
+            {studentTab === 'materials' && <MaterialsPanel courseId={id} isOwner={false} />}
+            {studentTab === 'assignments' && <AssignmentsPanel courseId={id} isOwner={false} />}
+            {studentTab === 'announcements' && <AnnouncementsPanel courseId={id} isOwner={false} />}
+            {studentTab === 'attendance' && <AttendanceSummaryPanel courseId={id} isOwner={false} />}
+          </>
         )}
       </div>
     </div>

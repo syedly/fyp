@@ -646,7 +646,7 @@ async function deleteSection(req, res, next) {
   try {
     const item = await ClassSection.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Section not found' });
-    const used = await CourseOffering.countDocuments({ sectionId: item._id });
+    const used = await CourseOffering.countDocuments({ $or: mongoose.trusted([{ sectionId: item._id }, { sectionIds: item._id }]) });
     if (used > 0) {
       item.status = 'Archived';
       await item.save();
@@ -658,6 +658,39 @@ async function deleteSection(req, res, next) {
 }
 
 /* ───────── Offerings / Allocation / Enrollment ───────── */
+
+/**
+ * Merged classes: an offering may be shared by several sections (sectionIds, the first is the primary sectionId).
+ * Returns the cleaned list, or throws 409 SECTION_CONFLICT if a section already has this course in this semester.
+ */
+async function resolveOfferingSections(item, body, previousPrimary = null) {
+  let list;
+  if (Array.isArray(body.sectionIds)) list = body.sectionIds.filter(Boolean).map(String);
+  else list = (item.sectionIds || []).map(String).filter((x) => body.sectionId === undefined || x !== String(previousPrimary));
+  const primary = body.sectionId !== undefined ? (body.sectionId ? String(body.sectionId) : null) : (item.sectionId ? String(item.sectionId) : null);
+  if (primary && !list.includes(primary)) list.unshift(primary);
+  list = [...new Set(list)];
+  if (list.length) {
+    const found = await ClassSection.countDocuments({ _id: mongoose.trusted({ $in: list }) });
+    if (found !== list.length) {
+      const err = new Error('One or more sections were not found'); err.status = 400; err.code = 'VALIDATION_ERROR'; throw err;
+    }
+    const clash = await CourseOffering.findOne({
+      _id: mongoose.trusted({ $ne: item._id }),
+      catalogCourseId: item.catalogCourseId,
+      semesterId: item.semesterId,
+      status: mongoose.trusted({ $nin: ['Cancelled', 'Archived'] }),
+      $or: [{ sectionId: mongoose.trusted({ $in: list }) }, { sectionIds: mongoose.trusted({ $in: list }) }],
+    }).select('offeringId');
+    if (clash) {
+      const err = new Error(`A selected section already takes this course this semester (offering ${clash.offeringId})`);
+      err.status = 409; err.code = 'SECTION_CONFLICT'; throw err;
+    }
+  }
+  item.sectionIds = list;
+  item.sectionId = list[0] || null;
+}
+
 
 async function ensureLmsCourse(offering, catalog, teacherId) {
   if (!teacherId || !catalog) return null;
@@ -686,7 +719,7 @@ async function listOfferings(req, res, next) {
     if (req.query.sessionId) q.sessionId = req.query.sessionId;
     if (req.query.semesterId) q.semesterId = req.query.semesterId;
     if (req.query.programId) q.programId = req.query.programId;
-    if (req.query.sectionId) q.sectionId = req.query.sectionId;
+    if (req.query.sectionId) q.$or = mongoose.trusted([{ sectionId: req.query.sectionId }, { sectionIds: req.query.sectionId }]);
     if (req.query.catalogCourseId) q.catalogCourseId = req.query.catalogCourseId;
     if (req.query.status) q.status = req.query.status;
     const items = await CourseOffering.find(q)
@@ -695,6 +728,7 @@ async function listOfferings(req, res, next) {
       .populate('semesterId', 'name')
       .populate('programId', 'name code')
       .populate('sectionId', 'name')
+      .populate('sectionIds', 'name')
       .populate('teacherId', 'name email')
       .sort({ createdAt: -1 })
       .lean();
@@ -707,6 +741,9 @@ async function createOffering(req, res, next) {
     const {
       catalogCourseId, sessionId, semesterId, programId, sectionId, teacherId, teachingType, scheduleNote, status,
     } = req.body || {};
+    if (teacherId && !(await User.exists({ _id: teacherId, role: 'Teacher' }))) {
+      return res.status(400).json({ error: 'Teacher user not found', code: 'VALIDATION_ERROR' });
+    }
     if (!catalogCourseId || !sessionId || !semesterId) {
       return res.status(400).json({ error: 'Catalog course, session, and semester are required' });
     }
@@ -725,6 +762,7 @@ async function createOffering(req, res, next) {
       scheduleNote: (scheduleNote || '').trim(),
       status: status || 'Planned',
     });
+    await resolveOfferingSections(item, req.body || {});
     if (teacherId) {
       item.lmsCourseId = await ensureLmsCourse(item, catalog, teacherId);
       item.status = status || 'Active';
@@ -736,11 +774,12 @@ async function createOffering(req, res, next) {
       .populate('semesterId', 'name')
       .populate('programId', 'name code')
       .populate('sectionId', 'name')
+      .populate('sectionIds', 'name')
       .populate('teacherId', 'name email')
       .lean();
     res.status(201).json({ item: populated });
   } catch (err) {
-    if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester' });
+    if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester', code: 'SECTION_CONFLICT' });
     next(err);
   }
 }
@@ -750,10 +789,15 @@ async function updateOffering(req, res, next) {
     const item = await CourseOffering.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Offering not found' });
     const body = req.body || {};
+    const previousPrimary = item.sectionId;
     ['catalogCourseId', 'sessionId', 'semesterId', 'programId', 'sectionId', 'teacherId', 'teachingType', 'status'].forEach((k) => {
       if (body[k] !== undefined) item[k] = body[k] || null;
     });
     if (body.scheduleNote != null) item.scheduleNote = body.scheduleNote.trim();
+    if (body.teacherId && !(await User.exists({ _id: body.teacherId, role: 'Teacher' }))) {
+      return res.status(400).json({ error: 'Teacher user not found', code: 'VALIDATION_ERROR' });
+    }
+    await resolveOfferingSections(item, body, previousPrimary);
     if (item.teacherId) {
       const catalog = await CatalogCourse.findById(item.catalogCourseId);
       item.lmsCourseId = await ensureLmsCourse(item, catalog, item.teacherId);
@@ -765,10 +809,14 @@ async function updateOffering(req, res, next) {
       .populate('semesterId', 'name')
       .populate('programId', 'name code')
       .populate('sectionId', 'name')
+      .populate('sectionIds', 'name')
       .populate('teacherId', 'name email')
       .lean();
     res.json({ item: populated });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester', code: 'SECTION_CONFLICT' });
+    next(err);
+  }
 }
 
 async function deleteOffering(req, res, next) {
@@ -839,6 +887,7 @@ async function createAllocation(req, res, next) {
       assignedBy: req.user.sub,
     });
 
+    const previousTeacher = offering.teacherId;
     offering.teacherId = teacherId;
     offering.teachingType = allocation.teachingType;
     offering.scheduleNote = allocation.scheduleNote;
@@ -846,6 +895,9 @@ async function createAllocation(req, res, next) {
     offering.lmsCourseId = await ensureLmsCourse(offering, catalog, teacherId);
     if (offering.status === 'Planned') offering.status = 'Active';
     await offering.save();
+    if (previousTeacher && String(previousTeacher) !== String(teacherId) && offering.lmsCourseId) {
+      await User.findByIdAndUpdate(previousTeacher, { $pull: { teachingCourses: offering.lmsCourseId } });
+    }
 
     const populated = await CourseAllocation.findById(allocation._id)
       .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
@@ -857,6 +909,20 @@ async function createAllocation(req, res, next) {
       .lean();
     res.status(201).json({ item: populated });
   } catch (err) { next(err); }
+}
+
+/**
+ * When an allocation ends, the old teacher must lose the LMS course: it moves to the next active teacher, or is
+ * held by the admin who cancelled it until someone is allocated again (admins cannot use teacher routes).
+ */
+async function handOverLmsCourse(offering, oldTeacherId, newTeacherId, adminId) {
+  if (!offering.lmsCourseId) return;
+  const lms = await Course.findById(offering.lmsCourseId);
+  if (!lms || String(lms.teacherId) !== String(oldTeacherId)) return;
+  lms.teacherId = newTeacherId || adminId;
+  await lms.save();
+  await User.findByIdAndUpdate(oldTeacherId, { $pull: { teachingCourses: lms._id } });
+  if (newTeacherId) await User.findByIdAndUpdate(newTeacherId, { $addToSet: { teachingCourses: lms._id } });
 }
 
 async function deleteAllocation(req, res, next) {
@@ -871,10 +937,11 @@ async function deleteAllocation(req, res, next) {
         const other = await CourseAllocation.findOne({
           offeringId: offering._id,
           status: 'Active',
-          _id: { $ne: item._id },
+          _id: mongoose.trusted({ $ne: item._id }),
         }).sort({ createdAt: -1 });
         offering.teacherId = other?.teacherId || null;
         await offering.save();
+        await handOverLmsCourse(offering, item.teacherId, other?.teacherId || null, req.user.sub);
       }
     }
     res.json({ item });
@@ -921,6 +988,10 @@ async function createEnrollment(req, res, next) {
     const offering = await CourseOffering.findById(offeringId);
     if (!offering) return res.status(404).json({ error: 'Offering not found' });
 
+    const offeringSections = (offering.sectionIds?.length ? offering.sectionIds : [offering.sectionId]).filter(Boolean).map(String);
+    if (sectionId && offeringSections.length && !offeringSections.includes(String(sectionId))) {
+      return res.status(400).json({ error: 'That section does not take this offering', code: 'VALIDATION_ERROR' });
+    }
     const existing = await CourseEnrollment.findOne({ studentId, offeringId, status: 'Enrolled' });
     if (existing) return res.status(409).json({ error: 'Student already enrolled in this offering' });
 

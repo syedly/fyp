@@ -392,6 +392,190 @@ async function runChecks() {
   });
 
   await phase1Checks(ctx, { email, login });
+  await phase2Checks(ctx, { stamp });
+}
+
+// ---------------------------------------------------------------------------- Phase 2: teaching & learning
+
+const pdfBytes = () => Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n');
+function form(fields, file) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, String(v));
+  if (file) fd.append('file', new Blob([file.data], { type: file.type }), file.name);
+  return fd;
+}
+
+async function phase2Checks(ctx, { stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const tag = String(stamp).slice(-6);
+
+  await check('merged class: one offering for sections A+B; another offering of the same course for B -> 409 SECTION_CONFLICT', async () => {
+    const fac = await su('POST', '/faculties', { name: `Verify Faculty ${tag}`, code: `VF${tag}` });
+    const dep = await su('POST', '/departments', { name: `Verify Dept ${tag}`, code: `VD${tag}`, facultyId: fac.data.item?._id });
+    const prog = await su('POST', '/programs', { name: `Verify Program ${tag}`, code: `VP${tag}`, departmentId: dep.data.item?._id });
+    const ses = await su('POST', '/sessions', { name: `Verify ${tag}`, startDate: '2026-09-01', endDate: '2027-06-30' });
+    const sem = await su('POST', '/semesters', { name: `Fall ${tag}`, sessionId: ses.data.item?._id, semesterNumber: 1, startDate: '2026-09-01', endDate: '2027-01-31' });
+    const sec = (n) => su('POST', '/sections', { name: `${n}-${tag}`, programId: prog.data.item?._id, sessionId: ses.data.item?._id, semesterId: sem.data.item?._id });
+    const secs = [await sec('A'), await sec('B'), await sec('C')]; // one at a time: ids are numbered sequentially
+    const [A, B, C] = secs.map((r) => r.data.item?._id);
+    const cat = await su('POST', '/courses', { code: `VC${tag}`, title: 'Verify Course', facultyId: fac.data.item?._id, departmentId: dep.data.item?._id, creditHours: 3 });
+    Object.assign(ctx, { A, B, C, semId: sem.data.item?._id, sesId: ses.data.item?._id, catId: cat.data.item?._id });
+    const off = await su('POST', '/offerings', { catalogCourseId: ctx.catId, sessionId: ctx.sesId, semesterId: ctx.semId, sectionIds: [A, B], teacherId: ctx.ids.teacher });
+    ctx.offering = off.data.item;
+    ctx.lms = off.data.item?.lmsCourseId;
+    const clash = await su('POST', '/offerings', { catalogCourseId: ctx.catId, sessionId: ctx.sesId, semesterId: ctx.semId, sectionIds: [B] });
+    const byB = await su('GET', `/offerings?sectionId=${B}`);
+    const badTeacher = await su('POST', '/offerings', { catalogCourseId: ctx.catId, sessionId: ctx.sesId, semesterId: ctx.semId, sectionId: C, teacherId: ctx.ids.s1 });
+    return pass(off.status === 201 && off.data.item?.sectionIds?.length === 2 && String(off.data.item?.sectionId?._id) === String(A) && ctx.lms
+      && clash.status === 409 && clash.data.code === 'SECTION_CONFLICT' && byB.data.items?.some((o) => o._id === ctx.offering?._id) && badTeacher.status === 400,
+      `sections ${secs.map((x) => x.status).join('/')}, create ${off.status} ${short(off.data)} (sections ${off.data.item?.sectionIds?.length}), clash ${clash.status} ${clash.data.code}, filter by B ${byB.data.items?.length}, student as teacher ${badTeacher.status}`);
+  });
+
+  await check('merged class: enrol s1 in section B (ok), s2 with section C -> 400, s2 without section (ok); both join the LMS course', async () => {
+    const e1 = await su('POST', '/enrollments', { studentId: ctx.ids.s1, offeringId: ctx.offering?._id, sectionId: ctx.B });
+    const bad = await su('POST', '/enrollments', { studentId: ctx.ids.s2, offeringId: ctx.offering?._id, sectionId: ctx.C });
+    const e2 = await su('POST', '/enrollments', { studentId: ctx.ids.s2, offeringId: ctx.offering?._id });
+    const course = await call('GET', `/courses/${ctx.lms}`, ctx.s2);
+    return pass(e1.status === 201 && String(e1.data.item?.sectionId?._id) === String(ctx.B) && bad.status === 400 && e2.status === 201 && course.status === 200,
+      `s1 ${e1.status}, wrong section ${bad.status}, s2 ${e2.status}, s2 opens course ${course.status}`);
+  });
+
+  await check('materials: allocated teacher uploads a PDF; enrolled download 200 (same bytes), outsider/other teacher 403; .exe and spoofed type 400', async () => {
+    const up = await call('POST', `/courses/${ctx.lms}/lectures/upload`, ctx.teacher, form({ title: 'Week 1 slides', category: 'material' }, { data: pdfBytes(), type: 'application/pdf', name: 'week1.pdf' }));
+    ctx.material = up.data.lecture;
+    const dl = await call('GET', `/lectures/${ctx.material?._id}/file`, ctx.s1, undefined, { raw: true });
+    const [out, t2] = await Promise.all([call('GET', `/lectures/${ctx.material?._id}/file`, ctx.outsider), call('GET', `/lectures/${ctx.material?._id}/file`, ctx.teacher2)]);
+    const exe = await call('POST', `/courses/${ctx.lms}/lectures/upload`, ctx.teacher, form({ title: 'x' }, { data: Buffer.from('MZ'), type: 'application/x-msdownload', name: 'x.exe' }));
+    const spoof = await call('POST', `/courses/${ctx.lms}/lectures/upload`, ctx.teacher, form({ title: 'x' }, { data: Buffer.from('MZ'), type: 'application/x-msdownload', name: 'x.pdf' }));
+    const byStudent = await call('POST', `/courses/${ctx.lms}/lectures/upload`, ctx.s1, form({ title: 'x' }, { data: pdfBytes(), type: 'application/pdf', name: 'a.pdf' }));
+    const list = await call('GET', `/courses/${ctx.lms}/lectures`, ctx.s1);
+    const leaked = JSON.stringify(up.data).includes('storedName') || JSON.stringify(list.data).includes('storedName');
+    return pass(up.status === 201 && up.data.lecture?.type === 'upload' && up.data.lecture?.file?.originalName === 'week1.pdf' && dl.status === 200 && dl.data.equals(pdfBytes())
+      && /attachment/.test(dl.headers.get('content-disposition') || '') && out.status === 403 && t2.status === 403 && exe.status === 400 && spoof.status === 400 && byStudent.status === 403 && !leaked,
+      `upload ${up.status}, download ${dl.status}, outsider ${out.status}, teacher2 ${t2.status}, exe ${exe.status}, spoof ${spoof.status}, student upload ${byStudent.status}, storedName leaked ${leaked}`);
+  });
+
+  await check('materials: deleting the item removes its file (download 404)', async () => {
+    const del = await call('DELETE', `/lectures/${ctx.material?._id}`, ctx.teacher);
+    const dl = await call('GET', `/lectures/${ctx.material?._id}/file`, ctx.s1);
+    return pass(del.status === 200 && dl.status === 404, `delete ${del.status}, download ${dl.status}`);
+  });
+
+  await check('assignments: teacher creates (with brief); student/other teacher cannot; bad due date 400; students see it', async () => {
+    const due = new Date(Date.now() + 7 * 864e5).toISOString();
+    const mk = (tok, f, file) => call('POST', `/courses/${ctx.lms}/assignments`, tok, form(f, file));
+    const ok = await mk(ctx.teacher, { title: 'Essay 1', description: 'Write 500 words', dueAt: due, totalMarks: 10, allowLate: 'false' }, { data: pdfBytes(), type: 'application/pdf', name: 'brief.pdf' });
+    ctx.asg = ok.data.assignment;
+    const [st, t2, bad] = await Promise.all([
+      mk(ctx.s1, { title: 'x', dueAt: due, totalMarks: 10 }), mk(ctx.teacher2, { title: 'x', dueAt: due, totalMarks: 10 }), mk(ctx.teacher, { title: 'x', dueAt: 'soon', totalMarks: 0 }),
+    ]);
+    const brief = await call('GET', `/assignments/${ctx.asg?._id}/attachment`, ctx.s2, undefined, { raw: true });
+    const list = await call('GET', `/courses/${ctx.lms}/assignments`, ctx.s1);
+    return pass(ok.status === 201 && ok.data.assignment?.allowLate === false && ok.data.assignment?.attachment?.originalName === 'brief.pdf' && st.status === 403 && t2.status === 403 && bad.status === 400
+      && brief.status === 200 && list.data.assignments?.length === 1 && list.data.assignments[0].mySubmission === null,
+      `create ${ok.status}, student ${st.status}, teacher2 ${t2.status}, invalid ${bad.status}, brief ${brief.status}, student list ${list.data.assignments?.length}`);
+  });
+
+  await check('submissions: s1 submits a file, resubmits text (200, not late); outsider 403; empty 400; s2 cannot read s1 file; teacher sees roster with missing', async () => {
+    const first = await call('POST', `/assignments/${ctx.asg?._id}/submit`, ctx.s1, form({ text: '' }, { data: pdfBytes(), type: 'application/pdf', name: 'essay.pdf' }));
+    const again = await call('POST', `/assignments/${ctx.asg?._id}/submit`, ctx.s1, form({ text: 'Updated answer' }));
+    ctx.sub = again.data.submission;
+    const [out, empty, teacherSubmit] = await Promise.all([
+      call('POST', `/assignments/${ctx.asg?._id}/submit`, ctx.outsider, form({ text: 'hi' })),
+      call('POST', `/assignments/${ctx.asg?._id}/submit`, ctx.s2, form({ text: '  ' })),
+      call('POST', `/assignments/${ctx.asg?._id}/submit`, ctx.teacher, form({ text: 'hi' })),
+    ]);
+    const [own, other, teacherDl] = await Promise.all([
+      call('GET', `/submissions/${ctx.sub?._id}/file`, ctx.s1, undefined, { raw: true }),
+      call('GET', `/submissions/${ctx.sub?._id}/file`, ctx.s2),
+      call('GET', `/submissions/${ctx.sub?._id}/file`, ctx.teacher, undefined, { raw: true }),
+    ]);
+    const roster = await call('GET', `/assignments/${ctx.asg?._id}/submissions`, ctx.teacher);
+    const t2 = await call('GET', `/assignments/${ctx.asg?._id}/submissions`, ctx.teacher2);
+    const missing = roster.data.rows?.find((r) => String(r.student._id) === String(ctx.ids.s2));
+    return pass(first.status === 201 && again.status === 200 && again.data.resubmitted && ctx.sub?.isLate === false && ctx.sub?.text === 'Updated answer' && ctx.sub?.file?.originalName === 'essay.pdf'
+      && out.status === 403 && empty.status === 400 && teacherSubmit.status === 403 && own.status === 200 && other.status === 403 && teacherDl.status === 200
+      && roster.data.rows?.length === 2 && missing && missing.submission === null && t2.status === 403,
+      `submit ${first.status}, resubmit ${again.status}, outsider ${out.status}, empty ${empty.status}, own file ${own.status}, other student ${other.status}, teacher ${teacherDl.status}, roster ${roster.data.rows?.length}, teacher2 ${t2.status}`);
+  });
+
+  await check('grading: over total 400; other teacher 403; grade 8/10 with feedback; student sees it; resubmit after grading 409; pending count', async () => {
+    const pendingBefore = await call('GET', '/assignments/pending-grading', ctx.teacher);
+    const [over, t2] = await Promise.all([
+      call('PATCH', `/submissions/${ctx.sub?._id}/grade`, ctx.teacher, { marks: 11 }),
+      call('PATCH', `/submissions/${ctx.sub?._id}/grade`, ctx.teacher2, { marks: 5 }),
+    ]);
+    const ok = await call('PATCH', `/submissions/${ctx.sub?._id}/grade`, ctx.teacher, { marks: 8, feedback: 'Good work' });
+    const mine = await call('GET', '/assignments/mine', ctx.s1);
+    const again = await call('POST', `/assignments/${ctx.asg?._id}/submit`, ctx.s1, form({ text: 'late change' }));
+    const pendingAfter = await call('GET', '/assignments/pending-grading', ctx.teacher);
+    const ms = mine.data.assignments?.find((a) => a._id === ctx.asg?._id)?.mySubmission;
+    return pass(over.status === 400 && t2.status === 403 && ok.status === 200 && ms?.marks === 8 && ms?.feedback === 'Good work' && ms?.status === 'Graded'
+      && again.status === 409 && again.data.code === 'ALREADY_GRADED' && pendingBefore.data.total === 1 && pendingAfter.data.total === 0,
+      `over ${over.status}, teacher2 ${t2.status}, grade ${ok.status}, student sees ${ms?.marks}/${ms?.status}, resubmit ${again.status}, pending ${pendingBefore.data.total}->${pendingAfter.data.total}`);
+  });
+
+  await check('deadlines: past due -> 400 DEADLINE_PASSED; with late allowed -> 201 flagged late', async () => {
+    const past = new Date(Date.now() - 864e5).toISOString();
+    const closed = await call('POST', `/courses/${ctx.lms}/assignments`, ctx.teacher, form({ title: 'Closed', dueAt: past, totalMarks: 5 }));
+    const lateOk = await call('POST', `/courses/${ctx.lms}/assignments`, ctx.teacher, form({ title: 'Late ok', dueAt: past, totalMarks: 5, allowLate: 'true' }));
+    const r1 = await call('POST', `/assignments/${closed.data.assignment?._id}/submit`, ctx.s2, form({ text: 'too late' }));
+    const r2 = await call('POST', `/assignments/${lateOk.data.assignment?._id}/submit`, ctx.s2, form({ text: 'late but ok' }));
+    return pass(r1.status === 400 && r1.data.code === 'DEADLINE_PASSED' && r2.status === 201 && r2.data.submission?.isLate === true,
+      `closed ${r1.status} ${r1.data.code}, late allowed ${r2.status} isLate ${r2.data.submission?.isLate}`);
+  });
+
+  await check('course announcements: owner posts; students read and see it in their feed; student post/other teacher delete/outsider read 403', async () => {
+    const post = await call('POST', `/courses/${ctx.lms}/announcements`, ctx.teacher, { title: 'Quiz on Monday', body: 'Chapters 1-3', pinned: true });
+    const [list, feed, studentPost, out] = await Promise.all([
+      call('GET', `/courses/${ctx.lms}/announcements`, ctx.s1), call('GET', '/announcements/course-feed', ctx.s2),
+      call('POST', `/courses/${ctx.lms}/announcements`, ctx.s1, { title: 'x', body: 'y' }), call('GET', `/courses/${ctx.lms}/announcements`, ctx.outsider),
+    ]);
+    const t2del = await call('DELETE', `/announcements/course/${post.data.announcement?._id}`, ctx.teacher2);
+    const empty = await call('POST', `/courses/${ctx.lms}/announcements`, ctx.teacher, { title: '', body: 'y' });
+    return pass(post.status === 201 && list.data.announcements?.length === 1 && feed.data.announcements?.some((a) => a.title === 'Quiz on Monday')
+      && studentPost.status === 403 && out.status === 403 && t2del.status === 403 && empty.status === 400,
+      `post ${post.status}, student list ${list.data.announcements?.length}, feed ok ${!!feed.data.announcements?.length}, student post ${studentPost.status}, outsider ${out.status}, teacher2 delete ${t2del.status}, empty ${empty.status}`);
+  });
+
+  await check('attendance %: s1 present 100%, s2 0% flagged short (threshold 75); students see only their own row; /attendance/me alerts', async () => {
+    const open = await call('POST', `/courses/${ctx.lms}/attendance/open`, ctx.teacher, { durationMinutes: 10 });
+    await call('POST', `/attendance/${open.data.attendance?._id}/checkin`, ctx.s1, { sessionCode: open.data.attendance?.sessionCode });
+    const [t, s1, me2, out] = await Promise.all([
+      call('GET', `/courses/${ctx.lms}/attendance/summary`, ctx.teacher), call('GET', `/courses/${ctx.lms}/attendance/summary`, ctx.s1),
+      call('GET', '/attendance/me', ctx.s2), call('GET', `/courses/${ctx.lms}/attendance/summary`, ctx.outsider),
+    ]);
+    const r = (id) => t.data.students?.find((x) => String(x._id) === String(id));
+    return pass(t.data.threshold === 75 && r(ctx.ids.s1)?.percent === 100 && !r(ctx.ids.s1)?.short && r(ctx.ids.s2)?.percent === 0 && r(ctx.ids.s2)?.short && t.data.shortCount === 1
+      && s1.data.me?.percent === 100 && !s1.data.students && me2.data.alerts?.some((a) => String(a.courseId) === String(ctx.lms)) && out.status === 403,
+      `threshold ${t.data.threshold}, s1 ${r(ctx.ids.s1)?.percent}%, s2 ${r(ctx.ids.s2)?.percent}% short ${r(ctx.ids.s2)?.short}, student view keys ${Object.keys(s1.data).join(',')}, outsider ${out.status}`);
+  });
+
+  await check('attendance threshold is configurable (Super Admin 0 -> nobody short; 101 -> 400; student 403); admin shortage report', async () => {
+    const report = await call('GET', '/academic/reports/attendance-shortage', ctx.super);
+    const studentReport = await call('GET', '/academic/reports/attendance-shortage', ctx.s1);
+    const bad = await call('PATCH', '/settings', ctx.super, { attendanceThreshold: 101 });
+    const st = await call('PATCH', '/settings', ctx.s1, { attendanceThreshold: 10 });
+    const set = await call('PATCH', '/settings', ctx.super, { attendanceThreshold: 0 });
+    const t = await call('GET', `/courses/${ctx.lms}/attendance/summary`, ctx.teacher);
+    const pub = await call('GET', '/settings/public', ctx.s1);
+    await call('PATCH', '/settings', ctx.super, { attendanceThreshold: 75 });
+    return pass(report.status === 200 && report.data.items?.some((i) => String(i.student._id) === String(ctx.ids.s2)) && studentReport.status === 403
+      && bad.status === 400 && st.status === 403 && set.status === 200 && t.data.shortCount === 0 && pub.data.settings?.attendanceThreshold === 0,
+      `report ${report.status} (${report.data.items?.length} short), student ${studentReport.status}, 101 -> ${bad.status}, student patch ${st.status}, threshold 0 short ${t.data.shortCount}`);
+  });
+
+  await check('allocation: re-allocating to teacher2 moves the course (teacher 403, teacher2 200); cancelling it removes teacher2 access', async () => {
+    const alloc = await su('POST', '/allocations', { offeringId: ctx.offering?._id, teacherId: ctx.ids.teacher2 });
+    const [t1, t2] = await Promise.all([
+      call('GET', `/courses/${ctx.lms}/assignments`, ctx.teacher), call('GET', `/courses/${ctx.lms}/assignments`, ctx.teacher2),
+    ]);
+    const cancel = await su('DELETE', `/allocations/${alloc.data.item?._id}`);
+    const t2after = await call('GET', `/courses/${ctx.lms}/assignments`, ctx.teacher2);
+    const studentStill = await call('GET', `/courses/${ctx.lms}/assignments`, ctx.s1);
+    return pass(alloc.status === 201 && t1.status === 403 && t2.status === 200 && t2.data.isOwner && cancel.status === 200 && t2after.status === 403 && studentStill.status === 200,
+      `allocate ${alloc.status}, old teacher ${t1.status}, new teacher ${t2.status}, cancel ${cancel.status}, teacher2 after ${t2after.status}, student ${studentStill.status}`);
+  });
 }
 
 // ---------------------------------------------------------------------------- Phase 1: RBAC, accounts, audit log

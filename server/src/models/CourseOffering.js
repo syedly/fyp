@@ -9,6 +9,8 @@ const courseOfferingSchema = new Schema(
     semesterId: { type: Schema.Types.ObjectId, ref: 'Semester', required: true, index: true },
     programId: { type: Schema.Types.ObjectId, ref: 'DegreeProgram', default: null, index: true },
     sectionId: { type: Schema.Types.ObjectId, ref: 'ClassSection', default: null, index: true },
+    /** Merged class: every section that takes this offering (sectionId is the first). Empty = single section. */
+    sectionIds: { type: [{ type: Schema.Types.ObjectId, ref: 'ClassSection' }], default: [], index: true },
     teacherId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     teachingType: { type: String, enum: ['Theory', 'Lab', 'Both'], default: 'Theory' },
     scheduleNote: { type: String, trim: true, default: '' },

@@ -30,3 +30,6 @@ ai-engine/.pytest_cache/
 *.pem
 *.key
 credentials*.json
+
+# Uploaded course files (materials, assignments, submissions)
+server/storage/

@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed.
+- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -57,7 +57,7 @@ The LMS above is being extended into a university management system (4 roles, on
 | UMS phase | Backend | Frontend | Overall |
 |---|---|---|---|
 | 1 — RBAC completion (Sub Admin offices, presets, enforcement, audit log, activate/deactivate) | ✅ `npm run verify` (11 new checks, 16 Dec 2026) | 🟡 builds and compiles; owner's browser check pending | 🟡 |
-| 2 — Teaching & learning (materials, assignments, course announcements, attendance %, merged classes) | ❌ | ❌ | ❌ |
+| 2 — Teaching & learning (materials, assignments, course announcements, attendance %, merged classes) | ✅ `npm run verify` (12 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 3 — Examination (schedule, marks, publish, GPA/CGPA, transcript) | ❌ | ❌ | ❌ |
 | 4 — Finance (fee structures, vouchers, payments) | ❌ | ❌ | ❌ |
 | 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ❌ | ❌ | ❌ |
@@ -81,6 +81,19 @@ The LMS above is being extended into a university management system (4 roles, on
 | Self sign-up closed | ✅ | `POST /auth/register` → 403 `REGISTRATION_CLOSED` (dev switch `ALLOW_SELF_REGISTRATION=true`, students only). verify: student and teacher 403, `/auth/config` false. Login page hides "Create one" |
 | Validation on admin / academic / teacher routes | ✅ | `middleware/fieldRules.js` + `validate`. verify: bad id, operator object, repeated query, bad email, bad enum, bad day, non-object profile → 400 `VALIDATION_ERROR` |
 | Seed: one Sub Admin per office | ✅ | `npm run seed:admin` created the 9 office accounts on the dev database (16 Dec 2026); refuses in production; existing passwords kept unless `--reset-passwords` |
+
+### UMS Phase 2 — Teaching & learning
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| Course materials (PDF / PPT / Word / notes …) per offering | ✅ | Reuses `Lecture`: new type `upload` + `category` (lecture / material) + `file` metadata; files in `server/storage/materials/` with random names (`services/fileStorage.js`: 20 MB, extension allow-list, MIME must match). `POST /courses/:id/lectures/upload` (owner), `GET /lectures/:id/file` (owner or enrolled). verify: upload 201, enrolled download returns the same bytes as an attachment, outsider / other teacher 403, `.exe` and a spoofed `.pdf` 400, student upload 403, stored name never returned, delete removes the file |
+| Assignments + submissions (deadline, file, late flag, grading, feedback) | ✅ | `models/Assignment.js`, `models/Submission.js`, `controllers/assignmentController.js`, `routes/coursework.js`. verify: owner creates with a brief file; student / other teacher 403; invalid date 400; student submits a file then resubmits text (not late); empty 400; outsider 403; a student can't download another's file; teacher roster lists "not submitted"; marks over total 400; grade + feedback visible to the student; resubmit after grading 409 `ALREADY_GRADED`; past deadline 400 `DEADLINE_PASSED`, or 201 flagged late when late work is allowed; pending-grading count |
+| Course announcements | ✅ | `models/Announcement.js` (scope `course`; university/department scopes come in Phase 5). Live `notification` socket event to each enrolled student. verify: owner posts; students read it and see it in `/announcements/course-feed`; student post, other teacher delete, outsider read 403; empty title 400 |
+| Attendance % + shortage alerts (configurable threshold) | ✅ | `services/attendanceStats.js`; threshold in `SystemSetting` (default 75, `PATCH /api/settings`, `admin.settings.edit`). `GET /courses/:id/attendance/summary` (owner: all students with `short` flags; student: own row only), `GET /attendance/me` (student alerts), `GET /academic/reports/attendance-shortage` (`dept.attendance.view` / `admin.reports.view`). verify: 100 % vs 0 % short; student sees only own row; threshold 0 → nobody short; 101 → 400; student 403. Client: teacher Attendance tab table, student "My attendance" tab, red alert on the student dashboard |
+| Merged classes (one offering, several sections, across departments) | ✅ | `CourseOffering.sectionIds` (first = primary `sectionId`). A section can take a course only once per semester (409 `SECTION_CONFLICT`); enrollment section must belong to the offering. verify: offering for A+B; second offering for B → 409; filter by B finds it; enrol in B ok, in C → 400. Admin Offerings form: tick several sections; Enrollment form: pick the student's section |
+| Allocation change moves the LMS course | ✅ | Re-allocating hands the LMS course to the new teacher; cancelling an allocation hands it to the next active teacher, or to the cancelling admin, so the old teacher loses access. Also fixed: cancelling an allocation always failed (an unwrapped `$ne` filter). verify: old teacher 403, new teacher 200, after cancel 403, students keep access |
+| Client | 🟡 | `components/course/Coursework.jsx` (Materials, Assignments + grading table, Announcements, Attendance %) used by the teacher course workspace (new tabs) and the student course page (tabs); student dashboard shows shortage alerts and assignments to submit. `npm run build` passes; **not yet clicked through in a browser** |
+| Seed | ✅ | `npm run seed:ums` (16 Dec 2026, dev database): Faculty of Computing, CS + SE departments, BSCS/BSSE, Fall 2026, sections BSCS-1A/1B, BSSE-1A, 3 teachers, 6 students, 4 offerings (CS102 merged 1A+1B; GE101 merged across departments BSCS-1A + BSSE-1A), materials, assignments, graded and pending work, announcements and attendance (students 3, 5, 6 are short in one course each). Second run: everything "already existed" |
 
 ---
 
