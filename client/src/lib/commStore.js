@@ -1,5 +1,5 @@
 /** API helpers for UMS Phase 5: notifications, announcements, messaging, course forum, applications. */
-import { apiJSON } from './api';
+import { apiJSON, apiDownload } from './api';
 
 const json = (method, body) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 const qs = (p = {}) => {
@@ -40,6 +40,11 @@ export const deletePost = (id) => apiJSON(`/forum/posts/${id}`, { method: 'DELET
 // Applications
 export const myApplications = () => apiJSON('/applications/mine');
 export const submitApplication = (b) => apiJSON('/applications', json('POST', b));
+// Leave letter (spec v2 Phase 11)
+export const leaveForm = () => apiJSON('/applications/leave/form');
+export const submitLeave = (formData) => apiJSON('/applications/leave', { method: 'POST', body: formData });
+export const downloadLeavePdf = (id, no) => apiDownload(`/applications/${id}/pdf`, `leave-${no || id}.pdf`);
+export const downloadAttachment = (id, index, name) => apiDownload(`/applications/${id}/attachments/${index}`, name || 'attachment');
 export const withdrawApplication = (id) => apiJSON(`/applications/${id}/withdraw`, { method: 'POST' });
 export const officeApplications = (p) => apiJSON(`/applications/office${qs(p)}`);
 export const decideApplication = (id, b) => apiJSON(`/applications/${id}`, json('PATCH', b));

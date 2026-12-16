@@ -1,6 +1,7 @@
 /** Student applications: leave, complaint, certificate or general request, routed to the right office. */
 import { useCallback, useEffect, useState } from 'react';
-import { FilePlus2, Inbox, Megaphone, MessageSquare } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { FilePlus2, FileSignature, Inbox, Megaphone, MessageSquare } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import { friendlyError } from '../lib/api';
@@ -88,6 +89,7 @@ export default function StudentApplicationsPage() {
       ]}
       actions={!adding && <button type="button" className="feham-btn" onClick={() => setAdding(true)}><FilePlus2 className="w-4 h-4" /> New application</button>}
     >
+      <p className="feham-card p-3 mb-4 text-sm text-gray-700 flex flex-wrap items-center gap-2"><FileSignature className="w-4 h-4 text-[#0f766e]" /> Applying for leave? Use the <Link className="underline font-medium text-[#0f766e]" to="/student/leave">Leave Application</Link> page to write the letter from a template, attach a medical certificate and download it as a PDF.</p>
       {msg && <p className="feham-card p-3 mb-4 text-sm text-emerald-800 bg-emerald-50">{msg}</p>}
       {adding && <NewApplication onCancel={() => setAdding(false)} onDone={(a) => { setAdding(false); setMsg(`${a.applicationNo} submitted to the ${a.office} office.`); load(); }} />}
       <ErrorState message={err} onRetry={load} />

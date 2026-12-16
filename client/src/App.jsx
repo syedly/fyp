@@ -79,6 +79,7 @@ import { TeacherOfficialTimetablePage, TeacherSyllabusPage, TeacherMakeupPage } 
 import { StudentTimetablePage, StudentSyllabusPage } from './pages/StudentTimetable';
 import { TeacherAttendancePage } from './pages/TeacherAttendance';
 import { StudentAttendancePage } from './pages/StudentAttendance';
+import StudentLeavePage from './pages/StudentLeave';
 import AdminExamsPage from './pages/admin/AdminExams';
 import TeacherExamsPage from './pages/TeacherExams';
 import StudentExamsPage from './pages/StudentExams';
@@ -125,6 +126,7 @@ const PAGE_TITLES = [
   [/^\/teacher\/leave$/, 'Leave'],
   [/^\/teacher\/attendance\/checkin$/, 'Live Check-in'],
   [/^\/student\/attendance$/, 'My Attendance'],
+  [/^\/student\/leave$/, 'Leave Application'],
   [/^\/teacher\/exams$/, 'Exams & Marks'],
   [/^\/student\/exams$/, 'Exams & Results'],
   [/^\/student\/fees$/, 'Fee Records'],
@@ -243,6 +245,7 @@ function AppRoutes() {
         <Route path="/student/timetable" element={<ProtectedRoute roles={['Student']}><StudentTimetablePage /></ProtectedRoute>} />
         <Route path="/student/syllabus" element={<ProtectedRoute roles={['Student']}><StudentSyllabusPage /></ProtectedRoute>} />
         <Route path="/student/attendance" element={<ProtectedRoute roles={['Student']}><StudentAttendancePage /></ProtectedRoute>} />
+        <Route path="/student/leave" element={<ProtectedRoute roles={['Student']}><StudentLeavePage /></ProtectedRoute>} />
         <Route path="/student/fees" element={<ProtectedRoute roles={['Student']}><StudentFeesPage /></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />

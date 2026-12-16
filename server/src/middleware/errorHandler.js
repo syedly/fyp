@@ -4,7 +4,7 @@ function errorHandler(err, req, res, next) {
   let message = err.message || 'Internal server error';
   let code = err.code;
 
-  if (err.code === 'LIMIT_FILE_SIZE') { status = 413; message = 'File is too large (max 20 MB)'; code = 'FILE_TOO_LARGE'; }
+  if (err.code === 'LIMIT_FILE_SIZE') { status = 413; message = `File is too large (max ${req.uploadLimitMb || 20} MB)`; code = 'FILE_TOO_LARGE'; }
   else if (err.name === 'MulterError') { status = 400; code = 'VALIDATION_ERROR'; }
   else if (err.type === 'entity.too.large') { message = 'Request body is too large'; code = 'BODY_TOO_LARGE'; }
   else if (err.type === 'entity.parse.failed') { message = 'Request body is not valid JSON'; code = 'VALIDATION_ERROR'; }

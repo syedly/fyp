@@ -403,6 +403,7 @@ async function runChecks() {
   await phase8Checks(ctx, { email, stamp });
   const p9 = await phase9Checks(ctx, { stamp });
   await phase10Checks(ctx, p9);
+  await phase11Checks(ctx);
 }
 
 // ---------------------------------------------------------------------------- Phase 8: curriculum + registration numbers
@@ -676,6 +677,69 @@ async function phase9Checks(ctx, { stamp }) {
       `deactivate ${off.status} affected ${off.data.affected?.regular?.length}, weeks ${s?.weeks?.length}, current week ${s?.current?.week} (${s?.current?.period}), holiday ${s?.holidays?.[0]?.date}`);
   });
   return p;
+}
+
+// ---------------------------------------------------------------------------- Spec v2 Phase 11: leave application letter
+
+async function phase11Checks(ctx) {
+  const DAY = 86400000;
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+  const leaveForm = (fields, files = []) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(fields)) fd.append(k, String(v));
+    for (const f of files) fd.append('attachments', new Blob([f.data], { type: f.type }), f.name);
+    return fd;
+  };
+  const base = { template: 'medical', leaveType: 'Sick', leaveReason: 'Viral fever', details: 'With due respect, I have been unwell with a viral fever and the doctor advised rest.', fromDate: iso(new Date(today.getTime() + 2 * DAY)), toDate: iso(new Date(today.getTime() + 3 * DAY)) };
+  const pdf = { data: pdfBytes(), type: 'application/pdf', name: 'medical-certificate.pdf' };
+  const c = {};
+
+  await check('leave letter form: templates, auto-filled student details (name, registration no.) and university; teacher 403', async () => {
+    const f = await call('GET', '/applications/leave/form', ctx.s1);
+    const tch = await call('GET', '/applications/leave/form', ctx.teacher);
+    return pass(f.status === 200 && f.data.templates?.length === 5 && f.data.templates.some((x) => x.key === 'medical') && f.data.student?.name === 'Verify s1' && /^FU-/.test(f.data.student?.registrationNo || '')
+      && f.data.university?.name && f.data.limits?.files === 3 && tch.status === 403,
+      `form ${f.status} templates ${f.data.templates?.length}, student ${f.data.student?.name} ${f.data.student?.registrationNo}, university ${f.data.university?.name}, teacher ${tch.status}`);
+  });
+
+  await check('leave letter submit: medical leave with a PDF certificate (201, routed to Student Affairs, details frozen on the letter, no stored file names); .exe 400, 4 files 400, ends before it starts 400, unknown template 400, 70 days 400', async () => {
+    const ok = await call('POST', '/applications/leave', ctx.s1, leaveForm(base, [pdf]));
+    c.app = ok.data.application;
+    const exe = await call('POST', '/applications/leave', ctx.s1, leaveForm(base, [{ data: Buffer.from('MZ'), type: 'application/octet-stream', name: 'virus.exe' }]));
+    const many = await call('POST', '/applications/leave', ctx.s1, leaveForm(base, [pdf, pdf, pdf, pdf]));
+    const back = await call('POST', '/applications/leave', ctx.s1, leaveForm({ ...base, toDate: iso(today) }));
+    const tpl = await call('POST', '/applications/leave', ctx.s1, leaveForm({ ...base, template: 'holiday' }));
+    const long = await call('POST', '/applications/leave', ctx.s1, leaveForm({ ...base, toDate: iso(new Date(today.getTime() + 72 * DAY)) }));
+    const a = c.app || {};
+    return pass(ok.status === 201 && a.type === 'Leave' && a.office === 'Student Affairs' && a.template === 'medical' && a.leaveReason === 'Viral fever' && a.letter?.registrationNo
+      && a.attachments?.length === 1 && a.attachments[0].originalName === 'medical-certificate.pdf' && !('storedName' in a.attachments[0])
+      && exe.status === 400 && many.status === 400 && back.status === 400 && tpl.status === 400 && long.status === 400,
+      `submit ${ok.status} ${a.applicationNo} ${a.office} files ${a.attachments?.length} (${a.attachments?.[0]?.originalName}), letter reg ${a.letter?.registrationNo}, exe ${exe.status}, 4 files ${many.status}, backwards ${back.status}, template ${tpl.status}, 70 days ${long.status}`);
+  });
+
+  await check('leave letter PDF and attachment: owner and Student Affairs download (A4 PDF, same file back); another student 403; missing file 404; list hides stored names', async () => {
+    const id = c.app?._id;
+    const [own, other, office, file, otherFile, missing, mine] = await Promise.all([
+      call('GET', `/applications/${id}/pdf`, ctx.s1, undefined, { raw: true }), call('GET', `/applications/${id}/pdf`, ctx.s2, undefined, { raw: true }),
+      call('GET', `/applications/${id}/pdf`, ctx.super, undefined, { raw: true }), call('GET', `/applications/${id}/attachments/0`, ctx.s1, undefined, { raw: true }),
+      call('GET', `/applications/${id}/attachments/0`, ctx.s2, undefined, { raw: true }), call('GET', `/applications/${id}/attachments/3`, ctx.s1, undefined, { raw: true }),
+      call('GET', '/applications/mine', ctx.s1),
+    ]);
+    const listed = mine.data.applications?.find((x) => x._id === id);
+    return pass(own.status === 200 && own.headers.get('content-type') === 'application/pdf' && own.data.slice(0, 4).toString() === '%PDF' && other.status === 403 && office.status === 200
+      && file.status === 200 && Buffer.compare(file.data, pdf.data) === 0 && otherFile.status === 403 && missing.status === 404 && listed && !JSON.stringify(listed).includes('storedName'),
+      `pdf ${own.status} ${own.headers.get('content-type')} ${own.data.length} bytes, s2 ${other.status}, office ${office.status}, file ${file.status} same ${file.status === 200 && Buffer.compare(file.data, pdf.data) === 0}, s2 file ${otherFile.status}, missing ${missing.status}`);
+  });
+
+  await check('leave letter approval: Student Affairs approves; the PDF still downloads; the student\'s attendance lists the leave with its short reason', async () => {
+    const ok = await call('PATCH', `/applications/${c.app?._id}`, ctx.super, { status: 'Approved', remarks: 'Get well soon' });
+    const pdfAfter = await call('GET', `/applications/${c.app?._id}/pdf`, ctx.s1, undefined, { raw: true });
+    const my = await call('GET', '/class-attendance/my', ctx.s1);
+    const leave = my.data.leaves?.find((l) => l.applicationNo === c.app?.applicationNo);
+    return pass(ok.data.application?.status === 'Approved' && ok.data.application?.leaveImpact?.appliedAt && pdfAfter.status === 200 && leave?.reason === 'Viral fever' && leave?.type === 'Sick',
+      `approve ${ok.status} ${ok.data.application?.status} impact ${short(ok.data.application?.leaveImpact)}, pdf ${pdfAfter.status}, attendance leave ${leave?.type}: ${leave?.reason}`);
+  });
 }
 
 // ---------------------------------------------------------------------------- Spec v2 Phase 10: attendance

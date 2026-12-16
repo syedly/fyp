@@ -1,4 +1,5 @@
 const { Schema, model } = require('mongoose');
+const { fileSchemaDef } = require('../services/fileStorage');
 
 const APPLICATION_TYPES = ['Leave', 'Complaint', 'Certificate', 'General'];
 const APPLICATION_STATUSES = ['Submitted', 'InReview', 'Approved', 'Rejected', 'Withdrawn'];
@@ -21,6 +22,14 @@ const applicationSchema = new Schema(
     fromDate: Date,
     toDate: Date,
     leaveType: { type: String, enum: [...LEAVE_TYPES, null], default: null },
+    // Leave letter (spec v2 Phase 11): template, the short reason teachers see, the student's details as they were
+    // on the day of submission, and supporting documents (stored in storage/applications).
+    template: { type: String, default: null },
+    leaveReason: { type: String, trim: true, maxlength: 200, default: '' },
+    letter: {
+      name: String, registrationNo: String, program: String, department: String, semester: String, section: String, email: String, date: Date,
+    },
+    attachments: [{ _id: false, ...fileSchemaDef }],
     // Filled when the leave is approved: how many class registers / makeup sessions were marked Approved Leave.
     leaveImpact: { classes: Number, makeups: Number, teachers: Number, appliedAt: Date },
     // Certificate

@@ -9,7 +9,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 
 const STORAGE_ROOT = path.join(__dirname, '..', '..', 'storage');
-const AREAS = ['materials', 'assignments', 'submissions'];
+const AREAS = ['materials', 'assignments', 'submissions', 'applications'];
 const MAX_BYTES = 20 * 1024 * 1024;
 
 // Extension -> MIME types browsers commonly send for it.
@@ -53,6 +53,26 @@ function uploadOne(field = 'file') {
       cb(null, true);
     },
   }).single(field);
+}
+
+/**
+ * multer middleware for up to `max` files in one field, limited to the given extensions and size
+ * (e.g. supporting documents of a leave application).
+ */
+function uploadMany(field, { max = 3, exts = Object.keys(ALLOWED), maxBytes = MAX_BYTES } = {}) {
+  const allowedText = exts.map((e) => `.${e}`).join(', ');
+  const handler = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: maxBytes, files: max, fields: 30 },
+    fileFilter: (req, file, cb) => {
+      const ext = extOf(file.originalname);
+      const types = exts.includes(ext) ? ALLOWED[ext] : null;
+      if (!types) return cb(badFile(`This file type is not allowed. Allowed: ${allowedText}`));
+      if (!types.includes(file.mimetype) && !GENERIC.includes(file.mimetype)) return cb(badFile('The file does not match its extension'));
+      cb(null, true);
+    },
+  }).array(field, max);
+  return (req, res, next) => { req.uploadLimitMb = Math.round(maxBytes / 1048576); handler(req, res, next); };
 }
 
 /** Writes an uploaded file to storage/<area>/ and returns the metadata to store with the document. */
@@ -104,4 +124,4 @@ const fileSchemaDef = {
   size: Number,
 };
 
-module.exports = { uploadOne, saveUpload, removeStored, sendStoredFile, fileInfo, fileSchemaDef, MAX_BYTES, ALLOWED_TEXT, STORAGE_ROOT };
+module.exports = { uploadOne, uploadMany, saveUpload, removeStored, sendStoredFile, fileInfo, fileSchemaDef, MAX_BYTES, ALLOWED_TEXT, STORAGE_ROOT };

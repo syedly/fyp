@@ -79,7 +79,7 @@ async function approvedLeaves(studentIds, from = null, to = null) {
   const q = { type: 'Leave', status: 'Approved', studentId: t({ $in: ids }) };
   if (to) q.fromDate = t({ $lt: new Date(to.getTime() + DAY_MS) });
   if (from) q.toDate = t({ $gte: from });
-  return Application.find(q).select('applicationNo studentId fromDate toDate leaveType subject details leaveImpact decidedAt').lean();
+  return Application.find(q).select('applicationNo studentId fromDate toDate leaveType leaveReason subject details leaveImpact decidedAt').lean();
 }
 /** (studentId, date) -> the approved leave covering that day, or null. */
 function leaveIndex(leaves) {
@@ -94,7 +94,7 @@ function leaveIndex(leaves) {
     return (by.get(String(studentId)) || []).find((l) => isoDay(l.fromDate) <= key && key <= isoDay(l.toDate)) || null;
   };
 }
-const leaveInfo = (l) => (l ? { _id: l._id, applicationNo: l.applicationNo, type: l.leaveType || 'Leave', reason: l.subject, details: l.details, from: isoDay(l.fromDate), to: isoDay(l.toDate) } : null);
+const leaveInfo = (l) => (l ? { _id: l._id, applicationNo: l.applicationNo, type: l.leaveType || 'Leave', reason: l.leaveReason || l.subject, details: l.details, from: isoDay(l.fromDate), to: isoDay(l.toDate) } : null);
 
 /* ───────── Roster and meetings ───────── */
 

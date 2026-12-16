@@ -3,6 +3,7 @@
  * Review: mark in review, approve or reject with remarks, or forward to another office.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { Download, Paperclip } from 'lucide-react';
 import { AcademicShell, DataTable, FormActions, Modal, PageHead, Toast, useFlash } from '../../components/admin/AcademicUI';
 import { ErrorState } from '../../components/ui';
 import { friendlyError } from '../../lib/api';
@@ -27,6 +28,19 @@ function Review({ app, onClose, onSaved }) {
     <Modal title={app.subject} subtitle={`${app.applicationNo} · ${app.type}${app.certificateType ? ` (${app.certificateType})` : ''} · ${app.studentId?.name} (${app.studentId?.email})`} onClose={onClose} wide>
       <div className="text-sm text-gray-700 space-y-2 mb-4">
         {app.type === 'Leave' && <p><strong>Dates:</strong> {new Date(app.fromDate).toLocaleDateString()} – {new Date(app.toDate).toLocaleDateString()}{app.leaveType ? ` · ${app.leaveType}` : ''}</p>}
+        {app.leaveReason && <p><strong>Reason:</strong> {app.leaveReason}</p>}
+        {app.letter?.registrationNo && <p className="text-xs text-gray-600">{[app.letter.registrationNo, app.letter.program, app.letter.department, app.letter.semester, app.letter.section && `Section ${app.letter.section}`].filter(Boolean).join(' · ')}</p>}
+        {app.type === 'Leave' && (
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="leave-chip" onClick={() => comm.downloadLeavePdf(app._id, app.applicationNo).catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> Leave letter (PDF)</button>
+            {(app.attachments || []).map((f) => (
+              <button key={f.index} type="button" className="leave-chip" title={`${Math.max(1, Math.round(f.size / 1024))} KB`} onClick={() => comm.downloadAttachment(app._id, f.index, f.originalName).catch((e) => setErr(friendlyError(e)))}>
+                <Paperclip className="w-4 h-4" /> <span className="truncate max-w-[14rem]">{f.originalName}</span>
+              </button>
+            ))}
+            {closed && <ErrorState message={err} />}
+          </div>
+        )}
         {app.type === 'Leave' && (app.leaveImpact?.appliedAt
           ? <p className="text-xs text-gray-600">Attendance: {app.leaveImpact.classes} class register(s) and {app.leaveImpact.makeups} makeup class(es) marked Approved Leave; {app.leaveImpact.teachers} teacher(s) notified.</p>
           : app.status !== 'Approved' && <p className="text-xs text-gray-500">Approving marks the student Approved Leave in every class in these dates.</p>)}
@@ -69,7 +83,7 @@ export default function AdminApplicationsPage() {
   const columns = [
     { key: 'applicationNo', label: 'No.' },
     { key: 'student', label: 'Student', render: (a) => <span>{a.studentId?.name}<span className="block text-xs text-gray-500">{a.studentId?.email}</span></span> },
-    { key: 'type', label: 'Type', render: (a) => `${a.type}${a.certificateType ? ` (${a.certificateType})` : ''}` },
+    { key: 'type', label: 'Type', render: (a) => <span>{a.type}{a.certificateType ? ` (${a.certificateType})` : ''}{a.leaveType ? <span className="block text-xs text-gray-500">{a.leaveType}{a.attachments?.length ? ` · ${a.attachments.length} file(s)` : ''}</span> : null}</span> },
     { key: 'subject', label: 'Subject' },
     { key: 'office', label: 'Office' },
     { key: 'createdAt', label: 'Submitted', render: (a) => comm.when(a.createdAt) },

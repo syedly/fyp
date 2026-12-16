@@ -8,7 +8,7 @@ const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { requirePermission } = require('../middleware/requirePermission');
 const { plainQuery } = require('../middleware/fieldRules');
-const { validate, body, query, idParam, text, oneOf } = require('../middleware/validate');
+const { validate, body, query, param, idParam, text, oneOf } = require('../middleware/validate');
 const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
 const { APPLICATION_TYPES, CERTIFICATE_TYPES, LEAVE_TYPES } = require('../models/Application');
 const notif = require('../controllers/notificationController');
@@ -16,6 +16,8 @@ const ann = require('../controllers/campusAnnouncementController');
 const msg = require('../controllers/messageController');
 const forum = require('../controllers/forumController');
 const apps = require('../controllers/applicationController');
+const { uploadMany } = require('../services/fileStorage');
+const { LEAVE_TEMPLATES, MAX_LEAVE_FILES, MAX_LEAVE_FILE_MB, LEAVE_FILE_EXTS } = require('../constants/leaveTemplates');
 
 const auth = [requireAuth, plainQuery];
 const member = [...auth, requireRole('Teacher', 'Student')];
@@ -74,6 +76,15 @@ router.post('/applications', ...student, validate(
   oneOf('office', SUB_ADMIN_OFFICES, { optional: true }),
 ), apps.create);
 router.get('/applications/mine', ...student, apps.mine);
+// Leave letter (spec v2 Phase 11): auto-filled form data, then multipart submit with up to 3 supporting documents.
+router.get('/applications/leave/form', ...student, apps.leaveForm);
+router.post('/applications/leave', ...student, uploadMany('attachments', { max: MAX_LEAVE_FILES, exts: LEAVE_FILE_EXTS, maxBytes: MAX_LEAVE_FILE_MB * 1024 * 1024 }), validate(
+  oneOf('template', LEAVE_TEMPLATES.map((x) => x.key)), oneOf('leaveType', LEAVE_TYPES, { optional: true }),
+  text('leaveReason', { min: 3, max: 200 }), text('details', { min: 20, max: 5000 }),
+  body('fromDate').isISO8601().withMessage('must be a date'), body('toDate').isISO8601().withMessage('must be a date'),
+), apps.createLeave);
+router.get('/applications/:id/pdf', ...auth, validate(idParam()), apps.leavePdf);
+router.get('/applications/:id/attachments/:index', ...auth, validate(idParam(), param('index').isInt({ min: 0, max: 9 }).withMessage('must be a file number')), apps.attachment);
 router.post('/applications/:id/withdraw', ...student, validate(idParam()), apps.withdraw);
 router.get('/applications/office', ...auth, requirePermission(), validate(
   oneOf('status', ['Submitted', 'InReview', 'Approved', 'Rejected', 'Withdrawn'], { optional: true, location: query }),
