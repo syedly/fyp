@@ -28,6 +28,7 @@ export const ADMIN_PAGE_PERMS = {
   '/admin/departments': ['admin.departments.view', 'dept.dashboard.view'],
   '/admin/programs': ['admin.programs.view', 'dept.courses.view'],
   '/admin/courses': ['admin.courses.view', 'dept.courses.view'],
+  '/admin/curriculum': ['admin.programs.view', 'admin.courses.view', 'dept.courses.view'],
   '/admin/sessions': ['admin.sessions.view', 'admin.semesters.view'],
   '/admin/sections': ['admin.sections.view'],
   '/admin/offerings': ['admin.offerings.view', 'dept.offerings.view'],

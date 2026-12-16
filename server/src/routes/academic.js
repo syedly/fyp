@@ -39,7 +39,7 @@ const semesterRules = [
   str('name', 120), id('sessionId'), num('semesterNumber', 1, 20), date('startDate'), date('endDate'),
   date('registrationStart'), date('registrationEnd'), status(TERM),
 ];
-const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('semesterId'), num('maxCapacity', 1, 1000), status(ACTIVE)];
+const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('semesterId'), num('maxCapacity', 1, 1000), num('semesterNumber', 1, 20), status(ACTIVE)];
 const offeringRules = [
   id('catalogCourseId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'), ...ids('sectionIds', 20), id('teacherId'),
   oneOf('teachingType', ['Theory', 'Lab', 'Both'], { optional: true }), str('scheduleNote', 300),
@@ -62,7 +62,8 @@ const userRules = (creating) => [
   body('adminType').optional({ values: 'null' }).isIn(['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', '']).withMessage('is not a valid admin type'),
   body('subAdminOffice').optional({ values: 'null' }).isIn([...SUB_ADMIN_OFFICES, '']).withMessage(`must be one of: ${SUB_ADMIN_OFFICES.join(', ')}`),
   ...strs('permissions', 80, 300),
-  id('departmentId'), id('programId'),
+  id('departmentId'), id('programId'), id('sectionId'), num('currentSemester', 1, 20),
+  oneOf('academicStatus', ['Active', 'Graduated', 'Withdrawn', 'Suspended'], { optional: true }),
   oneOf('status', USER_STATUS, { optional: true }),
   bool('mustChangePassword'),
 ];
@@ -110,6 +111,21 @@ router.patch('/semesters/:id', requirePermission('admin.semesters.edit'), withId
 router.delete('/semesters/:id', requirePermission('admin.semesters.delete'), withId(), ac.deleteSemester);
 
 /* Sections */
+// Curriculum: semester-wise courses of a degree program
+const cur = require('../controllers/curriculumController');
+const CURRICULUM_TYPES = ['Core', 'Elective', 'General Education', 'University Required'];
+router.get('/curriculum', requirePermission('admin.programs.view', 'admin.courses.view', 'dept.courses.view'), validate(query('programId').isMongoId().withMessage('must be a valid id')), cur.list);
+router.post('/curriculum', requirePermission('admin.programs.edit'), validate(
+  body('programId').isMongoId().withMessage('must be a valid id'), body('catalogCourseId').isMongoId().withMessage('must be a valid id'),
+  body('semesterNumber').isInt({ min: 1, max: 20 }).withMessage('must be 1–20').toInt(), body('courseType').optional().isIn(CURRICULUM_TYPES).withMessage('is not a valid course type'),
+), cur.add);
+router.patch('/curriculum/:id', requirePermission('admin.programs.edit'), withId(
+  body('semesterNumber').optional().isInt({ min: 1, max: 20 }).withMessage('must be 1–20').toInt(), body('courseType').optional().isIn(CURRICULUM_TYPES).withMessage('is not a valid course type'),
+  body('status').optional().isIn(['Active', 'Inactive']).withMessage('must be Active or Inactive'),
+), cur.update);
+router.delete('/curriculum/:id', requirePermission('admin.programs.edit'), withId(), cur.remove);
+router.post('/curriculum/offer', requirePermission('admin.offerings.create'), validate(body('sectionId').isMongoId().withMessage('must be a valid id'), body('semesterId').optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id')), cur.offerSemester);
+
 router.get('/sections', requirePermission('admin.sections.view'), ac.listSections);
 router.post('/sections', requirePermission('admin.sections.create'), validate(...sectionRules), ac.createSection);
 router.patch('/sections/:id', requirePermission('admin.sections.edit'), withId(...sectionRules), ac.updateSection);

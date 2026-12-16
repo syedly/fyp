@@ -1,42 +1,42 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertTriangle, BookOpen, CalendarDays, ClipboardCheck, Clock, Compass, Flame, GraduationCap, Inbox, Megaphone,
-  MessageSquare, ShoppingBag, Timer, Trophy, UserRound, Video, Wallet,
+  AlertTriangle, BookOpen, CalendarDays, ClipboardCheck, Clock, Compass, FileText, Flame, GraduationCap, Inbox, Megaphone,
+  MessageSquare, Sparkles, Trophy, UserRound, Video, Wallet, Zap,
 } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { studentDashboard, DAYS, dateTime, shortDate, money } from '../lib/dashboardStore';
 import { announcementFeed, unreadMessages, statusLabel, APP_STATUS_STYLE } from '../lib/commStore';
-import AppShell from './AppShell';
+import StudentDashLayout from './StudentDashLayout';
 import { CalendarList } from './dashboard/DashWidgets';
-import { EmptyState, ErrorState, LoadingState } from './ui';
+import { ErrorState, LoadingState } from './ui';
 
 function Card({ title, icon: Icon, link, linkLabel = 'Open', children, className = '' }) {
   return (
-    <section className={`feham-card p-4 ${className}`} aria-label={title}>
-      <div className="flex items-center justify-between gap-3 mb-3">
-        <h2 className="font-semibold text-gray-800 flex items-center gap-2">{Icon && <Icon className="w-4 h-4 text-[#0d8f84]" />} {title}</h2>
-        {link && <Link to={link} className="text-sm font-semibold text-blue-700 hover:underline shrink-0">{linkLabel}</Link>}
+    <section className={`tdash-card ${className}`} aria-label={title}>
+      <div className="tdash-card-head">
+        <h2>{title}</h2>
+        {link ? <Link to={link} className="text-sm font-bold text-[#0d8f84] hover:underline shrink-0">{linkLabel}</Link> : Icon && <Icon className="w-4 h-4 text-[#0d8f84]" />}
       </div>
       {children}
     </section>
   );
 }
 
-function Stat({ icon: Icon, tone, label, value, hint, to }) {
+function Metric({ label, value, hint, tone = '', to }) {
   const body = (
     <>
-      <div className={`flex items-center gap-2 ${tone} mb-1`}>
-        <Icon className="w-4 h-4" />
-        <span className="text-xs font-bold uppercase tracking-wide">{label}</span>
-      </div>
-      <p className="feham-stat-value">{value}</p>
-      <p className="feham-stat-label">{hint}</p>
+      <p className="tdash-metric-label">{label}</p>
+      <p className="tdash-metric-value">{value}</p>
+      {hint && <p className="tdash-muted text-xs mt-1">{hint}</p>}
+      <span className={`tdash-metric-bar ${tone}`} />
     </>
   );
-  return to ? <Link to={to} className="feham-stat hover:bg-blue-50/40">{body}</Link> : <div className="feham-stat">{body}</div>;
+  return to ? <Link to={to} className="tdash-metric sdash-metric-link">{body}</Link> : <article className="tdash-metric">{body}</article>;
 }
+
+const Empty = ({ children }) => <p className="tdash-muted text-sm">{children}</p>;
 
 export default function StudentDashboard() {
   const { user } = useAuth();
@@ -46,33 +46,17 @@ export default function StudentDashboard() {
   const [news, setNews] = useState([]);
   const [unread, setUnread] = useState(0);
 
-  function loadDashboard() {
+  function loadDashboard(fresh = false) {
     setError('');
-    studentDashboard().then(setDash).catch((e) => setError(e.message));
+    studentDashboard(user?._id, { fresh }).then(setDash).catch((e) => setError(e.message));
     apiJSON('/auth/me').then((d) => setStats(d.stats)).catch(() => setStats(null));
     announcementFeed().then((d) => setNews((d.announcements || []).slice(0, 3))).catch(() => setNews([]));
     unreadMessages().then((d) => setUnread(d.unread || 0)).catch(() => setUnread(0));
   }
 
-  useEffect(() => { loadDashboard(); }, []);
+  useEffect(() => { loadDashboard(); }, [user?._id]);
 
-  const links = [
-    { to: '/student/exams', label: 'Exams & Results', icon: <GraduationCap className="w-4 h-4" /> },
-    { to: '/student/fees', label: 'Fee Records', icon: <Wallet className="w-4 h-4" /> },
-    { to: '/announcements', label: 'Announcements', icon: <Megaphone className="w-4 h-4" /> },
-    { to: '/messages', label: 'Messages', icon: <MessageSquare className="w-4 h-4" /> },
-    { to: '/student/applications', label: 'Applications', icon: <Inbox className="w-4 h-4" /> },
-    { to: '/quizzes', label: 'My quizzes', icon: <BookOpen className="w-4 h-4" /> },
-    { to: '/quiz/create', label: 'Practice quiz', icon: <BookOpen className="w-4 h-4" /> },
-    { to: '/library', label: 'Library', icon: <BookOpen className="w-4 h-4" /> },
-    { to: '/support', label: 'IT support', icon: <Compass className="w-4 h-4" /> },
-    { to: '/courses/browse', label: 'Browse courses', icon: <Compass className="w-4 h-4" /> },
-    { to: '/grades', label: 'My grades', icon: <GraduationCap className="w-4 h-4" /> },
-    { to: '/purchases', label: 'My purchases', icon: <ShoppingBag className="w-4 h-4" /> },
-    { to: '/marketplace', label: 'Marketplace', icon: <ShoppingBag className="w-4 h-4" /> },
-    { to: '/leaderboard', label: 'Leaderboard', icon: <Trophy className="w-4 h-4" /> },
-  ];
-
+  const firstName = user?.name?.split(' ')[0] || 'Learner';
   const today = new Date().getDay();
   const byDay = (dash?.timetable || []).reduce((acc, s) => { (acc[s.day] ||= []).push(s); return acc; }, {});
   const week = [1, 2, 3, 4, 5, 6, 0].filter((d) => byDay[d]);
@@ -80,81 +64,101 @@ export default function StudentDashboard() {
   const p = dash?.profile;
 
   return (
-    <AppShell
-      kicker="Student portal"
-      title={`Welcome back, ${user?.name?.split(' ')[0] || 'Learner'}`}
-      subtitle="Your classes, attendance, exams, results and fees in one place."
-      links={links}
-      primaryAction={(
-        <Link to="/quiz/join" className="feham-btn px-3 py-1.5 text-sm">
-          Join quiz
-        </Link>
-      )}
-    >
-      {error && <ErrorState message={error} onRetry={loadDashboard} />}
+    <StudentDashLayout>
+      <div className="tdash-page-head">
+        <div className="min-w-0">
+          <h1 className="tdash-page-title">Student Dashboard</h1>
+          <p className="tdash-greeting">Salaam, {firstName} <span aria-hidden="true">👋</span></p>
+          <p className="tdash-lead">Your classes, attendance, exams, results and fees in one Feham workspace.</p>
+        </div>
+        <div className="tdash-page-actions">
+          <Link to="/student/applications" className="tdash-btn-ghost"><Inbox className="w-4 h-4" /> New application</Link>
+          <Link to="/quiz/create" className="tdash-btn-ghost"><Sparkles className="w-4 h-4" /> Practice quiz</Link>
+          <Link to="/quiz/join" className="tdash-btn-primary"><Zap className="w-4 h-4" /> Join live quiz</Link>
+        </div>
+      </div>
+
+      {error && <ErrorState message={error} onRetry={() => loadDashboard(true)} />}
+
+      <section className="tdash-hero">
+        <div className="tdash-hero-copy">
+          <p className="tdash-hero-kicker">Feham Student</p>
+          <h2 className="tdash-hero-title">Learn boldly. Grow every day.</h2>
+          <p className="tdash-hero-text">
+            {p?.program ? `${p.registrationNo ? `${p.registrationNo} · ` : ''}${p.program}${p.section ? ` · Section ${p.section}` : ''}${p.currentSemester ? ` · Semester ${p.currentSemester}` : ''}${p.semester ? ` · ${p.semester}` : ''}` : 'Your courses, quizzes and results — ready when class starts.'}
+          </p>
+          <a href="#my-courses" className="tdash-btn-primary tdash-btn-on-hero">View My Courses</a>
+        </div>
+        <div className="tdash-hero-art">
+          <img src="/feham-teacher-hero.jpg" alt="Student learning on a laptop" className="tdash-hero-img" width={420} height={280} decoding="async" />
+        </div>
+      </section>
+
       {!dash && !error && <LoadingState text="Loading your portal…" />}
 
       {dash && (
         <>
-          {att?.short > 0 && (
-            <section className="feham-alert feham-alert-error mb-4" role="alert">
-              <p className="font-semibold flex items-center gap-2"><AlertTriangle className="w-4 h-4" /> Attendance shortage (minimum {att.threshold}%)</p>
-              <ul className="text-sm mt-1 space-y-0.5">
-                {att.courses.filter((a) => a.short).map((a) => (
-                  <li key={a.courseId}><Link className="underline" to={`/courses/${a.courseId}?tab=attendance`}>{a.title}</Link>: {a.percent}% ({a.attended}/{a.held} sessions)</li>
-                ))}
-              </ul>
+          {att.short > 0 && (
+            <section className="feham-alert feham-alert-error" role="alert">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <div className="text-sm">
+                <p className="font-semibold">Attendance shortage (minimum {att.threshold}%)</p>
+                <ul className="mt-1 space-y-0.5">
+                  {att.courses.filter((a) => a.short).map((a) => (
+                    <li key={a.courseId}><Link className="underline" to={`/courses/${a.courseId}?tab=attendance`}>{a.title}</Link>: {a.percent}% ({a.attended}/{a.held} sessions)</li>
+                  ))}
+                </ul>
+              </div>
             </section>
           )}
 
-          <section className="feham-card p-4 mb-4 flex flex-wrap items-center gap-4" aria-label="Profile">
-            <span className="feham-empty-icon !m-0 !w-12 !h-12"><UserRound className="w-6 h-6" /></span>
-            <div className="min-w-0 flex-1">
-              <p className="font-display font-bold text-lg text-gray-800">{p.name}</p>
-              <p className="text-sm text-gray-500 break-all">{p.email}</p>
-            </div>
-            <dl className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-1 text-sm">
-              {[['Program', p.program], ['Department', p.department], ['Section', p.section], ['Semester', p.semester]].map(([k, v]) => (
-                <div key={k}><dt className="text-xs text-gray-500">{k}</dt><dd className="font-semibold text-gray-700">{v || '—'}</dd></div>
-              ))}
-            </dl>
+          <section className="tdash-metrics" aria-label="At a glance">
+            <Metric label="Attendance" value={att.overall == null ? '—' : `${att.overall}%`} hint={`Minimum ${att.threshold}%`} />
+            <Metric label="CGPA" value={dash.results.cgpa ?? '—'} hint={`${dash.results.creditsEarned} credits earned`} tone="tone-blue" to="/student/exams?tab=results" />
+            <Metric label="Fees outstanding" value={money(dash.fees.outstanding)} hint={dash.fees.overdue ? `${dash.fees.overdue} voucher(s) overdue` : 'Nothing overdue'} tone="tone-amber" to="/student/fees" />
+            <Metric label="Unread messages" value={unread} hint={`${dash.applications.open} open application(s)`} tone="tone-navy" to="/messages" />
           </section>
 
-          <section className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-6" aria-label="At a glance">
-            <Stat icon={ClipboardCheck} tone="text-emerald-700" label="Attendance" value={att.overall == null ? '—' : `${att.overall}%`} hint={`minimum ${att.threshold}%`} />
-            <Stat icon={GraduationCap} tone="text-blue-700" label="CGPA" value={dash.results.cgpa ?? '—'} hint={`${dash.results.creditsEarned} credits earned`} to="/student/exams?tab=results" />
-            <Stat icon={Wallet} tone={dash.fees.outstanding > 0 ? 'text-red-700' : 'text-emerald-700'} label="Fees due" value={money(dash.fees.outstanding)} hint={dash.fees.overdue ? `${dash.fees.overdue} overdue` : 'nothing overdue'} to="/student/fees" />
-            <Stat icon={MessageSquare} tone="text-[#2a4060]" label="Messages" value={unread} hint="unread" to="/messages" />
-            <Stat icon={Inbox} tone="text-amber-700" label="Applications" value={dash.applications.open} hint="open" to="/student/applications" />
+          <section className="tdash-quick" aria-label="Quick links">
+            <Link to="/student/exams" className="tdash-quick-item"><GraduationCap className="w-5 h-5" /> Exams & Results</Link>
+            <Link to="/student/fees" className="tdash-quick-item"><Wallet className="w-5 h-5" /> Fee Records</Link>
+            <Link to="/quizzes" className="tdash-quick-item"><FileText className="w-5 h-5" /> My Quizzes</Link>
+            <Link to="/grades" className="tdash-quick-item"><ClipboardCheck className="w-5 h-5" /> My Grades</Link>
+            <Link to="/messages" className="tdash-quick-item"><MessageSquare className="w-5 h-5" /> Messages</Link>
+            <Link to="/library" className="tdash-quick-item"><BookOpen className="w-5 h-5" /> Library</Link>
+            <Link to="/courses/browse" className="tdash-quick-item"><Compass className="w-5 h-5" /> Browse Courses</Link>
           </section>
 
-          <div className="grid gap-4 lg:grid-cols-3 mb-6">
-            <Card title="My courses" icon={BookOpen} className="lg:col-span-2" link="/courses/browse" linkLabel="Browse more">
+          <div className="tdash-mid">
+            <section id="my-courses" className="tdash-card tdash-span-2" aria-label="My courses">
+              <div className="tdash-card-head">
+                <h2>My courses</h2>
+                <span className="tdash-muted text-sm">{dash.courses.length} enrolled</span>
+              </div>
               {dash.courses.length === 0 ? (
-                <EmptyState title="Not enrolled yet">Your courses appear here once the office enrolls you.</EmptyState>
+                <Empty>Your courses appear here once the office enrolls you. <Link to="/courses/browse" className="text-[#0d8f84] font-bold">Browse courses</Link></Empty>
               ) : (
-                <div className="grid gap-2">
+                <div className="tdash-course-list">
                   {dash.courses.map((c) => (
-                    <article key={c.offeringId || c.courseId} className="border border-gray-100 rounded-lg p-3 flex flex-wrap gap-3 justify-between items-center">
+                    <article key={c.offeringId || c.courseId} className="tdash-course-row flex-wrap">
                       <div className="min-w-0">
-                        <h3 className="font-semibold text-gray-700">{c.code && <span className="text-gray-500">{c.code} · </span>}{c.title}</h3>
-                        <p className="text-gray-500 text-sm">
-                          {c.teacher ? c.teacher.name : 'Teacher not assigned'}
-                          {c.creditHours != null && ` · ${c.creditHours} cr`}
-                          {c.scheduleNote && ` · ${c.scheduleNote}`}
+                        <h3 className="tdash-course-title">{c.code && <span className="tdash-muted">{c.code} · </span>}{c.title}</h3>
+                        <p className="tdash-muted text-sm flex items-center gap-1 flex-wrap">
+                          <UserRound className="w-3.5 h-3.5" /> {c.teacher ? c.teacher.name : 'Teacher not assigned'}
+                          {c.creditHours != null && ` · ${c.creditHours} credit hours`}
                         </p>
                       </div>
-                      <div className="flex flex-wrap gap-2">
+                      <div className="tdash-course-actions">
                         {c.courseId && (
                           <>
-                            <Link to={`/courses/${c.courseId}?tab=materials`} className="feham-action feham-action-teal">Materials</Link>
-                            <Link to={`/courses/${c.courseId}?tab=assignments`} className="feham-action feham-action-teal">Assignments</Link>
-                            <Link to={`/courses/${c.courseId}?tab=learn`} className="feham-action feham-action-teal">Quizzes</Link>
-                            <Link to={`/courses/${c.courseId}/attendance`} className="feham-action feham-action-green">Check in</Link>
+                            <Link to={`/courses/${c.courseId}?tab=materials`} className="tdash-pill teal">Materials</Link>
+                            <Link to={`/courses/${c.courseId}?tab=assignments`} className="tdash-pill navy">Assignments</Link>
+                            <Link to={`/courses/${c.courseId}?tab=learn`} className="tdash-pill navy">Quizzes</Link>
+                            <Link to={`/courses/${c.courseId}/attendance`} className="tdash-pill green">Check in</Link>
                           </>
                         )}
                         {c.onlineClassUrl && (
-                          <a href={c.onlineClassUrl} target="_blank" rel="noopener noreferrer" className="feham-action feham-action-green inline-flex items-center gap-1">
+                          <a href={c.onlineClassUrl} target="_blank" rel="noopener noreferrer" className="tdash-pill green inline-flex items-center gap-1">
                             <Video className="w-3.5 h-3.5" /> Online class
                           </a>
                         )}
@@ -163,21 +167,19 @@ export default function StudentDashboard() {
                   ))}
                 </div>
               )}
-            </Card>
+            </section>
 
-            <Card title="Timetable" icon={Clock}>
-              {week.length === 0 ? (
-                <p className="text-sm text-gray-500">Your teachers haven&apos;t published class times yet.</p>
-              ) : (
+            <Card title="Weekly timetable" icon={Clock}>
+              {week.length === 0 ? <Empty>Your teachers haven&apos;t published class times yet.</Empty> : (
                 <div className="space-y-3 text-sm">
                   {week.map((d) => (
                     <div key={d}>
-                      <p className={`text-xs font-bold uppercase tracking-wide ${d === today ? 'text-[#0d8f84]' : 'text-gray-500'}`}>{DAYS[d]}{d === today && ' · today'}</p>
+                      <p className={`text-xs font-bold uppercase tracking-wide ${d === today ? 'text-[#0d8f84]' : 'tdash-muted'}`}>{DAYS[d]}{d === today && ' · today'}</p>
                       <ul className="mt-1 space-y-1">
                         {byDay[d].map((s) => (
                           <li key={s._id} className="flex justify-between gap-2">
-                            <span className="min-w-0 truncate text-gray-700" title={s.course || s.title}>{s.course || s.title}</span>
-                            <span className="text-gray-500 shrink-0">{s.time} · {s.room}</span>
+                            <span className="min-w-0 truncate" title={s.course || s.title}>{s.course || s.title}</span>
+                            <span className="tdash-muted shrink-0">{s.time}</span>
                           </li>
                         ))}
                       </ul>
@@ -188,19 +190,19 @@ export default function StudentDashboard() {
             </Card>
           </div>
 
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 mb-6">
+          <div className="tdash-mid">
             <Card title="Attendance by course" icon={ClipboardCheck}>
-              {att.courses.length === 0 ? <p className="text-sm text-gray-500">No classes yet.</p> : (
+              {att.courses.length === 0 ? <Empty>No classes yet.</Empty> : (
                 <ul className="space-y-2 text-sm">
                   {att.courses.map((a) => (
                     <li key={a.courseId}>
                       <div className="flex justify-between gap-2">
-                        <Link to={`/courses/${a.courseId}?tab=attendance`} className="truncate text-gray-700 hover:underline">{a.title}</Link>
-                        <span className={a.short ? 'text-red-700 font-semibold' : 'text-gray-600'}>{a.percent == null ? 'no sessions' : `${a.percent}%`}</span>
+                        <Link to={`/courses/${a.courseId}?tab=attendance`} className="min-w-0 truncate hover:text-[#0d8f84]" title={a.title}>{a.title}</Link>
+                        <span className={`shrink-0 ${a.short ? 'text-red-700 font-bold' : 'tdash-muted'}`}>{a.percent == null ? 'no sessions' : `${a.percent}%`}</span>
                       </div>
                       {a.percent != null && (
                         <div className="h-1.5 bg-gray-100 rounded mt-1" aria-hidden="true">
-                          <div className={`h-1.5 rounded ${a.short ? 'bg-red-500' : 'bg-emerald-500'}`} style={{ width: `${a.percent}%` }} />
+                          <div className={`h-1.5 rounded ${a.short ? 'bg-red-500' : 'bg-[#0d8f84]'}`} style={{ width: `${a.percent}%` }} />
                         </div>
                       )}
                     </li>
@@ -209,78 +211,88 @@ export default function StudentDashboard() {
               )}
             </Card>
 
-            <Card title="Upcoming exams" icon={CalendarDays} link="/student/exams">
-              {dash.exams.length === 0 ? <p className="text-sm text-gray-500">No exams scheduled.</p> : (
+            <Card title="Upcoming exams" link="/student/exams" linkLabel="Schedule">
+              {dash.exams.length === 0 ? <Empty>No exams scheduled.</Empty> : (
                 <ul className="space-y-2 text-sm">
                   {dash.exams.map((e) => (
                     <li key={e._id}>
-                      <p className="font-semibold text-gray-700">{e.course} · {e.title}</p>
-                      <p className="text-gray-500 text-xs">{dateTime(e.startsAt)}{e.room && ` · ${e.room}`} · {e.totalMarks} marks</p>
+                      <p className="font-semibold">{e.course} · {e.title}</p>
+                      <p className="tdash-muted text-xs">{dateTime(e.startsAt)}{e.room && ` · ${e.room}`} · {e.totalMarks} marks</p>
                     </li>
                   ))}
                 </ul>
               )}
             </Card>
 
-            <Card title="Assignments to submit" icon={ClipboardCheck}>
-              {dash.assignmentsDue.length === 0 ? <p className="text-sm text-gray-500">You&apos;re all caught up.</p> : (
+            <Card title="Assignments to submit" icon={FileText}>
+              {dash.assignmentsDue.length === 0 ? <Empty>You&apos;re all caught up.</Empty> : (
                 <ul className="space-y-2 text-sm">
                   {dash.assignmentsDue.map((a) => (
                     <li key={a._id}>
-                      <Link className="font-semibold text-blue-700 hover:underline" to={`/courses/${a.courseId}?tab=assignments`}>{a.title}</Link>
-                      <p className="text-gray-500 text-xs">{a.course} · due {dateTime(a.dueAt)}</p>
+                      <Link className="font-semibold text-[#0d8f84] hover:underline" to={`/courses/${a.courseId}?tab=assignments`}>{a.title}</Link>
+                      <p className="tdash-muted text-xs">{a.course} · due {dateTime(a.dueAt)}</p>
                     </li>
                   ))}
                 </ul>
               )}
             </Card>
+          </div>
 
-            <Card title="Results & GPA" icon={GraduationCap} link="/student/exams?tab=results">
-              {dash.results.semesters.length === 0 ? <p className="text-sm text-gray-500">No published results yet.</p> : (
+          <div className="tdash-mid">
+            <Card title="Results & GPA" link="/student/exams?tab=results" linkLabel="Results">
+              {dash.results.semesters.length === 0 ? <Empty>No published results yet.</Empty> : (
                 <table className="w-full text-sm">
-                  <thead><tr className="text-left text-xs text-gray-500"><th className="font-medium pb-1">Semester</th><th className="font-medium pb-1">GPA</th><th className="font-medium pb-1">CGPA</th></tr></thead>
+                  <thead><tr className="text-left text-xs tdash-muted"><th className="font-semibold pb-1">Semester</th><th className="font-semibold pb-1">GPA</th><th className="font-semibold pb-1">CGPA</th></tr></thead>
                   <tbody>
                     {dash.results.semesters.map((s) => (
-                      <tr key={s.name} className="border-t border-gray-100"><td className="py-1 text-gray-700">{s.name}</td><td>{s.gpa}</td><td>{s.cgpaToDate}</td></tr>
+                      <tr key={s.name} className="border-t border-gray-100"><td className="py-1.5">{s.name}</td><td>{s.gpa}</td><td>{s.cgpaToDate}</td></tr>
                     ))}
                   </tbody>
                 </table>
               )}
             </Card>
 
-            <Card title="Fee records" icon={Wallet} link="/student/fees">
-              <dl className="grid grid-cols-3 gap-2 text-sm mb-2">
-                <div><dt className="text-xs text-gray-500">Billed</dt><dd className="font-semibold">{money(dash.fees.billed)}</dd></div>
-                <div><dt className="text-xs text-gray-500">Paid</dt><dd className="font-semibold text-emerald-700">{money(dash.fees.paid)}</dd></div>
-                <div><dt className="text-xs text-gray-500">Outstanding</dt><dd className={`font-semibold ${dash.fees.outstanding > 0 ? 'text-red-700' : ''}`}>{money(dash.fees.outstanding)}</dd></div>
+            <Card title="Fee records" link="/student/fees" linkLabel="Pay / vouchers">
+              <dl className="space-y-1.5 text-sm mb-3">
+                {[['Billed', dash.fees.billed, ''], ['Paid', dash.fees.paid, 'text-emerald-700'], ['Outstanding', dash.fees.outstanding, dash.fees.outstanding > 0 ? 'text-red-700' : '']].map(([k, v, tone]) => (
+                  <div key={k} className="flex justify-between gap-2 border-b border-gray-100 pb-1.5 last:border-0">
+                    <dt className="tdash-muted">{k}</dt>
+                    <dd className={`font-bold whitespace-nowrap ${tone}`}>{money(v)}</dd>
+                  </div>
+                ))}
               </dl>
               {dash.fees.nextDue ? (
-                <p className={`text-sm ${dash.fees.nextDue.overdue ? 'text-red-700' : 'text-gray-600'}`}>
+                <p className={`text-sm ${dash.fees.nextDue.overdue ? 'text-red-700' : 'tdash-muted'}`}>
                   Next: {dash.fees.nextDue.title} · {money(dash.fees.nextDue.outstanding)} {dash.fees.nextDue.overdue ? 'overdue since' : 'due'} {shortDate(dash.fees.nextDue.dueDate)}
                 </p>
-              ) : <p className="text-sm text-gray-500">No dues.</p>}
+              ) : <Empty>No dues.</Empty>}
             </Card>
 
-            <Card title="Applications" icon={Inbox} link="/student/applications">
-              {dash.applications.recent.length === 0 ? <p className="text-sm text-gray-500">Apply for leave, certificates or raise a complaint.</p> : (
+            <Card title="Applications" link="/student/applications" linkLabel="All">
+              {dash.applications.recent.length === 0 ? <Empty>Apply for leave or certificates, or raise a complaint.</Empty> : (
                 <ul className="space-y-2 text-sm">
                   {dash.applications.recent.map((a) => (
-                    <li key={a._id} className="flex justify-between gap-2">
-                      <span className="min-w-0 truncate text-gray-700" title={a.subject}>{a.type}: {a.subject}</span>
+                    <li key={a._id} className="flex justify-between items-center gap-2">
+                      <span className="min-w-0 truncate" title={a.subject}>{a.type}: {a.subject}</span>
                       <span className={`shrink-0 text-xs px-2 py-0.5 rounded-full ${APP_STATUS_STYLE[a.status] || 'bg-gray-100 text-gray-700'}`}>{statusLabel(a.status)}</span>
                     </li>
                   ))}
                 </ul>
               )}
             </Card>
+          </div>
 
-            <Card title="Announcements" icon={Megaphone} link="/announcements" linkLabel="All">
-              {news.length === 0 ? <p className="text-sm text-gray-500">No announcements.</p> : (
-                <ul className="space-y-2 text-sm">
+          <div className="tdash-mid">
+            <Card title="Announcements" link="/announcements" linkLabel="All" className="tdash-span-2">
+              {news.length === 0 ? <Empty>No announcements.</Empty> : (
+                <ul className="space-y-3 text-sm">
                   {news.map((a) => (
-                    <li key={a._id}>
-                      <p className="font-semibold text-gray-700">{a.title}</p>
-                      <p className="text-gray-500 text-xs line-clamp-2">{a.body}</p>
+                    <li key={a._id} className="flex gap-2">
+                      <Megaphone className="w-4 h-4 mt-0.5 text-[#0d8f84] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-semibold">{a.title}</p>
+                        <p className="tdash-muted text-xs line-clamp-2 break-words">{a.body}</p>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -290,17 +302,21 @@ export default function StudentDashboard() {
             <Card title="Academic calendar" icon={CalendarDays}>
               <CalendarList events={dash.calendar} />
             </Card>
-
-            <Card title="Learning streak" icon={Flame} link="/leaderboard" linkLabel="Leaderboard">
-              <dl className="grid grid-cols-3 gap-2 text-sm">
-                <div><dt className="text-xs text-gray-500 flex items-center gap-1"><Flame className="w-3 h-3" /> Streak</dt><dd className="font-bold text-lg">{stats?.streak ?? user?.streak ?? 0}</dd></div>
-                <div><dt className="text-xs text-gray-500 flex items-center gap-1"><Timer className="w-3 h-3" /> Minutes</dt><dd className="font-bold text-lg">{stats?.totalStudyMinutes ?? user?.totalStudyMinutes ?? 0}</dd></div>
-                <div><dt className="text-xs text-gray-500 flex items-center gap-1"><Trophy className="w-3 h-3" /> Quizzes</dt><dd className="font-bold text-lg">{stats?.quizzesTaken ?? '–'}</dd></div>
-              </dl>
-            </Card>
           </div>
+
+          <section className="tdash-card" aria-label="Learning streak">
+            <div className="tdash-card-head">
+              <h2>Learning streak</h2>
+              <Link to="/leaderboard" className="text-sm font-bold text-[#0d8f84] hover:underline">Leaderboard</Link>
+            </div>
+            <dl className="grid grid-cols-3 gap-3 text-sm">
+              <div><dt className="text-xs tdash-muted flex items-center gap-1"><Flame className="w-3.5 h-3.5" /> Day streak</dt><dd className="font-bold text-xl">{stats?.streak ?? user?.streak ?? 0}</dd></div>
+              <div><dt className="text-xs tdash-muted flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> Study minutes</dt><dd className="font-bold text-xl">{stats?.totalStudyMinutes ?? user?.totalStudyMinutes ?? 0}</dd></div>
+              <div><dt className="text-xs tdash-muted flex items-center gap-1"><Trophy className="w-3.5 h-3.5" /> Quizzes taken</dt><dd className="font-bold text-xl">{stats?.quizzesTaken ?? '–'}</dd></div>
+            </dl>
+          </section>
         </>
       )}
-    </AppShell>
+    </StudentDashLayout>
   );
 }

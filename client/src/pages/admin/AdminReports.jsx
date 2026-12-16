@@ -54,8 +54,17 @@ export default function AdminReportsPage() {
   const [q, setQ] = useState('');
   const [err, setErr] = useState('');
   const p = kind === 'students' ? filters : {};
-  const load = useCallback(() => { setData(null); return ums.report(kind, kind === 'students' ? filters : {}).then(setData).catch((e) => setErr(friendlyError(e))); }, [kind, filters]);
-  useEffect(() => { load(); }, [load]);
+  // Only the latest request may set the table: switching tabs quickly must not show an older tab's rows.
+  const load = useCallback(() => {
+    let current = true;
+    setData(null);
+    setErr('');
+    ums.report(kind, kind === 'students' ? filters : {})
+      .then((d) => { if (current) setData(d); })
+      .catch((e) => { if (current) setErr(friendlyError(e)); });
+    return () => { current = false; };
+  }, [kind, filters]);
+  useEffect(() => load(), [load]);
   useEffect(() => { ums.reportFilters().then(setOpts).catch(() => {}); }, []);
   const download = (format) => ums.downloadReport(kind, format, p).catch((e) => setErr(friendlyError(e)));
 

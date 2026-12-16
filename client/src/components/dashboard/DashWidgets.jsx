@@ -28,7 +28,7 @@ export function StatList({ items = [] }) {
     <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
       {items.map((it) => (
         <div key={it.label} className="min-w-0">
-          <dt className="text-gray-500 text-xs truncate" title={it.label}>{it.label}</dt>
+          <dt className="text-gray-500 text-xs leading-snug">{it.label}</dt>
           <dd className="font-bold text-gray-800 text-lg leading-tight">{Number(it.value || 0).toLocaleString('en-US')}</dd>
         </div>
       ))}

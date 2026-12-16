@@ -5,6 +5,7 @@ import {
   ErrorState,
 } from '../../components/admin/AcademicUI';
 import * as api from '../../lib/academicStore';
+import { useAuth } from '../../context/AuthContext';
 
 function useCrudList(loader) {
   const [items, setItems] = useState([]);
@@ -244,6 +245,7 @@ export function AdminSessionsManagePage() {
 
 export function AdminSectionsPage() {
   const { toast, flash } = useFlash();
+  const { can } = useAuth();
   const [lookups, setLookups] = useState({});
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
@@ -261,6 +263,7 @@ export function AdminSectionsPage() {
         programId: selectValue(row.programId),
         sessionId: selectValue(row.sessionId),
         semesterId: selectValue(row.semesterId),
+        semesterNumber: row.semesterNumber || 1,
         maxCapacity: row.maxCapacity || 50,
         status: row.status,
       }
@@ -269,6 +272,7 @@ export function AdminSectionsPage() {
         programId: lookups.programs?.[0]?._id || '',
         sessionId: lookups.sessions?.[0]?._id || '',
         semesterId: lookups.semesters?.[0]?._id || '',
+        semesterNumber: 1,
         maxCapacity: 50,
         status: 'Active',
       });
@@ -303,7 +307,8 @@ export function AdminSectionsPage() {
           { key: 'name', label: 'Section' },
           { key: 'program', label: 'Program', render: (r) => labelOf(r.programId) },
           { key: 'session', label: 'Session', render: (r) => labelOf(r.sessionId) },
-          { key: 'semester', label: 'Semester', render: (r) => labelOf(r.semesterId) },
+          { key: 'semester', label: 'Term', render: (r) => labelOf(r.semesterId) },
+          { key: 'level', label: 'Program semester', render: (r) => r.semesterNumber || 1 },
           { key: 'cap', label: 'Capacity', render: (r) => r.maxCapacity },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
           {
@@ -312,6 +317,21 @@ export function AdminSectionsPage() {
             render: (r) => (
               <RowActions>
                 <button type="button" className="afac-view" onClick={() => open(r)}>Edit</button>
+                {can('admin.offerings.create') && (
+                  <button
+                    type="button"
+                    className="tdash-btn-ghost"
+                    title="Create this term's course offerings from the program curriculum"
+                    onClick={async () => {
+                      try {
+                        const res = await api.offerSemester({ sectionId: r._id });
+                        flash(`Semester ${res.semesterNumber}: ${res.created} offering(s) created${res.skipped ? `, ${res.skipped} already offered` : ''}`);
+                      } catch (err) { flash(err.message); }
+                    }}
+                  >
+                    Offer courses
+                  </button>
+                )}
                 <button
                   type="button"
                   className="tdash-btn-ghost"
@@ -351,7 +371,10 @@ export function AdminSectionsPage() {
                   {(lookups.sessions || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
                 </select>
               </Field>
-              <Field label="Semester" required>
+              <Field label="Program semester (1–8)" required>
+                <input className="feham-field" type="number" min="1" max="20" value={form.semesterNumber || 1} onChange={(e) => setForm({ ...form, semesterNumber: Number(e.target.value) })} required />
+              </Field>
+              <Field label="Term" required>
                 <select className="feham-field" value={form.semesterId || ''} onChange={(e) => setForm({ ...form, semesterId: e.target.value })} required>
                   <option value="">Select</option>
                   {(lookups.semesters || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}

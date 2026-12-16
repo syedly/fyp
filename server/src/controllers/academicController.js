@@ -595,7 +595,7 @@ async function listSections(req, res, next) {
 
 async function createSection(req, res, next) {
   try {
-    const { name, programId, sessionId, semesterId, maxCapacity, status } = req.body || {};
+    const { name, programId, sessionId, semesterId, maxCapacity, status, semesterNumber } = req.body || {};
     if (!name?.trim() || !programId || !sessionId || !semesterId) {
       return res.status(400).json({ error: 'Name, program, session, and semester are required' });
     }
@@ -607,6 +607,7 @@ async function createSection(req, res, next) {
       sessionId,
       semesterId,
       maxCapacity: Number(maxCapacity) || 50,
+      semesterNumber: Number(semesterNumber) || 1,
       status: status || 'Active',
     });
     const populated = await ClassSection.findById(item._id)
@@ -631,6 +632,7 @@ async function updateSection(req, res, next) {
     if (body.sessionId) item.sessionId = body.sessionId;
     if (body.semesterId) item.semesterId = body.semesterId;
     if (body.maxCapacity != null) item.maxCapacity = Number(body.maxCapacity) || 50;
+    if (body.semesterNumber != null) item.semesterNumber = Number(body.semesterNumber) || 1;
     if (body.status) item.status = body.status;
     await item.save();
     const populated = await ClassSection.findById(item._id)
@@ -1059,7 +1061,7 @@ async function academicLookups(req, res, next) {
       DegreeProgram.find({ status: 'Active' }).select('name code departmentId programId').sort({ name: 1 }).lean(),
       AcademicSession.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId').sort({ startDate: -1 }).lean(),
       Semester.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId semesterId').sort({ startDate: -1 }).lean(),
-      ClassSection.find({ status: 'Active' }).select('name programId sessionId semesterId sectionId').sort({ name: 1 }).lean(),
+      ClassSection.find({ status: 'Active' }).select('name programId sessionId semesterId sectionId semesterNumber').sort({ name: 1 }).lean(),
       User.find({ role: 'Teacher', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
       User.find({ role: 'Student', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
       CatalogCourse.find({ status: 'Active' }).select('code title courseId departmentId facultyId creditHours').sort({ code: 1 }).lean(),

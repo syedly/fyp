@@ -72,6 +72,7 @@ import {
   AdminRolesPermissionsPage,
 } from './pages/admin/AdminUsersManage';
 import AdminAuditLogsPage from './pages/admin/AdminAuditLogs';
+import AdminCurriculumPage from './pages/admin/AdminCurriculum';
 import AdminExamsPage from './pages/admin/AdminExams';
 import TeacherExamsPage from './pages/TeacherExams';
 import StudentExamsPage from './pages/StudentExams';
@@ -143,6 +144,7 @@ const PAGE_TITLES = [
   [/^\/admin\/courses$/, 'Courses'],
   [/^\/admin\/sessions$/, 'Sessions & Semesters'],
   [/^\/admin\/sections$/, 'Class Sections'],
+  [/^\/admin\/curriculum$/, 'Curriculum'],
   [/^\/admin\/offerings$/, 'Course Offerings'],
   [/^\/admin\/allocation$/, 'Course Allocation'],
   [/^\/admin\/enrollment$/, 'Course Enrollment'],
@@ -236,6 +238,7 @@ function AppRoutes() {
         <Route path="/admin/faculties" element={<AdminRoute path="/admin/faculties"><AdminFacultiesManagePage /></AdminRoute>} />
         <Route path="/admin/departments" element={<AdminRoute path="/admin/departments"><AdminDepartmentsPage /></AdminRoute>} />
         <Route path="/admin/programs" element={<AdminRoute path="/admin/programs"><AdminProgramsManagePage /></AdminRoute>} />
+        <Route path="/admin/curriculum" element={<AdminRoute path="/admin/curriculum"><AdminCurriculumPage /></AdminRoute>} />
         <Route path="/admin/courses" element={<AdminRoute path="/admin/courses"><AdminCatalogCoursesPage /></AdminRoute>} />
         <Route path="/admin/courses/archived" element={<AdminRoute path="/admin/courses"><AdminArchivedCoursesPage /></AdminRoute>} />
         <Route path="/admin/courses/:id" element={<AdminRoute path="/admin/courses"><AdminCatalogCourseDetailPage /></AdminRoute>} />

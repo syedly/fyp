@@ -191,12 +191,12 @@ export default function AdminDashboard() {
 
           {dash.widgets.length > 0 && (
             <section className="adash-widgets mt-4" aria-label="Office overview">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="adash-widget-grid">
                 {dash.widgets.map((w) => (
                   <article key={w.key} className="tdash-card">
                     <div className="tdash-card-head">
                       <h2>{w.title}</h2>
-                      {show(w.link) ? <Link to={w.link} className="text-sm text-[#0d8f84] font-semibold hover:underline">Open →</Link> : <LayoutGrid className="w-4 h-4 text-[#0d8f84]" />}
+                      {show(w.link) ? <Link to={w.link} className="text-sm text-[#0d8f84] font-semibold hover:underline whitespace-nowrap shrink-0">Open →</Link> : <LayoutGrid className="w-4 h-4 text-[#0d8f84]" />}
                     </div>
                     <StatList items={w.items} />
                   </article>
@@ -218,7 +218,7 @@ export default function AdminDashboard() {
                       const top = Math.max(1, stats.byDepartment[0].students);
                       return (
                         <li key={d.code || d.name}>
-                          <div className="flex justify-between gap-2"><span className="truncate">{d.name}</span><span className="font-semibold">{formatCount(d.students)}</span></div>
+                          <div className="flex justify-between gap-2"><span className="truncate">{d.name}{d.code && <span className="tdash-muted"> · {d.code}</span>}</span><span className="font-semibold">{formatCount(d.students)}</span></div>
                           <div className="h-1.5 bg-gray-100 rounded mt-1" aria-hidden="true"><div className="h-1.5 rounded bg-[#0d8f84]" style={{ width: `${Math.round((d.students / top) * 100)}%` }} /></div>
                         </li>
                       );

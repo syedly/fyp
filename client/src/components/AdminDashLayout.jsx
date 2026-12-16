@@ -82,6 +82,7 @@ const NAV_SECTIONS = [
       { to: '/admin/faculties', label: 'Faculties', icon: Building2 },
       { to: '/admin/departments', label: 'Departments', icon: School },
       { to: '/admin/programs', label: 'Degree Programs', icon: GraduationCap },
+      { to: '/admin/curriculum', label: 'Curriculum', icon: BookOpen },
     ],
   },
   {

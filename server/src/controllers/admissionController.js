@@ -152,6 +152,7 @@ async function approve(req, res, next) {
     const student = await User.create({
       name: app.name, email: app.email, passwordHash: await bcrypt.hash(tempPassword, 12), role: 'Student', status: 'Active',
       mustChangePassword: true, programId: app.programId, departmentId: program?.departmentId || null,
+      sectionId: section._id, currentSemester: section.semesterNumber || 1,
     });
 
     // Enroll in every open offering taught to the section (merged classes included), one at a time (ids are sequential).

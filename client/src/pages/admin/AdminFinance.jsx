@@ -53,7 +53,7 @@ function Overview() {
   return (
     <>
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 mb-5">
-        {tiles.map(([k, v]) => <div key={k} className="tdash-card"><p className="text-xs text-gray-500">{k}</p><p className="text-xl font-bold text-[#1e2f4d]">{v}</p></div>)}
+        {tiles.map(([k, v]) => <div key={k} className="tdash-card"><p className="text-xs text-gray-500">{k}</p><p className="text-xl font-bold text-[#1e2f4d] whitespace-nowrap">{v}</p></div>)}
       </div>
       <div className="grid lg:grid-cols-2 gap-4">
         <div className="tdash-card">

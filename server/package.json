@@ -11,7 +11,9 @@
     "seed:demo": "node src/scripts/seed-demo.js",
     "seed:ums": "node src/scripts/seed-ums.js",
     "clear-db": "node src/scripts/clear-db.js",
-    "verify": "node scripts/verify-all.js"
+    "verify": "node scripts/verify-all.js",
+    "seed:structure": "node src/scripts/seed-structure.js",
+    "reset:db": "node src/scripts/reset-db.js"
   },
   "keywords": [],
   "author": "",

@@ -149,7 +149,7 @@ export function AdminUsersManagePage() {
     setEditing('new');
     setForm({
       name: '', email: '', password: '', role: 'Student', adminType: 'SubAdmin', subAdminOffice: catalog.offices?.[0] || '',
-      permissions: [], departmentId: '', programId: '', status: 'Active', mustChangePassword: true,
+      permissions: [], departmentId: '', programId: '', sectionId: '', currentSemester: 1, academicStatus: 'Active', status: 'Active', mustChangePassword: true,
     });
   }
 
@@ -165,6 +165,10 @@ export function AdminUsersManagePage() {
       permissions: row.permissions || [],
       departmentId: selectValue(row.departmentId),
       programId: selectValue(row.programId),
+      sectionId: selectValue(row.sectionId),
+      currentSemester: row.currentSemester || 1,
+      academicStatus: row.academicStatus || 'Active',
+      registrationNo: row.registrationNo || '',
       status: row.status || 'Active',
     });
   }
@@ -212,6 +216,11 @@ export function AdminUsersManagePage() {
         departmentId: (isAdmin && form.adminType === 'DepartmentCoordinator') || form.role === 'Teacher' ? form.departmentId || null : null,
         programId: form.role === 'Student' ? form.programId || null : null,
       };
+      if (form.role === 'Student') {
+        payload.sectionId = form.sectionId || null;
+        payload.currentSemester = Number(form.currentSemester) || 1;
+        if (editing !== 'new') payload.academicStatus = form.academicStatus;
+      }
       if (form.password) payload.password = form.password;
       if (isAdmin) {
         payload.adminType = form.adminType;
@@ -303,9 +312,9 @@ export function AdminUsersManagePage() {
         rows={items}
         columns={[
           { key: 'name', label: 'Name', render: (r) => <strong>{r.name}</strong> },
-          { key: 'email', label: 'Email' },
+          { key: 'email', label: 'Email', render: (r) => (<>{r.email}{r.registrationNo && <div className="tdash-muted text-xs">{r.registrationNo}</div>}</>) },
           { key: 'role', label: 'Role', render: (r) => (r.role === 'Admin' ? adminTitle(r) : r.role) },
-          { key: 'dept', label: 'Department / Program', render: (r) => labelOf(r.departmentId, '') || labelOf(r.programId) },
+          { key: 'dept', label: 'Department / Program', render: (r) => (<>{labelOf(r.departmentId, '') || labelOf(r.programId)}{r.role === 'Student' && r.sectionId && <div className="tdash-muted text-xs">Section {r.sectionId.name} · Semester {r.currentSemester || r.sectionId.semesterNumber || 1}</div>}</>) },
           { key: 'last', label: 'Last login', render: (r) => <span className="tdash-muted text-xs">{formatDate(r.lastLoginAt)}</span> },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status || 'Active'} /> },
           {
@@ -391,6 +400,40 @@ export function AdminUsersManagePage() {
                     {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
                   </select>
                 </Field>
+              )}
+              {form.role === 'Student' && (
+                <>
+                  <Field label="Class section">
+                    <select
+                      className="feham-field"
+                      value={form.sectionId || ''}
+                      onChange={(e) => {
+                        const sec = (lookups.sections || []).find((x) => x._id === e.target.value);
+                        setForm({ ...form, sectionId: e.target.value, ...(sec ? { programId: selectValue(sec.programId) || form.programId, currentSemester: sec.semesterNumber || form.currentSemester } : {}) });
+                      }}
+                    >
+                      <option value="">Not assigned</option>
+                      {(lookups.sections || []).filter((x) => !form.programId || selectValue(x.programId) === form.programId).map((x) => (
+                        <option key={x._id} value={x._id}>{x.name} · Semester {x.semesterNumber || 1}</option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Current semester">
+                    <input className="feham-field" type="number" min="1" max="20" value={form.currentSemester || 1} onChange={(e) => setForm({ ...form, currentSemester: e.target.value })} />
+                  </Field>
+                  {editing !== 'new' && (
+                    <>
+                      <Field label="Registration no.">
+                        <input className="feham-field" value={form.registrationNo || 'Assigned on save'} readOnly />
+                      </Field>
+                      <Field label="Academic status">
+                        <select className="feham-field" value={form.academicStatus || 'Active'} onChange={(e) => setForm({ ...form, academicStatus: e.target.value })}>
+                          {['Active', 'Graduated', 'Withdrawn', 'Suspended'].map((x) => <option key={x}>{x}</option>)}
+                        </select>
+                      </Field>
+                    </>
+                  )}
+                </>
               )}
               <Field label="Status">
                 <select className="feham-field" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })} disabled={editing !== 'new' && isSelf(editing)}>

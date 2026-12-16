@@ -120,6 +120,18 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## Spec v2 — P8: academic structure, curriculum, registration numbers (16 Dec 2026)
+
+From the owner's second spec ("Feham LMS – functions and features" + the faculty/department/course list).
+
+| Area | Built | Why |
+|---|---|---|
+| Data reset | `scripts/reset-db.js` (`npm run reset:db`, dry run unless `--yes`; refuses in production unless `ALLOW_DB_RESET=true`). Backs up all collections as Extended JSON and copies `server/storage` to `server/backups/<time>/`, empties the upload folders (the bundled sample e-books in `storage/products` stay), deletes all documents except Super Admin users and `systemsettings`. Refuses if no Super Admin exists. | Owner: "previous data all delete, only admin login saved"; a backup first so nothing is lost for good. |
+| Structure seed | `scripts/seed-structure.js` + `scripts/data/fehamStructure.js`: faculties `FAC-<code>`, departments `DEP-<code>`, programs `PRG-<code>` (BS, 4 years, 8 semesters). A course title used by several programs is one catalog course (so merged classes work); used across faculties → General Education (`GEN-…`); Islamic / Pakistan Studies → University Required; Electives, FYPs, research project and internship are per program. Codes `<dept>-<semester><nn>`. Idempotent (`$setOnInsert`). | Owner's structure; no demo people, everything else is created from the dashboard. |
+| Curriculum | `ProgramCourse` {programId, semesterNumber, catalogCourseId, courseType, sortOrder, status}, unique per program + course; keeps `CatalogCourse.programIds` in step. API `/academic/curriculum` (GET by program, POST, PATCH, DELETE; `admin.programs.edit`) and `POST /academic/curriculum/offer` (`admin.offerings.create`). | Hierarchy Program → Semester → Courses, managed in the Super Admin UI. |
+| Sections | `ClassSection.semesterNumber` (program semester 1–20, default 1), separate from the term (`semesterId`). | "Offer semester" needs to know which curriculum semester a section is in. |
+| Students | `User.registrationNo` (unique, partial index), `sectionId`, `currentSemester`, `academicStatus`, `graduatedAt`. A pre-save hook numbers new students `FU-<year>-<program code or GEN>-NNNN` from the atomic `Counter` model; admission approval sets section and semester. | Leave applications, reports and the student profile need a registration number; the count-based `nextSimpleId` can collide. |
+
 ## University Management System — Phase 7: dashboards (16 Dec 2026)
 
 | Area | Built | Why |

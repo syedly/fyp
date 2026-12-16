@@ -115,6 +115,7 @@ async function listUsers(req, res, next) {
       .select('-passwordHash -refreshTokenHash')
       .populate('departmentId', 'name code')
       .populate('programId', 'name code')
+      .populate('sectionId', 'name semesterNumber')
       .sort({ createdAt: -1 })
       .lean();
     res.json({ items });
@@ -150,6 +151,7 @@ async function createUser(req, res, next) {
       roles: [role],
       departmentId: body.departmentId || null,
       programId: role === 'Student' ? body.programId || null : null,
+      ...(role === 'Student' ? { sectionId: body.sectionId || null, currentSemester: Number(body.currentSemester) || 1 } : {}),
       status: body.status || 'Active',
       mustChangePassword: body.mustChangePassword !== false,
     };
@@ -203,6 +205,11 @@ async function updateUser(req, res, next) {
     if (body.email != null) user.email = body.email.trim().toLowerCase();
     if (body.programId !== undefined) user.programId = body.programId || null;
     if (body.departmentId !== undefined) user.departmentId = body.departmentId || null;
+    if (user.role === 'Student') {
+      if (body.sectionId !== undefined) user.sectionId = body.sectionId || null;
+      if (body.currentSemester !== undefined) user.currentSemester = Number(body.currentSemester) || 1;
+      if (body.academicStatus) user.academicStatus = body.academicStatus;
+    }
     user.role = nextRole;
     user.roles = [nextRole];
 

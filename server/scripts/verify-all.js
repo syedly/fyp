@@ -398,6 +398,65 @@ async function runChecks() {
   await phase5Checks(ctx, { email, login, stamp });
   await phase6Checks(ctx, { email, login, stamp });
   await phase7Checks(ctx, { email, login });
+  await phase8Checks(ctx, { email, stamp });
+}
+
+// ---------------------------------------------------------------------------- Phase 8: curriculum + registration numbers
+
+async function phase8Checks(ctx, { email, stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const tag = String(stamp).slice(-5);
+
+  await check('curriculum: add course to program semester 1 (201); duplicate 409; semester 9 of an 8-semester program 400; list shows 8 semesters; teacher 403', async () => {
+    const add = await su('POST', '/curriculum', { programId: ctx.progId, catalogCourseId: ctx.catId, semesterNumber: 1 });
+    const dup = await su('POST', '/curriculum', { programId: ctx.progId, catalogCourseId: ctx.catId, semesterNumber: 2 });
+    const c2 = await su('POST', '/courses', { code: `VK${tag}`, title: 'Verify Curriculum Course', facultyId: ctx.facId, departmentId: ctx.depId });
+    ctx.cur2 = c2.data.item?._id;
+    const tooFar = await su('POST', '/curriculum', { programId: ctx.progId, catalogCourseId: ctx.cur2, semesterNumber: 9 });
+    const list = await su('GET', `/curriculum?programId=${ctx.progId}`);
+    const tch = await call('POST', '/academic/curriculum', ctx.teacher, { programId: ctx.progId, catalogCourseId: ctx.cur2, semesterNumber: 1 });
+    const inS1 = list.data.semesters?.[0]?.courses?.some((r) => String(r.course._id) === String(ctx.catId));
+    ctx.curRow = add.data.item?._id;
+    return pass(add.status === 201 && dup.status === 409 && dup.data.code === 'ALREADY_IN_PROGRAM' && tooFar.status === 400 && list.data.semesters?.length === 8 && inS1 && tch.status === 403,
+      `add ${add.status}, dup ${dup.status} ${dup.data.code}, s9 ${tooFar.status}, semesters ${list.data.semesters?.length}, in S1 ${inS1}, teacher ${tch.status}`);
+  });
+
+  await check('curriculum: move a course to semester 2 (PATCH), remove it (DELETE) -> catalog course no longer lists the program', async () => {
+    const add = await su('POST', '/curriculum', { programId: ctx.progId, catalogCourseId: ctx.cur2, semesterNumber: 3 });
+    const mv = await su('PATCH', `/curriculum/${add.data.item?._id}`, { semesterNumber: 2 });
+    const list = await su('GET', `/curriculum?programId=${ctx.progId}`);
+    const inS2 = list.data.semesters?.[1]?.courses?.some((r) => String(r.course._id) === String(ctx.cur2));
+    const del = await su('DELETE', `/curriculum/${add.data.item?._id}`);
+    const cat = await su('GET', `/courses/${ctx.cur2}`);
+    const progs = (cat.data.item?.programIds || []).map((x) => String(x._id || x));
+    return pass(add.status === 201 && mv.status === 200 && inS2 && del.status === 200 && !progs.includes(String(ctx.progId)),
+      `add ${add.status}, move ${mv.status}, in S2 ${inS2}, delete ${del.status}, programIds ${progs.length}`);
+  });
+
+  await check('offer semester: section at program semester 1 gets planned offerings from the curriculum; repeat skips; empty semester -> 400 EMPTY_CURRICULUM', async () => {
+    const d = await su('POST', '/sections', { name: `D-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: ctx.semId, semesterNumber: 1 });
+    const e = await su('POST', '/sections', { name: `E-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: ctx.semId, semesterNumber: 7 });
+    ctx.secD = d.data.item?._id;
+    const first = await su('POST', '/curriculum/offer', { sectionId: ctx.secD });
+    const again = await su('POST', '/curriculum/offer', { sectionId: ctx.secD });
+    const empty = await su('POST', '/curriculum/offer', { sectionId: e.data.item?._id });
+    const offs = await su('GET', `/offerings?sectionId=${ctx.secD}`);
+    return pass(d.data.item?.semesterNumber === 1 && first.status === 201 && first.data.created === 1 && again.data.created === 0 && again.data.skipped === 1
+      && empty.status === 400 && empty.data.code === 'EMPTY_CURRICULUM' && offs.data.items?.some((o) => o.status === 'Planned'),
+      `section ${d.status} sem ${d.data.item?.semesterNumber}, first ${first.status} ${short(first.data)}, again ${short(again.data)}, empty ${empty.status} ${empty.data.code}, offerings ${offs.data.items?.length}`);
+  });
+
+  await check('registration numbers: new students get unique FU-<year>-<program code>-NNNN numbers; section + current semester saved; admin can mark Graduated', async () => {
+    const mk = (who) => call('POST', '/academic/users', ctx.super, { name: `Verify ${who}`, email: email(who), password: PASSWORD, role: 'Student', programId: ctx.progId, sectionId: ctx.secD, currentSemester: 1, mustChangePassword: false });
+    const a = await mk(`reg-a-${tag}`);
+    const b = await mk(`reg-b-${tag}`);
+    const ra = a.data.user?.registrationNo || '';
+    const rb = b.data.user?.registrationNo || '';
+    const re = new RegExp(`^FU-\\d{4}-VP${String(stamp).slice(-6)}-\\d{4}$`, 'i');
+    const grad = await call('PATCH', `/academic/users/${a.data.user?._id}`, ctx.super, { academicStatus: 'Graduated' });
+    return pass(re.test(ra) && re.test(rb) && ra !== rb && String(a.data.user?.sectionId) === String(ctx.secD) && a.data.user?.currentSemester === 1 && grad.data.user?.academicStatus === 'Graduated',
+      `a ${a.status} ${ra}, b ${b.status} ${rb}, section ${a.data.user?.sectionId ? 'set' : 'missing'}, graduate ${grad.status} ${grad.data.user?.academicStatus}`);
+  });
 }
 
 // ---------------------------------------------------------------------------- Phase 2: teaching & learning

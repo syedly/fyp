@@ -1,4 +1,7 @@
-const { Schema, model } = require('mongoose');
+const mongoose = require('mongoose');
+const { Schema, model } = mongoose;
+require('./Counter');
+require('./DegreeProgram');
 const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
 
 /**
@@ -30,6 +33,12 @@ const userSchema = new Schema({
   statusReason: { type: String, trim: true, maxlength: 300, default: '' },
   departmentId: { type: Schema.Types.ObjectId, ref: 'Department', default: null, index: true },
   programId: { type: Schema.Types.ObjectId, ref: 'DegreeProgram', default: null },
+  // Students: university registration number (assigned once, on creation), class section, program semester and standing.
+  registrationNo: { type: String, trim: true, default: undefined },
+  sectionId: { type: Schema.Types.ObjectId, ref: 'ClassSection', default: null },
+  currentSemester: { type: Number, min: 1, max: 20, default: undefined },
+  academicStatus: { type: String, enum: ['Active', 'Graduated', 'Withdrawn', 'Suspended'], default: undefined },
+  graduatedAt: { type: Date, default: undefined },
   status: {
     type: String,
     enum: ['Active', 'Inactive', 'Suspended'],
@@ -44,6 +53,20 @@ const userSchema = new Schema({
   lastActivityDate: { type: Date, default: null },
   totalStudyMinutes: { type: Number, default: 0 },
   createdAt: { type: Date, default: Date.now },
+});
+
+userSchema.index({ registrationNo: 1 }, { unique: true, partialFilterExpression: { registrationNo: { $type: 'string' } } });
+
+// Every new student gets a registration number FU-<year>-<program code>-<0001>, from an atomic counter.
+userSchema.pre('save', async function assignRegistrationNo() {
+  if (!this.isNew || this.role !== 'Student') return;
+  if (!this.academicStatus) this.academicStatus = 'Active';
+  if (!this.currentSemester) this.currentSemester = 1;
+  if (this.registrationNo) return;
+  const year = new Date().getFullYear();
+  const program = this.programId ? await mongoose.model('DegreeProgram').findById(this.programId).select('code').lean() : null;
+  const seq = await mongoose.model('Counter').next(`registration-${year}`);
+  this.registrationNo = `FU-${year}-${program?.code || 'GEN'}-${String(seq).padStart(4, '0')}`;
 });
 
 userSchema.pre('save', function ensureRoles() {

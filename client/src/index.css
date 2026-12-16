@@ -5787,3 +5787,118 @@
   border-color: rgba(13, 143, 132, 0.35) !important;
   color: #0d8f84 !important;
 }
+
+/* ── UMS Phase 7: dashboard layout fixes (grid items must be able to shrink on phones) ── */
+.tdash-mid > *,
+.tdash-metrics > *,
+.tdash-card {
+  min-width: 0;
+}
+
+.tdash-card {
+  overflow-wrap: break-word;
+}
+
+/* Quick links: as many per row as fit, so 7 shortcuts don't leave one alone on a second row. */
+@media (min-width: 1100px) {
+  .tdash-quick {
+    grid-template-columns: repeat(auto-fit, minmax(6.25rem, 1fr));
+  }
+}
+
+.tdash-course-row > .min-w-0 {
+  flex: 1 1 14rem;
+}
+
+.sdash-metric-link {
+  display: block;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.sdash-metric-link:hover,
+.sdash-metric-link:focus-visible {
+  transform: translateY(-2px);
+  border-color: rgba(13, 143, 132, 0.35);
+  box-shadow: 0 12px 26px rgba(13, 143, 132, 0.12);
+}
+
+/* Office widgets fill the row at any width instead of fixed column counts. */
+.adash-widget-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+  gap: 0.75rem;
+}
+
+.tdash-page-actions {
+  flex-wrap: wrap;
+}
+
+/* Student portal: the calendar column is extra on inner pages, so phones and tablets skip it there. */
+@media (max-width: 1099px) {
+  .sdash-right-secondary {
+    display: none !important;
+  }
+}
+
+/* Stat figures inside the dashboard layouts keep "Rs 110,000" on one line and scale with the screen. */
+.tdash-main .feham-stat-value {
+  font-size: clamp(1.2rem, 1.9vw, 1.85rem);
+  white-space: nowrap;
+}
+
+/* Admin pages without a right panel use the full width (the 19.5rem column was reserved even when empty). */
+@media (min-width: 1280px) {
+  .tdash-body.afac-body:not(:has(> .tdash-right)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Right-aligned table figures (amounts, counts) never split across lines. */
+.tdash-card td.text-right,
+.tdash-card th.text-right {
+  white-space: nowrap;
+}
+
+/* Checkbox / radio labels inside admin modals sit on one line with their box (the modal grid rule made them stack). */
+.afac-modal-grid label:has(> input[type='checkbox']),
+.afac-modal-grid label:has(> input[type='radio']) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: #1e2f4d;
+}
+
+.afac-modal-grid label:has(> input[type='checkbox']) input,
+.afac-modal-grid label:has(> input[type='radio']) input {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  accent-color: #0d8f84;
+}
+
+/* Phones: the AI launcher is just the round robot (no label), and pages leave room so it never hides the last button. */
+@media (max-width: 640px) {
+  .feham-fab-label {
+    display: none;
+  }
+}
+
+@media (max-width: 1099px) {
+  .tdash-body,
+  .feham-page {
+    padding-bottom: 5.5rem;
+  }
+}
+
+/* Phones: tables inside a scroll wrapper keep readable columns and scroll sideways instead of squeezing. */
+@media (max-width: 767px) {
+  .overflow-x-auto > table {
+    min-width: 40rem;
+  }
+
+  .overflow-x-auto > table th {
+    white-space: nowrap;
+  }
+}

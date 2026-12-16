@@ -208,7 +208,7 @@ export default function MessagesPage() {
             </ul>
           )}
         </div>
-        <div className="tdash-card">
+        <div className={`tdash-card ${openId ? '' : 'hidden lg:block'}`}>
           {openId ? <Thread id={openId} onChanged={load} /> : <EmptyState title="Choose a conversation">Pick one on the left, or start a new message.</EmptyState>}
         </div>
       </div>

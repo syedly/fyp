@@ -75,25 +75,40 @@ function examItem(e, offeringsById) {
 
 async function student(req, res, next) {
   try {
-    const me = await User.findById(req.user.sub).select('name email departmentId programId createdAt').lean();
-    const enrollments = await CourseEnrollment.find({ studentId: me._id, status: t({ $in: ['Enrolled', 'Completed'] }) })
-      .select('offeringId status sectionId programId semesterId').lean();
-    const offerings = await CourseOffering.find({ _id: t({ $in: enrollments.map((e) => e.offeringId) }) })
-      .populate(OFFERING_POPULATE).lean();
-    const offeringsById = Object.fromEntries(offerings.map((o) => [String(o._id), o]));
+    const sid = req.user.sub;
+    const now = new Date();
+    // Round 1: everything that only needs the student's id.
+    const [me, enrollments, lmsCourses, submissions, transcript, fees, apps, settings, limit] = await Promise.all([
+      User.findById(sid).select('name email departmentId programId sectionId currentSemester registrationNo createdAt').lean(),
+      CourseEnrollment.find({ studentId: sid, status: t({ $in: ['Enrolled', 'Completed'] }) }).select('offeringId status sectionId programId semesterId').lean(),
+      Course.find({ enrolledStudents: sid }).select('title teacherId').populate('teacherId', 'name').lean(),
+      Submission.find({ studentId: sid }).select('assignmentId').lean(),
+      transcriptFor(sid),
+      feeRecordOf({ _id: sid }),
+      Application.find({ studentId: sid }).select('applicationNo type subject status updatedAt').sort({ updatedAt: -1 }).lean(),
+      cachedSettings(),
+      threshold(),
+    ]);
     const current = enrollments.filter((e) => e.status === 'Enrolled');
-
-    const sectionId = current[0]?.sectionId || enrollments[0]?.sectionId || null;
+    const sectionId = me.sectionId || current[0]?.sectionId || enrollments[0]?.sectionId || null;
     const programId = me.programId || current[0]?.programId || null;
-    const [section, program, department] = await Promise.all([
+    const courseIds = lmsCourses.map((c) => c._id);
+
+    // Round 2: what depends on the enrollments and courses.
+    const [offerings, section, program, department, counts, slots, exams, assignments] = await Promise.all([
+      CourseOffering.find({ _id: t({ $in: enrollments.map((e) => e.offeringId) }) }).populate(OFFERING_POPULATE).lean(),
       sectionId ? ClassSection.findById(sectionId).select('name semesterId').populate('semesterId', 'name').lean() : null,
       programId ? DegreeProgram.findById(programId).select('name code departmentId').lean() : null,
       me.departmentId ? Department.findById(me.departmentId).select('name code').lean() : null,
+      attendanceCounts(courseIds),
+      TimetableSlot.find({ courseId: t({ $in: courseIds }) }).populate('teacherId', 'name').sort({ day: 1, time: 1 }).lean(),
+      Exam.find({ offeringId: t({ $in: current.map((e) => e.offeringId) }), endsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
+      Assignment.find({ courseId: t({ $in: courseIds }), dueAt: t({ $gte: now }) }).select('title dueAt courseId').sort({ dueAt: 1 }).limit(20).lean(),
     ]);
     const dept = department || (program?.departmentId ? await Department.findById(program.departmentId).select('name code').lean() : null);
+    const offeringsById = Object.fromEntries(offerings.map((o) => [String(o._id), o]));
 
     // Courses: academic offerings first, then any LMS course the student joined directly.
-    const lmsCourses = await Course.find({ enrolledStudents: me._id }).select('title teacherId').populate('teacherId', 'name').lean();
     const lmsOfOffering = new Set(offerings.map((o) => String(o.lmsCourseId || '')));
     const courses = current.map((e) => offeringsById[String(e.offeringId)]).filter(Boolean).map((o) => ({
       offeringId: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '', creditHours: o.catalogCourseId?.creditHours ?? null,
@@ -105,23 +120,8 @@ async function student(req, res, next) {
       courseId: c._id, onlineClassUrl: '', scheduleNote: '', semester: '', sections: [],
     }));
 
-    const courseIds = lmsCourses.map((c) => c._id);
-    const now = new Date();
-    const [limit, counts, slots, exams, assignments, submissions, transcript, fees, apps, settings] = await Promise.all([
-      threshold(),
-      attendanceCounts(courseIds),
-      TimetableSlot.find({ courseId: t({ $in: courseIds }) }).populate('teacherId', 'name').sort({ day: 1, time: 1 }).lean(),
-      Exam.find({ offeringId: t({ $in: current.map((e) => e.offeringId) }), endsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
-      Assignment.find({ courseId: t({ $in: courseIds }), dueAt: t({ $gte: now }) }).select('title dueAt courseId').sort({ dueAt: 1 }).limit(20).lean(),
-      Submission.find({ studentId: me._id }).select('assignmentId').lean(),
-      transcriptFor(me._id),
-      feeRecordOf({ _id: me._id, name: me.name, email: me.email }),
-      Application.find({ studentId: me._id }).select('applicationNo type subject status updatedAt').sort({ updatedAt: -1 }).lean(),
-      cachedSettings(),
-    ]);
-
     const titleOf = Object.fromEntries(lmsCourses.map((c) => [String(c._id), c.title]));
-    const attendance = lmsCourses.map((c) => ({ courseId: c._id, title: c.title, ...row(counts[String(c._id)], me._id, limit) }));
+    const attendance = lmsCourses.map((c) => ({ courseId: c._id, title: c.title, ...row(counts[String(c._id)], sid, limit) }));
     const held = attendance.reduce((n, a) => n + a.held, 0);
     const attended = attendance.reduce((n, a) => n + a.attended, 0);
     const submitted = new Set(submissions.map((s) => String(s.assignmentId)));
@@ -129,7 +129,7 @@ async function student(req, res, next) {
 
     res.json({
       profile: {
-        name: me.name, email: me.email, joined: me.createdAt,
+        name: me.name, email: me.email, joined: me.createdAt, registrationNo: me.registrationNo || '', currentSemester: me.currentSemester || null,
         program: program ? `${program.code ? `${program.code} · ` : ''}${program.name}` : '',
         department: dept?.name || '', section: section?.name || '', semester: section?.semesterId?.name || offerings[0]?.semesterId?.name || '',
       },
@@ -348,6 +348,23 @@ const WIDGETS = [
   },
 ];
 
+/** Active students per department: the student's own department, else the department of a program they are enrolled in. */
+async function studentDepartments() {
+  const [students, enrolled, programs] = await Promise.all([
+    User.find({ role: 'Student', status: 'Active' }).select('departmentId programId').lean(),
+    CourseEnrollment.aggregate([{ $match: { status: 'Enrolled' } }, { $group: { _id: '$studentId', programId: { $first: '$programId' } } }]),
+    DegreeProgram.find().select('departmentId').lean(),
+  ]);
+  const deptOfProgram = Object.fromEntries(programs.map((p) => [String(p._id), String(p.departmentId)]));
+  const programOf = Object.fromEntries(enrolled.map((e) => [String(e._id), e.programId && String(e.programId)]));
+  const out = {};
+  for (const s of students) {
+    const dep = s.departmentId ? String(s.departmentId) : deptOfProgram[String(s.programId || programOf[String(s._id)] || '')];
+    if (dep) out[dep] = (out[dep] || 0) + 1;
+  }
+  return out;
+}
+
 async function universityStats() {
   const since30d = new Date(Date.now() - 30 * DAY_MS);
   const [students, newStudents, teachers, staff, faculties, departments, programs, catalog, offerings, enrollments, activeSemester, studentsByDept] = await Promise.all([
@@ -362,9 +379,9 @@ async function universityStats() {
     CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }) }),
     CourseEnrollment.countDocuments({ status: 'Enrolled' }),
     Semester.findOne({ status: 'Active' }).select('name startDate endDate').sort({ startDate: -1 }).lean(),
-    User.aggregate([{ $match: { role: 'Student', status: 'Active' } }, { $group: { _id: '$departmentId', n: { $sum: 1 } } }]),
+    studentDepartments(),
   ]);
-  const perDept = Object.fromEntries(studentsByDept.map((r) => [String(r._id), r.n]));
+  const perDept = studentsByDept;
   return {
     students, newStudents, teachers, staff, faculties, departments: departments.length, programs, catalog, offerings, enrollments,
     activeSemester,

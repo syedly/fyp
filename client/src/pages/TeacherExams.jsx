@@ -118,7 +118,7 @@ export default function TeacherExamsPage() {
       <ErrorState message={err} onRetry={load} />
       {!items ? <LoadingState /> : (
         <>
-          <div className="grid sm:grid-cols-3 gap-3 mb-4">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-4">
             <div className="tdash-card"><p className="text-xs text-gray-500">Upcoming exams</p><p className="text-2xl font-bold">{upcoming.length}</p></div>
             <div className="tdash-card"><p className="text-xs text-gray-500">Marks to enter</p><p className="text-2xl font-bold text-amber-700">{toMark.length}</p></div>
             <div className="tdash-card"><p className="text-xs text-gray-500">Published</p><p className="text-2xl font-bold text-emerald-700">{items.filter((e) => e.marksStatus === 'Published').length}</p></div>

@@ -47,6 +47,12 @@ export const createSemester = (body) => apiJSON(`${base}/semesters`, { method: '
 export const updateSemester = (id, body) => apiJSON(`${base}/semesters/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 export const deleteSemester = (id) => apiJSON(`${base}/semesters/${id}`, { method: 'DELETE' });
 
+export const getCurriculum = (programId) => apiJSON(`${base}/curriculum${qs({ programId })}`);
+export const addCurriculumCourse = (body) => apiJSON(`${base}/curriculum`, { method: 'POST', body: JSON.stringify(body) });
+export const updateCurriculumCourse = (id, body) => apiJSON(`${base}/curriculum/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+export const removeCurriculumCourse = (id) => apiJSON(`${base}/curriculum/${id}`, { method: 'DELETE' });
+export const offerSemester = (body) => apiJSON(`${base}/curriculum/offer`, { method: 'POST', body: JSON.stringify(body) });
+
 export const listSections = (p) => apiJSON(`${base}/sections${qs(p)}`);
 export const createSection = (body) => apiJSON(`${base}/sections`, { method: 'POST', body: JSON.stringify(body) });
 export const updateSection = (id, body) => apiJSON(`${base}/sections/${id}`, { method: 'PATCH', body: JSON.stringify(body) });

@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
 import NotificationBell from './comm/NotificationBell';
+import StudentDashLayout from './StudentDashLayout';
 
 function initials(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -10,7 +11,7 @@ function initials(name = '') {
 }
 
 /**
- * Shared authenticated chrome: sticky nav, clear primary actions, user chip.
+ * Shared authenticated chrome. Students get StudentDashLayout (sidebar); others the sticky top nav.
  * Functionality stays in page bodies; this only improves findability / HCI.
  */
 export default function AppShell({
@@ -24,6 +25,12 @@ export default function AppShell({
 }) {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+
+  // Students get the sidebar portal (same look as the teacher and admin dashboards); the sidebar replaces `links`.
+  if (user?.role === 'Student') {
+    const pageActions = (actions || primaryAction) ? <>{actions}{primaryAction}</> : null;
+    return <StudentDashLayout kicker={kicker} title={title} subtitle={subtitle} actions={pageActions}>{children}</StudentDashLayout>;
+  }
 
   return (
     <div className="feham-shell">
