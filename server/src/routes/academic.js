@@ -160,7 +160,7 @@ router.post('/enrollments', requirePermission('admin.enrollment.manage'), valida
 router.patch('/enrollments/:id/drop', requirePermission('admin.enrollment.manage'), withId(), ac.dropEnrollment);
 
 /* Reports */
-router.get('/reports/attendance-shortage', requirePermission('dept.attendance.view', 'admin.reports.view'), validate(
+router.get('/reports/attendance-shortage', requirePermission('dept.attendance.view', 'admin.reports.view', 'admin.attendance.view'), validate(
   query('semesterId').optional().isMongoId().withMessage('must be a valid id'),
   query('offeringId').optional().isMongoId().withMessage('must be a valid id'),
 ), require('../controllers/attendanceController').shortageReport);

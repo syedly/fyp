@@ -10,7 +10,7 @@ const { requirePermission } = require('../middleware/requirePermission');
 const { plainQuery } = require('../middleware/fieldRules');
 const { validate, body, query, idParam, text, oneOf } = require('../middleware/validate');
 const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
-const { APPLICATION_TYPES, CERTIFICATE_TYPES } = require('../models/Application');
+const { APPLICATION_TYPES, CERTIFICATE_TYPES, LEAVE_TYPES } = require('../models/Application');
 const notif = require('../controllers/notificationController');
 const ann = require('../controllers/campusAnnouncementController');
 const msg = require('../controllers/messageController');
@@ -70,6 +70,7 @@ router.delete('/forum/posts/:id', ...member, validate(idParam()), forum.deletePo
 router.post('/applications', ...student, validate(
   oneOf('type', APPLICATION_TYPES), text('subject', { max: 200 }), text('details', { max: 5000 }),
   optDate('fromDate'), optDate('toDate'), oneOf('certificateType', CERTIFICATE_TYPES, { optional: true }),
+  oneOf('leaveType', LEAVE_TYPES, { optional: true }),
   oneOf('office', SUB_ADMIN_OFFICES, { optional: true }),
 ), apps.create);
 router.get('/applications/mine', ...student, apps.mine);

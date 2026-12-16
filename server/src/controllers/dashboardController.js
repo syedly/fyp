@@ -37,6 +37,7 @@ const SupportTicket = require('../models/SupportTicket');
 const LeaveRequest = require('../models/LeaveRequest');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { threshold, attendanceCounts, row } = require('../services/attendanceStats');
+const classAtt = require('../services/classAttendance');
 const { transcriptFor } = require('../services/results');
 const { cachedSettings } = require('../services/settings');
 const { feeRecordOf } = require('./financeController');
@@ -127,22 +128,20 @@ async function student(req, res, next) {
     }));
 
     const titleOf = Object.fromEntries(lmsCourses.map((c) => [String(c._id), c.title]));
-    const attendance = lmsCourses.map((c) => ({ courseId: c._id, title: c.title, ...row(counts[String(c._id)], sid, limit) }));
-    // Makeup classes have their own attendance; it counts towards the course (Approved Leave is not held against the student).
-    for (const m of makeups.filter((x) => x.attendanceTakenAt)) {
-      const mark = (m.attendance || []).find((a) => String(a.studentId) === String(sid));
-      if (mark?.status === 'Approved Leave') continue;
-      const o = offeringsById[String(m.offeringId)];
-      let r = attendance.find((a) => o?.lmsCourseId && String(a.courseId) === String(o.lmsCourseId));
-      if (!r) { r = { courseId: o?.lmsCourseId || null, title: o?.catalogCourseId?.title || 'Course', attended: 0, held: 0 }; attendance.push(r); }
-      r.held += 1;
-      if (['Present', 'Late'].includes(mark?.status)) r.attended += 1;
-      r.makeupHeld = (r.makeupHeld || 0) + 1;
-      r.percent = Math.round((r.attended / r.held) * 100);
-      r.short = r.percent < limit;
-    }
-    const held = attendance.reduce((n, a) => n + a.held, 0);
-    const attended = attendance.reduce((n, a) => n + a.attended, 0);
+    // Official attendance of the current offerings (registers, MAKEUP classes, code check-ins; spec v2 Phase 10),
+    // then any LMS course the student joined directly (code check-ins only).
+    const [entries, policy] = await Promise.all([classAtt.entriesFor(currentIds, { studentIds: [sid] }), classAtt.policy()]);
+    const perOffering = classAtt.summarize(entries, (e) => e.offeringId);
+    const attendance = current.map((e) => offeringsById[String(e.offeringId)]).filter(Boolean).map((o) => {
+      const c = perOffering.get(String(o._id)) || classAtt.emptyCounts();
+      return { courseId: o.lmsCourseId || null, offeringId: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || 'Course', ...classAtt.withPercent(c, policy), makeupHeld: entries.filter((x) => x.kind === 'makeup' && x.offeringId === String(o._id)).length };
+    });
+    lmsCourses.filter((c) => !lmsOfOffering.has(String(c._id))).forEach((c) => attendance.push({ courseId: c._id, title: c.title, ...row(counts[String(c._id)], sid, limit) }));
+    const overallCounts = entries.reduce((c, e) => classAtt.addStatus(c, e.status), classAtt.emptyCounts());
+    const lmsOnly = attendance.filter((a) => !a.offeringId);
+    const ratio = classAtt.ratioOf(overallCounts, policy);
+    const held = ratio.den + lmsOnly.reduce((n, a) => n + a.held, 0);
+    const attended = ratio.num + lmsOnly.reduce((n, a) => n + a.attended, 0);
     const submitted = new Set(submissions.map((s) => String(s.assignmentId)));
     const openApps = apps.filter((a) => ['Submitted', 'InReview'].includes(a.status));
 
@@ -164,7 +163,7 @@ async function student(req, res, next) {
         }),
         ...slots.map((s) => ({ _id: s._id, kind: 'personal', day: s.day, time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '', teacher: s.teacherId?.name || '' })),
       ],
-      attendance: { threshold: limit, overall: held ? Math.round((attended / held) * 100) : null, courses: attendance, short: attendance.filter((a) => a.short).length },
+      attendance: { threshold: limit, policy, overall: held ? Math.round((attended / held) * 1000) / 10 : null, counts: overallCounts, courses: attendance, short: attendance.filter((a) => a.short).length },
       exams: exams.map((e) => examItem(e, offeringsById)),
       assignmentsDue: assignments.filter((a) => !submitted.has(String(a._id))).slice(0, 6)
         .map((a) => ({ _id: a._id, title: a.title, dueAt: a.dueAt, courseId: a.courseId, course: titleOf[String(a.courseId)] || '' })),

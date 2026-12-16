@@ -20,6 +20,7 @@ const { sendCsv } = require('../services/csv');
 const Counter = require('../models/Counter');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const tt = require('../services/timetable');
+const { approvedLeaves, leaveIndex, leaveInfo } = require('../services/classAttendance');
 const { DAY_NAMES, DAY_START, DAY_END, clock, overlaps } = require('../constants/timetable');
 const { statsFor, topicsOf } = require('./syllabusController');
 const { makeupView, SCHEDULE_POP } = require('./timetableController');
@@ -423,16 +424,24 @@ async function getSession(req, res, next) {
       if (String(r?.departmentId || '') !== coordinatorDept(req.authUser)) return fail(res, 404, 'Session not found', 'NOT_FOUND');
     }
     const students = await roster(s.offeringId._id);
-    const marks = new Map((s.attendance || []).map((a) => [String(a.studentId), a.status]));
+    const marks = new Map((s.attendance || []).map((a) => [String(a.studentId), a]));
+    const leaveOn = leaveIndex(await approvedLeaves(students.map((st) => st._id), s.date, s.date));
     const topics = topicsOf(s.offeringId.catalogCourseId);
     const progress = await SyllabusProgress.find({ offeringId: s.offeringId._id }).select('topicId status').lean();
     const status = new Map(progress.map((p) => [String(p.topicId), p.status]));
     res.json({
       item: makeupView(s.toObject()),
-      students: students.map((st) => ({ ...st, status: marks.get(String(st._id)) || null })),
+      students: students.map((st) => {
+        const a = marks.get(String(st._id));
+        const leave = leaveOn(st._id, s.date);
+        if (a?.source === 'override') return { ...st, status: a.status, locked: 'override', override: { reason: a.overrideReason } };
+        if (leave) return { ...st, status: 'Approved Leave', locked: 'leave', leave: leaveInfo(leave) };
+        return { ...st, status: a && a.status !== 'Approved Leave' ? a.status : null, locked: null };
+      }),
       topics: topics.map((tp) => ({ _id: tp._id, title: tp.title, chapter: tp.chapter, week: tp.week, status: status.get(String(tp._id)) || 'Not Started', coveredHere: (s.topicsCovered || []).some((x) => String(x) === String(tp._id)) })),
       notes: s.notes,
       canEdit: access === 'teacher',
+      canOverride: isSuperAdmin(req.authUser),
     });
   } catch (err) { next(err); }
 }
@@ -449,11 +458,22 @@ async function saveAttendance(req, res, next) {
     const allowed = new Set((await roster(s.offeringId._id)).map((st) => String(st._id)));
     const stranger = ids.find((id) => !allowed.has(id));
     if (stranger) return fail(res, 400, 'Only students enrolled in this course can be marked', 'NOT_ENROLLED');
-    // "Approved Leave" is set by the leave system (Phase 10), never by hand; keep any that already exist.
-    if (records.some((x) => x.status === 'Approved Leave')) return fail(res, 400, 'Approved Leave comes from an approved leave application and cannot be set by hand', 'LEAVE_LOCKED');
-    const onLeave = (s.attendance || []).filter((a) => a.status === 'Approved Leave');
-    const leaveIds = new Set(onLeave.map((a) => String(a.studentId)));
-    s.attendance = [...onLeave, ...records.filter((x) => !leaveIds.has(String(x.studentId))).map((x) => ({ studentId: x.studentId, status: x.status }))];
+    // "Approved Leave" comes only from an approved leave application; Super Admin overrides are kept as they are.
+    const leaveOn = leaveIndex(await approvedLeaves([...allowed], s.date, s.date));
+    const locked = new Map();
+    for (const a of s.attendance || []) if (a.source === 'override') locked.set(String(a.studentId), a.toObject());
+    for (const id of allowed) {
+      const leave = !locked.has(id) && leaveOn(id, s.date);
+      if (leave) locked.set(id, { studentId: id, status: 'Approved Leave', source: 'leave', leaveId: leave._id });
+    }
+    for (const x of records) {
+      const lock = locked.get(String(x.studentId));
+      if (lock ? x.status !== lock.status : x.status === 'Approved Leave') {
+        return fail(res, 400, lock ? 'This student\'s attendance is locked (approved leave or a Super Admin decision)' : 'Approved Leave comes from an approved leave application and cannot be set by hand', 'LEAVE_LOCKED');
+      }
+    }
+    const kept = (s.attendance || []).filter((a) => a.source !== 'override' && a.source !== 'leave' && !locked.has(String(a.studentId)) && !ids.includes(String(a.studentId))).map((a) => a.toObject());
+    s.attendance = [...locked.values(), ...kept, ...records.filter((x) => !locked.has(String(x.studentId))).map((x) => ({ studentId: x.studentId, status: x.status, source: 'teacher' }))];
     s.attendanceTakenAt = new Date();
     await s.save();
     const counts = s.attendance.reduce((m, a) => ({ ...m, [a.status]: (m[a.status] || 0) + 1 }), {});

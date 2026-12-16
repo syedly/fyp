@@ -6,6 +6,8 @@ const { requirePermission } = require('../middleware/requirePermission');
 const { plainQuery, str, num, date } = require('../middleware/fieldRules');
 const { validate, body, query, idParam, text, oneOf, intIn } = require('../middleware/validate');
 const h = require('../controllers/hrController');
+const sa = require('../controllers/staffAttendanceController');
+const { STAFF_ATTENDANCE_STATUSES } = require('../models/StaffAttendance');
 
 router.use(requireAuth, plainQuery);
 const staffRules = (optional) => [
@@ -21,6 +23,25 @@ const leaveRules = [oneOf('type', ['Casual', 'Sick', 'Annual', 'Other']), body('
 
 router.get('/me', requireRole('Teacher', 'Admin'), h.myRecord);
 router.post('/me/leaves', requireRole('Teacher', 'Admin'), validate(...leaveRules), h.applyMyLeave);
+const monthQ = query('month').optional({ values: 'falsy' }).matches(/^\d{4}-\d{2}$/).withMessage('must be YYYY-MM');
+router.get('/me/attendance', requireRole('Teacher', 'Admin'), validate(monthQ), sa.myAttendance);
+
+// Staff and teacher attendance (spec v2 Phase 10)
+const categoryQ = oneOf('category', ['Teaching', 'Non-teaching', 'Administrative'], { optional: true, location: query });
+const hhmm = (f) => body(f).optional({ values: 'falsy' }).matches(/^([01]\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM');
+router.get('/attendance', requirePermission('hr.attendance.view', 'hr.attendance.manage'), validate(
+  query('date').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date'), categoryQ, query('departmentId').optional({ values: 'falsy' }).isMongoId(),
+), sa.register);
+router.put('/attendance', requirePermission('hr.attendance.manage'), validate(
+  body('date').isISO8601().withMessage('must be a date'),
+  body('records').isArray({ max: 2000 }).withMessage('must be a list'),
+  body('records.*.staffId').isMongoId().withMessage('must be a valid id'),
+  body('records.*.status').isIn(STAFF_ATTENDANCE_STATUSES).withMessage(`must be one of: ${STAFF_ATTENDANCE_STATUSES.join(', ')}`),
+  hhmm('records.*.checkIn'), hhmm('records.*.checkOut'), str('records.*.remarks', 300),
+), sa.saveRegister);
+router.get('/attendance/report', requirePermission('hr.attendance.view', 'hr.attendance.manage'), validate(
+  monthQ, categoryQ, query('departmentId').optional({ values: 'falsy' }).isMongoId(), oneOf('format', ['csv'], { optional: true, location: query }),
+), sa.monthlyReport);
 
 router.get('/departments', requirePermission('hr.staff.view', 'hr.staff.manage'), h.departments);
 router.get('/staff', requirePermission('hr.staff.view', 'hr.staff.manage'), validate(query('q').optional().isLength({ max: 60 }), oneOf('category', ['Teaching', 'Non-teaching', 'Administrative'], { optional: true, location: query }), oneOf('status', ['Active', 'On Leave', 'Resigned', 'Retired'], { optional: true, location: query })), h.listStaff);

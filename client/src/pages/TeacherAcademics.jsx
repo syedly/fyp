@@ -345,7 +345,7 @@ function MakeupSessionsList({ items, onChanged }) {
 }
 
 /** Teacher marks attendance, then completes the class with the syllabus topics it covered. */
-function SessionWork({ id, onClose, onChanged }) {
+export function SessionWork({ id, onClose, onChanged }) {
   const [data, setData] = useState(null);
   const [marks, setMarks] = useState({});
   const [topics, setTopics] = useState([]);
@@ -363,7 +363,7 @@ function SessionWork({ id, onClose, onChanged }) {
   async function saveMarks() {
     setBusy(true);
     try {
-      const res = await tt.saveAttendance(id, data.students.filter((s) => marks[s._id] !== 'Approved Leave').map((s) => ({ studentId: s._id, status: marks[s._id] })));
+      const res = await tt.saveAttendance(id, data.students.filter((s) => !s.locked).map((s) => ({ studentId: s._id, status: marks[s._id] })));
       setMsg(`Attendance saved · ${Object.entries(res.counts).map(([k, v]) => `${k} ${v}`).join(', ')}`);
       load();
     } catch (e) { setMsg(friendlyError(e)); } finally { setBusy(false); }
@@ -391,7 +391,11 @@ function SessionWork({ id, onClose, onChanged }) {
                 {data.students.map((s) => (
                   <li key={s._id} className="flex flex-wrap items-center justify-between gap-2 text-sm border-b pb-1">
                     <span>{s.name} <span className="tdash-muted text-xs">{s.registrationNo}</span></span>
-                    {marks[s._id] === 'Approved Leave' ? <StatusTag status="Approved Leave" /> : (
+                    {s.locked ? (
+                      <span className="text-right"><StatusTag status={s.status} />
+                        <span className="block text-xs tdash-muted">{s.locked === 'leave' ? `${s.leave?.type}: ${s.leave?.reason}` : `Set by the Super Admin: ${s.override?.reason || ''}`}</span>
+                      </span>
+                    ) : (
                       <span className="tt-chip-row">{['Present', 'Late', 'Absent'].map((st) => (
                         <button key={st} type="button" disabled={!data.canEdit || data.item.status === 'Completed'} className={`tt-chip ${marks[s._id] === st ? 'is-on' : ''}`} onClick={() => setMarks({ ...marks, [s._id]: st })}>{st}</button>
                       ))}</span>

@@ -18,6 +18,11 @@ const makeupSessionSchema = new Schema(
       _id: false,
       studentId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
       status: { type: String, enum: ATTENDANCE_STATUSES, required: true },
+      // 'leave' rows come from an approved leave application; 'override' rows were changed by a Super Admin.
+      source: { type: String, enum: ['teacher', 'leave', 'override'], default: 'teacher' },
+      leaveId: { type: Schema.Types.ObjectId, ref: 'Application', default: null },
+      overriddenBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      overrideReason: { type: String, default: '' },
     }],
     attendanceTakenAt: { type: Date, default: null },
     topicsCovered: [{ type: Schema.Types.ObjectId }],

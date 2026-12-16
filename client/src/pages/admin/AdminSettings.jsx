@@ -42,7 +42,7 @@ export default function AdminSettingsPage() {
     try {
       const body = {
         universityName: s.universityName, universityShortName: s.universityShortName, address: s.address, contactEmail: s.contactEmail || undefined, contactPhone: s.contactPhone,
-        attendanceThreshold: Number(s.attendanceThreshold), passwordPolicy: s.passwordPolicy,
+        attendanceThreshold: Number(s.attendanceThreshold), attendanceLateWeight: Number(s.attendanceLateWeight ?? 100), attendanceLeavePolicy: s.attendanceLeavePolicy || 'Excused', passwordPolicy: s.passwordPolicy,
         libraryLoanDays: Number(s.libraryLoanDays), libraryFinePerDay: Number(s.libraryFinePerDay), libraryMaxBooks: Number(s.libraryMaxBooks), admissionsOpen: !!s.admissionsOpen,
         academicCalendar: s.academicCalendar.filter((ev) => ev.title && ev.startDate).map((ev) => ({ title: ev.title, type: ev.type, startDate: ev.startDate, ...(ev.endDate ? { endDate: ev.endDate } : {}) })),
       };
@@ -72,6 +72,14 @@ export default function AdminSettingsPage() {
             <Section title="Academics" subtitle="The grading scale and passing percentage are managed by the Examination office.">
               <FormGrid>
                 <Field label="Attendance threshold (%)"><input type="number" min="0" max="100" className="feham-field" value={s.attendanceThreshold} onChange={set('attendanceThreshold')} /></Field>
+                <Field label="A Late counts as (% of a class)"><input type="number" min="0" max="100" className="feham-field" value={s.attendanceLateWeight ?? 100} onChange={set('attendanceLateWeight')} /></Field>
+                <Field label="Approved leave in attendance %">
+                  <select className="feham-field" value={s.attendanceLeavePolicy || 'Excused'} onChange={set('attendanceLeavePolicy')}>
+                    <option value="Excused">Excused: left out of the total</option>
+                    <option value="Present">Counted as attended</option>
+                    <option value="Absent">Counted as absent</option>
+                  </select>
+                </Field>
                 <div className="text-sm self-end pb-2">Grading: {s.gradingScale?.length} grades, pass at {s.passingPercent}% · <Link className="text-teal-700 underline" to="/admin/exams?tab=grading">Edit grading scale</Link></div>
               </FormGrid>
             </Section>

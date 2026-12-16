@@ -12,6 +12,7 @@ const Department = require('../models/Department');
 const { nextSimpleId } = require('../services/idGen');
 const { notify } = require('../services/notify');
 const { sendCsv } = require('../services/csv');
+const { applyStaffLeave } = require('./staffAttendanceController');
 
 const t = mongoose.trusted;
 const DAY = 24 * 60 * 60 * 1000;
@@ -127,6 +128,7 @@ async function decideLeave(req, res, next) {
     }
     Object.assign(leave, { status, remarks, decidedBy: req.user.sub, decidedAt: new Date() });
     await leave.save();
+    if (status === 'Approved') await applyStaffLeave(leave, req.user.sub);
     if (staff?.userId) notify(req.app.get('io'), [staff.userId], { type: 'hr', title: `Your ${leave.type.toLowerCase()} leave was ${status.toLowerCase()}`, body: remarks, link: '/hr/me' });
     res.json({ item: leave });
   } catch (err) { next(err); }

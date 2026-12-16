@@ -2,11 +2,11 @@ const SystemSetting = require('../models/SystemSetting');
 const { getSettings } = require('../services/settings');
 
 // Fields every signed-in user may read (university name, attendance threshold...).
-const PUBLIC_FIELDS = ['universityName', 'universityShortName', 'address', 'contactEmail', 'contactPhone', 'attendanceThreshold', 'academicCalendar', 'passwordPolicy', 'libraryLoanDays', 'libraryFinePerDay', 'libraryMaxBooks', 'admissionsOpen'];
+const PUBLIC_FIELDS = ['universityName', 'universityShortName', 'address', 'contactEmail', 'contactPhone', 'attendanceThreshold', 'attendanceLateWeight', 'attendanceLeavePolicy', 'academicCalendar', 'passwordPolicy', 'libraryLoanDays', 'libraryFinePerDay', 'libraryMaxBooks', 'admissionsOpen'];
 // Fields an admin with admin.settings.edit may change (the System Settings module adds more).
 const EDITABLE_FIELDS = [
   'universityName', 'universityShortName', 'address', 'contactEmail', 'contactPhone', 'attendanceThreshold',
-  'passwordPolicy', 'academicCalendar', 'libraryLoanDays', 'libraryFinePerDay', 'libraryMaxBooks', 'admissionsOpen',
+  'attendanceLateWeight', 'attendanceLeavePolicy', 'passwordPolicy', 'academicCalendar', 'libraryLoanDays', 'libraryFinePerDay', 'libraryMaxBooks', 'admissionsOpen',
 ];
 
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));

@@ -3,6 +3,7 @@ const { Schema, model } = require('mongoose');
 const APPLICATION_TYPES = ['Leave', 'Complaint', 'Certificate', 'General'];
 const APPLICATION_STATUSES = ['Submitted', 'InReview', 'Approved', 'Rejected', 'Withdrawn'];
 const CERTIFICATE_TYPES = ['Enrollment', 'Character', 'Transcript', 'Degree', 'Other'];
+const LEAVE_TYPES = ['Sick', 'Family', 'Marriage ceremony', 'Bereavement', 'Emergency', 'Personal', 'Other'];
 
 /**
  * A student's application, routed to one Sub Admin office.
@@ -19,6 +20,9 @@ const applicationSchema = new Schema(
     // Leave
     fromDate: Date,
     toDate: Date,
+    leaveType: { type: String, enum: [...LEAVE_TYPES, null], default: null },
+    // Filled when the leave is approved: how many class registers / makeup sessions were marked Approved Leave.
+    leaveImpact: { classes: Number, makeups: Number, teachers: Number, appliedAt: Date },
     // Certificate
     certificateType: { type: String, enum: [...CERTIFICATE_TYPES, null], default: null },
     status: { type: String, enum: APPLICATION_STATUSES, default: 'Submitted', index: true },
@@ -38,3 +42,4 @@ module.exports = model('Application', applicationSchema);
 module.exports.APPLICATION_TYPES = APPLICATION_TYPES;
 module.exports.APPLICATION_STATUSES = APPLICATION_STATUSES;
 module.exports.CERTIFICATE_TYPES = CERTIFICATE_TYPES;
+module.exports.LEAVE_TYPES = LEAVE_TYPES;

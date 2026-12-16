@@ -2,7 +2,8 @@
  * Reports: department, teacher and student summaries (attendance, results, fees), as JSON, CSV or PDF
  * (?format=csv|pdf). Access: admin.reports.view (all), finance.reports.view (all), dept.reports.view
  * (a Department Coordinator: their own department only).
- * Attendance % = sessions attended / sessions held, over the LMS courses of the offerings in scope.
+ * Attendance % = official attendance (registers, makeup classes, code check-ins) under the attendance policy in
+ * System Settings; see services/classAttendance.
  * CGPA counts a repeated course once (latest result), like the transcript.
  */
 const mongoose = require('mongoose');
@@ -16,7 +17,8 @@ const Exam = require('../models/Exam');
 const FeeVoucher = require('../models/FeeVoucher');
 const User = require('../models/User');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
-const { attendanceCounts, threshold } = require('../services/attendanceStats');
+const { threshold } = require('../services/attendanceStats');
+const ca = require('../services/classAttendance');
 const { voucherView } = require('../services/finance');
 const { transcriptFor } = require('../services/results');
 const { getSettings } = require('../services/settings');
@@ -37,18 +39,31 @@ function scopeOf(user) {
   return user.departmentId ? [String(user.departmentId)] : [];
 }
 
-/** Attendance totals for a set of offerings: { [offeringId]: { held, attended, possible, perStudent: { [sid]: {held, attended} } } } */
+/**
+ * Attendance totals for a set of offerings: { [offeringId]: { held, attended, possible, perStudent: { [sid]: {...} } } }.
+ * held = classes held; attended / possible = weighted attended and counted classes under the policy, so
+ * pct(attended, possible) is the policy percentage. Per student also: counts, percent and short.
+ */
 async function offeringAttendance(offerings, enrollments) {
-  const lmsIds = offerings.map((o) => o.lmsCourseId).filter(Boolean);
-  const counts = lmsIds.length ? await attendanceCounts(lmsIds) : {};
+  const [entries, p] = await Promise.all([ca.entriesFor(offerings.map((o) => o._id)), ca.policy()]);
+  const per = ca.summarize(entries, (e) => `${e.offeringId}|${e.studentId}`);
+  const sessions = ca.summarize(entries, (e) => `${e.offeringId}|${e.kind}|${e.date.toISOString().slice(0, 10)}`);
   const byOffering = {};
   for (const o of offerings) {
-    const c = o.lmsCourseId ? counts[String(o.lmsCourseId)] : null;
-    const studs = enrollments.filter((e) => String(e.offeringId) === String(o._id)).map((e) => String(e.studentId));
-    const per = {};
+    const id = String(o._id);
+    const studs = [...new Set(enrollments.filter((e) => String(e.offeringId) === id).map((e) => String(e.studentId)))];
+    const perStudent = {};
     let attended = 0;
-    for (const s of studs) { const a = c?.attended[s] || 0; per[s] = { held: c?.held || 0, attended: a }; attended += a; }
-    byOffering[String(o._id)] = { held: c?.held || 0, attended, possible: (c?.held || 0) * studs.length, perStudent: per };
+    let possible = 0;
+    for (const s of studs) {
+      const c = per.get(`${id}|${s}`) || ca.emptyCounts();
+      const { num, den } = ca.ratioOf(c, p);
+      perStudent[s] = { ...ca.withPercent(c, p), attendedWeighted: num, possible: den };
+      attended += num;
+      possible += den;
+    }
+    const held = [...sessions.keys()].filter((k) => k.startsWith(`${id}|`)).length;
+    byOffering[id] = { held, attended, possible, perStudent };
   }
   return byOffering;
 }
@@ -184,9 +199,9 @@ async function students(req, res, next) {
       let held = 0; let attended = 0; let short = 0;
       for (const e of mine) {
         const x = att[String(e.offeringId)]?.perStudent[id];
-        if (!x || !x.held) continue;
-        held += x.held; attended += x.attended;
-        if ((x.attended / x.held) * 100 < limit) short += 1;
+        if (!x || !x.possible) continue;
+        held += x.possible; attended += x.attendedWeighted;
+        if (x.percent !== null && x.percent < limit) short += 1;
       }
       const { cgpa, creditsEarned } = cgpaOf(results.filter((r) => String(r.studentId) === id));
       const vs = vouchers.filter((v) => String(v.studentId) === id).map((v) => voucherView(v));
@@ -219,9 +234,9 @@ async function studentDetail(req, res, next) {
       transcriptFor(student._id), feeRecordOf(student), threshold(),
     ]);
     const attendance = enrollments.filter((e) => e.offeringId).map((e) => {
-      const x = att[String(e.offeringId._id)]?.perStudent[String(student._id)] || { held: 0, attended: 0 };
-      const percent = x.held ? Math.round((x.attended / x.held) * 100) : null;
-      return { code: e.offeringId.catalogCourseId?.code, title: e.offeringId.catalogCourseId?.title, status: e.offeringId.status, held: x.held, attended: x.attended, percent, short: percent != null && percent < limit };
+      const x = att[String(e.offeringId._id)]?.perStudent[String(student._id)] || { held: 0, attended: 0, percent: null };
+      return { code: e.offeringId.catalogCourseId?.code, title: e.offeringId.catalogCourseId?.title, status: e.offeringId.status, held: x.held, attended: x.attended,
+        present: x.present || 0, late: x.late || 0, absent: x.absent || 0, leave: x.leave || 0, percent: x.percent, short: x.percent != null && x.percent < limit };
     });
     res.json({ student, program: enrollments[0]?.programId || null, attendance, threshold: limit, transcript, fees: { totals: fees.totals, vouchers: fees.vouchers.map((v) => ({ _id: v._id, voucherNo: v.voucherNo, title: v.title, payable: v.payable, paidAmount: v.paidAmount, outstanding: v.outstanding, displayStatus: v.displayStatus, dueDate: v.dueDate })) } });
   } catch (err) { next(err); }

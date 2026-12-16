@@ -4,6 +4,8 @@ const Course = require('../models/Course');
 const User = require('../models/User');
 const CourseOffering = require('../models/CourseOffering');
 const { threshold, attendanceCounts, row } = require('../services/attendanceStats');
+const ca = require('../services/classAttendance');
+const { hasPermission } = require('../constants/permissions');
 
 function randomCode() {
   return String(Math.floor(1000 + Math.random() * 9000));
@@ -156,35 +158,36 @@ async function myAttendance(req, res, next) {
   } catch (err) { next(err); }
 }
 
-// Admin report: students below the threshold in academic offerings (optionally one offering / semester).
+// Admin report: students below the threshold in academic offerings (optionally one offering / semester), from the
+// official attendance (registers, makeup classes, code check-ins) under the attendance policy. A Department
+// Coordinator sees only their department.
 async function shortageReport(req, res, next) {
   try {
-    const q = { lmsCourseId: mongoose.trusted({ $ne: null }), status: mongoose.trusted({ $nin: ['Cancelled', 'Archived'] }) };
+    const q = { status: mongoose.trusted({ $nin: ['Cancelled', 'Archived'] }) };
     if (req.query.semesterId) q.semesterId = req.query.semesterId;
     if (req.query.offeringId) q._id = req.query.offeringId;
-    const offerings = await CourseOffering.find(q).select('offeringId lmsCourseId catalogCourseId teacherId')
-      .populate('catalogCourseId', 'code title').populate('teacherId', 'name').lean();
-    const courses = await Course.find({ _id: mongoose.trusted({ $in: offerings.map((o) => o.lmsCourseId) }) }).select('enrolledStudents').lean();
-    const [limit, counts] = await Promise.all([threshold(), attendanceCounts(courses.map((c) => c._id))]);
-    const studentsById = {};
-    const allIds = [...new Set(courses.flatMap((c) => c.enrolledStudents.map(String)))];
-    (await User.find({ _id: mongoose.trusted({ $in: allIds }) }).select('name email').lean()).forEach((u) => { studentsById[String(u._id)] = u; });
-    const enrolledBy = Object.fromEntries(courses.map((c) => [String(c._id), c.enrolledStudents.map(String)]));
-    const rows = [];
-    for (const o of offerings) {
-      const c = counts[String(o.lmsCourseId)];
-      if (!c) continue;
-      for (const sid of enrolledBy[String(o.lmsCourseId)] || []) {
-        const r = row(c, sid, limit);
-        if (!r.short) continue;
-        rows.push({
-          offeringId: o.offeringId, course: `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim(), teacher: o.teacherId?.name || '',
-          student: { _id: sid, name: studentsById[sid]?.name, email: studentsById[sid]?.email }, ...r,
-        });
-      }
+    let offerings = await CourseOffering.find(q).select('offeringId catalogCourseId teacherId programId')
+      .populate('catalogCourseId', 'code title departmentId').populate('teacherId', 'name').populate('programId', 'departmentId').lean();
+    const me = req.authUser;
+    if (me?.adminType === 'DepartmentCoordinator' && !hasPermission(me, 'admin.reports.view', 'admin.attendance.view')) {
+      const dep = String(me.departmentId || '');
+      offerings = offerings.filter((o) => [o.catalogCourseId?.departmentId, o.programId?.departmentId].some((d) => d && String(d) === dep));
     }
-    rows.sort((a, b) => a.percent - b.percent);
-    res.json({ threshold: limit, items: rows });
+    const [entries, p] = await Promise.all([ca.entriesFor(offerings.map((o) => o._id)), ca.policy()]);
+    const per = ca.summarize(entries, (e) => `${e.offeringId}|${e.studentId}`);
+    const shortRows = [...per.entries()].map(([k, c]) => [k, ca.withPercent(c, p)]).filter(([, r]) => r.short);
+    const studentIds = [...new Set(shortRows.map(([k]) => k.split('|')[1]))];
+    const studentsById = Object.fromEntries((await User.find({ _id: mongoose.trusted({ $in: studentIds }) }).select('name email registrationNo').lean()).map((u) => [String(u._id), u]));
+    const byId = new Map(offerings.map((o) => [String(o._id), o]));
+    const rows = shortRows.map(([k, r]) => {
+      const [oid, sid] = k.split('|');
+      const o = byId.get(oid);
+      return {
+        offeringId: o?.offeringId, offering: oid, course: `${o?.catalogCourseId?.code || ''} ${o?.catalogCourseId?.title || ''}`.trim(), teacher: o?.teacherId?.name || '',
+        student: { _id: sid, name: studentsById[sid]?.name, email: studentsById[sid]?.email, registrationNo: studentsById[sid]?.registrationNo || '' }, ...r,
+      };
+    }).sort((a, b) => a.percent - b.percent);
+    res.json({ threshold: p.threshold, policy: p, items: rows });
   } catch (err) { next(err); }
 }
 

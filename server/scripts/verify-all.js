@@ -401,7 +401,8 @@ async function runChecks() {
   await phase6Checks(ctx, { email, login, stamp });
   await phase7Checks(ctx, { email, login });
   await phase8Checks(ctx, { email, stamp });
-  await phase9Checks(ctx, { stamp });
+  const p9 = await phase9Checks(ctx, { stamp });
+  await phase10Checks(ctx, p9);
 }
 
 // ---------------------------------------------------------------------------- Phase 8: curriculum + registration numbers
@@ -673,6 +674,130 @@ async function phase9Checks(ctx, { stamp }) {
     const s = c.data.semesters?.[0];
     return pass(off.status === 200 && off.data.affected?.regular?.some((x) => String(x.offeringId) === String(p.o2)) && s?.weeks?.length === 14 && s.current?.week === 2 && s.holidays?.[0]?.date === iso(p.holiday),
       `deactivate ${off.status} affected ${off.data.affected?.regular?.length}, weeks ${s?.weeks?.length}, current week ${s?.current?.week} (${s?.current?.period}), holiday ${s?.holidays?.[0]?.date}`);
+  });
+  return p;
+}
+
+// ---------------------------------------------------------------------------- Spec v2 Phase 10: attendance
+
+async function phase10Checks(ctx, p) {
+  const ca = (m, path, tok, b, opts) => call(m, `/class-attendance${path}`, tok, b, opts);
+  const DAY = 86400000;
+  const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+  const iso = (d) => d.toISOString().slice(0, 10);
+  // o1 meets on Tuesdays (slot 1) since the Phase 9 move; the semester started 7 days ago.
+  let last = today;
+  while (last.getUTCDay() !== 2) last = new Date(last.getTime() - DAY);
+  let nextTue = new Date(today.getTime() + DAY);
+  while (nextTue.getUTCDay() !== 2) nextTue = new Date(nextTue.getTime() + DAY);
+  const q = { last: iso(last), next: iso(nextTue) };
+  const put = (records, extra = {}, tok = ctx.teacher) => ca('PUT', '/sheet', tok, { offeringId: p.o1, date: q.last, records, ...extra });
+
+  await check('class register: teacher\'s classes list o1 on its Tuesday; wrong weekday 409; other teacher 404; student 403; outsider / duplicate / Approved Leave by hand 400; submit with a student unmarked 400 INCOMPLETE; draft then submit (Present 1, Absent 1); future 409', async () => {
+    const list = await ca('GET', `/classes?date=${q.last}`, ctx.teacher);
+    const wrong = await ca('GET', `/sheet?offeringId=${p.o1}&date=${iso(new Date(last.getTime() + DAY))}`, ctx.teacher);
+    const other = await ca('GET', `/sheet?offeringId=${p.o1}&date=${q.last}`, ctx.teacher2);
+    const stu = await ca('GET', `/sheet?offeringId=${p.o1}&date=${q.last}`, ctx.s1);
+    const outsider = await put([{ studentId: ctx.ids.outsider, status: 'Present' }]);
+    const dup = await put([{ studentId: ctx.ids.s1, status: 'Present' }, { studentId: ctx.ids.s1, status: 'Late' }]);
+    const leave = await put([{ studentId: ctx.ids.s1, status: 'Approved Leave' }]);
+    const partial = await put([{ studentId: ctx.ids.s1, status: 'Present' }], { submit: true });
+    const draft = await put([{ studentId: ctx.ids.s1, status: 'Present' }]);
+    const done = await put([{ studentId: ctx.ids.s2, status: 'Absent' }], { submit: true });
+    const future = await ca('PUT', '/sheet', ctx.teacher, { offeringId: p.o1, date: q.next, records: [{ studentId: ctx.ids.s1, status: 'Present' }] });
+    const row = list.data.classes?.find((c) => String(c.offering?._id) === String(p.o1));
+    return pass(list.status === 200 && row?.kind === 'regular' && wrong.status === 409 && wrong.data.code === 'NOT_A_CLASS_DAY' && other.status === 404 && stu.status === 403
+      && outsider.data.code === 'NOT_ENROLLED' && dup.data.code === 'DUPLICATE_STUDENT' && leave.data.code === 'LEAVE_LOCKED' && partial.data.code === 'INCOMPLETE'
+      && draft.data.register?.status === 'Draft' && done.data.register?.status === 'Submitted' && done.data.counts?.Present === 1 && done.data.counts?.Absent === 1 && future.data.code === 'TOO_EARLY',
+      `classes ${list.status} o1 ${row?.time}, wrong day ${wrong.data.code}, teacher2 ${other.status}, student ${stu.status}, outsider ${outsider.data.code}, dup ${dup.data.code}, leave ${leave.data.code}, partial ${partial.data.code}, draft ${draft.data.register?.status}, submit ${done.data.register?.status} ${short(done.data.counts)}, future ${future.data.code}`);
+  });
+
+  await check('leave -> attendance: s1 applies for sick leave on o1\'s last and next Tuesday; on approval both registers show Approved Leave (impact 3 classes: o1 twice + the Monday class of o2, 2 teachers), the teacher is notified, sees the reason, and cannot change it (400 LEAVE_LOCKED)', async () => {
+    const app = await call('POST', '/applications', ctx.s1, { type: 'Leave', leaveType: 'Sick', subject: 'Fever', details: 'Doctor advised rest for a week.', fromDate: q.last, toDate: q.next });
+    const ok = await call('PATCH', `/applications/${app.data.application?._id}`, ctx.super, { status: 'Approved' });
+    const n = await call('GET', '/notifications', ctx.teacher);
+    const sheet = await ca('GET', `/sheet?offeringId=${p.o1}&date=${q.last}`, ctx.teacher);
+    const s1row = sheet.data.rows?.find((r) => String(r.student?._id) === String(ctx.ids.s1));
+    const ahead = await ca('GET', `/sheet?offeringId=${p.o1}&date=${q.next}`, ctx.teacher);
+    const aheadRow = ahead.data.rows?.find((r) => String(r.student?._id) === String(ctx.ids.s1));
+    const change = await put([{ studentId: ctx.ids.s1, status: 'Absent' }]);
+    const same = await put([{ studentId: ctx.ids.s1, status: 'Approved Leave' }, { studentId: ctx.ids.s2, status: 'Absent' }]);
+    p.leaveApp = app.data.application?._id;
+    return pass(app.status === 201 && app.data.application?.leaveType === 'Sick' && ok.status === 200 && ok.data.application?.leaveImpact?.classes === 3 && ok.data.application?.leaveImpact?.teachers === 2
+      && n.data.notifications?.some((x) => x.type === 'attendance' && /approved leave/i.test(x.title))
+      && s1row?.status === 'Approved Leave' && s1row.locked === 'leave' && s1row.leave?.type === 'Sick' && s1row.leave?.reason === 'Fever' && aheadRow?.status === 'Approved Leave'
+      && change.status === 400 && change.data.code === 'LEAVE_LOCKED' && same.status === 200,
+      `apply ${app.status} ${app.data.application?.leaveType}, approve ${ok.status} impact ${short(ok.data.application?.leaveImpact)}, s1 ${s1row?.status}/${s1row?.locked} ${s1row?.leave?.type}: ${s1row?.leave?.reason}, next Tuesday ${aheadRow?.status}, teacher change ${change.data.code}, unchanged resave ${same.status}`);
+  });
+
+  await check('Super Admin override: teacher 403; no reason 400; Super Admin sets s1 Present (from Approved Leave), logged on the register; the teacher can\'t change the overridden row', async () => {
+    const body = { offeringId: p.o1, date: q.last, studentId: ctx.ids.s1, status: 'Present', reason: 'Student attended; leave started after class' };
+    const tch = await ca('PATCH', '/override', ctx.teacher, body);
+    const coord = await ca('PATCH', '/override', ctx.hr, body);
+    const bare = await ca('PATCH', '/override', ctx.super, { ...body, reason: '' });
+    const ok = await ca('PATCH', '/override', ctx.super, body);
+    const sheet = await ca('GET', `/sheet?offeringId=${p.o1}&date=${q.last}`, ctx.super);
+    const row = sheet.data.rows?.find((r) => String(r.student?._id) === String(ctx.ids.s1));
+    const change = await put([{ studentId: ctx.ids.s1, status: 'Late' }]);
+    return pass(tch.status === 403 && coord.status === 403 && bare.status === 400 && ok.status === 200 && ok.data.from === 'Approved Leave' && row?.status === 'Present' && row.locked === 'override'
+      && sheet.data.register?.overrides?.length === 1 && sheet.data.canOverride === true && change.data.code === 'LEAVE_LOCKED',
+      `teacher ${tch.status}, HR admin ${coord.status}, no reason ${bare.status}, override ${ok.status} ${ok.data.from} -> ${ok.data.to}, row ${row?.status}/${row?.locked}, log ${sheet.data.register?.overrides?.length}, teacher change ${change.data.code}`);
+  });
+
+  await check('percentages: o1 summary (s1 100 %, s2 50 % short: register Absent + makeup Late); Late counted as half -> s2 25 %; bad leave policy 400; student /my shows subjects, months, day log and approved leave; shortage report lists s2', async () => {
+    const sum = await ca('GET', `/offerings/${p.o1}/summary`, ctx.teacher);
+    const pct = (r, id) => r.data.students?.find((s) => String(s._id) === String(id))?.percent;
+    await call('PATCH', '/settings', ctx.super, { attendanceLateWeight: 50 });
+    const half = await ca('GET', `/offerings/${p.o1}/summary`, ctx.teacher);
+    const bad = await call('PATCH', '/settings', ctx.super, { attendanceLeavePolicy: 'Sometimes' });
+    await call('PATCH', '/settings', ctx.super, { attendanceLateWeight: 100 });
+    const my = await ca('GET', '/my', ctx.s1);
+    const subj = my.data.subjects?.find((s) => String(s._id) === String(p.o1));
+    const shortage = await call('GET', `/academic/reports/attendance-shortage?offeringId=${p.o1}`, ctx.super);
+    const csv = await ca('GET', `/offerings/${p.o1}/summary?format=csv`, ctx.teacher, undefined, { raw: true });
+    return pass(sum.status === 200 && pct(sum, ctx.ids.s1) === 100 && pct(sum, ctx.ids.s2) === 50 && sum.data.shortCount === 1 && pct(half, ctx.ids.s2) === 25 && bad.status === 400
+      && my.status === 200 && subj?.percent === 100 && my.data.months?.length >= 1 && my.data.log?.length >= 2 && my.data.leaves?.[0]?.type === 'Sick'
+      && shortage.data.items?.some((r) => String(r.student?._id) === String(ctx.ids.s2) && r.percent === 50) && csv.status === 200 && csv.data.toString().includes('Attendance %'),
+      `s1 ${pct(sum, ctx.ids.s1)} %, s2 ${pct(sum, ctx.ids.s2)} % (short ${sum.data.shortCount}), late=50 % -> s2 ${pct(half, ctx.ids.s2)} %, bad policy ${bad.status}, my ${subj?.percent} % months ${my.data.months?.length} log ${my.data.log?.length} leave ${my.data.leaves?.[0]?.type}, shortage ${shortage.data.items?.length}, csv ${csv.status}`);
+  });
+
+  await check('office reports: daily (o1 register Submitted), subject-wise, monthly, semester and teacher registers; CSV; student 403, teacher 403', async () => {
+    const r = (qs, tok = ctx.super, opts) => ca('GET', `/report?${qs}`, tok, undefined, opts);
+    const daily = await r(`view=daily&date=${q.last}`);
+    const subject = await r(`view=subject&semesterId=${p.sem}`);
+    const monthly = await r(`view=monthly&month=${q.last.slice(0, 7)}`);
+    const sem = await r(`view=semester&semesterId=${p.sem}`);
+    const teachers = await r(`view=teachers&month=${q.last.slice(0, 7)}`);
+    const csv = await r(`view=daily&date=${q.last}&format=csv`, ctx.super, { raw: true });
+    const [stu, tch] = await Promise.all([r('view=daily', ctx.s1), r('view=daily', ctx.teacher)]);
+    const d = daily.data.items?.find((i) => String(i.offering?._id) === String(p.o1));
+    const s = subject.data.items?.find((i) => String(i.offering?._id) === String(p.o1));
+    const t = teachers.data.items?.find((i) => String(i.teacher?._id) === String(ctx.ids.teacher));
+    return pass(daily.status === 200 && d?.register === 'Submitted' && s?.classesHeld >= 2 && monthly.data.items?.some((x) => String(x._id) === String(ctx.ids.s2))
+      && sem.data.items?.length >= 2 && t?.taken >= 1 && csv.status === 200 && csv.data.toString().includes('Register') && stu.status === 403 && tch.status === 403,
+      `daily ${daily.status} o1 ${d?.register}, subject held ${s?.classesHeld}, monthly ${monthly.data.items?.length}, semester ${sem.data.items?.length}, teacher registers ${t?.taken}/${t?.scheduled}, csv ${csv.status}, student ${stu.status}, teacher ${tch.status}`);
+  });
+
+  await check('staff attendance: HR marks the teacher Present (check-in 09:00); future 409; teacher 403; approved staff leave shows On Leave and HR can\'t change it; Super Admin needs a reason; monthly report and the teacher\'s own month', async () => {
+    const staff = await call('GET', '/hr/staff?q=Verify Teacher', ctx.hr);
+    const sid = staff.data.items?.[0]?._id;
+    const tomorrow = iso(new Date(today.getTime() + (today.getUTCDay() === 6 ? 2 : 1) * DAY));
+    const mark = await call('PUT', '/hr/attendance', ctx.hr, { date: iso(today), records: [{ staffId: sid, status: 'Present', checkIn: '09:00' }] });
+    const future = await call('PUT', '/hr/attendance', ctx.hr, { date: tomorrow, records: [{ staffId: sid, status: 'Present' }] });
+    const tch = await call('PUT', '/hr/attendance', ctx.teacher, { date: iso(today), records: [{ staffId: sid, status: 'Absent' }] });
+    const lv = await call('POST', '/hr/leaves', ctx.hr, { staffId: sid, type: 'Casual', from: iso(today), to: tomorrow, reason: 'Personal work' });
+    const ap = await call('PATCH', `/hr/leaves/${lv.data.item?._id}`, ctx.hr, { status: 'Approved' });
+    const reg = await call('GET', `/hr/attendance?date=${iso(today)}&category=Teaching`, ctx.hr);
+    const row = reg.data.rows?.find((x) => String(x.staff?._id) === String(sid));
+    const hrChange = await call('PUT', '/hr/attendance', ctx.hr, { date: iso(today), records: [{ staffId: sid, status: 'Present' }] });
+    const supBare = await call('PUT', '/hr/attendance', ctx.super, { date: iso(today), records: [{ staffId: sid, status: 'Present' }] });
+    const sup = await call('PUT', '/hr/attendance', ctx.super, { date: iso(today), records: [{ staffId: sid, status: 'Present', remarks: 'Leave cancelled by phone' }] });
+    const rep = await call('GET', `/hr/attendance/report?month=${iso(today).slice(0, 7)}`, ctx.hr);
+    const mine = await call('GET', `/hr/me/attendance?month=${iso(today).slice(0, 7)}`, ctx.teacher);
+    const repRow = rep.data.items?.find((x) => String(x.staff?._id) === String(sid));
+    return pass(mark.status === 200 && future.data.code === 'TOO_EARLY' && tch.status === 403 && ap.data.item?.status === 'Approved' && row?.status === 'On Leave' && row.locked === 'leave'
+      && hrChange.data.code === 'LEAVE_LOCKED' && supBare.data.code === 'REASON_REQUIRED' && sup.status === 200 && repRow?.present >= 1 && mine.data.days?.some((x) => x.date === iso(today) && x.status === 'Present'),
+      `mark ${mark.status}, future ${future.data.code}, teacher ${tch.status}, leave ${ap.data.item?.status}, register ${row?.status}/${row?.locked}, HR change ${hrChange.data.code}, super w/o reason ${supBare.data.code}, super ${sup.status}, report present ${repRow?.present} (${repRow?.percent} %), teacher sees ${mine.data.days?.length} day(s)`);
   });
 }
 
@@ -1547,6 +1672,7 @@ async function phase1Checks(ctx, { email, login }) {
     await call('PATCH', `/academic/faculties/${fid}`, ctx.super, { deanName: 'Dr Verify' });
     await call('DELETE', `/academic/faculties/${fid}`, ctx.super);
     await login('s1', 'WrongPassword1');
+    await new Promise((r) => setTimeout(r, 500)); // the failed-login audit entry is written after the response
     await settle();
     const [trail, users, failed, onlyFailed, csv] = await Promise.all([
       call('GET', `/audit-logs?resource=academic/faculties&search=${fid}`, ctx.super),

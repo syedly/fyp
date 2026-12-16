@@ -14,6 +14,10 @@ const systemSettingSchema = new Schema(
     contactPhone: { type: String, default: '' },
     // A student below this attendance percentage in a course is flagged as "short".
     attendanceThreshold: { type: Number, default: 75, min: 0, max: 100 },
+    // Attendance policy: how much a Late counts as attended (100 = fully), and how Approved Leave is treated:
+    // Excused = left out of the total, Present = counted as attended, Absent = counted against the student.
+    attendanceLateWeight: { type: Number, default: 100, min: 0, max: 100 },
+    attendanceLeavePolicy: { type: String, enum: ['Excused', 'Present', 'Absent'], default: 'Excused' },
     // Letter grades: a percentage at or above minPercent gets that grade (highest first). See services/results.
     gradingScale: {
       type: [{ _id: false, grade: { type: String, required: true }, minPercent: { type: Number, required: true, min: 0, max: 100 }, gradePoints: { type: Number, required: true, min: 0, max: 4 } }],

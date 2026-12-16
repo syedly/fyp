@@ -38,6 +38,7 @@ const dashboardRoutes = require('./routes/dashboard');
 const timetableRoutes = require('./routes/timetable');
 const makeupRoutes = require('./routes/makeup');
 const syllabusRoutes = require('./routes/syllabus');
+const classAttendanceRoutes = require('./routes/classAttendance');
 
 const app = express();
 
@@ -95,6 +96,7 @@ app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/timetable', timetableRoutes);
 app.use('/api/makeup', makeupRoutes);
 app.use('/api/syllabus', syllabusRoutes);
+app.use('/api/class-attendance', classAttendanceRoutes);
 app.use('/api', courseworkRoutes);
 app.use('/api', communicationRoutes);
 

@@ -7,6 +7,7 @@ import { ErrorState } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ums from '../../lib/umsStore';
+import { StaffMonthly, StaffRegister } from '../../components/attendance/StaffAttendance';
 
 const CATEGORIES = ['Teaching', 'Non-teaching', 'Administrative'];
 const STATUSES = ['Active', 'On Leave', 'Resigned', 'Retired'];
@@ -95,6 +96,7 @@ export default function AdminHRPage() {
   const { toast, flash } = useFlash();
   const manage = can('hr.staff.manage');
   const review = can('hr.leave.review');
+  const markAttendance = can('hr.attendance.manage');
   const load = useCallback(() => ums.staff(filters).then(setData).catch((e) => setErr(friendlyError(e))), [filters]);
   const loadLeaves = useCallback(() => ums.staffLeaves({ status: leaveStatus }).then(setLeaves).catch((e) => setErr(friendlyError(e))), [leaveStatus]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
@@ -130,7 +132,7 @@ export default function AdminHRPage() {
 
   return (
     <AcademicShell>
-      <PageHead title="Human Resources" subtitle="Staff records and staff leave."
+      <PageHead title="Human Resources" subtitle="Staff records, staff leave and staff attendance (teaching staff = teacher attendance)."
         actions={<>
           <button type="button" className="tdash-btn-ghost" onClick={() => ums.exportStaff().catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>
           {tab === 'staff' && manage && <PrimaryAdd label="Add staff" onClick={() => setEditing('new')} />}
@@ -143,10 +145,10 @@ export default function AdminHRPage() {
         </div>
       )}
       <div className="feham-tabs mb-4" role="tablist">
-        {[['staff', 'Staff records'], ['leave', 'Leave']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => setParams(k === 'staff' ? {} : { tab: k })}>{l}</button>)}
+        {[['staff', 'Staff records'], ['leave', 'Leave'], ['attendance', 'Attendance register'], ['monthly', 'Monthly attendance']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => setParams(k === 'staff' ? {} : { tab: k })}>{l}</button>)}
       </div>
       <ErrorState message={err} />
-      {tab === 'staff' ? (
+      {tab === 'attendance' ? <StaffRegister canMark={markAttendance} flash={flash} /> : tab === 'monthly' ? <StaffMonthly /> : tab === 'staff' ? (
         <>
           <div className="flex flex-wrap gap-2 mb-3">
             <input className="feham-field max-w-xs" placeholder="Search name, email, ID, designation" value={filters.q} onChange={(e) => setFilters((f) => ({ ...f, q: e.target.value }))} />

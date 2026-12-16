@@ -5,6 +5,7 @@ import AppShell from '../components/AppShell';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import { friendlyError } from '../lib/api';
 import * as comm from '../lib/commStore';
+import { LEAVE_TYPES } from '../lib/attendanceStore';
 
 const TYPES = {
   Leave: 'Leave from classes (goes to Student Affairs)',
@@ -15,7 +16,7 @@ const TYPES = {
 const CERTS = ['Enrollment', 'Character', 'Transcript', 'Degree', 'Other'];
 
 function NewApplication({ onDone, onCancel }) {
-  const [f, setF] = useState({ type: 'Leave', subject: '', details: '', fromDate: '', toDate: '', certificateType: 'Enrollment', office: 'Student Affairs' });
+  const [f, setF] = useState({ type: 'Leave', leaveType: 'Sick', subject: '', details: '', fromDate: '', toDate: '', certificateType: 'Enrollment', office: 'Student Affairs' });
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -23,7 +24,7 @@ function NewApplication({ onDone, onCancel }) {
     e.preventDefault();
     setSaving(true); setErr('');
     const b = { type: f.type, subject: f.subject, details: f.details };
-    if (f.type === 'Leave') Object.assign(b, { fromDate: f.fromDate, toDate: f.toDate });
+    if (f.type === 'Leave') Object.assign(b, { fromDate: f.fromDate, toDate: f.toDate, leaveType: f.leaveType });
     if (f.type === 'Certificate') b.certificateType = f.certificateType;
     if (f.type === 'Complaint' || f.type === 'General') b.office = f.office;
     try { const r = await comm.submitApplication(b); onDone(r.application); } catch (e2) { setErr(friendlyError(e2)); } finally { setSaving(false); }
@@ -38,6 +39,8 @@ function NewApplication({ onDone, onCancel }) {
         </label>
         {f.type === 'Leave' && (
           <div className="grid grid-cols-2 gap-2">
+            <label className="text-sm col-span-2">Leave type<select className="feham-field mt-1" value={f.leaveType} onChange={set('leaveType')}>{LEAVE_TYPES.map((t) => <option key={t}>{t}</option>)}</select>
+              <span className="text-xs text-gray-500">When approved, every class in these dates is marked Approved Leave and your teachers see the reason.</span></label>
             <label className="text-sm">From<input type="date" required className="feham-field mt-1" value={f.fromDate} onChange={set('fromDate')} /></label>
             <label className="text-sm">To<input type="date" required min={f.fromDate} className="feham-field mt-1" value={f.toDate} onChange={set('toDate')} /></label>
           </div>
@@ -100,7 +103,8 @@ export default function StudentApplicationsPage() {
                 <span className={`text-xs font-semibold px-2 py-0.5 rounded-full h-fit ${comm.APP_STATUS_STYLE[a.status]}`}>{comm.statusLabel(a.status)}</span>
               </summary>
               <div className="mt-3 text-sm text-gray-700 space-y-2">
-                {a.type === 'Leave' && <p><strong>Dates:</strong> {new Date(a.fromDate).toLocaleDateString()} – {new Date(a.toDate).toLocaleDateString()}</p>}
+                {a.type === 'Leave' && <p><strong>Dates:</strong> {new Date(a.fromDate).toLocaleDateString()} – {new Date(a.toDate).toLocaleDateString()}{a.leaveType ? ` · ${a.leaveType}` : ''}</p>}
+                {a.leaveImpact?.appliedAt && <p className="text-xs text-gray-600">Attendance updated: {a.leaveImpact.classes} class(es) and {a.leaveImpact.makeups} makeup class(es) marked Approved Leave.</p>}
                 <p className="whitespace-pre-wrap">{a.details}</p>
                 {a.remarks && <p className="p-2 rounded bg-gray-50"><strong>Office remarks:</strong> {a.remarks}</p>}
                 <ol className="text-xs text-gray-500 border-l-2 border-gray-200 pl-3 space-y-1">

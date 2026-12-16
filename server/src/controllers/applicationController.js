@@ -13,6 +13,8 @@ const mongoose = require('mongoose');
 const Application = require('../models/Application');
 const { SUB_ADMIN_OFFICES, hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { notify, officeStaff } = require('../services/notify');
+const { applyApprovedLeave } = require('../services/classAttendance');
+const User = require('../models/User');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json(code ? { error, code } : { error });
@@ -33,7 +35,7 @@ const officesOf = (u) => (isDesk(u) ? SUB_ADMIN_OFFICES : u.adminType === 'SubAd
 async function create(req, res, next) {
   try {
     const me = req.authUser;
-    const { type, subject, details, fromDate, toDate, certificateType } = req.body;
+    const { type, subject, details, fromDate, toDate, certificateType, leaveType } = req.body;
     if (type === 'Leave') {
       if (!fromDate || !toDate) return fail(res, 400, 'fromDate and toDate are required for leave', 'VALIDATION_ERROR');
       if (new Date(toDate) < new Date(fromDate)) return fail(res, 400, 'toDate must be on or after fromDate', 'VALIDATION_ERROR');
@@ -44,6 +46,7 @@ async function create(req, res, next) {
       applicationNo: `APP-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
       studentId: me._id, type, office, subject, details,
       fromDate: type === 'Leave' ? fromDate : undefined, toDate: type === 'Leave' ? toDate : undefined,
+      leaveType: type === 'Leave' ? leaveType || 'Other' : null,
       certificateType: type === 'Certificate' ? certificateType : null,
       history: [{ status: 'Submitted', office, by: me._id, byName: me.name }],
     });
@@ -101,6 +104,30 @@ async function getOne(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * An approved leave marks the student "Approved Leave" in every class and makeup session of the leave period
+ * (spec v2 Phase 10) and tells their teachers. A failure here never undoes the approval; registers also pick up
+ * approved leave when they are opened.
+ */
+async function leaveToAttendance(req, app) {
+  try {
+    const impact = await applyApprovedLeave(app);
+    app.leaveImpact = { classes: impact.classes, makeups: impact.makeups, teachers: impact.teacherIds.length, appliedAt: new Date() };
+    await app.save();
+    if (impact.teacherIds.length) {
+      const st = await User.findById(app.studentId).select('name registrationNo').lean();
+      const days = app.fromDate.toISOString().slice(0, 10) === app.toDate.toISOString().slice(0, 10)
+        ? app.fromDate.toISOString().slice(0, 10) : `${app.fromDate.toISOString().slice(0, 10)} to ${app.toDate.toISOString().slice(0, 10)}`;
+      notify(req.app.get('io'), impact.teacherIds, {
+        type: 'attendance', title: `Approved leave: ${st?.name || 'a student'}${st?.registrationNo ? ` (${st.registrationNo})` : ''}`,
+        body: `${days} · ${app.leaveType || 'Leave'}: ${app.subject}`, link: '/teacher/attendance',
+      });
+    }
+  } catch (err) {
+    console.error('[leave] could not apply approved leave to attendance', err);
+  }
+}
+
 async function decide(req, res, next) {
   try {
     const me = req.authUser;
@@ -126,6 +153,7 @@ async function decide(req, res, next) {
     if (status === 'Approved' || status === 'Rejected') { app.decidedBy = me._id; app.decidedAt = new Date(); }
     app.history.push({ status, office: app.office, remarks, by: me._id, byName: me.name });
     await app.save();
+    if (app.type === 'Leave' && status === 'Approved') await leaveToAttendance(req, app);
     const label = status === 'InReview' ? 'is being reviewed' : status.toLowerCase();
     notify(req.app.get('io'), [app.studentId], { type: 'application', title: `Your application ${app.applicationNo} ${label}`, body: remarks || app.subject, link: '/student/applications' });
     res.json({ application: app });

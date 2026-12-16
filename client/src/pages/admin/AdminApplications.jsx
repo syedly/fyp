@@ -26,7 +26,10 @@ function Review({ app, onClose, onSaved }) {
   return (
     <Modal title={app.subject} subtitle={`${app.applicationNo} · ${app.type}${app.certificateType ? ` (${app.certificateType})` : ''} · ${app.studentId?.name} (${app.studentId?.email})`} onClose={onClose} wide>
       <div className="text-sm text-gray-700 space-y-2 mb-4">
-        {app.type === 'Leave' && <p><strong>Dates:</strong> {new Date(app.fromDate).toLocaleDateString()} – {new Date(app.toDate).toLocaleDateString()}</p>}
+        {app.type === 'Leave' && <p><strong>Dates:</strong> {new Date(app.fromDate).toLocaleDateString()} – {new Date(app.toDate).toLocaleDateString()}{app.leaveType ? ` · ${app.leaveType}` : ''}</p>}
+        {app.type === 'Leave' && (app.leaveImpact?.appliedAt
+          ? <p className="text-xs text-gray-600">Attendance: {app.leaveImpact.classes} class register(s) and {app.leaveImpact.makeups} makeup class(es) marked Approved Leave; {app.leaveImpact.teachers} teacher(s) notified.</p>
+          : app.status !== 'Approved' && <p className="text-xs text-gray-500">Approving marks the student Approved Leave in every class in these dates.</p>)}
         <p className="whitespace-pre-wrap">{app.details}</p>
         <ol className="text-xs text-gray-500 border-l-2 border-gray-200 pl-3 space-y-1">
           {app.history.map((h, i) => <li key={i}>{comm.statusLabel(h.status)}{h.status === 'Forwarded' ? ` to ${h.office}` : ''} · {h.byName} · {comm.when(h.at)}{h.remarks ? ` — ${h.remarks}` : ''}</li>)}

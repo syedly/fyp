@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   BookOpen, CalendarDays, ChevronDown, ClipboardCheck, Compass, FileText, GraduationCap, Inbox, LayoutDashboard,
-  LifeBuoy, Library, LogOut, Megaphone, Menu, MessageSquare, Search, ShoppingBag, Sparkles, Trophy, Wallet, X, Zap, Clock, ListChecks,
+  LifeBuoy, Library, LogOut, Megaphone, Menu, MessageSquare, Search, ShoppingBag, Sparkles, Trophy, Wallet, X, Zap, Clock, ListChecks, CalendarCheck,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
@@ -37,6 +37,7 @@ const SECTIONS = [
     title: 'Academics',
     items: [
       { to: '/student/timetable', label: 'Timetable', icon: Clock },
+      { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
       { to: '/student/syllabus', label: 'Course Syllabus', icon: ListChecks },
       { to: '/student/exams', label: 'Exams & Results', icon: GraduationCap },
       { to: '/student/fees', label: 'Fee Records', icon: Wallet },

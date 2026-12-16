@@ -4,6 +4,7 @@ import RoleLayout from '../../components/comm/RoleLayout';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui';
 import { friendlyError } from '../../lib/api';
 import * as ums from '../../lib/umsStore';
+import { MyStaffAttendance } from '../../components/attendance/StaffAttendance';
 
 export default function MyHrPage() {
   const [data, setData] = useState(null);
@@ -20,7 +21,7 @@ export default function MyHrPage() {
     try { await ums.applyMyLeave(f); setMsg('Leave request sent to HR.'); setF({ type: 'Casual', from: '', to: '', reason: '' }); load(); } catch (e2) { setErr(friendlyError(e2)); } finally { setBusy(false); }
   }
   return (
-    <RoleLayout title="My HR record" subtitle="Your staff details and leave.">
+    <RoleLayout title="My HR record" subtitle="Your staff details, leave and attendance.">
       <ErrorState message={err} />
       {msg && <p className="feham-card p-3 mb-4 text-sm text-emerald-800 bg-emerald-50">{msg}</p>}
       {!data ? <LoadingState /> : !data.staff ? <EmptyState title="No HR record is linked to your account">Ask the HR office to add your staff record with your login email.</EmptyState> : (
@@ -58,6 +59,7 @@ export default function MyHrPage() {
           </div>
         </div>
       )}
+      <MyStaffAttendance />
     </RoleLayout>
   );
 }
