@@ -1784,7 +1784,19 @@ async function phase1Checks(ctx, { email, login }) {
 
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 15000, family: 4 });
   await dropVerifyDatabase(); // leftovers from an interrupted run
-  await Promise.all([User.init(), Quiz.init(), QuizSubmission.init(), PurchaseLedger.init()]); // unique indexes (409 / duplicates)
+  // Unique indexes (409 / duplicates). On Atlas the drop finishes in the background; creating a collection during
+  // it fails with "database is in the process of being dropped", so wait and retry for up to ~30 s.
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const models = [User, Quiz, QuizSubmission, PurchaseLedger];
+      // init() caches its first result, so retries build the indexes directly.
+      await Promise.all(models.map((M) => (attempt === 1 ? M.init() : M.createIndexes())));
+      break;
+    } catch (err) {
+      if (attempt >= 15 || !/being dropped/i.test(err.message)) throw err;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
 
   const server = startServer(uri);
   let exitCode = 1;
