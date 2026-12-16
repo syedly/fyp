@@ -26,6 +26,10 @@ const Announcement = require('../models/Announcement');
 const Exam = require('../models/Exam');
 const ExamMark = require('../models/ExamMark');
 const { publishOfferingResults } = require('../services/results');
+const FeeStructure = require('../models/FeeStructure');
+const FeeVoucher = require('../models/FeeVoucher');
+const FeePayment = require('../models/FeePayment');
+const { recordPayment, newVoucherNo } = require('../services/finance');
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -217,6 +221,48 @@ async function examinations(s, u, offs, by, admin) {
   await exam(eng, { type: 'Final', title: 'Final', startsAt: at(24, 9), durationMinutes: 180, room: 'Hall B', totalMarks: 100, weightage: 60, status: 'Draft', enter: 0 }, engStudents, admin);
 }
 
+// Fee structures for semester 1 of both programs and a Fall 2026 voucher for every student,
+// in different states: paid, part paid, overdue (fine running), overdue and part paid, not yet due.
+const FEE_PLAN = {
+  'ums.student1@feham.test': { due: 10, pay: [{ part: 1, method: 'Bank', reference: 'HBL deposit 55102' }] },
+  'ums.student2@feham.test': { due: 10, pay: [{ part: 0.5, method: 'Cash', reference: 'Counter receipt' }] },
+  'ums.student3@feham.test': { due: -12, pay: [] },
+  'ums.student4@feham.test': { due: 10, pay: [] },
+  'ums.student5@feham.test': { due: -5, pay: [{ part: 0.4, method: 'Cheque', reference: 'Cheque 004417' }] },
+  'ums.student6@feham.test': { due: 10, pay: [{ part: 1, method: 'Online', reference: 'Demo online payment' }] },
+};
+
+async function finance(s, u) {
+  const accounts = await User.findOne({ email: 'accounts@feham.com' }).select('_id').lean();
+  const structureFor = (prog, code, items) => upsert(`fee structure ${code} sem 1`, FeeStructure, { programId: prog._id, semesterNumber: 1, sessionId: s.session._id, status: 'Active' }, {
+    title: `${code} Semester 1 (2026 intake)`, programId: prog._id, semesterNumber: 1, sessionId: s.session._id, items, total: items.reduce((n, i) => n + i.amount, 0),
+    dueDays: 14, lateFinePerDay: 100, maxFine: 3000, status: 'Active', createdBy: accounts?._id,
+  });
+  const fs = {
+    cs1a: await structureFor(s.bscs, 'BSCS', [{ head: 'Tuition fee', amount: 85000 }, { head: 'Admission fee', amount: 15000 }, { head: 'Library & lab fund', amount: 6000 }, { head: 'Examination fee', amount: 4000 }]),
+    se1a: await structureFor(s.bsse, 'BSSE', [{ head: 'Tuition fee', amount: 80000 }, { head: 'Admission fee', amount: 15000 }, { head: 'Library & lab fund', amount: 5000 }, { head: 'Examination fee', amount: 4000 }]),
+  };
+  fs.cs1b = fs.cs1a;
+  for (const st of STUDENTS) {
+    const student = u[st.key];
+    const plan = FEE_PLAN[st.email];
+    const f = fs[st.section];
+    const due = new Date(Date.now() + plan.due * DAY);
+    const v = await upsert(`fee voucher ${st.email}`, FeeVoucher, { studentId: student._id, feeStructureId: f._id, semesterId: s.fall._id }, {
+      voucherNo: newVoucherNo(), studentId: student._id, feeStructureId: f._id, programId: f.programId, semesterId: s.fall._id,
+      title: `${f.title} · Fall 2026`, items: f.items, amount: f.total, discount: st.key === 's4' ? 10000 : 0,
+      remarks: st.key === 's4' ? 'Merit scholarship 10,000' : '', lateFinePerDay: f.lateFinePerDay, maxFine: f.maxFine,
+      issueDate: new Date(due.getTime() - 14 * DAY), dueDate: due, issuedBy: accounts?._id,
+    });
+    if (!plan.pay.length || (await FeePayment.exists({ voucherId: v._id }))) continue;
+    for (const p of plan.pay) {
+      const amount = Math.round((v.amount - v.discount) * p.part);
+      await recordPayment(v._id, { amount, method: p.method, reference: p.reference, receivedBy: p.method === 'Online' ? null : accounts?._id, ...(p.method === 'Online' ? { onlineSessionId: `seed_${v.voucherNo}` } : {}) });
+    }
+    summary.push({ item: `fee payments ${st.email}`, status: 'recorded' });
+  }
+}
+
 runSeed('seed UMS demo data', async () => {
   const u = await people();
   const s = await structure();
@@ -236,6 +282,7 @@ runSeed('seed UMS demo data', async () => {
   await coursework(dm, u.t2, [...by('cs1a'), ...by('cs1b')]);
   await coursework(eng, u.t2, [...by('cs1a'), ...by('se1a')]);
   await examinations(s, u, { pf, dm, eng }, by, admin);
+  await finance(s, u);
 
   console.table(summary);
   console.log(`\nDemo logins (password ${PASSWORD}):`);
@@ -243,4 +290,5 @@ runSeed('seed UMS demo data', async () => {
   console.log('  Students: ums.student1..6@feham.test (student3, student5 and student6 are below the attendance threshold in one course each)');
   console.log('  Exams: Spring 2026 results published (CGPA); Fall 2026 CS101-A midterm published, sessional waiting for review (exams@feham.com),');
   console.log('         CS102 midterm marks half entered by ums.teacher2, GE101 midterm submitted; finals upcoming.');
+console.log('  Fees (accounts@feham.com): student1/6 paid, student2 part paid, student3 overdue, student5 overdue + part paid, student4 due soon (scholarship).');
 });

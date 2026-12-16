@@ -27,6 +27,7 @@ const auditRoutes = require('./routes/audit');
 const courseworkRoutes = require('./routes/coursework');
 const settingsRoutes = require('./routes/settings');
 const examRoutes = require('./routes/exams');
+const financeRoutes = require('./routes/finance');
 
 const app = express();
 
@@ -74,6 +75,7 @@ app.use('/api/academic', academicRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/exams', examRoutes);
+app.use('/api/finance', financeRoutes);
 app.use('/api', courseworkRoutes);
 
 app.use(errorHandler);

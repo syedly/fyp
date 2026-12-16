@@ -30,6 +30,7 @@ import {
   UserPlus,
   ScrollText,
   KeyRound,
+  Wallet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
@@ -103,6 +104,7 @@ const NAV_SECTIONS = [
     items: [
       { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList },
       { to: '/admin/exams', label: 'Examinations', icon: FileText },
+      { to: '/admin/fees', label: 'Fees & Finance', icon: Wallet },
       { to: '/admin/announcements', label: 'Announcements', icon: Megaphone },
     ],
   },

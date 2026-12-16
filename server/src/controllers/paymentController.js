@@ -48,7 +48,9 @@ async function handleWebhook(req, res, next) {
   try {
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object;
-      await fulfilPurchase(session.id, session.payment_intent);
+      // Fee vouchers (Finance module) carry feeVoucherId; marketplace purchases don't.
+      if (session.metadata?.feeVoucherId) await require('./financeController').handleFeeCheckout(session);
+      else await fulfilPurchase(session.id, session.payment_intent);
     }
     res.json({ received: true });
   } catch (err) { next(err); }

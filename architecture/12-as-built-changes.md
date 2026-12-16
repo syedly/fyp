@@ -120,6 +120,18 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## University Management System — Phase 4: finance (16 Dec 2026)
+
+New module for the Accounts office; the marketplace purchases (doc 07) are unchanged.
+
+| Area | Built | Why |
+|---|---|---|
+| Fee structures | `FeeStructure` per program + semester number (optionally per intake session): fee heads, total, due days, late fine per day and cap. One Active structure per combination; archived ones stay for history. | Spec: "FeeStructure per program/semester". |
+| Vouchers | `FeeVoucher` copies the heads and fine rules at issue time, so later structure edits never change issued vouchers. Bulk generation targets students with an Enrolled course in that program and semester (the enrollment carries the program); a unique index makes re-running safe. Status is stored (Unpaid / Partial / Paid / Cancelled); "Overdue" and the late fine are computed on read and frozen when the voucher is paid or the fine is waived. | Spec: generate, due date, status, fine. Computing the fine avoids a daily job. |
+| Payments | `FeePayment` with receipt numbers. Recording uses an optimistic update on `paidAmount`, so two payments at the same moment can't overpay; a voucher with payments can't be cancelled. | Money records must be consistent. |
+| Online payment | Reuses the existing payment setup: the same demo mode (no Stripe key, not production) and the same Stripe webhook, which now sends sessions with `metadata.feeVoucherId` to `financeController.handleFeeCheckout` and all others to the marketplace as before. Idempotent by `FeePayment.onlineSessionId`. | Spec: "reuse the payment flow if it fits". |
+| Access | Accounts preset rights `finance.fees.view/manage`, `finance.vouchers.manage`, `finance.payments.record`, `finance.reports.view`; students reach only `/finance/my*` and only their own vouchers (others → 404). | Ownership rule from the spec. |
+
 ## University Management System — Phase 3: examination (16 Dec 2026)
 
 New module; the LMS quiz gradebook (doc 02) is unchanged and separate from official exam results.

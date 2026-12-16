@@ -70,6 +70,8 @@ import AdminAuditLogsPage from './pages/admin/AdminAuditLogs';
 import AdminExamsPage from './pages/admin/AdminExams';
 import TeacherExamsPage from './pages/TeacherExams';
 import StudentExamsPage from './pages/StudentExams';
+import AdminFinancePage from './pages/admin/AdminFinance';
+import StudentFeesPage from './pages/StudentFees';
 import ChangePassword from './pages/ChangePassword';
 import Forbidden from './pages/Forbidden';
 import { can, ADMIN_PAGE_PERMS } from './lib/permissions';
@@ -106,6 +108,7 @@ const PAGE_TITLES = [
   [/^\/teacher\/leave$/, 'Leave'],
   [/^\/teacher\/exams$/, 'Exams & Marks'],
   [/^\/student\/exams$/, 'Exams & Results'],
+  [/^\/student\/fees$/, 'Fee Records'],
   [/^\/teacher\/reports$/, 'Reports'],
   [/^\/teacher\/settings$/, 'Settings'],
   [/^\/admin\/teachers$/, 'Teachers'],
@@ -127,6 +130,7 @@ const PAGE_TITLES = [
   [/^\/admin\/allocation$/, 'Course Allocation'],
   [/^\/admin\/enrollment$/, 'Course Enrollment'],
   [/^\/admin\/exams$/, 'Examinations'],
+  [/^\/admin\/fees$/, 'Fees & Finance'],
   [/^\/admin\/attendance$/, 'Attendance'],
   [/^\/admin\/announcements$/, 'Announcements'],
   [/^\/admin\/reports$/, 'Reports'],
@@ -196,6 +200,7 @@ function AppRoutes() {
         <Route path="/teacher/leave" element={<ProtectedRoute roles={['Teacher']}><TeacherLeavePage /></ProtectedRoute>} />
         <Route path="/teacher/exams" element={<ProtectedRoute roles={['Teacher']}><TeacherExamsPage /></ProtectedRoute>} />
         <Route path="/student/exams" element={<ProtectedRoute roles={['Student']}><StudentExamsPage /></ProtectedRoute>} />
+        <Route path="/student/fees" element={<ProtectedRoute roles={['Student']}><StudentFeesPage /></ProtectedRoute>} />
         <Route path="/teacher/reports" element={<ProtectedRoute roles={['Teacher']}><TeacherReportsPage /></ProtectedRoute>} />
         <Route path="/teacher/settings" element={<ProtectedRoute roles={['Teacher']}><TeacherSettingsPage /></ProtectedRoute>} />
         <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
@@ -217,6 +222,7 @@ function AppRoutes() {
         <Route path="/admin/teachers/add" element={<AdminRoute path="/admin/teachers/add"><AdminAddFaculty /></AdminRoute>} />
         <Route path="/admin/students" element={<AdminRoute path="/admin/students"><AdminStudentsPage /></AdminRoute>} />
         <Route path="/admin/exams" element={<AdminRoute path="/admin/exams"><AdminExamsPage /></AdminRoute>} />
+        <Route path="/admin/fees" element={<AdminRoute path="/admin/fees"><AdminFinancePage /></AdminRoute>} />
         <Route path="/admin/attendance" element={<AdminRoute path="/admin/attendance"><AdminAttendancePage /></AdminRoute>} />
         <Route path="/admin/announcements" element={<AdminRoute path="/admin/announcements"><AdminAnnouncementsPage /></AdminRoute>} />
         <Route path="/admin/reports" element={<AdminRoute path="/admin/reports"><AdminReportsPage /></AdminRoute>} />

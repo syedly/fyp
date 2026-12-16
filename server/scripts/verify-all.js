@@ -394,6 +394,7 @@ async function runChecks() {
   await phase1Checks(ctx, { email, login });
   await phase2Checks(ctx, { stamp });
   await phase3Checks(ctx, { email, login, stamp });
+  await phase4Checks(ctx, { email, login, stamp });
 }
 
 // ---------------------------------------------------------------------------- Phase 2: teaching & learning
@@ -420,7 +421,7 @@ async function phase2Checks(ctx, { stamp }) {
     const secs = [await sec('A'), await sec('B'), await sec('C')]; // one at a time: ids are numbered sequentially
     const [A, B, C] = secs.map((r) => r.data.item?._id);
     const cat = await su('POST', '/courses', { code: `VC${tag}`, title: 'Verify Course', facultyId: fac.data.item?._id, departmentId: dep.data.item?._id, creditHours: 3 });
-    Object.assign(ctx, { A, B, C, semId: sem.data.item?._id, sesId: ses.data.item?._id, catId: cat.data.item?._id, facId: fac.data.item?._id, depId: dep.data.item?._id });
+    Object.assign(ctx, { A, B, C, semId: sem.data.item?._id, sesId: ses.data.item?._id, catId: cat.data.item?._id, facId: fac.data.item?._id, depId: dep.data.item?._id, progId: prog.data.item?._id });
     const off = await su('POST', '/offerings', { catalogCourseId: ctx.catId, sessionId: ctx.sesId, semesterId: ctx.semId, sectionIds: [A, B], teacherId: ctx.ids.teacher });
     ctx.offering = off.data.item;
     ctx.lms = off.data.item?.lmsCourseId;
@@ -715,6 +716,108 @@ async function phase3Checks(ctx, { email, login, stamp }) {
     return pass(w.status === 409 && w.data.code === 'EXAM_LOCKED' && del.status === 409 && del.data.code === 'EXAM_HAS_MARKS' && room.status === 200 && room.data.item?.room === 'Hall W'
       && mine.length === 2 && mine.every((e) => e.marks === undefined && e.marksStatus === undefined) && out.data.items?.length === 0,
       `weightage ${w.status} ${w.data.code}, delete ${del.status} ${del.data.code}, room ${room.status}, s2 schedule ${mine.length}, outsider ${out.data.items?.length}`);
+  });
+}
+
+// ---------------------------------------------------------------------------- Phase 4: finance
+
+async function phase4Checks(ctx, { email, login, stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const fin = (tok, m, p, b, o) => call(m, `/finance${p}`, tok, b, o);
+  const tag = String(stamp).slice(-6);
+
+  await check('fee structure: Accounts Sub Admin creates (total 55 000); duplicate 409; bad items 400; Examination office / teacher 403', async () => {
+    await call('POST', '/academic/users', ctx.super, { name: 'Verify Accounts', email: email('accounts'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Accounts' });
+    ctx.acc = (await login('accounts')).data.accessToken;
+    const cat = await su('POST', '/courses', { code: `VF${tag}`, title: 'Verify Finance Course', facultyId: ctx.facId, departmentId: ctx.depId, creditHours: 3 });
+    const off = await su('POST', '/offerings', { catalogCourseId: cat.data.item?._id, sessionId: ctx.sesId, semesterId: ctx.semId, programId: ctx.progId, sectionIds: [ctx.C], teacherId: ctx.ids.teacher });
+    await su('POST', '/enrollments', { studentId: ctx.ids.s1, offeringId: off.data.item?._id });
+    await su('POST', '/enrollments', { studentId: ctx.ids.s2, offeringId: off.data.item?._id });
+    const body = { title: 'BS fee', programId: ctx.progId, semesterNumber: 1, items: [{ head: 'Tuition', amount: 50000 }, { head: 'Lab', amount: 5000 }], lateFinePerDay: 100, maxFine: 1000 };
+    const ok = await fin(ctx.acc, 'POST', '/structures', body);
+    ctx.fs = ok.data.item?._id;
+    const [dup, bad, exam, tch] = await Promise.all([
+      fin(ctx.acc, 'POST', '/structures', body),
+      fin(ctx.acc, 'POST', '/structures', { ...body, semesterNumber: 2, items: [{ head: '', amount: -5 }] }),
+      fin(ctx.office, 'POST', '/structures', { ...body, semesterNumber: 3 }),
+      fin(ctx.teacher, 'GET', '/structures'),
+    ]);
+    return pass(ok.status === 201 && ok.data.item?.total === 55000 && dup.status === 409 && bad.status === 400 && exam.status === 403 && tch.status === 403,
+      `create ${ok.status} total ${ok.data.item?.total}, duplicate ${dup.status}, bad ${bad.status}, exam office ${exam.status}, teacher ${tch.status}`);
+  });
+
+  await check('vouchers: generate for the program\'s students (2); re-run skips both; unknown student 400', async () => {
+    const gen = await fin(ctx.acc, 'POST', '/vouchers/generate', { feeStructureId: ctx.fs, semesterId: ctx.semId });
+    const again = await fin(ctx.acc, 'POST', '/vouchers/generate', { feeStructureId: ctx.fs, semesterId: ctx.semId });
+    const bad = await fin(ctx.acc, 'POST', '/vouchers/generate', { feeStructureId: ctx.fs, semesterId: ctx.semId, studentIds: [ctx.ids.teacher] });
+    const list = await fin(ctx.acc, 'GET', `/vouchers?feeStructureId=${ctx.fs}`);
+    ctx.v1 = list.data.items?.find((v) => String(v.studentId?._id) === String(ctx.ids.s1))?._id;
+    ctx.v2 = list.data.items?.find((v) => String(v.studentId?._id) === String(ctx.ids.s2))?._id;
+    return pass(gen.status === 201 && gen.data.created === 2 && again.data.created === 0 && again.data.skipped === 2 && bad.status === 400 && ctx.v1 && ctx.v2,
+      `generate ${gen.status} created ${gen.data.created}, again created ${again.data.created} skipped ${again.data.skipped}, teacher id ${bad.status}`);
+  });
+
+  await check('student fee record: own vouchers only (outstanding 55 000); own PDF; another student\'s PDF 404; outsider sees none', async () => {
+    const [mine, out, pdf, other, office] = await Promise.all([
+      fin(ctx.s1, 'GET', '/my'), fin(ctx.outsider, 'GET', '/my'),
+      fin(ctx.s1, 'GET', `/my/vouchers/${ctx.v1}/pdf`, undefined, { raw: true }), fin(ctx.s1, 'GET', `/my/vouchers/${ctx.v2}/pdf`),
+      fin(ctx.s1, 'GET', '/vouchers'),
+    ]);
+    const mineFs = mine.data.vouchers?.filter((v) => v.feeStructureId === ctx.fs) || [];
+    return pass(mineFs.length === 1 && mine.data.totals?.outstanding === 55000 && out.data.vouchers?.length === 0 && pdf.status === 200 && pdf.data.subarray(0, 4).toString() === '%PDF'
+      && other.status === 404 && office.status === 403,
+      `s1 vouchers ${mineFs.length} outstanding ${mine.data.totals?.outstanding}, outsider ${out.data.vouchers?.length}, pdf ${pdf.status}, other's pdf ${other.status}, office list as student ${office.status}`);
+  });
+
+  await check('payments: Accounts records Rs 20 000 cash (Partial, 35 000 left); overpayment 400; student / Examination office 403', async () => {
+    const pay = await fin(ctx.acc, 'POST', `/vouchers/${ctx.v1}/payments`, { amount: 20000, method: 'Cash', reference: 'Counter 1' });
+    const [over, st, ex] = await Promise.all([
+      fin(ctx.acc, 'POST', `/vouchers/${ctx.v1}/payments`, { amount: 40000, method: 'Cash' }),
+      fin(ctx.s1, 'POST', `/vouchers/${ctx.v1}/payments`, { amount: 100, method: 'Cash' }),
+      fin(ctx.office, 'POST', `/vouchers/${ctx.v1}/payments`, { amount: 100, method: 'Cash' }),
+    ]);
+    return pass(pay.status === 201 && pay.data.voucher?.status === 'Partial' && pay.data.voucher?.outstanding === 35000 && /^RC-/.test(pay.data.payment?.receiptNo || '')
+      && over.status === 400 && st.status === 403 && ex.status === 403,
+      `pay ${pay.status} ${pay.data.voucher?.status} left ${pay.data.voucher?.outstanding} receipt ${pay.data.payment?.receiptNo}, over ${over.status}, student ${st.status}, exam office ${ex.status}`);
+  });
+
+  await check('late fine: due 5 days ago -> Rs 500 fine and Overdue (filter + defaulters); waive -> 0; discount 5 000 -> 30 000 left', async () => {
+    const due = await fin(ctx.acc, 'PATCH', `/vouchers/${ctx.v1}`, { dueDate: new Date(Date.now() - 5 * 864e5 - 3600e3).toISOString() });
+    const [overdue, defs] = await Promise.all([fin(ctx.acc, 'GET', '/vouchers?status=Overdue'), fin(ctx.acc, 'GET', '/defaulters')]);
+    const waive = await fin(ctx.acc, 'PATCH', `/vouchers/${ctx.v1}`, { waiveFine: true });
+    const disc = await fin(ctx.acc, 'PATCH', `/vouchers/${ctx.v1}`, { discount: 5000 });
+    return pass(due.data.item?.fine === 500 && due.data.item?.outstanding === 35500 && due.data.item?.displayStatus === 'Overdue'
+      && overdue.data.items?.some((v) => v._id === ctx.v1) && defs.data.items?.some((d) => String(d.student?._id) === String(ctx.ids.s1))
+      && waive.data.item?.fine === 0 && disc.data.item?.outstanding === 30000,
+      `fine ${due.data.item?.fine} outstanding ${due.data.item?.outstanding} ${due.data.item?.displayStatus}, waived ${waive.data.item?.fine}, after discount ${disc.data.item?.outstanding}`);
+  });
+
+  await check('online payment (demo mode): student pays the rest -> Paid with an Online receipt; paying again 409; another student\'s voucher 404', async () => {
+    const pay = await fin(ctx.s1, 'POST', `/my/vouchers/${ctx.v1}/pay`);
+    const again = await fin(ctx.s1, 'POST', `/my/vouchers/${ctx.v1}/pay`);
+    const other = await fin(ctx.s1, 'POST', `/my/vouchers/${ctx.v2}/pay`);
+    const detail = await fin(ctx.acc, 'GET', `/vouchers/${ctx.v1}`);
+    return pass(pay.status === 201 && pay.data.demo && pay.data.voucher?.status === 'Paid' && pay.data.payment?.method === 'Online' && pay.data.payment?.amount === 30000
+      && again.status === 409 && other.status === 404 && detail.data.payments?.length === 2,
+      `pay ${pay.status} ${pay.data.voucher?.status} ${pay.data.payment?.method} ${pay.data.payment?.amount}, again ${again.status}, other ${other.status}, payments ${detail.data.payments?.length}`);
+  });
+
+  await check('cancel and one-off: paid voucher cannot be cancelled (409); unpaid one can; one-off voucher created; summary, CSV (formula-safe) and student record', async () => {
+    const [cancelPaid, cancel] = await Promise.all([
+      fin(ctx.acc, 'PATCH', `/vouchers/${ctx.v1}`, { status: 'Cancelled' }),
+      fin(ctx.acc, 'PATCH', `/vouchers/${ctx.v2}`, { status: 'Cancelled' }),
+    ]);
+    const oneOff = await fin(ctx.acc, 'POST', '/vouchers', { studentId: ctx.ids.s2, title: '=HYPERLINK("x")', items: [{ head: 'Transcript fee', amount: 1500 }], dueDate: new Date(Date.now() + 7 * 864e5).toISOString() });
+    const [sum, csv, rec, recBlocked] = await Promise.all([
+      fin(ctx.acc, 'GET', `/summary?semesterId=${ctx.semId}`),
+      fin(ctx.acc, 'GET', `/vouchers/export?studentId=${ctx.ids.s2}`, undefined, { raw: true }),
+      fin(ctx.acc, 'GET', `/students/${ctx.ids.s2}`),
+      fin(ctx.office, 'GET', `/students/${ctx.ids.s2}`),
+    ]);
+    const text = csv.data.toString('utf8');
+    return pass(cancelPaid.status === 409 && cancelPaid.data.code === 'HAS_PAYMENTS' && cancel.status === 200 && cancel.data.item?.status === 'Cancelled' && oneOff.status === 201 && oneOff.data.item?.amount === 1500
+      && sum.data.totals?.collected === 50000 && sum.data.totals?.outstanding === 0 && text.includes("'=HYPERLINK") && rec.data.totals?.outstanding === 1500 && recBlocked.status === 403,
+      `cancel paid ${cancelPaid.status}, cancel unpaid ${cancel.data.item?.status}, one-off ${oneOff.status}, collected ${sum.data.totals?.collected} outstanding ${sum.data.totals?.outstanding}, csv safe ${text.includes("'=HYPERLINK")}, s2 record ${rec.data.totals?.outstanding}, exam office ${recBlocked.status}`);
   });
 }
 

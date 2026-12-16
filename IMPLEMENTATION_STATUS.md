@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed.
+- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed. After UMS Phase 4 (16 Dec 2026): 68 checks, **68 passed**, 0 failed.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -59,7 +59,7 @@ The LMS above is being extended into a university management system (4 roles, on
 | 1 — RBAC completion (Sub Admin offices, presets, enforcement, audit log, activate/deactivate) | ✅ `npm run verify` (11 new checks, 16 Dec 2026) | 🟡 builds and compiles; owner's browser check pending | 🟡 |
 | 2 — Teaching & learning (materials, assignments, course announcements, attendance %, merged classes) | ✅ `npm run verify` (12 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 3 — Examination (schedule, marks, publish, GPA/CGPA, transcript) | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
-| 4 — Finance (fee structures, vouchers, payments) | ❌ | ❌ | ❌ |
+| 4 — Finance (fee structures, vouchers, payments, fee records) | ✅ `npm run verify` (7 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ❌ | ❌ | ❌ |
 | 6 — Admission, Library, HR, IT, System Settings, Reports | ❌ | ❌ | ❌ |
 | 7 — Dashboards (Super Admin, Sub Admin, Teacher, Student portal) | ❌ | ❌ | ❌ |
@@ -81,6 +81,18 @@ The LMS above is being extended into a university management system (4 roles, on
 | Self sign-up closed | ✅ | `POST /auth/register` → 403 `REGISTRATION_CLOSED` (dev switch `ALLOW_SELF_REGISTRATION=true`, students only). verify: student and teacher 403, `/auth/config` false. Login page hides "Create one" |
 | Validation on admin / academic / teacher routes | ✅ | `middleware/fieldRules.js` + `validate`. verify: bad id, operator object, repeated query, bad email, bad enum, bad day, non-object profile → 400 `VALIDATION_ERROR` |
 | Seed: one Sub Admin per office | ✅ | `npm run seed:admin` created the 9 office accounts on the dev database (16 Dec 2026); refuses in production; existing passwords kept unless `--reset-passwords` |
+
+### UMS Phase 4 — Finance
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| Fee structure per program and semester | ✅ | `models/FeeStructure.js` (fee heads, total, due days, late fine per day, fine cap; one Active structure per program + semester number + intake). `/api/finance/structures` (`finance.fees.view` / `finance.fees.manage`). verify: Accounts Sub Admin creates one; duplicate 409; heads must be named, amounts ≥ 0; student / Exam Sub Admin 403 |
+| Generate vouchers (bulk or one-off), due date, status, fine | ✅ | `models/FeeVoucher.js`, `POST /finance/vouchers/generate` (all students enrolled in the program + semester, or picked students; re-running skips existing), `POST /finance/vouchers` (one-off, e.g. a hostel fee). Status Unpaid → Partial → Paid / Cancelled; "Overdue" and the running late fine are computed (`services/finance.js`), frozen when paid or waived. verify: generate for 2 students, re-run creates 0; late fine 100/day after the due date, capped; waive fine; discount; cancel (refused once a payment exists, `HAS_PAYMENTS`) |
+| Payment records | ✅ | `models/FeePayment.js` (receipt no., method Cash / Bank / Cheque / Online, reference, received by). `POST /finance/vouchers/:id/payments` (`finance.payments.record`). Optimistic update stops double payment. verify: part payment → Partial, rest → Paid, overpay 400, pay a paid voucher 409 `ALREADY_PAID` |
+| Online payment (reuses the existing payment flow) | ✅ | `POST /finance/my/vouchers/:id/pay`: demo mode (no Stripe key, not production) records an Online payment at once; with Stripe a Checkout session carries `metadata.feeVoucherId` and the existing webhook records it (idempotent by session id). verify: demo pay → Paid with receipt; another student's voucher 404 |
+| Student fee records + outstanding dues | ✅ | `/finance/my` (own vouchers, payments, totals billed / paid / outstanding / overdue), voucher PDF (`services/voucherPdf.js`, bank + student copies). Office: `/finance/students/:id`, `/finance/summary` (by program), `/finance/defaulters`, CSV export (formula-safe). verify: student sees only own vouchers; PDF starts with `%PDF`; summary totals; CSV header |
+| Pages | 🟡 | `/admin/fees` (Overview, Vouchers & payments, Fee structures) for anyone with a `finance.*` right; `/student/fees` (dues, vouchers, PDF, Pay online, history). Builds; browser check pending |
+| Demo data | ✅ | `npm run seed:ums`: BSCS / BSSE semester-1 structures and a Fall 2026 voucher per student: student1 and student6 paid, student2 part paid, student3 overdue, student5 overdue + part paid, student4 not yet due with a scholarship discount |
 
 ### UMS Phase 3 — Examination
 
