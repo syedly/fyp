@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed. After UMS Phase 4 (16 Dec 2026): 68 checks, **68 passed**, 0 failed. After UMS Phase 5 (16 Dec 2026): 76 checks, **76 passed**, 0 failed. After UMS Phase 6 (16 Dec 2026): 84 checks, **84 passed**, 0 failed.
+- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed. After UMS Phase 4 (16 Dec 2026): 68 checks, **68 passed**, 0 failed. After UMS Phase 5 (16 Dec 2026): 76 checks, **76 passed**, 0 failed. After UMS Phase 6 (16 Dec 2026): 84 checks, **84 passed**, 0 failed. After UMS Phase 7 (16 Dec 2026): 87 checks, **87 passed**, 0 failed.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -62,7 +62,7 @@ The LMS above is being extended into a university management system (4 roles, on
 | 4 — Finance (fee structures, vouchers, payments, fee records) | ✅ `npm run verify` (7 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 6 — Admission, Library, HR, IT, System Settings, Reports | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
-| 7 — Dashboards (Super Admin, Sub Admin, Teacher, Student portal) | ❌ | ❌ | ❌ |
+| 7 — Dashboards (Super Admin, Sub Admin, Teacher, Student portal) | ✅ `npm run verify` (3 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 
 ### UMS Phase 1 — RBAC completion
 
@@ -81,6 +81,17 @@ The LMS above is being extended into a university management system (4 roles, on
 | Self sign-up closed | ✅ | `POST /auth/register` → 403 `REGISTRATION_CLOSED` (dev switch `ALLOW_SELF_REGISTRATION=true`, students only). verify: student and teacher 403, `/auth/config` false. Login page hides "Create one" |
 | Validation on admin / academic / teacher routes | ✅ | `middleware/fieldRules.js` + `validate`. verify: bad id, operator object, repeated query, bad email, bad enum, bad day, non-object profile → 400 `VALIDATION_ERROR` |
 | Seed: one Sub Admin per office | ✅ | `npm run seed:admin` created the 9 office accounts on the dev database (16 Dec 2026); refuses in production; existing passwords kept unless `--reset-passwords` |
+
+### UMS Phase 7 — Dashboards
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| Dashboard API | ✅ | `controllers/dashboardController.js`, `routes/dashboard.js` (`/api/dashboard/student`, `/teacher`, `/admin`): one read-only call per role, each limited to the caller's own data / permissions |
+| Super Admin | ✅ | University figures (active students, new in 30 days, teachers, staff records, faculties, departments, programs, catalog, open offerings, enrollments, active semester), students by department, every office widget, academic calendar. Also shown to `admin.reports.view` holders (Academic office) |
+| Sub Admin | ✅ | One widget per office permission held: Admissions, Examinations, Fees & Finance, Student applications, Classes & allocation, Library, HR, IT; Department Coordinators get "My department". verify: Accounts sees only finance (no university figures), Library only library, IT only IT, coordinator their department |
+| Teacher | ✅ | Real figures replace the old estimates: today's classes, students, submissions waiting for grading, marks to enter (held exams still in draft), upcoming exams; "My classes this semester" (offerings with sections and student counts) with the online class link editor; academic calendar. `PATCH /api/dashboard/teacher/offerings/:id/online-class` (own offering only, http(s) links only). verify: other teacher 403 `NOT_YOUR_OFFERING`, `javascript:` link 400, student 403 |
+| Student portal | ✅ | Profile (program, department, section, semester), attendance % overall and per course with shortage alert, CGPA and semester GPAs, fees billed / paid / outstanding and next due voucher, unread messages, open applications, My courses with teachers and Materials / Assignments / Quizzes / Check in / Online class buttons, weekly timetable (today highlighted), upcoming exams, assignments to submit, recent announcements, academic calendar; streak and quiz figures kept. verify: own data only; teacher / admin 403 |
+| Demo data | ✅ | `npm run seed:ums`: weekly timetable slots for every demo class; online class links on CS101-A and CS102 |
 
 ### UMS Phase 6 — Admission, Library, HR, IT, System Settings, Reports
 

@@ -3,13 +3,15 @@ import { Link } from 'react-router-dom';
 import {
   BookOpen,
   Building2,
-  ClipboardList,
+  CalendarDays,
+  LayoutGrid,
   GraduationCap,
   Megaphone,
   Plus,
   Users,
 } from 'lucide-react';
-import { fetchAdminStats } from '../lib/adminStore';
+import { adminDashboard } from '../lib/dashboardStore';
+import { CalendarList, StatList } from './dashboard/DashWidgets';
 import { useAuth } from '../context/AuthContext';
 import { adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
 import AdminDashLayout from './AdminDashLayout';
@@ -20,6 +22,8 @@ const OPS = [
   ['/admin/courses', 'Catalog courses'], ['/admin/offerings', 'Course offerings'], ['/admin/allocation', 'Teacher allocation'],
   ['/admin/enrollment', 'Enrollment'], ['/admin/teachers', 'Teachers'], ['/admin/students', 'Students'],
   ['/admin/sessions', 'Sessions'], ['/admin/reports', 'Analytics'], ['/admin/exams', 'Examinations'],
+  ['/admin/admissions', 'Admissions'], ['/admin/fees', 'Fees & finance'], ['/admin/applications', 'Applications'],
+  ['/admin/library', 'Library'], ['/admin/hr', 'Human resources'], ['/admin/it', 'IT office'], ['/admin/settings', 'System settings'],
   ['/admin/users', 'Users'], ['/admin/audit-logs', 'Audit logs'],
 ];
 
@@ -30,22 +34,22 @@ function formatCount(n) {
 
 export default function AdminDashboard() {
   const { user, can } = useAuth();
-  const [stats, setStats] = useState(null);
+  const [dash, setDash] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  // University-wide numbers need the reports permission; other Sub Admins see their office card (Phase 7 adds widgets).
-  const canSeeStats = can('admin.reports.view', 'dept.dashboard.view');
   const show = (to) => can(ADMIN_PAGE_PERMS[to]);
 
+  // University-wide figures come back only for the Super Admin and report viewers; every office gets its own widgets.
   function load() {
-    if (!canSeeStats) { setLoading(false); return; }
     setLoading(true);
     setError('');
-    fetchAdminStats()
-      .then((d) => setStats(d.stats))
+    adminDashboard()
+      .then(setDash)
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
   }
+  const stats = dash?.university;
+  const canSeeStats = !!stats;
 
   useEffect(load, []);
 
@@ -58,30 +62,30 @@ export default function AdminDashboard() {
     {
       key: 'students',
       icon: Users,
-      label: 'Total Students',
-      value: formatCount(stats?.students ?? 0),
-      hint: `${formatCount(stats?.newStudentsLast30d ?? stats?.newAdmissions ?? 0)} new in last 30 days`,
+      label: 'Active Students',
+      value: formatCount(stats?.students),
+      hint: `${formatCount(stats?.newStudents)} new in last 30 days · ${formatCount(stats?.enrollments)} enrollments`,
     },
     {
       key: 'faculty',
       icon: GraduationCap,
-      label: 'Faculty & Staff',
-      value: formatCount(stats?.teachers ?? 0),
-      hint: `${formatCount(stats?.activeFaculty ?? 0)} active · ${formatCount(stats?.departments ?? 0)} departments`,
+      label: 'Teachers & Staff',
+      value: formatCount(stats?.teachers),
+      hint: `${formatCount(stats?.staff)} staff records · ${formatCount(stats?.departments)} departments`,
     },
     {
       key: 'courses',
       icon: BookOpen,
       label: 'Catalog Courses',
-      value: formatCount(stats?.courses ?? 0),
-      hint: `${formatCount(stats?.faculties ?? 0)} faculties · ${formatCount(stats?.enrollments ?? stats?.enrollmentSeats ?? 0)} enrollments`,
+      value: formatCount(stats?.catalog),
+      hint: `${formatCount(stats?.offerings)} open offerings · ${formatCount(stats?.programs)} programs`,
     },
     {
-      key: 'leaves',
-      icon: ClipboardList,
-      label: 'Pending Leaves',
-      value: formatCount(stats?.pendingLeaves ?? 0),
-      hint: `${formatCount(stats?.offerings ?? 0)} offerings · ${formatCount(stats?.programs ?? 0)} programs`,
+      key: 'structure',
+      icon: Building2,
+      label: 'Faculties',
+      value: formatCount(stats?.faculties),
+      hint: stats?.activeSemester ? `Active semester: ${stats.activeSemester.name}` : 'No active semester',
     },
   ];
 
@@ -148,37 +152,90 @@ export default function AdminDashboard() {
         </div>
       </section>
 
-      {!canSeeStats ? (
-        <section className="tdash-card" aria-label="Your office">
-          <div className="tdash-card-head">
-            <h2>{adminTitle(user)}</h2>
-            <Users className="w-4 h-4 text-[#0d8f84]" />
-          </div>
-          <p className="tdash-muted text-sm">
-            You are signed in with {(user?.effectivePermissions || []).length} permission(s) assigned by the Super Admin.
-            Your modules are in the sidebar; office widgets arrive with the later phases.
-          </p>
-        </section>
-      ) : loading && !stats ? (
-        <LoadingState text="Loading university metrics…" />
-      ) : (
-        <section className="tdash-metrics adash-metrics" aria-label="University overview">
-          {metrics.map((m) => {
-            const Icon = m.icon;
-            return (
-              <article key={m.key} className="tdash-metric adash-metric">
-                <div className="adash-metric-top">
-                  <div className="tclasses-metric-icon">
-                    <Icon className="w-4 h-4" />
-                  </div>
+      {loading && !dash ? (
+        <LoadingState text="Loading your dashboard…" />
+      ) : dash && (
+        <>
+          {canSeeStats && (
+            <section className="tdash-metrics adash-metrics" aria-label="University overview">
+              {metrics.map((m) => {
+                const Icon = m.icon;
+                return (
+                  <article key={m.key} className="tdash-metric adash-metric">
+                    <div className="adash-metric-top">
+                      <div className="tclasses-metric-icon">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                    </div>
+                    <p className="tdash-metric-label">{m.label}</p>
+                    <p className="tdash-metric-value">{m.value}</p>
+                    <p className="tdash-muted text-xs mt-1">{m.hint}</p>
+                  </article>
+                );
+              })}
+            </section>
+          )}
+
+          {!canSeeStats && dash.widgets.length === 0 && (
+            <section className="tdash-card" aria-label="Your office">
+              <div className="tdash-card-head">
+                <h2>{adminTitle(user)}</h2>
+                <Users className="w-4 h-4 text-[#0d8f84]" />
+              </div>
+              <p className="tdash-muted text-sm">
+                You are signed in with {(user?.effectivePermissions || []).length} permission(s) assigned by the Super Admin.
+                Your modules are in the sidebar.
+              </p>
+            </section>
+          )}
+
+          {dash.widgets.length > 0 && (
+            <section className="adash-widgets mt-4" aria-label="Office overview">
+              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                {dash.widgets.map((w) => (
+                  <article key={w.key} className="tdash-card">
+                    <div className="tdash-card-head">
+                      <h2>{w.title}</h2>
+                      {show(w.link) ? <Link to={w.link} className="text-sm text-[#0d8f84] font-semibold hover:underline">Open →</Link> : <LayoutGrid className="w-4 h-4 text-[#0d8f84]" />}
+                    </div>
+                    <StatList items={w.items} />
+                  </article>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="grid gap-3 mt-4 lg:grid-cols-3">
+            {canSeeStats && (
+              <section className="tdash-card lg:col-span-2" aria-label="Students by department">
+                <div className="tdash-card-head">
+                  <h2>Students by department</h2>
+                  <Building2 className="w-4 h-4 text-[#0d8f84]" />
                 </div>
-                <p className="tdash-metric-label">{m.label}</p>
-                <p className="tdash-metric-value">{m.value}</p>
-                <p className="tdash-muted text-xs mt-1">{m.hint}</p>
-              </article>
-            );
-          })}
-        </section>
+                {stats.byDepartment.length === 0 ? <p className="tdash-muted text-sm">No departments yet.</p> : (
+                  <ul className="space-y-2 text-sm">
+                    {stats.byDepartment.map((d) => {
+                      const top = Math.max(1, stats.byDepartment[0].students);
+                      return (
+                        <li key={d.code || d.name}>
+                          <div className="flex justify-between gap-2"><span className="truncate">{d.name}</span><span className="font-semibold">{formatCount(d.students)}</span></div>
+                          <div className="h-1.5 bg-gray-100 rounded mt-1" aria-hidden="true"><div className="h-1.5 rounded bg-[#0d8f84]" style={{ width: `${Math.round((d.students / top) * 100)}%` }} /></div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            )}
+            <section className="tdash-card" aria-label="Academic calendar">
+              <div className="tdash-card-head">
+                <h2>Academic calendar</h2>
+                <CalendarDays className="w-4 h-4 text-[#0d8f84]" />
+              </div>
+              <CalendarList events={dash.calendar} />
+            </section>
+          </div>
+        </>
       )}
 
       <section className="adash-ops tdash-card mt-4">

@@ -120,6 +120,15 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## University Management System — Phase 7: dashboards (16 Dec 2026)
+
+| Area | Built | Why |
+|---|---|---|
+| Dashboard API | `/api/dashboard/{student,teacher,admin}` aggregates what each dashboard needs in one request, reusing the attendance, transcript and fee-record helpers. Nothing is stored. | Earlier dashboards made 4–6 calls and some figures (teacher "assignments to grade", performance bars) were estimated on the client. |
+| Admin widgets | A fixed list of office widgets, each with the permissions that unlock it; the server builds only those the caller holds. University figures need Super Admin or `admin.reports.view`. | Spec: Super Admin sees university-wide stats; Sub Admin sees own-office widgets. |
+| Online classes | New `CourseOffering.onlineClassUrl`, set by the offering's teacher from the dashboard and shown to its students. | Spec lists an "Online Classes link" in the student portal; there was no field for it. |
+| Student timetable | Built from the teachers' `TimetableSlot`s of the student's courses. | No separate student timetable model was needed. |
+
 ## University Management System — Phase 6: admission, library, HR, IT, settings, reports (16 Dec 2026)
 
 | Area | Built | Why |

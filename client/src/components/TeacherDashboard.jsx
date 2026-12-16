@@ -5,7 +5,6 @@ import {
   ClipboardList,
   Plus,
   Sparkles,
-  Trophy,
   Users,
   BarChart3,
   Clock,
@@ -16,6 +15,8 @@ import { useAuth } from '../context/AuthContext';
 import TeacherDashLayout from './TeacherDashLayout';
 import { EmptyState, ErrorState, LoadingState } from './ui';
 import { fetchDashboardExtras, fetchTeacherProfile } from '../lib/teacherStore';
+import { teacherDashboard } from '../lib/dashboardStore';
+import TeacherUmsPanel from './dashboard/TeacherUmsPanel';
 
 export default function TeacherDashboard() {
   const { user } = useAuth();
@@ -29,10 +30,12 @@ export default function TeacherDashboard() {
   const [creating, setCreating] = useState(false);
   const [pendingLeaves, setPendingLeaves] = useState(0);
   const [todayClasses, setTodayClasses] = useState(0);
+  const [ums, setUms] = useState(null);
 
   function load() {
     setLoading(true);
     setError('');
+    teacherDashboard().then(setUms).catch(() => setUms(null));
     Promise.all([
       fetchTeacherProfile().catch(() => null),
       apiJSON('/quizzes/mine').then((d) => d.quizzes || []).catch(() => []),
@@ -208,17 +211,17 @@ export default function TeacherDashboard() {
       <section className="tdash-metrics" aria-label="Overview">
         <article className="tdash-metric">
           <p className="tdash-metric-label">Today&apos;s classes</p>
-          <p className="tdash-metric-value">{todayClasses || stats.courses}</p>
+          <p className="tdash-metric-value">{ums ? ums.stats.todayClasses : todayClasses}</p>
           <span className="tdash-metric-bar" />
         </article>
         <article className="tdash-metric">
           <p className="tdash-metric-label">Student count</p>
-          <p className="tdash-metric-value">{stats.students}</p>
+          <p className="tdash-metric-value">{ums ? ums.stats.students : stats.students}</p>
           <span className="tdash-metric-bar tone-blue" />
         </article>
         <article className="tdash-metric">
           <p className="tdash-metric-label">Assignments to grade</p>
-          <p className="tdash-metric-value">{stats.submissions}</p>
+          <p className="tdash-metric-value">{ums ? ums.stats.pendingGrading : stats.submissions}</p>
           <span className="tdash-metric-bar tone-amber" />
         </article>
         <article className="tdash-metric">
@@ -251,6 +254,8 @@ export default function TeacherDashboard() {
           <Sparkles className="w-5 h-5" /> AI Quiz Builder
         </Link>
       </section>
+
+      <TeacherUmsPanel dash={ums} onChange={setUms} />
 
       <div className="tdash-mid">
         <section id="your-courses" className="tdash-card tdash-span-2">

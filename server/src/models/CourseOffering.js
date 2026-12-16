@@ -14,6 +14,8 @@ const courseOfferingSchema = new Schema(
     teacherId: { type: Schema.Types.ObjectId, ref: 'User', default: null, index: true },
     teachingType: { type: String, enum: ['Theory', 'Lab', 'Both'], default: 'Theory' },
     scheduleNote: { type: String, trim: true, default: '' },
+    // Online class meeting link (Meet/Zoom/Teams), set by the offering's teacher. Shown on the student portal.
+    onlineClassUrl: { type: String, trim: true, maxlength: 2000, default: '' },
     /** Linked LMS teaching Course (for lectures/quizzes/attendance). */
     lmsCourseId: { type: Schema.Types.ObjectId, ref: 'Course', default: null },
     status: { type: String, enum: ['Planned', 'Active', 'Completed', 'Cancelled', 'Archived'], default: 'Planned', index: true },

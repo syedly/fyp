@@ -397,6 +397,7 @@ async function runChecks() {
   await phase4Checks(ctx, { email, login, stamp });
   await phase5Checks(ctx, { email, login, stamp });
   await phase6Checks(ctx, { email, login, stamp });
+  await phase7Checks(ctx, { email, login });
 }
 
 // ---------------------------------------------------------------------------- Phase 2: teaching & learning
@@ -1114,6 +1115,41 @@ async function phase6Checks(ctx, { email, login, stamp }) {
       && tch.data.items?.some((x) => x._id === ctx.ids.teacher) && s1 && typeof s1.feesOutstanding === 'number' && Array.isArray(detail.data.attendance) && detail.data.transcript
       && acc.status === 200 && acad.status === 200 && exam.status === 403 && teacher.status === 403,
       `department ${d?.students} students / ${d?.offerings} offerings / due ${d?.feesOutstanding}, csv ${csv.status}, pdf ${pdf.status}, teacher row ${tch.data.items?.some((x) => x._id === ctx.ids.teacher)}, s1 CGPA ${s1?.cgpa} fees ${s1?.feesOutstanding}, detail ${detail.status}, Accounts ${acc.status}, Academic ${acad.status}, Examination ${exam.status}, teacher ${teacher.status}`);
+  });
+}
+
+async function phase7Checks(ctx, { email, login }) {
+  await check('dashboards (student): own portal with profile, courses + teachers, attendance, exams, results, fees, calendar; teacher / admin 403', async () => {
+    const [me, tch, adm] = await Promise.all([call('GET', '/dashboard/student', ctx.s1), call('GET', '/dashboard/student', ctx.teacher), call('GET', '/dashboard/student', ctx.super)]);
+    const d = me.data;
+    const course = d.courses?.find((c) => String(c.offeringId) === String(ctx.xo));
+    return pass(me.status === 200 && d.profile?.email?.startsWith('verify-s1-') && course?.teacher?.name === 'Verify teacher' && typeof d.attendance?.threshold === 'number'
+      && Array.isArray(d.exams) && d.results?.cgpa != null && typeof d.fees?.outstanding === 'number' && Array.isArray(d.calendar) && Array.isArray(d.timetable) && tch.status === 403 && adm.status === 403,
+      `s1 ${me.status}, courses ${d.courses?.length}, xo teacher "${course?.teacher?.name}", cgpa ${d.results?.cgpa}, outstanding ${d.fees?.outstanding}, exams ${d.exams?.length}, calendar ${d.calendar?.length}, teacher ${tch.status}, admin ${adm.status}`);
+  });
+
+  await check('dashboards (teacher): own offerings with student counts and grading figures; online class link only on own offering (other teacher 403, bad link 400); students see it', async () => {
+    const set = (tok, url) => call('PATCH', `/dashboard/teacher/offerings/${ctx.xo}/online-class`, tok, { url });
+    const ok = await set(ctx.teacher, 'https://meet.google.com/abc-defg-hij');
+    const [other, bad, stu] = await Promise.all([set(ctx.teacher2, 'https://evil.example/x'), set(ctx.teacher, 'javascript:alert(1)'), set(ctx.s1, 'https://meet.google.com/x')]);
+    const [dash, sDash, sTry] = await Promise.all([call('GET', '/dashboard/teacher', ctx.teacher), call('GET', '/dashboard/student', ctx.s1), call('GET', '/dashboard/teacher', ctx.s1)]);
+    const mine = dash.data.offerings?.find((o) => String(o._id) === String(ctx.xo));
+    const seen = sDash.data.courses?.find((c) => String(c.offeringId) === String(ctx.xo))?.onlineClassUrl;
+    return pass(ok.status === 200 && other.status === 403 && other.data.code === 'NOT_YOUR_OFFERING' && bad.status === 400 && stu.status === 403
+      && dash.status === 200 && mine?.students >= 2 && typeof dash.data.stats?.pendingGrading === 'number' && typeof dash.data.stats?.marksToEnter === 'number' && seen === 'https://meet.google.com/abc-defg-hij' && sTry.status === 403,
+      `set ${ok.status}, other teacher ${other.status}, bad link ${bad.status}, student ${stu.status}, dashboard ${dash.status} offerings ${dash.data.offerings?.length} xo students ${mine?.students}, grading ${dash.data.stats?.pendingGrading}, marks to enter ${dash.data.stats?.marksToEnter}, student sees link ${!!seen}, student on teacher dash ${sTry.status}`);
+  });
+
+  await check('dashboards (admin): Super Admin sees university stats and every office widget; Sub Admins see only their office widgets; coordinator sees own department; teacher 403', async () => {
+    await call('POST', '/academic/users', ctx.super, { name: 'Verify Coordinator', email: email('coord'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'DepartmentCoordinator', departmentId: ctx.depId });
+    ctx.coord = (await login('coord')).data.accessToken;
+    const [su, acc, lib, it, tch, co] = await Promise.all(['super', 'acc', 'lib', 'it', 'teacher', 'coord'].map((k) => call('GET', '/dashboard/admin', ctx[k])));
+    const keys = (r) => (r.data.widgets || []).map((w) => w.key);
+    return pass(su.status === 200 && su.data.university?.students > 0 && keys(su).length === 8
+      && acc.status === 200 && acc.data.university === null && keys(acc).includes('finance') && !keys(acc).includes('library')
+      && keys(lib).includes('library') && !keys(lib).includes('finance') && keys(it).join() === 'it' && tch.status === 403
+      && co.status === 200 && co.data.university === null && keys(co).includes('department') && !keys(co).includes('finance'),
+      `super ${su.status} students ${su.data.university?.students} widgets ${keys(su).length}, accounts [${keys(acc)}] university ${acc.data.university}, library [${keys(lib)}], it [${keys(it)}], coordinator [${keys(co)}], teacher ${tch.status}`);
   });
 }
 

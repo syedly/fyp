@@ -44,6 +44,7 @@ const StaffMember = require('../models/StaffMember');
 const StaffLeave = require('../models/StaffLeave');
 const SupportTicket = require('../models/SupportTicket');
 const SystemSetting = require('../models/SystemSetting');
+const TimetableSlot = require('../models/TimetableSlot');
 const { getSettings } = require('../services/settings');
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -431,6 +432,22 @@ async function offices(s, u) {
     comments: [{ by: itStaff?._id, byName: itStaff?.name || 'IT', byRole: 'Admin', body: 'Fixed. Please log out and in again.' }] });
 }
 
+// Phase 7: weekly timetable slots and online class links for the dashboards.
+async function dashboards(u, offs) {
+  const plan = [
+    [offs.pf, u.t1, [[1, '08:30 AM'], [3, '08:30 AM']], 'Lab 2', 'https://meet.jit.si/FehamDemo-CS101-A'],
+    [offs.pfB, u.t3, [[2, '10:00 AM'], [4, '10:00 AM']], 'Lab 1', ''],
+    [offs.dm, u.t2, [[1, '11:00 AM'], [4, '11:00 AM']], 'Room 101', 'https://meet.jit.si/FehamDemo-CS102'],
+    [offs.eng, u.t2, [[2, '09:00 AM'], [5, '09:00 AM']], 'Hall A', ''],
+  ];
+  for (const [o, teacher, times, room, link] of plan) {
+    for (const [day, time] of times) {
+      await upsert(`timetable ${o.lms.title} day ${day}`, TimetableSlot, { teacherId: teacher._id, courseId: o.lms._id, day }, { teacherId: teacher._id, courseId: o.lms._id, day, time, room, title: o.lms.title });
+    }
+    await CourseOffering.updateOne({ _id: o.off._id }, { $set: { onlineClassUrl: link } });
+  }
+}
+
 runSeed('seed UMS demo data', async () => {
   const u = await people();
   const s = await structure();
@@ -453,6 +470,7 @@ runSeed('seed UMS demo data', async () => {
   await finance(s, u);
   await communication(s, u, { pf }, admin);
   await offices(s, u);
+  await dashboards(u, { pf, pfB, dm, eng });
 
   console.table(summary);
   console.log(`\nDemo logins (password ${PASSWORD}):`);
@@ -463,5 +481,6 @@ runSeed('seed UMS demo data', async () => {
 console.log('  Communication: announcements (university, CS department, Examination office), messages (student1 ↔ teacher1, student2 → Accounts),');
 console.log('         a CS101-A forum thread, applications in every state (studentaffairs@feham.com, it@feham.com, exams@feham.com).');
 console.log('  Offices: admission@ (4 applications), library@ (6 books, overdue loan, unpaid fine), hr@ (6 staff, teacher1 leave pending), it@ (3 tickets).');
+console.log('  Dashboards: weekly timetable for every class; CS101-A and CS102 have online class links (student portal).');
 console.log('  Fees (accounts@feham.com): student1/6 paid, student2 part paid, student3 overdue, student5 overdue + part paid, student4 due soon (scholarship).');
 });

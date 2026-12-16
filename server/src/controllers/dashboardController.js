@@ -1,0 +1,395 @@
+/**
+ * Role dashboards (UMS Phase 7). One read-only call per role, so each dashboard loads with a single request.
+ * - /student: the student portal (profile, courses + teachers + online class links, timetable, attendance,
+ *   exams, results, fees, applications, calendar). Only the caller's own data.
+ * - /teacher: the teacher's own offerings, today's classes, grading and marks to enter, upcoming exams.
+ * - /admin: university-wide figures for the Super Admin (and report viewers), plus one widget per office
+ *   permission the Sub Admin holds. Each widget is built only when the caller has that module's permission.
+ * Teachers also set the online class link of their own offering here.
+ */
+const mongoose = require('mongoose');
+const User = require('../models/User');
+const Course = require('../models/Course');
+const CourseOffering = require('../models/CourseOffering');
+const CourseEnrollment = require('../models/CourseEnrollment');
+const ClassSection = require('../models/ClassSection');
+const Department = require('../models/Department');
+const DegreeProgram = require('../models/DegreeProgram');
+const CatalogCourse = require('../models/CatalogCourse');
+const AcademicFaculty = require('../models/AcademicFaculty');
+const Semester = require('../models/Semester');
+const TimetableSlot = require('../models/TimetableSlot');
+const Exam = require('../models/Exam');
+const Assignment = require('../models/Assignment');
+const Submission = require('../models/Submission');
+const Application = require('../models/Application');
+const AdmissionApplication = require('../models/AdmissionApplication');
+const FeeVoucher = require('../models/FeeVoucher');
+const FeePayment = require('../models/FeePayment');
+const Book = require('../models/Book');
+const BookIssue = require('../models/BookIssue');
+const StaffMember = require('../models/StaffMember');
+const StaffLeave = require('../models/StaffLeave');
+const SupportTicket = require('../models/SupportTicket');
+const LeaveRequest = require('../models/LeaveRequest');
+const { hasPermission, isSuperAdmin } = require('../constants/permissions');
+const { threshold, attendanceCounts, row } = require('../services/attendanceStats');
+const { transcriptFor } = require('../services/results');
+const { cachedSettings } = require('../services/settings');
+const { feeRecordOf } = require('./financeController');
+
+const t = mongoose.trusted;
+const OPEN_OFFERING = ['Planned', 'Active'];
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function upcomingCalendar(settings, limit = 6) {
+  const today = new Date(new Date().toDateString());
+  return (settings.academicCalendar || [])
+    .filter((e) => new Date(e.endDate || e.startDate) >= today)
+    .sort((a, b) => new Date(a.startDate) - new Date(b.startDate))
+    .slice(0, limit)
+    .map((e) => ({ title: e.title, type: e.type, startDate: e.startDate, endDate: e.endDate }));
+}
+
+const courseName = (o) => `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim();
+const sectionNames = (o) => [o.sectionId, ...(o.sectionIds || [])].filter((s) => s && s.name).map((s) => s.name)
+  .filter((n, i, all) => all.indexOf(n) === i);
+
+const OFFERING_POPULATE = [
+  { path: 'catalogCourseId', select: 'code title creditHours' },
+  { path: 'teacherId', select: 'name email' },
+  { path: 'semesterId', select: 'name' },
+  { path: 'sectionId', select: 'name' },
+  { path: 'sectionIds', select: 'name' },
+];
+
+function examItem(e, offeringsById) {
+  const o = offeringsById[String(e.offeringId)];
+  return {
+    _id: e._id, title: e.title, type: e.type, startsAt: e.startsAt, endsAt: e.endsAt, room: e.room,
+    totalMarks: e.totalMarks, course: o ? courseName(o) : '', marksStatus: e.marksStatus,
+  };
+}
+
+/* ───────── Student ───────── */
+
+async function student(req, res, next) {
+  try {
+    const me = await User.findById(req.user.sub).select('name email departmentId programId createdAt').lean();
+    const enrollments = await CourseEnrollment.find({ studentId: me._id, status: t({ $in: ['Enrolled', 'Completed'] }) })
+      .select('offeringId status sectionId programId semesterId').lean();
+    const offerings = await CourseOffering.find({ _id: t({ $in: enrollments.map((e) => e.offeringId) }) })
+      .populate(OFFERING_POPULATE).lean();
+    const offeringsById = Object.fromEntries(offerings.map((o) => [String(o._id), o]));
+    const current = enrollments.filter((e) => e.status === 'Enrolled');
+
+    const sectionId = current[0]?.sectionId || enrollments[0]?.sectionId || null;
+    const programId = me.programId || current[0]?.programId || null;
+    const [section, program, department] = await Promise.all([
+      sectionId ? ClassSection.findById(sectionId).select('name semesterId').populate('semesterId', 'name').lean() : null,
+      programId ? DegreeProgram.findById(programId).select('name code departmentId').lean() : null,
+      me.departmentId ? Department.findById(me.departmentId).select('name code').lean() : null,
+    ]);
+    const dept = department || (program?.departmentId ? await Department.findById(program.departmentId).select('name code').lean() : null);
+
+    // Courses: academic offerings first, then any LMS course the student joined directly.
+    const lmsCourses = await Course.find({ enrolledStudents: me._id }).select('title teacherId').populate('teacherId', 'name').lean();
+    const lmsOfOffering = new Set(offerings.map((o) => String(o.lmsCourseId || '')));
+    const courses = current.map((e) => offeringsById[String(e.offeringId)]).filter(Boolean).map((o) => ({
+      offeringId: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '', creditHours: o.catalogCourseId?.creditHours ?? null,
+      teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null, courseId: o.lmsCourseId || null,
+      onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '', semester: o.semesterId?.name || '', sections: sectionNames(o),
+    }));
+    lmsCourses.filter((c) => !lmsOfOffering.has(String(c._id))).forEach((c) => courses.push({
+      offeringId: null, code: '', title: c.title, creditHours: null, teacher: c.teacherId ? { _id: c.teacherId._id, name: c.teacherId.name } : null,
+      courseId: c._id, onlineClassUrl: '', scheduleNote: '', semester: '', sections: [],
+    }));
+
+    const courseIds = lmsCourses.map((c) => c._id);
+    const now = new Date();
+    const [limit, counts, slots, exams, assignments, submissions, transcript, fees, apps, settings] = await Promise.all([
+      threshold(),
+      attendanceCounts(courseIds),
+      TimetableSlot.find({ courseId: t({ $in: courseIds }) }).populate('teacherId', 'name').sort({ day: 1, time: 1 }).lean(),
+      Exam.find({ offeringId: t({ $in: current.map((e) => e.offeringId) }), endsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
+      Assignment.find({ courseId: t({ $in: courseIds }), dueAt: t({ $gte: now }) }).select('title dueAt courseId').sort({ dueAt: 1 }).limit(20).lean(),
+      Submission.find({ studentId: me._id }).select('assignmentId').lean(),
+      transcriptFor(me._id),
+      feeRecordOf({ _id: me._id, name: me.name, email: me.email }),
+      Application.find({ studentId: me._id }).select('applicationNo type subject status updatedAt').sort({ updatedAt: -1 }).lean(),
+      cachedSettings(),
+    ]);
+
+    const titleOf = Object.fromEntries(lmsCourses.map((c) => [String(c._id), c.title]));
+    const attendance = lmsCourses.map((c) => ({ courseId: c._id, title: c.title, ...row(counts[String(c._id)], me._id, limit) }));
+    const held = attendance.reduce((n, a) => n + a.held, 0);
+    const attended = attendance.reduce((n, a) => n + a.attended, 0);
+    const submitted = new Set(submissions.map((s) => String(s.assignmentId)));
+    const openApps = apps.filter((a) => ['Submitted', 'InReview'].includes(a.status));
+
+    res.json({
+      profile: {
+        name: me.name, email: me.email, joined: me.createdAt,
+        program: program ? `${program.code ? `${program.code} · ` : ''}${program.name}` : '',
+        department: dept?.name || '', section: section?.name || '', semester: section?.semesterId?.name || offerings[0]?.semesterId?.name || '',
+      },
+      courses,
+      timetable: slots.map((s) => ({ _id: s._id, day: s.day, time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '', teacher: s.teacherId?.name || '' })),
+      attendance: { threshold: limit, overall: held ? Math.round((attended / held) * 100) : null, courses: attendance, short: attendance.filter((a) => a.short).length },
+      exams: exams.map((e) => examItem(e, offeringsById)),
+      assignmentsDue: assignments.filter((a) => !submitted.has(String(a._id))).slice(0, 6)
+        .map((a) => ({ _id: a._id, title: a.title, dueAt: a.dueAt, courseId: a.courseId, course: titleOf[String(a.courseId)] || '' })),
+      results: {
+        cgpa: transcript?.cgpa ?? null,
+        creditsEarned: transcript?.semesters?.reduce((n, s) => n + (s.creditsEarned || 0), 0) ?? 0,
+        semesters: (transcript?.semesters || []).map((s) => ({ name: s.name, gpa: s.gpa, cgpaToDate: s.cgpaToDate })),
+      },
+      fees: {
+        ...fees.totals,
+        nextDue: fees.vouchers.filter((v) => v.outstanding > 0).sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate))[0] || null,
+      },
+      applications: { open: openApps.length, total: apps.length, recent: apps.slice(0, 3) },
+      calendar: upcomingCalendar(settings),
+    });
+  } catch (err) { next(err); }
+}
+
+/* ───────── Teacher ───────── */
+
+async function teacher(req, res, next) {
+  try {
+    const me = req.user.sub;
+    const now = new Date();
+    const offerings = await CourseOffering.find({ teacherId: me, status: t({ $in: OPEN_OFFERING }) }).populate(OFFERING_POPULATE).lean();
+    const offeringIds = offerings.map((o) => o._id);
+    const offeringsById = Object.fromEntries(offerings.map((o) => [String(o._id), o]));
+    const courses = await Course.find({ teacherId: me }).select('title enrolledStudents').lean();
+    const courseIds = courses.map((c) => c._id);
+
+    const [enrolCounts, slots, upcoming, heldDraft, pendingRows, leaves, settings] = await Promise.all([
+      CourseEnrollment.aggregate([
+        { $match: { offeringId: { $in: offeringIds }, status: 'Enrolled' } },
+        { $group: { _id: '$offeringId', n: { $sum: 1 } } },
+      ]),
+      TimetableSlot.find({ teacherId: me, day: now.getDay() }).sort({ time: 1 }).lean(),
+      Exam.find({ offeringId: t({ $in: offeringIds }), startsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
+      Exam.find({ offeringId: t({ $in: offeringIds }), endsAt: t({ $lt: now }), marksStatus: 'Draft' }).sort({ startsAt: 1 }).lean(),
+      Submission.aggregate([
+        { $match: { courseId: { $in: courseIds }, status: 'Submitted' } },
+        { $group: { _id: '$assignmentId', pending: { $sum: 1 }, courseId: { $first: '$courseId' } } },
+      ]),
+      LeaveRequest.countDocuments({ teacherId: me, status: 'pending' }),
+      cachedSettings(),
+    ]);
+    const nOf = Object.fromEntries(enrolCounts.map((r) => [String(r._id), r.n]));
+    const titleOf = Object.fromEntries(courses.map((c) => [String(c._id), c.title]));
+    const assignments = await Assignment.find({ _id: t({ $in: pendingRows.map((r) => r._id) }) }).select('title').lean();
+    const aTitle = Object.fromEntries(assignments.map((a) => [String(a._id), a.title]));
+
+    res.json({
+      stats: {
+        offerings: offerings.length,
+        students: new Set(courses.flatMap((c) => c.enrolledStudents.map(String))).size,
+        todayClasses: slots.length,
+        pendingGrading: pendingRows.reduce((n, r) => n + r.pending, 0),
+        marksToEnter: heldDraft.length,
+        upcomingExams: upcoming.length,
+        pendingLeaves: leaves,
+      },
+      offerings: offerings.map((o) => ({
+        _id: o._id, offeringId: o.offeringId, course: courseName(o), creditHours: o.catalogCourseId?.creditHours ?? null,
+        semester: o.semesterId?.name || '', sections: sectionNames(o), students: nOf[String(o._id)] || 0, status: o.status,
+        courseId: o.lmsCourseId || null, onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '',
+      })),
+      today: slots.map((s) => ({ _id: s._id, time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '' })),
+      grading: pendingRows.map((r) => ({ assignmentId: r._id, title: aTitle[String(r._id)] || 'Assignment', courseId: r.courseId, course: titleOf[String(r.courseId)] || '', pending: r.pending }))
+        .sort((a, b) => b.pending - a.pending).slice(0, 6),
+      marksToEnter: heldDraft.map((e) => examItem(e, offeringsById)),
+      exams: upcoming.map((e) => examItem(e, offeringsById)),
+      calendar: upcomingCalendar(settings),
+    });
+  } catch (err) { next(err); }
+}
+
+async function setOnlineClass(req, res, next) {
+  try {
+    const offering = await CourseOffering.findById(req.params.id).select('teacherId onlineClassUrl');
+    if (!offering) return res.status(404).json({ error: 'Offering not found', code: 'NOT_FOUND' });
+    if (String(offering.teacherId) !== String(req.user.sub)) {
+      return res.status(403).json({ error: 'You can only change your own classes', code: 'NOT_YOUR_OFFERING' });
+    }
+    offering.onlineClassUrl = (req.body.url || '').trim();
+    await offering.save();
+    res.json({ onlineClassUrl: offering.onlineClassUrl });
+  } catch (err) { next(err); }
+}
+
+/* ───────── Admin ───────── */
+
+const sumBy = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.n]));
+const countBy = (Model, field, match = {}) => Model.aggregate([{ $match: match }, { $group: { _id: `$${field}`, n: { $sum: 1 } } }]).then(sumBy);
+
+const WIDGETS = [
+  {
+    key: 'department', title: 'My department', link: '/admin/reports', perms: ['dept.dashboard.view'],
+    // Coordinators only: built when the admin belongs to a department.
+    async build(user) {
+      if (!user.departmentId) return null;
+      const dep = user.departmentId;
+      const programs = await DegreeProgram.find({ departmentId: dep }).select('_id').lean();
+      const catalog = await CatalogCourse.find({ departmentId: dep }).select('_id').lean();
+      const [students, teachers, offerings] = await Promise.all([
+        User.countDocuments({ role: 'Student', status: 'Active', departmentId: dep }),
+        User.countDocuments({ role: 'Teacher', status: 'Active', departmentId: dep }),
+        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), catalogCourseId: t({ $in: catalog.map((c) => c._id) }) }),
+      ]);
+      return [['Students', students], ['Teachers', teachers], ['Programs', programs.length], ['Open offerings', offerings]];
+    },
+  },
+  {
+    key: 'admissions', title: 'Admissions', link: '/admin/admissions', perms: ['admission.applications.view', 'admission.applications.review'],
+    async build() {
+      const by = await countBy(AdmissionApplication, 'status');
+      return [
+        ['New applications', by.Submitted || 0], ['Under review', by.UnderReview || 0],
+        ['Approved', by.Approved || 0], ['Rejected', by.Rejected || 0],
+      ];
+    },
+  },
+  {
+    key: 'exams', title: 'Examinations', link: '/admin/exams', perms: ['exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review', 'exam.results.publish'],
+    async build() {
+      const now = new Date();
+      const [upcoming, by, awaitingEntry] = await Promise.all([
+        Exam.countDocuments({ startsAt: t({ $gte: now, $lte: new Date(now.getTime() + 14 * DAY_MS) }) }),
+        countBy(Exam, 'marksStatus'),
+        Exam.countDocuments({ endsAt: t({ $lt: now }), marksStatus: 'Draft' }),
+      ]);
+      return [
+        ['Exams in next 14 days', upcoming], ['Marks awaiting teachers', awaitingEntry],
+        ['Marks to review', by.Submitted || 0], ['Published', by.Published || 0],
+      ];
+    },
+  },
+  {
+    key: 'finance', title: 'Fees & Finance', link: '/admin/fees', perms: ['finance.fees.view', 'finance.payments.record', 'finance.reports.view'],
+    async build() {
+      const now = new Date();
+      const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+      const [open, overdue, collected] = await Promise.all([
+        FeeVoucher.aggregate([
+          { $match: { status: { $in: ['Unpaid', 'Partial'] } } },
+          { $group: { _id: null, n: { $sum: 1 }, due: { $sum: { $subtract: [{ $subtract: ['$amount', '$discount'] }, '$paidAmount'] } } } },
+        ]),
+        FeeVoucher.countDocuments({ status: t({ $in: ['Unpaid', 'Partial'] }), dueDate: t({ $lt: now }) }),
+        FeePayment.aggregate([{ $match: { paidAt: { $gte: monthStart } } }, { $group: { _id: null, total: { $sum: '$amount' } } }]),
+      ]);
+      return [
+        ['Open vouchers', open[0]?.n || 0], ['Overdue vouchers', overdue],
+        ['Outstanding (Rs, before fines)', Math.max(0, Math.round(open[0]?.due || 0))], ['Collected this month (Rs)', Math.round(collected[0]?.total || 0)],
+      ];
+    },
+  },
+  {
+    key: 'applications', title: 'Student applications', link: '/admin/applications', perms: ['student_affairs.applications.view', 'student_affairs.applications.review', 'student_affairs.complaints.manage', 'student_affairs.certificates.issue'],
+    async build() {
+      const [by, complaints] = await Promise.all([
+        countBy(Application, 'status'),
+        Application.countDocuments({ type: 'Complaint', status: t({ $in: ['Submitted', 'InReview'] }) }),
+      ]);
+      return [['New', by.Submitted || 0], ['In review', by.InReview || 0], ['Open complaints', complaints], ['Approved', by.Approved || 0]];
+    },
+  },
+  {
+    key: 'coordination', title: 'Classes & allocation', link: '/admin/offerings', perms: ['admin.offerings.view', 'admin.sections.view', 'admin.allocation.view'],
+    async build() {
+      const [offerings, unassigned, sections, enrolled] = await Promise.all([
+        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }) }),
+        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), teacherId: null }),
+        ClassSection.countDocuments({ status: 'Active' }),
+        CourseEnrollment.countDocuments({ status: 'Enrolled' }),
+      ]);
+      return [['Open offerings', offerings], ['Without a teacher', unassigned], ['Active sections', sections], ['Enrollments', enrolled]];
+    },
+  },
+  {
+    key: 'library', title: 'Library', link: '/admin/library', perms: ['library.books.view', 'library.books.manage', 'library.issue.manage', 'library.fines.manage'],
+    async build() {
+      const now = new Date();
+      const [titles, onLoan, overdue, fines] = await Promise.all([
+        Book.countDocuments(),
+        BookIssue.countDocuments({ status: 'Issued' }),
+        BookIssue.countDocuments({ status: 'Issued', dueAt: t({ $lt: now }) }),
+        BookIssue.aggregate([{ $match: { fineStatus: 'Unpaid' } }, { $group: { _id: null, n: { $sum: '$fine' } } }]),
+      ]);
+      return [['Titles', titles], ['On loan', onLoan], ['Overdue', overdue], ['Unpaid fines (Rs)', fines[0]?.n || 0]];
+    },
+  },
+  {
+    key: 'hr', title: 'Human Resources', link: '/admin/hr', perms: ['hr.staff.view', 'hr.staff.manage', 'hr.leave.review'],
+    async build() {
+      const [by, pending] = await Promise.all([
+        countBy(StaffMember, 'status'),
+        StaffLeave.countDocuments({ status: 'Pending' }),
+      ]);
+      return [['Active staff', by.Active || 0], ['On leave', by['On Leave'] || 0], ['Leave requests pending', pending], ['Left / retired', (by.Resigned || 0) + (by.Retired || 0)]];
+    },
+  },
+  {
+    key: 'it', title: 'IT Office', link: '/admin/it', perms: ['it.tickets.view', 'it.tickets.manage'],
+    async build(user) {
+      const [by, urgent, mine] = await Promise.all([
+        countBy(SupportTicket, 'status'),
+        SupportTicket.countDocuments({ status: t({ $in: ['Open', 'InProgress'] }), priority: t({ $in: ['High', 'Urgent'] }) }),
+        SupportTicket.countDocuments({ status: t({ $in: ['Open', 'InProgress'] }), assignedTo: user._id }),
+      ]);
+      return [['Open', by.Open || 0], ['In progress', by.InProgress || 0], ['High / urgent', urgent], ['Assigned to me', mine]];
+    },
+  },
+];
+
+async function universityStats() {
+  const since30d = new Date(Date.now() - 30 * DAY_MS);
+  const [students, newStudents, teachers, staff, faculties, departments, programs, catalog, offerings, enrollments, activeSemester, studentsByDept] = await Promise.all([
+    User.countDocuments({ role: 'Student', status: 'Active' }),
+    User.countDocuments({ role: 'Student', createdAt: t({ $gte: since30d }) }),
+    User.countDocuments({ role: 'Teacher', status: 'Active' }),
+    StaffMember.countDocuments({ status: 'Active' }),
+    AcademicFaculty.countDocuments({ status: 'Active' }),
+    Department.find({ status: 'Active' }).select('name code').lean(),
+    DegreeProgram.countDocuments({ status: 'Active' }),
+    CatalogCourse.countDocuments({ status: 'Active' }),
+    CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }) }),
+    CourseEnrollment.countDocuments({ status: 'Enrolled' }),
+    Semester.findOne({ status: 'Active' }).select('name startDate endDate').sort({ startDate: -1 }).lean(),
+    User.aggregate([{ $match: { role: 'Student', status: 'Active' } }, { $group: { _id: '$departmentId', n: { $sum: 1 } } }]),
+  ]);
+  const perDept = Object.fromEntries(studentsByDept.map((r) => [String(r._id), r.n]));
+  return {
+    students, newStudents, teachers, staff, faculties, departments: departments.length, programs, catalog, offerings, enrollments,
+    activeSemester,
+    byDepartment: departments.map((d) => ({ name: d.name, code: d.code, students: perDept[String(d._id)] || 0 }))
+      .sort((a, b) => b.students - a.students),
+  };
+}
+
+async function admin(req, res, next) {
+  try {
+    const user = req.authUser;
+    const showUniversity = isSuperAdmin(user) || hasPermission(user, 'admin.reports.view');
+    const widgets = [];
+    for (const w of WIDGETS) {
+      if (!hasPermission(user, ...w.perms)) continue;
+      const items = await w.build(user);
+      if (items) widgets.push({ key: w.key, title: w.title, link: w.link, items: items.map(([label, value]) => ({ label, value })) });
+    }
+    const settings = await cachedSettings();
+    res.json({
+      university: showUniversity ? await universityStats() : null,
+      widgets,
+      calendar: upcomingCalendar(settings),
+    });
+  } catch (err) { next(err); }
+}
+
+module.exports = { student, teacher, admin, setOnlineClass };
