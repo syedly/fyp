@@ -4,13 +4,14 @@
  * with remarks.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Download, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { DataTable } from '../admin/AcademicUI';
 import { ErrorState } from '../ui';
 import { StatusTag } from '../timetable/WeekGrid';
 import { friendlyError } from '../../lib/api';
 import * as att from '../../lib/attendanceStore';
 import * as tt from '../../lib/timetableStore';
+import ExportButtons from '../ExportButtons';
 
 const CATEGORIES = ['Teaching', 'Non-teaching', 'Administrative'];
 
@@ -106,7 +107,7 @@ export function StaffMonthly() {
       <div className="flex flex-wrap gap-2 items-end mb-3">
         <label className="text-xs font-semibold">Month<input type="month" className="feham-field" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} /></label>
         <label className="text-xs font-semibold">Category<select className="feham-field" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All staff</option>{CATEGORIES.map((c) => <option key={c}>{c}</option>)}</select></label>
-        <button type="button" className="tdash-btn-ghost" onClick={() => att.staffReportCsv({ month, category }).catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>
+        <ExportButtons onExport={(type) => att.staffReportCsv({ month, category }, type).catch((e) => setErr(friendlyError(e)))} />
       </div>
       <p className="text-xs text-gray-500 mb-2">Attendance % = (present + late + half of half days) ÷ (days marked − days on leave).</p>
       <ErrorState message={err} />

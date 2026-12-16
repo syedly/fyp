@@ -57,10 +57,15 @@ async function exportAuditLogs(req, res, next) {
   try {
     const items = await AuditLog.find(buildFilter(req.query)).sort({ createdAt: -1 }).limit(5000).lean();
     const header = ['time', 'actor', 'email', 'role', 'adminType', 'action', 'method', 'resource', 'resourceId', 'status', 'success', 'ip', 'path', 'changes'];
-    const rows = items.map((l) => [
+    const raw = items.map((l) => [
       l.createdAt?.toISOString(), l.actorName, l.actorEmail, l.actorRole, l.actorAdminType, l.action, l.method,
       l.resource, l.resourceId, l.statusCode, l.success, l.ip, l.path, l.changes,
-    ].map(csvCell).join(','));
+    ]);
+    if (req.query.format === 'xlsx') {
+      const cells = raw.map((r) => r.map((v) => (v != null && typeof v === 'object' ? JSON.stringify(v) : v == null ? '' : String(v))));
+      return require('../services/xlsx').sendXlsx(res, { filename: `feham-audit-${new Date().toISOString().slice(0, 10)}.xlsx`, title: 'Audit log', columns: header, rows: cells, sheet: 'Audit log' });
+    }
+    const rows = raw.map((r) => r.map(csvCell).join(','));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="feham-audit-${new Date().toISOString().slice(0, 10)}.csv"`);
     res.send([header.join(','), ...rows].join('\n'));

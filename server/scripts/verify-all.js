@@ -406,6 +406,126 @@ async function runChecks() {
   await phase11Checks(ctx);
   await phase12Checks(ctx, { stamp });
   await phase13Checks(ctx, { stamp });
+  await phase14Checks(ctx, { stamp });
+}
+
+// ---------------------------------------------------------------------------- Spec v2 Phase 14: Excel exports, student records, class reports
+
+async function phase14Checks(ctx, { stamp }) {
+  const ExcelJS = require('exceljs');
+  const CourseOffering = require('../src/models/CourseOffering');
+  const CourseEnrollment = require('../src/models/CourseEnrollment');
+  const sheetOf = async (buf) => {
+    if (!Buffer.isBuffer(buf) || buf.slice(0, 2).toString() !== 'PK') return null;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    const rows = [];
+    ws.eachRow((r) => rows.push(r.values.slice(1)));
+    return rows;
+  };
+  const s1 = String(ctx.ids.s1);
+  const s2 = String(ctx.ids.s2);
+
+  await check('Excel: Super Admin report, voucher export and AI usage export download as real .xlsx (numbers stay numbers; formula text stays text)', async () => {
+    const rep = await call('GET', '/reports/students?format=xlsx', ctx.super, undefined, { raw: true });
+    const vou = await call('GET', '/finance/vouchers/export?format=xlsx', ctx.acc, undefined, { raw: true });
+    const use = await call('GET', '/ai/usage/export?format=xlsx', ctx.super, undefined, { raw: true });
+    const csv = await call('GET', '/finance/vouchers/export', ctx.acc, undefined, { raw: true });
+    const [a, b, c] = await Promise.all([sheetOf(rep.data), sheetOf(vou.data), sheetOf(use.data)]);
+    const head = (rows, word) => rows?.findIndex((r) => r.some((v) => String(v).includes(word)));
+    const injected = b?.flat().find((v) => typeof v === 'string' && v.startsWith('=HYPERLINK'));
+    const numeric = b?.flat().some((v) => typeof v === 'number');
+    return pass(rep.status === 200 && a && head(a, 'Student') >= 0 && vou.status === 200 && b && numeric && (injected === undefined || typeof injected === 'string') && use.status === 200 && c
+      && csv.status === 200 && csv.data.slice(0, 3).toString('hex') === 'efbbbf',
+      `report ${rep.status} (${a?.length} rows), vouchers ${vou.status} (${b?.length} rows, numbers ${numeric}, formula text kept as text ${injected !== undefined}), AI usage ${use.status}, CSV still CSV ${csv.status}`);
+  });
+
+  await check('records: student timeline has admission and course enrollments; student sees own (JSON and PDF); others 403', async () => {
+    const office = await call('GET', `/records/students/${s1}`, ctx.super);
+    const me = await call('GET', '/records/me', ctx.s1);
+    const pdf = await call('GET', '/records/me?format=pdf', ctx.s1, undefined, { raw: true });
+    const other = await call('GET', `/records/students/${s1}`, ctx.s2);
+    const teacher = await call('GET', `/records/students/${s1}`, ctx.teacher);
+    const kinds = new Set((office.data.timeline || []).map((i) => i.kind));
+    return pass(office.status === 200 && kinds.has('Admitted') && kinds.has('Enrolled') && office.data.courses?.length > 0 && me.status === 200 && me.data.student?.name === 'Verify s1'
+      && pdf.status === 200 && pdf.data.slice(0, 4).toString() === '%PDF' && other.status === 403 && teacher.status === 403,
+      `office ${office.status} kinds ${short([...kinds])} courses ${office.data.courses?.length}, me ${me.status}, pdf ${pdf.status}, s2 ${other.status}, teacher ${teacher.status}`);
+  });
+
+  await check('records: editing a student\'s semester or section in user management is recorded (semester +1 = Promoted)', async () => {
+    const before = (await User.findById(s2).lean()).currentSemester || 1;
+    const edit = await call('PATCH', `/academic/users/${s2}`, ctx.super, { currentSemester: before + 1 });
+    const back = await call('PATCH', `/academic/users/${s2}`, ctx.super, { currentSemester: before });
+    const tl = (await call('GET', `/records/students/${s2}`, ctx.super)).data.timeline || [];
+    const promoted = tl.find((i) => i.kind === 'Promoted' && i.source === 'User edit');
+    const changed = tl.find((i) => i.kind === 'SemesterChanged' && i.source === 'User edit');
+    return pass(edit.status === 200 && back.status === 200 && promoted && changed && /Semester \d+ to \d+/.test(promoted.detail),
+      `edit ${edit.status}/${back.status}, events ${short(tl.filter((i) => i.source === 'User edit').map((i) => `${i.kind}: ${i.detail}`))}`);
+  });
+
+  await check('promotion: Super Admin promotes; withdrawn student skipped with a reason; reinstated later; Accounts 403; standing change needs remarks', async () => {
+    // s1 joins the verify program through user management (recorded as a program change).
+    const join = await call('PATCH', `/academic/users/${s1}`, ctx.super, { programId: ctx.progId });
+    const cands = await call('GET', `/records/candidates?programId=${ctx.progId}`, ctx.super);
+    const sem = (await User.findById(s1).lean()).currentSemester || 1;
+    const noRemarks = await call('POST', `/records/students/${s2}/standing`, ctx.super, { academicStatus: 'Withdrawn' });
+    const withdraw = await call('POST', `/records/students/${s2}/standing`, ctx.super, { academicStatus: 'Withdrawn', remarks: 'Verify: left the university' });
+    const acc = await call('POST', '/records/promote', ctx.acc, { studentIds: [s1] });
+    const pro = await call('POST', '/records/promote', ctx.super, { studentIds: [s1, s2], remarks: 'Verify promotion' });
+    const reinstate = await call('POST', `/records/students/${s2}/standing`, ctx.super, { academicStatus: 'Active', remarks: 'Verify: came back' });
+    const after = (await User.findById(s1).lean()).currentSemester;
+    const skippedS2 = pro.data.skipped?.find((x) => String(x._id) === s2);
+    return pass(join.status === 200 && cands.status === 200 && cands.data.items?.some((x) => String(x._id) === s1 && x.canPromote) && noRemarks.status === 400 && withdraw.status === 200
+      && acc.status === 403 && pro.status === 200 && pro.data.promoted === 1 && after === sem + 1 && /withdrawn/i.test(skippedS2?.reason || '') && reinstate.data.student?.standing === 'Active',
+      `candidates ${cands.status} (${cands.data.items?.length}), no remarks ${noRemarks.status}, withdraw ${withdraw.status}, accounts ${acc.status}, promote ${pro.status} promoted ${pro.data.promoted} s1 ${sem}->${after}, s2 skipped "${skippedS2?.reason}", reinstated ${reinstate.data.student?.standing}`);
+  });
+
+  await check('graduation: only students in the final semester; graduate records date and event, student notified; cannot promote or change standing afterwards', async () => {
+    const early = await call('POST', '/records/graduate', ctx.super, { studentIds: [s1] });
+    const total = (await call('GET', `/records/students/${s1}`, ctx.super)).data.student?.totalSemesters || 8;
+    await call('PATCH', `/academic/users/${s1}`, ctx.super, { currentSemester: total });
+    const grad = await call('POST', '/records/graduate', ctx.super, { studentIds: [s1], remarks: 'Verify convocation' });
+    const u = await User.findById(s1).lean();
+    const promoteAgain = await call('POST', '/records/promote', ctx.super, { studentIds: [s1] });
+    const standing = await call('POST', `/records/students/${s1}/standing`, ctx.super, { academicStatus: 'Suspended', remarks: 'Verify should fail' });
+    const notes = await call('GET', '/notifications', ctx.s1);
+    const noted = (notes.data.items || notes.data.notifications || []).some((n) => /graduated/i.test(n.title));
+    return pass(early.data.graduated === 0 && /not in the final semester/i.test(early.data.skipped?.[0]?.reason || '') && grad.data.graduated === 1 && u.academicStatus === 'Graduated' && u.graduatedAt
+      && promoteAgain.data.promoted === 0 && standing.status === 409 && noted,
+      `early ${early.data.graduated} "${early.data.skipped?.[0]?.reason}", graduate ${grad.data.graduated} status ${u.academicStatus}, promote after ${promoteAgain.data.promoted}, standing ${standing.status}, notified ${noted}`);
+  });
+
+  await check('records register: filter by event type; Excel and PDF exports; students and teachers 403', async () => {
+    const list = await call('GET', '/records?type=Graduated', ctx.super);
+    const all = await call('GET', `/records?programId=${ctx.progId}`, ctx.super);
+    const x = await call('GET', '/records?format=xlsx', ctx.super, undefined, { raw: true });
+    const p = await call('GET', '/records?format=pdf&type=Promoted', ctx.super, undefined, { raw: true });
+    const st = await call('GET', '/records', ctx.s1);
+    const te = await call('GET', '/records', ctx.teacher);
+    const rows = await sheetOf(x.data);
+    return pass(list.status === 200 && list.data.items.every((i) => i.type === 'Graduated') && list.data.items.some((i) => String(i.student?._id) === s1) && all.data.byType?.Promoted >= 1 && all.data.byType?.ProgramChanged >= 1
+      && rows && rows.some((r) => r.includes('Graduated')) && p.data.slice(0, 4).toString() === '%PDF' && st.status === 403 && te.status === 403,
+      `graduated ${list.data.items?.length}, by type ${short(all.data.byType)}, xlsx rows ${rows?.length}, pdf ${p.status}, student ${st.status}, teacher ${te.status}`);
+  });
+
+  await check('class report: teacher downloads PDF / Excel for own class with real figures per student; other teacher and students 403', async () => {
+    const teacherId = (await User.findOne({ email: `verify-teacher-${stamp}@feham.test` }).lean())._id;
+    const mine = await CourseOffering.find({ teacherId }).select('_id').lean();
+    const counts = await Promise.all(mine.map(async (o) => [o._id, await CourseEnrollment.countDocuments({ offeringId: o._id, status: { $in: ['Enrolled', 'Completed'] } })]));
+    const [oid, n] = counts.sort((a, b) => b[1] - a[1])[0] || [];
+    const classes = await call('GET', '/records/classes', ctx.teacher);
+    const json = await call('GET', `/records/classes/${oid}`, ctx.teacher);
+    const xlsx = await call('GET', `/records/classes/${oid}?format=xlsx`, ctx.teacher, undefined, { raw: true });
+    const pdf = await call('GET', `/records/classes/${oid}?format=pdf`, ctx.teacher, undefined, { raw: true });
+    const other = await call('GET', `/records/classes/${oid}?format=pdf`, ctx.teacher2, undefined, { raw: true });
+    const student = await call('GET', `/records/classes/${oid}`, ctx.s1);
+    const rows = await sheetOf(xlsx.data);
+    const headIdx = rows?.findIndex((r) => r[0] === 'Reg. no.');
+    return pass(classes.data.items?.some((c) => String(c._id) === String(oid)) && json.status === 200 && json.data.rows.length === n && n > 0 && json.data.rows.every((r) => 'attendance' in r && 'examPercent' in r)
+      && rows && headIdx >= 0 && rows.length - headIdx - 1 === n && pdf.data.slice(0, 4).toString() === '%PDF' && other.status === 403 && student.status === 403,
+      `classes ${classes.data.items?.length}, json ${json.status} ${json.data.rows?.length}/${n} students (${short(json.data.rows?.map((r) => `${r.name} att ${r.attendance} exam ${r.examPercent}`))}), xlsx data rows ${rows ? rows.length - headIdx - 1 : '-'}, pdf ${pdf.status}, teacher2 ${other.status}, student ${student.status}`);
+  });
 }
 
 // ---------------------------------------------------------------------------- Spec v2 Phase 13: AI permissions, assistant, My Reports

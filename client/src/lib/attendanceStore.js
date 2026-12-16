@@ -35,7 +35,7 @@ export const myClasses = (date) => apiJSON(`/class-attendance/classes${qs({ date
 export const sheet = (offeringId, date) => apiJSON(`/class-attendance/sheet${qs({ offeringId, date })}`);
 export const saveSheet = (b) => apiJSON('/class-attendance/sheet', send('PUT', b));
 export const offeringSummary = (id) => apiJSON(`/class-attendance/offerings/${id}/summary`);
-export const offeringCsv = (id) => apiDownload(`/class-attendance/offerings/${id}/summary?format=csv`, 'attendance.csv');
+export const offeringCsv = (id, type = 'csv') => apiDownload(`/class-attendance/offerings/${id}/summary?format=${type === 'xlsx' ? 'xlsx' : 'csv'}`, `attendance.${type}`);
 
 // Super Admin
 export const override = (b) => apiJSON('/class-attendance/override', send('PATCH', b));
@@ -46,13 +46,13 @@ export const myAttendance = (semesterId) => apiJSON(`/class-attendance/my${qs({ 
 // Office
 export const reportOptions = () => apiJSON('/class-attendance/report/options');
 export const report = (p) => apiJSON(`/class-attendance/report${qs(p)}`);
-export const reportCsv = (p) => apiDownload(`/class-attendance/report${qs({ ...p, format: 'csv' })}`, `attendance-${p.view || 'report'}.csv`);
+export const reportCsv = (p, type = 'csv') => apiDownload(`/class-attendance/report${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : 'csv' })}`, `attendance-${p.view || 'report'}.${type}`);
 
 // HR
 export const staffRegister = (p) => apiJSON(`/hr/attendance${qs(p)}`);
 export const saveStaffRegister = (b) => apiJSON('/hr/attendance', send('PUT', b));
 export const staffReport = (p) => apiJSON(`/hr/attendance/report${qs(p)}`);
-export const staffReportCsv = (p) => apiDownload(`/hr/attendance/report${qs({ ...p, format: 'csv' })}`, `staff-attendance-${p.month || ''}.csv`);
+export const staffReportCsv = (p, type = 'csv') => apiDownload(`/hr/attendance/report${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : 'csv' })}`, `staff-attendance-${p.month || ''}.${type}`);
 export const myStaffAttendance = (month) => apiJSON(`/hr/me/attendance${qs({ month })}`);
 
 export const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);

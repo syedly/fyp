@@ -1,12 +1,13 @@
 /** Library office: catalogue, issue / return, overdue loans and fines. */
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { BookPlus, Download, RotateCcw, Undo2 } from 'lucide-react';
+import { BookPlus, RotateCcw, Undo2 } from 'lucide-react';
 import { AcademicShell, DataTable, Field, FormActions, FormGrid, Modal, PageHead, RowActions, Toast, useFlash } from '../../components/admin/AcademicUI';
 import { ErrorState } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ums from '../../lib/umsStore';
+import ExportButtons from '../../components/ExportButtons';
 
 function BookForm({ item, onClose, onSaved }) {
   const [f, setF] = useState(() => ({ accessionNo: '', isbn: '', title: '', author: '', publisher: '', year: '', category: 'General', shelf: '', copies: 1, ...(item || {}) }));
@@ -153,7 +154,7 @@ export default function AdminLibraryPage() {
             <label className="text-sm flex items-center gap-1"><input type="checkbox" checked={loanFilter.fine === 'Unpaid'} onChange={(e) => setLoanFilter((f) => ({ ...f, fine: e.target.checked ? 'Unpaid' : '' }))} /> Unpaid fines only</label>
             <input className="feham-field max-w-xs" placeholder="Member or title" value={loanFilter.q} onChange={(e) => setLoanFilter((f) => ({ ...f, q: e.target.value }))} />
             <button type="button" className="tdash-btn-ghost" onClick={loadLoans}><RotateCcw className="w-4 h-4" /></button>
-            <button type="button" className="tdash-btn-ghost" onClick={() => ums.exportLoans(loanFilter).catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>
+            <ExportButtons onExport={(type) => ums.exportLoans(loanFilter, type).catch((e) => setErr(friendlyError(e)))} />
           </div>
           <DataTable columns={loanCols} rows={loanData?.items} loading={!loanData && !err} />
         </>

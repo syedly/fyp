@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Download, QrCode } from 'lucide-react';
+import { QrCode } from 'lucide-react';
 import TeacherDashLayout, { useTeacherCourses } from '../components/TeacherDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import { MakeupBadge } from '../components/timetable/WeekGrid';
@@ -15,6 +15,7 @@ import { friendlyError } from '../lib/api';
 import * as att from '../lib/attendanceStore';
 import * as tt from '../lib/timetableStore';
 import { SessionWork } from './TeacherAcademics';
+import ExportButtons from '../components/ExportButtons';
 
 function Head({ title, lead, actions }) {
   return (
@@ -127,7 +128,7 @@ function SummaryTab({ offerings }) {
             {offerings.map((o) => <option key={o._id} value={o._id}>{o.label} · {o.sections.join(' + ')}</option>)}
           </select>
         </label>
-        {id && <button type="button" className="tdash-btn-ghost" onClick={() => att.offeringCsv(id).catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>}
+        {id && <ExportButtons onExport={(type) => att.offeringCsv(id, type).catch((e) => setErr(friendlyError(e)))} />}
       </div>
       <ErrorState message={err} />
       {!data ? !err && <LoadingState /> : (

@@ -4,11 +4,12 @@
  * which AI feature. The server enforces admin.ai.manage / admin.ai.usage.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, Download } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ai from '../../lib/aiStore';
 import { AcademicShell, DataTable, EmptyState, ErrorState, LoadingState, PageHead, Toast, useFlash } from '../../components/admin/AcademicUI';
+import ExportButtons from '../../components/ExportButtons';
 
 const GROUP_LABEL = { Teacher: 'Teachers', Student: 'Students', SubAdmin: 'Sub Admins (office staff)' };
 const RESULT_STYLE = { ok: 'bg-emerald-100 text-emerald-800', error: 'bg-red-100 text-red-700', blocked: 'bg-amber-100 text-amber-800' };
@@ -90,7 +91,7 @@ function Usage() {
         <label className="text-xs">From<input type="date" className="feham-field" value={f.from} onChange={set('from')} /></label>
         <label className="text-xs">To<input type="date" className="feham-field" value={f.to} onChange={set('to')} /></label>
         <div className="flex-1" />
-        <button type="button" className="tdash-btn-ghost" onClick={() => ai.usageCsv(f).catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>
+        <ExportButtons onExport={(type) => ai.usageCsv(f, type).catch((e) => setErr(friendlyError(e)))} />
       </div>
       <ErrorState message={err} />
       <DataTable

@@ -12,6 +12,7 @@ import * as fin from '../../lib/financeStore';
 import {
   AcademicShell, DataTable, EmptyState, ErrorState, Field, FormActions, FormGrid, LoadingState, Modal, PageHead, PrimaryAdd, RowActions, Toast, useFlash,
 } from '../../components/admin/AcademicUI';
+import ExportButtons from '../../components/ExportButtons';
 
 const Pill = ({ status }) => <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${fin.STATUS_STYLE[status] || ''}`}>{status}</span>;
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '—');
@@ -329,7 +330,7 @@ function Vouchers({ can, flash }) {
           <option value="">All statuses</option>{['Unpaid', 'Partial', 'Overdue', 'Paid', 'Cancelled'].map((s) => <option key={s}>{s}</option>)}
         </select>
         <div className="flex-1" />
-        {can('finance.reports.view', 'finance.vouchers.manage') && <button type="button" className="tdash-btn-ghost" onClick={() => fin.exportVouchers({ status: filters.status, search: filters.search }).catch((e) => flash(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>}
+        {can('finance.reports.view', 'finance.vouchers.manage') && <ExportButtons onExport={(type) => fin.exportVouchers({ status: filters.status, search: filters.search }, type).catch((e) => flash(friendlyError(e)))} />}
         {can('finance.vouchers.manage', 'finance.payments.record') && (
           <button type="button" className="tdash-btn-ghost" title="Notify students whose fee or installment is due within 3 days or overdue (also sent automatically every day)" onClick={() => fin.sendReminders(3).then((r) => flash(r.sent ? `Reminder sent to ${r.sent} voucher holder(s)` : 'No one to remind (everyone was reminded in the last 3 days or nothing is due)')).catch((e) => flash(friendlyError(e)))}>
             <BellRing className="w-4 h-4" /> Send fee reminders

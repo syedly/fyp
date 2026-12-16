@@ -11,7 +11,7 @@ export const listStructures = (p) => apiJSON(`/finance/structures${qs(p)}`);
 export const createStructure = (b) => apiJSON('/finance/structures', json('POST', b));
 export const updateStructure = (id, b) => apiJSON(`/finance/structures/${id}`, json('PATCH', b));
 export const listVouchers = (p) => apiJSON(`/finance/vouchers${qs(p)}`);
-export const exportVouchers = (p) => apiDownload(`/finance/vouchers/export${qs(p)}`, 'fee-vouchers.csv');
+export const exportVouchers = (p, type = 'csv') => apiDownload(`/finance/vouchers/export${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : undefined })}`, `fee-vouchers.${type}`);
 export const generateVouchers = (b) => apiJSON('/finance/vouchers/generate', json('POST', b));
 export const createVoucher = (b) => apiJSON('/finance/vouchers', json('POST', b));
 export const getVoucher = (id) => apiJSON(`/finance/vouchers/${id}`);

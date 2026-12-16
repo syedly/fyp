@@ -6079,3 +6079,9 @@
 .ai-draft-row:hover, .ai-draft-row.is-on { background: #f0fdfa; }
 .ai-switch { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; font-weight: 600; color: #475569; }
 .ai-switch input { width: 2.2rem; height: 1.2rem; accent-color: #0f766e; }
+
+/* ── Student records timeline (spec v2 Phase 14) ────────────────────── */
+.rec-timeline { list-style: none; margin: 0; padding: 0 0 0 .9rem; border-left: 2px solid #ccefea; display: grid; gap: .65rem; }
+.rec-timeline > li { position: relative; display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .6rem; align-items: baseline; }
+.rec-timeline > li::before { content: ''; position: absolute; left: -1.27rem; top: .35rem; width: .6rem; height: .6rem; border-radius: 999px; background: #2ebfb0; box-shadow: 0 0 0 3px #fff; }
+@media (max-width: 480px) { .rec-timeline > li { grid-template-columns: minmax(0, 1fr); gap: .15rem; } }

@@ -101,6 +101,7 @@ export default function AdminReportsPage() {
     <AcademicShell>
       <PageHead title="Reports & Analytics" subtitle={opts.scoped ? 'Your department only.' : 'Attendance, results and fees across the university.'}
         actions={<>
+          <button type="button" className="tdash-btn-ghost" onClick={() => download('xlsx')}><FileSpreadsheet className="w-4 h-4" /> Excel</button>
           <button type="button" className="tdash-btn-ghost" onClick={() => download('csv')}><FileSpreadsheet className="w-4 h-4" /> CSV</button>
           <button type="button" className="tdash-btn-primary" onClick={() => download('pdf')}><FileDown className="w-4 h-4" /> PDF</button>
         </>} />

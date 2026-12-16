@@ -48,7 +48,7 @@ export const rescheduleSession = (id, b) => apiJSON(`/makeup/sessions/${id}`, se
 export const cancelSession = (id, reason) => apiJSON(`/makeup/sessions/${id}/cancel`, send('POST', { reason }));
 export const saveAttendance = (id, records) => apiJSON(`/makeup/sessions/${id}/attendance`, send('PUT', { records }));
 export const completeSession = (id, b) => apiJSON(`/makeup/sessions/${id}/complete`, send('POST', b));
-export const makeupReport = () => apiDownload('/makeup/report.csv', 'makeup-classes.csv');
+export const makeupReport = (type = 'csv') => apiDownload(`/makeup/report.csv${type === 'xlsx' ? '?format=xlsx' : ''}`, `makeup-classes.${type}`);
 
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];

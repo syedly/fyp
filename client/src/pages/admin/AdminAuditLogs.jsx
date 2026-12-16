@@ -5,6 +5,7 @@ import {
 } from '../../components/admin/AcademicUI';
 import { apiDownload } from '../../lib/api';
 import * as api from '../../lib/academicStore';
+import ExportButtons from '../../components/ExportButtons';
 
 const ACTION_LABELS = {
   create: 'Created', update: 'Updated', delete: 'Deleted', login: 'Logged in', 'login-failed': 'Failed login',
@@ -41,10 +42,10 @@ export default function AdminAuditLogsPage() {
 
   const setF = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
 
-  async function exportCsv() {
+  async function exportCsv(type = 'csv') {
     try {
       const { page: _p, limit: _l, ...rest } = params;
-      await apiDownload(api.auditExportPath(rest), 'feham-audit.csv');
+      await apiDownload(api.auditExportPath(type === 'xlsx' ? { ...rest, format: 'xlsx' } : rest), `feham-audit.${type}`);
     } catch (err) {
       flash(err.message);
     }
@@ -56,9 +57,7 @@ export default function AdminAuditLogsPage() {
         title="Audit Logs"
         subtitle="Who changed what, when, and from which IP. Every create, update and delete, plus logins and failed logins."
         actions={(
-          <button type="button" className="tdash-btn-ghost" onClick={exportCsv}>
-            <Download className="w-4 h-4" /> Export CSV
-          </button>
+          <ExportButtons onExport={exportCsv} />
         )}
       />
       <Toast message={toast} />

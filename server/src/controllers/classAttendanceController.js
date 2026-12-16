@@ -314,7 +314,7 @@ async function offeringSummary(req, res, next) {
       ...makeups.map((m) => ({ kind: 'makeup', date: isoDay(m.date), time: `${clock(m.startMin)}–${clock(m.endMin)}`, status: m.attendanceTakenAt ? 'Submitted' : m.status === 'Scheduled' ? 'Not taken' : m.status, counts: countBy(m.attendance || []) })),
       ...checkinDays.map((d) => ({ kind: 'checkin', date: d, time: '', status: 'Code check-in', counts: countBy(entries.filter((e) => e.kind === 'checkin' && isoDay(e.date) === d)) })),
     ].sort((a, b) => b.date.localeCompare(a.date));
-    if (req.query.format === 'csv') {
+    if (['csv', 'xlsx'].includes(req.query.format)) {
       return sendCsv(res, `attendance-${offering.offeringId || offering._id}.csv`, ['Registration no', 'Student', 'Email', 'Held', 'Present', 'Late', 'Absent', 'Approved leave', 'Attendance %', 'Short'],
         students.map((s) => [s.registrationNo, s.name, s.email, s.held, s.present, s.late, s.absent, s.leave, s.percent ?? '', s.short ? 'Yes' : '']));
     }
@@ -392,7 +392,7 @@ async function report(req, res, next) {
     if (!seesAll(me) && !seesDept(me)) return fail(res, 403, 'You cannot view attendance reports', 'MISSING_PERMISSION');
     const view = req.query.view || 'daily';
     const p = await ca.policy();
-    const csv = req.query.format === 'csv';
+    const csv = ['csv', 'xlsx'].includes(req.query.format);
     const today = todayUTC();
 
     if (view === 'daily') {

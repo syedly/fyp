@@ -28,6 +28,7 @@ import {
   CalendarPlus,
   ListChecks,
   Wand2,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
@@ -285,6 +286,7 @@ export default function TeacherDashLayout({
     { to: '/teacher/ai', label: 'AI Teaching Assistant', icon: Wand2 },
     { to: '/quizzes', label: 'Assignments', icon: FileText },
     { to: '/teacher/gradebook', label: 'Gradebook & Results', icon: BarChart3 },
+    { to: '/teacher/class-reports', label: 'Class Reports', icon: FileSpreadsheet },
     { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
     { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
     { to: '/teacher/syllabus', label: 'Course Syllabus', icon: ListChecks },

@@ -1,6 +1,6 @@
 /**
  * Reports: department, teacher and student summaries (attendance, results, fees), as JSON, CSV or PDF
- * (?format=csv|pdf). Access: admin.reports.view (all), finance.reports.view (all), dept.reports.view
+ * (?format=csv|xlsx|pdf). Access: admin.reports.view (all), finance.reports.view (all), dept.reports.view
  * (a Department Coordinator: their own department only).
  * Attendance % = official attendance (registers, makeup classes, code check-ins) under the attendance policy in
  * System Settings; see services/classAttendance.
@@ -24,6 +24,7 @@ const { transcriptFor } = require('../services/results');
 const { getSettings } = require('../services/settings');
 const { sendCsv } = require('../services/csv');
 const { sendTablePdf } = require('../services/reportPdf');
+const { sendXlsx } = require('../services/xlsx');
 const { feeRecordOf } = require('./financeController');
 
 const t = mongoose.trusted;
@@ -79,6 +80,9 @@ function cgpaOf(results) {
 function respond(req, res, { name, title, columns, rows, json, summary = [] }) {
   const format = req.query.format;
   if (format === 'csv') return sendCsv(res, `${name}.csv`, columns.map((c) => c.label), rows);
+  if (format === 'xlsx') {
+    return getSettings().then((s) => sendXlsx(res, { filename: `${name}.xlsx`, university: s.universityName, title, columns, rows, summary, sheet: title }));
+  }
   if (format === 'pdf') {
     return getSettings().then((s) => sendTablePdf(res, { filename: `${name}.pdf`, university: s.universityName, title, columns, rows, summary }));
   }

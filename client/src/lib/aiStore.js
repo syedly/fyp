@@ -12,7 +12,7 @@ export const me = () => apiJSON('/ai/me');
 export const getPolicy = () => apiJSON('/ai/policy');
 export const updatePolicy = (b) => apiJSON('/ai/policy', json('PUT', b));
 export const usage = (p) => apiJSON(`/ai/usage${qs(p)}`);
-export const usageCsv = (p) => apiDownload(`/ai/usage/export${qs(p)}`, 'ai-usage.csv');
+export const usageCsv = (p, type = 'csv') => apiDownload(`/ai/usage/export${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : undefined })}`, `ai-usage.${type}`);
 
 export const assistantOptions = () => apiJSON('/ai/assistant/options');
 export const generateDraft = (b) => apiJSON('/ai/assistant', json('POST', b));

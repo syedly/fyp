@@ -27,7 +27,7 @@ router.put('/sheet', requireRole('Teacher'), validate(
 router.get('/sheet', requireRole('Teacher', 'Admin'), validate(
   query('offeringId').isMongoId().withMessage('must be a valid id'), qDate('date'),
 ), c.getSheet);
-router.get('/offerings/:id/summary', requireRole('Teacher', 'Admin'), validate(idParam(), oneOf('format', ['csv'], { optional: true, location: query })), c.offeringSummary);
+router.get('/offerings/:id/summary', requireRole('Teacher', 'Admin'), validate(idParam(), oneOf('format', ['csv', 'xlsx'], { optional: true, location: query })), c.offeringSummary);
 
 // Super Admin override (checked in the controller)
 router.patch('/override', requireRole('Admin'), validate(
@@ -50,7 +50,7 @@ router.get('/report', requireRole('Admin'), validate(
   qDate('date'), qDate('from'), qDate('to'),
   query('month').optional({ values: 'falsy' }).matches(/^\d{4}-\d{2}$/).withMessage('must be YYYY-MM'),
   qId('semesterId'), qId('departmentId'), qId('programId'), qId('sectionId'), qId('offeringId'), qId('teacherId'),
-  oneOf('format', ['csv'], { optional: true, location: query }),
+  oneOf('format', ['csv', 'xlsx'], { optional: true, location: query }),
 ), c.report);
 
 module.exports = router;

@@ -83,6 +83,9 @@ import StudentLeavePage from './pages/StudentLeave';
 import StudentReportsPage from './pages/StudentReports';
 import TeacherAiPage from './pages/TeacherAi';
 import AdminAiPage from './pages/admin/AdminAi';
+import AdminRecordsPage from './pages/admin/AdminRecords';
+import StudentRecordsPage from './pages/StudentRecords';
+import TeacherClassReportsPage from './pages/TeacherClassReports';
 import AdminExamsPage from './pages/admin/AdminExams';
 import TeacherExamsPage from './pages/TeacherExams';
 import StudentExamsPage from './pages/StudentExams';
@@ -178,6 +181,7 @@ const PAGE_TITLES = [
   [/^\/admin\/reports$/, 'Reports'],
   [/^\/admin\/settings$/, 'Settings'],
   [/^\/admin\/ai$/, 'AI Settings & Usage'],
+  [/^\/admin\/records$/, 'Student Records'],
 ];
 
 function PageTitle() {
@@ -254,6 +258,8 @@ function AppRoutes() {
         <Route path="/student/leave" element={<ProtectedRoute roles={['Student']}><StudentLeavePage /></ProtectedRoute>} />
         <Route path="/student/reports" element={<ProtectedRoute roles={['Student']}><StudentReportsPage /></ProtectedRoute>} />
         <Route path="/teacher/ai" element={<ProtectedRoute roles={['Teacher']}><TeacherAiPage /></ProtectedRoute>} />
+        <Route path="/teacher/class-reports" element={<ProtectedRoute roles={['Teacher']}><TeacherClassReportsPage /></ProtectedRoute>} />
+        <Route path="/student/records" element={<ProtectedRoute roles={['Student']}><StudentRecordsPage /></ProtectedRoute>} />
         <Route path="/student/fees" element={<ProtectedRoute roles={['Student']}><StudentFeesPage /></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
@@ -297,6 +303,7 @@ function AppRoutes() {
         <Route path="/admin/reports" element={<AdminRoute path="/admin/reports"><AdminReportsPage /></AdminRoute>} />
         <Route path="/admin/settings" element={<AdminRoute path="/admin/settings"><AdminSettingsPage /></AdminRoute>} />
         <Route path="/admin/ai" element={<AdminRoute path="/admin/ai"><AdminAiPage /></AdminRoute>} />
+        <Route path="/admin/records" element={<AdminRoute path="/admin/records"><AdminRecordsPage /></AdminRoute>} />
       </Routes>
       {user && <FloatingChatbot />}
     </>

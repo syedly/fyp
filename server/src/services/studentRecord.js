@@ -113,4 +113,52 @@ function basicAnalysis(rec) {
   return { strengths, improvements };
 }
 
-module.exports = { studentRecord, subjectScore, basicAnalysis };
+/**
+ * Performance of every student in one course offering (spec v2 Phase 14, teacher class report): attendance,
+ * teacher quiz and graded assignment averages, published exam percentage and the result, from stored data only.
+ */
+async function classPerformance(offeringId) {
+  const o = await CourseOffering.findById(offeringId).populate('catalogCourseId', 'code title').populate('semesterId', 'name').lean();
+  if (!o) return null;
+  const roster = await ca.rosterOf(o._id);
+  const ids = roster.map((s) => String(s._id));
+  const lms = o.lmsCourseId || null;
+  const [entries, policy, exams, results, quizzes, assignments, enr] = await Promise.all([
+    ca.entriesFor([o._id], { studentIds: ids }), ca.policy(),
+    Exam.find({ offeringId: o._id, marksStatus: 'Published' }).select('_id totalMarks').lean(),
+    CourseResult.find({ offeringId: o._id }).select('studentId percentage grade passed').lean(),
+    lms ? Quiz.find({ courseId: lms, mode: 'teacher-led' }).select('_id').lean() : [],
+    lms ? Assignment.find({ courseId: lms }).select('_id totalMarks').lean() : [],
+    CourseEnrollment.find({ offeringId: o._id, status: t({ $in: ['Enrolled', 'Completed'] }) }).populate('sectionId', 'name').select('studentId sectionId').lean(),
+  ]);
+  const [marks, quizSubs, subs] = await Promise.all([
+    ExamMark.find({ examId: t({ $in: exams.map((e) => e._id) }), studentId: t({ $in: ids }) }).select('examId studentId marks absent').lean(),
+    QuizSubmission.find({ quizId: t({ $in: quizzes.map((q) => q._id) }), studentId: t({ $in: ids }) }).select('studentId score').lean(),
+    lms ? Submission.find({ courseId: lms, status: 'Graded', studentId: t({ $in: ids }) }).select('studentId assignmentId marks').lean() : [],
+  ]);
+  const att = ca.summarize(entries, (e) => e.studentId);
+  const totalOf = new Map(assignments.map((a) => [String(a._id), a.totalMarks]));
+  const examTotal = new Map(exams.map((e) => [String(e._id), e.totalMarks]));
+  const sectionOf = new Map(enr.map((e) => [String(e.studentId), e.sectionId?.name || '']));
+  const resultOf = new Map(results.map((r) => [String(r.studentId), r]));
+  const rows = roster.map((s) => {
+    const sid = String(s._id);
+    const a = ca.withPercent(att.get(sid) || ca.emptyCounts(), policy);
+    const q = quizSubs.filter((x) => String(x.studentId) === sid).map((x) => x.score);
+    const g = subs.filter((x) => String(x.studentId) === sid && totalOf.get(String(x.assignmentId))).map((x) => (x.marks / totalOf.get(String(x.assignmentId))) * 100);
+    let got = 0; let total = 0;
+    for (const m of marks) if (String(m.studentId) === sid) { got += m.absent ? 0 : (m.marks || 0); total += examTotal.get(String(m.examId)) || 0; }
+    const r = resultOf.get(sid);
+    return {
+      studentId: sid, name: s.name, registrationNo: s.registrationNo, section: sectionOf.get(sid) || '',
+      attendance: a.percent, classes: a.held, short: !!a.short, quizzes: q.length, quizAverage: avg(q), assignments: g.length,
+      assignmentAverage: avg(g), examPercent: total ? pct(got, total) : null, result: r ? { percentage: r.percentage, grade: r.grade, passed: r.passed } : null,
+    };
+  });
+  return {
+    offering: { _id: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || 'Course', semester: o.semesterId?.name || '', teacherId: o.teacherId },
+    threshold: policy.threshold, rows,
+  };
+}
+
+module.exports = { studentRecord, subjectScore, basicAnalysis, classPerformance };

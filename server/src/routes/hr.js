@@ -40,7 +40,7 @@ router.put('/attendance', requirePermission('hr.attendance.manage'), validate(
   hhmm('records.*.checkIn'), hhmm('records.*.checkOut'), str('records.*.remarks', 300),
 ), sa.saveRegister);
 router.get('/attendance/report', requirePermission('hr.attendance.view', 'hr.attendance.manage'), validate(
-  monthQ, categoryQ, query('departmentId').optional({ values: 'falsy' }).isMongoId(), oneOf('format', ['csv'], { optional: true, location: query }),
+  monthQ, categoryQ, query('departmentId').optional({ values: 'falsy' }).isMongoId(), oneOf('format', ['csv', 'xlsx'], { optional: true, location: query }),
 ), sa.monthlyReport);
 
 router.get('/departments', requirePermission('hr.staff.view', 'hr.staff.manage'), h.departments);

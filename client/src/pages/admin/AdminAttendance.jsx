@@ -5,7 +5,6 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download } from 'lucide-react';
 import { AcademicShell, DataTable, Modal, PageHead } from '../../components/admin/AcademicUI';
 import { ErrorState } from '../../components/ui';
 import { MakeupBadge } from '../../components/timetable/WeekGrid';
@@ -14,6 +13,7 @@ import { friendlyError } from '../../lib/api';
 import * as att from '../../lib/attendanceStore';
 import * as tt from '../../lib/timetableStore';
 import * as ums from '../../lib/umsStore';
+import ExportButtons from '../../components/ExportButtons';
 
 const TABS = [['daily', 'Daily'], ['subject', 'Subject-wise'], ['monthly', 'Monthly'], ['semester', 'Semester'], ['teachers', 'Teacher registers'], ['shortage', 'Short attendance']];
 const Counts = ({ c }) => (
@@ -121,7 +121,7 @@ export default function AdminAttendancePage() {
   return (
     <AcademicShell>
       <PageHead title="Attendance" subtitle={subtitle}
-        actions={view !== 'shortage' && query && <button type="button" className="tdash-btn-ghost" onClick={() => att.reportCsv(query).catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>} />
+        actions={view !== 'shortage' && query && <ExportButtons onExport={(type) => att.reportCsv(query, type).catch((e) => setErr(friendlyError(e)))} />} />
       <div className="feham-tabs mb-3" role="tablist">
         {TABS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} className="feham-tab" onClick={() => setParams(k === 'daily' ? {} : { tab: k })}>{l}</button>)}
       </div>

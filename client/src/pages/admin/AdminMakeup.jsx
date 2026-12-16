@@ -4,7 +4,6 @@
  * dated sessions after the server has checked teacher, section, student and room availability on every date.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
 import {
   AcademicShell, PageHead, Toast, useFlash, DataTable, Modal, Field, FormGrid, RowActions, ErrorState,
 } from '../../components/admin/AcademicUI';
@@ -13,6 +12,7 @@ import { StatusTag, ProgressBar, MakeupBadge } from '../../components/timetable/
 import { useAuth } from '../../context/AuthContext';
 import * as tt from '../../lib/timetableStore';
 import { Conflicts } from './AdminTimetable';
+import ExportButtons from '../../components/ExportButtons';
 
 const TABS = [['requests', 'Applications'], ['sessions', 'Makeup sessions'], ['syllabus', 'Syllabus progress']];
 
@@ -24,7 +24,7 @@ export default function AdminMakeupPage() {
       <PageHead
         title="Makeup Classes"
         subtitle="Teachers apply when the syllabus cannot be finished in the regular classes. Review, approve, then book sessions on free dates. Makeup classes have no weekly limit and are shown as MAKEUP CLASS on every timetable."
-        actions={<button type="button" className="tdash-btn-ghost" onClick={() => tt.makeupReport().catch((e) => flash(e.message))}><Download className="w-4 h-4" /> Report (CSV)</button>}
+        actions={<ExportButtons onExport={(type) => tt.makeupReport(type).catch((e) => flash(e.message))} />}
       />
       <Toast message={toast} />
       <div className="afac-tabs mb-3">

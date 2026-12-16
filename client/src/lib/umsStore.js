@@ -12,7 +12,7 @@ export const admissionPublic = () => apiJSON('/admissions/public');
 export const applyAdmission = (b) => apiJSON('/admissions/public/apply', json('POST', b));
 export const admissionStatus = (applicationNo, email) => apiJSON(`/admissions/public/status${qs({ applicationNo, email })}`);
 export const admissions = (p) => apiJSON(`/admissions${qs(p)}`);
-export const exportAdmissions = (p) => apiDownload(`/admissions/export${qs(p)}`, 'admissions.csv');
+export const exportAdmissions = (p, type = 'csv') => apiDownload(`/admissions/export${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : undefined })}`, `admissions.${type}`);
 export const createAdmission = (b) => apiJSON('/admissions', json('POST', b));
 export const updateAdmission = (id, b) => apiJSON(`/admissions/${id}`, json('PATCH', b));
 export const admissionSections = (id) => apiJSON(`/admissions/${id}/sections`);
@@ -26,7 +26,7 @@ export const deleteBook = (id) => apiJSON(`/library/books/${id}`, { method: 'DEL
 export const librarySummary = () => apiJSON('/library/summary');
 export const libraryMembers = (q) => apiJSON(`/library/members${qs({ q })}`);
 export const loans = (p) => apiJSON(`/library/issues${qs(p)}`);
-export const exportLoans = (p) => apiDownload(`/library/issues/export${qs(p)}`, 'library-loans.csv');
+export const exportLoans = (p, type = 'csv') => apiDownload(`/library/issues/export${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : undefined })}`, `library-loans.${type}`);
 export const issueBook = (b) => apiJSON('/library/issues', json('POST', b));
 export const returnBook = (id) => apiJSON(`/library/issues/${id}/return`, { method: 'POST' });
 export const settleFine = (id, action) => apiJSON(`/library/issues/${id}/fine`, json('POST', { action }));
@@ -35,7 +35,7 @@ export const myLoans = () => apiJSON('/library/my');
 // HR
 export const hrDepartments = () => apiJSON('/hr/departments');
 export const staff = (p) => apiJSON(`/hr/staff${qs(p)}`);
-export const exportStaff = () => apiDownload('/hr/staff/export', 'staff.csv');
+export const exportStaff = (type = 'csv') => apiDownload(`/hr/staff/export${type === 'xlsx' ? '?format=xlsx' : ''}`, `staff.${type}`);
 export const createStaff = (b) => apiJSON('/hr/staff', json('POST', b));
 export const updateStaff = (id, b) => apiJSON(`/hr/staff/${id}`, json('PATCH', b));
 export const staffLeaves = (p) => apiJSON(`/hr/leaves${qs(p)}`);

@@ -98,6 +98,7 @@ app.use('/api/makeup', makeupRoutes);
 app.use('/api/syllabus', syllabusRoutes);
 app.use('/api/class-attendance', classAttendanceRoutes);
 app.use('/api/ai', require('./routes/ai'));
+app.use('/api/records', require('./routes/records'));
 app.use('/api', courseworkRoutes);
 app.use('/api', communicationRoutes);
 

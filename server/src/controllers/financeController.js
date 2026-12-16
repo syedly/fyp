@@ -272,6 +272,9 @@ async function exportVouchers(req, res, next) {
     for (const v of items) {
       rows.push([v.voucherNo, v.studentId?.name, v.studentId?.email, v.programId?.code, v.semesterId?.name, v.title, v.amount, v.discount, v.fine, v.payable, v.paidAmount, v.outstanding, new Date(v.dueDate).toISOString().slice(0, 10), v.displayStatus]);
     }
+    if (req.query.format === 'xlsx') {
+      return require('../services/xlsx').sendXlsx(res, { filename: 'fee-vouchers.xlsx', title: 'Fee vouchers', columns: rows[0], rows: rows.slice(1), sheet: 'Fee vouchers' });
+    }
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="fee-vouchers.csv"');
     res.send(`﻿${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}`);

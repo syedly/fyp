@@ -21,6 +21,7 @@ const { getSettings } = require('../services/settings');
 const { generateTempPassword } = require('../services/passwords');
 const { nextSimpleId } = require('../services/idGen');
 const { sendCsv } = require('../services/csv');
+const { logRecord, snapshotOf } = require('../services/studentRecords');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json(code ? { error, code } : { error });
@@ -171,6 +172,7 @@ async function approve(req, res, next) {
       enrolled += 1;
     }
 
+    await logRecord(student._id, 'Admitted', { to: snapshotOf(student), source: 'Admission', refId: app._id, by: req.user.sub, remarks: `Application ${app.applicationNo}; enrolled in ${enrolled} course(s)` });
     Object.assign(app, { status: 'Approved', remarks: req.body.remarks || app.remarks, reviewedBy: req.user.sub, reviewedAt: new Date(), studentUserId: student._id, sectionId: section._id, enrolledOfferings: enrolled });
     await app.save();
     res.json({

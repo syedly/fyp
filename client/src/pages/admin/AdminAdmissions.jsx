@@ -1,12 +1,13 @@
 /** Admission office: applications → review → approve (creates the student and enrolls them) or reject. */
 import { useCallback, useEffect, useState } from 'react';
-import { Download, ExternalLink, KeyRound } from 'lucide-react';
+import { ExternalLink, KeyRound } from 'lucide-react';
 import { AcademicShell, DataTable, Field, FormActions, FormGrid, Modal, PageHead, PrimaryAdd, Toast, useFlash } from '../../components/admin/AcademicUI';
 import { ErrorState } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ums from '../../lib/umsStore';
 import { listPrograms } from '../../lib/academicStore';
+import ExportButtons from '../../components/ExportButtons';
 
 const STATUSES = ['Submitted', 'UnderReview', 'Approved', 'Rejected'];
 const Pill = ({ s }) => <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${ums.ADMISSION_STATUS_STYLE[s]}`}>{ums.spaced(s)}</span>;
@@ -131,7 +132,7 @@ export default function AdminAdmissionsPage() {
         subtitle="Online and walk-in applications. Approving creates the student account and enrolls them in their section's courses."
         actions={<>
           <a href="/apply" target="_blank" rel="noreferrer" className="tdash-btn-ghost"><ExternalLink className="w-4 h-4" /> Public form</a>
-          <button type="button" className="tdash-btn-ghost" onClick={() => ums.exportAdmissions({ status: filters.status }).catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>
+          <ExportButtons onExport={(type) => ums.exportAdmissions({ status: filters.status }, type).catch((e) => setErr(friendlyError(e)))} />
           {canReview && <PrimaryAdd label="Add application" onClick={() => setAdding(true)} />}
         </>}
       />

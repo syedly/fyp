@@ -8,6 +8,7 @@ const {
 } = require('../constants/permissions');
 const { passwordProblem, currentPolicy, generateTempPassword } = require('../services/passwords');
 const { disconnectUser } = require('../sockets');
+const { logRecord, recordChanges, snapshotOf } = require('../services/studentRecords');
 
 const ADMIN_TYPES = ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator'];
 
@@ -164,6 +165,7 @@ async function createUser(req, res, next) {
     }
 
     const user = await User.create(doc);
+    if (role === 'Student') await logRecord(user._id, 'Admitted', { to: snapshotOf(user), source: 'Account created by the office', by: req.user.sub });
     res.status(201).json({ user: publicUser(user), temporaryPassword });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Email already registered' });
@@ -201,6 +203,8 @@ async function updateUser(req, res, next) {
       delete body.role; delete body.adminType; delete body.subAdminOffice; delete body.permissions; delete body.status;
     }
 
+    // Students: remember the record before the edit, so promotions and other changes go into the record history.
+    const recordBefore = user.role === 'Student' ? snapshotOf(user.toObject()) : null;
     if (body.name != null) user.name = body.name.trim();
     if (body.email != null) user.email = body.email.trim().toLowerCase();
     if (body.programId !== undefined) user.programId = body.programId || null;
@@ -208,7 +212,11 @@ async function updateUser(req, res, next) {
     if (user.role === 'Student') {
       if (body.sectionId !== undefined) user.sectionId = body.sectionId || null;
       if (body.currentSemester !== undefined) user.currentSemester = Number(body.currentSemester) || 1;
-      if (body.academicStatus) user.academicStatus = body.academicStatus;
+      if (body.academicStatus) {
+        if (body.academicStatus === 'Graduated' && user.academicStatus !== 'Graduated') user.graduatedAt = new Date();
+        if (body.academicStatus !== 'Graduated') user.graduatedAt = undefined;
+        user.academicStatus = body.academicStatus;
+      }
     }
     user.role = nextRole;
     user.roles = [nextRole];
@@ -235,6 +243,9 @@ async function updateUser(req, res, next) {
       endSessions(req, user);
     }
     await user.save();
+    if (recordBefore && user.role === 'Student') {
+      await recordChanges(user._id, { currentSemester: recordBefore.semester, sectionId: recordBefore.sectionId, programId: recordBefore.programId, academicStatus: recordBefore.status }, user, { source: 'User edit', by: req.user.sub });
+    }
     res.json({ user: publicUser(user) });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Email already registered' });

@@ -1,13 +1,13 @@
 /** HR office: staff records and staff leave. */
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download } from 'lucide-react';
 import { AcademicShell, DataTable, Field, FormActions, FormGrid, Modal, PageHead, PrimaryAdd, Toast, useFlash } from '../../components/admin/AcademicUI';
 import { ErrorState } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ums from '../../lib/umsStore';
 import { StaffMonthly, StaffRegister } from '../../components/attendance/StaffAttendance';
+import ExportButtons from '../../components/ExportButtons';
 
 const CATEGORIES = ['Teaching', 'Non-teaching', 'Administrative'];
 const STATUSES = ['Active', 'On Leave', 'Resigned', 'Retired'];
@@ -134,7 +134,7 @@ export default function AdminHRPage() {
     <AcademicShell>
       <PageHead title="Human Resources" subtitle="Staff records, staff leave and staff attendance (teaching staff = teacher attendance)."
         actions={<>
-          <button type="button" className="tdash-btn-ghost" onClick={() => ums.exportStaff().catch((e) => setErr(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>
+          <ExportButtons onExport={(type) => ums.exportStaff(type).catch((e) => setErr(friendlyError(e)))} />
           {tab === 'staff' && manage && <PrimaryAdd label="Add staff" onClick={() => setEditing('new')} />}
           {tab === 'leave' && review && <PrimaryAdd label="Record leave" onClick={() => setAddingLeave(true)} />}
         </>} />

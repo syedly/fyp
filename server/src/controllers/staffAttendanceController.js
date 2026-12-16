@@ -132,7 +132,7 @@ async function monthlyReport(req, res, next) {
     }
     const items = staff.filter((s) => per.has(String(s._id)) || ['Active', 'On Leave'].includes(s.status))
       .map((s) => ({ staff: s, ...finish(per.get(String(s._id)) || emptyCounts()) }));
-    if (req.query.format === 'csv') {
+    if (['csv', 'xlsx'].includes(req.query.format)) {
       return sendCsv(res, `staff-attendance-${m.key}.csv`, ['Staff ID', 'Name', 'Designation', 'Category', 'Department', 'Days marked', 'Present', 'Late', 'Half day', 'Absent', 'On leave', 'Attendance %'],
         items.map((i) => [i.staff.staffId, i.staff.name, i.staff.designation, i.staff.category, i.staff.departmentId?.name || '', i.marked, i.present, i.late, i.halfDay, i.absent, i.onLeave, i.percent ?? '']));
     }
