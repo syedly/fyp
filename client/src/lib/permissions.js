@@ -55,4 +55,5 @@ export const ADMIN_PAGE_PERMS = {
   '/admin/it': ['it.tickets.view', 'it.tickets.manage', 'it.accounts.reset'],
   '/admin/reports': ['admin.reports.view', 'dept.reports.view', 'finance.reports.view'],
   '/admin/settings': ['admin.settings.view'],
+  '/admin/ai': ['admin.ai.manage', 'admin.ai.usage'],
 };

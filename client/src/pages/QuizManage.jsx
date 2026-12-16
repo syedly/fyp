@@ -4,6 +4,49 @@ import { BarChart3, Bot, CheckCircle2, Loader2, Mail, MonitorPlay, Play, Share2,
 import { apiJSON, friendlyError } from '../lib/api';
 import { CopyButton, ErrorState, LiveBadge, LoadingState, PageNav, SOURCE_LABELS } from '../components/ui';
 
+/** Spec v2 Phase 13: an AI quiz made under the "review" AI setting is checked, edited if needed and approved here. */
+function AiReview({ quiz, onSaved }) {
+  const [qs, setQs] = useState(quiz.questions.map((q) => ({ questionText: q.questionText, options: [...q.options], correctOptionIndex: q.correctOptionIndex, explanation: q.explanation || '' })));
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const set = (i, patch) => { setQs(qs.map((q, j) => (j === i ? { ...q, ...patch } : q))); setDirty(true); };
+  async function run(fn) {
+    setBusy(true); setErr('');
+    try { const { quiz: q } = await fn(); onSaved(q); setDirty(false); } catch (e) { setErr(friendlyError(e)); } finally { setBusy(false); }
+  }
+  return (
+    <div className="feham-panel space-y-3">
+      <h2 className="font-display font-bold text-lg flex items-center gap-2"><Bot className="w-5 h-5 text-amber-600" /> Review the AI questions</h2>
+      <p className="text-sm text-gray-600">The university asks you to check AI-generated questions before students see them. Fix anything that is wrong, save, then approve.</p>
+      <ol className="space-y-3">
+        {qs.map((q, i) => (
+          <li key={i} className="border rounded-xl p-3">
+            <label className="text-xs text-gray-500">Question {i + 1}
+              <textarea className="feham-field mt-1 text-sm" rows={2} value={q.questionText} onChange={(e) => set(i, { questionText: e.target.value })} />
+            </label>
+            <div className="grid sm:grid-cols-2 gap-1 mt-1">
+              {q.options.map((o, k) => (
+                <label key={k} className={`ai-option ${q.correctOptionIndex === k ? 'is-right' : ''}`}>
+                  <input type="radio" name={`q${i}`} checked={q.correctOptionIndex === k} onChange={() => set(i, { correctOptionIndex: k })} aria-label={`Option ${'ABCD'[k]} is correct`} />
+                  <input className="feham-field !py-1 text-sm" value={o} onChange={(e) => set(i, { options: q.options.map((x, j) => (j === k ? e.target.value : x)) })} aria-label={`Option ${'ABCD'[k]}`} />
+                </label>
+              ))}
+            </div>
+            <input className="feham-field !py-1 text-xs mt-1" value={q.explanation} onChange={(e) => set(i, { explanation: e.target.value })} placeholder="Explanation" aria-label="Explanation" />
+            <button type="button" className="text-xs text-red-600 mt-1" disabled={qs.length === 1} onClick={() => { setQs(qs.filter((_, j) => j !== i)); setDirty(true); }}>Remove question</button>
+          </li>
+        ))}
+      </ol>
+      <ErrorState message={err} />
+      <div className="flex flex-wrap gap-2 justify-end">
+        <button type="button" className="border px-4 py-2 rounded-xl text-sm font-semibold" disabled={busy || !dirty} onClick={() => run(() => apiJSON(`/quizzes/${quiz._id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ questions: qs }) }))}>Save changes</button>
+        <button type="button" className="feham-btn" disabled={busy || dirty} title={dirty ? 'Save your changes first' : ''} onClick={() => run(() => apiJSON(`/quizzes/${quiz._id}/approve`, { method: 'POST' }))}><CheckCircle2 className="w-4 h-4" /> Approve quiz</button>
+      </div>
+    </div>
+  );
+}
+
 export default function QuizManage() {
   const { id } = useParams();
   const [quiz, setQuiz] = useState(null);
@@ -124,6 +167,10 @@ export default function QuizManage() {
 
         <ErrorState message={error} />
 
+        {teacherLed && quiz.aiReview?.required && !quiz.aiReview.approvedAt && !quiz.isLive && (
+          <AiReview quiz={quiz} onSaved={(q) => setQuiz((old) => ({ ...old, ...q }))} />
+        )}
+
         {teacherLed && (
           <div className="feham-panel">
             {!quiz.courseId ? (
@@ -154,11 +201,11 @@ export default function QuizManage() {
               </div>
             ) : (
               <div className="flex flex-wrap justify-between items-center gap-4">
-                <p className="text-gray-600">When you go live, students join with a 6-digit code.</p>
+                <p className="text-gray-600">{quiz.aiReview?.required && !quiz.aiReview.approvedAt ? 'Approve the AI questions above before going live.' : 'When you go live, students join with a 6-digit code.'}</p>
                 <button
                   type="button"
                   onClick={() => setLive('go-live')}
-                  disabled={working}
+                  disabled={working || (quiz.aiReview?.required && !quiz.aiReview.approvedAt)}
                   className="inline-flex items-center gap-2 bg-emerald-600 text-white px-5 py-2.5 rounded-xl font-bold hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {working ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />} Go live

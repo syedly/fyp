@@ -80,6 +80,9 @@ import { StudentTimetablePage, StudentSyllabusPage } from './pages/StudentTimeta
 import { TeacherAttendancePage } from './pages/TeacherAttendance';
 import { StudentAttendancePage } from './pages/StudentAttendance';
 import StudentLeavePage from './pages/StudentLeave';
+import StudentReportsPage from './pages/StudentReports';
+import TeacherAiPage from './pages/TeacherAi';
+import AdminAiPage from './pages/admin/AdminAi';
 import AdminExamsPage from './pages/admin/AdminExams';
 import TeacherExamsPage from './pages/TeacherExams';
 import StudentExamsPage from './pages/StudentExams';
@@ -127,6 +130,8 @@ const PAGE_TITLES = [
   [/^\/teacher\/attendance\/checkin$/, 'Live Check-in'],
   [/^\/student\/attendance$/, 'My Attendance'],
   [/^\/student\/leave$/, 'Leave Application'],
+  [/^\/student\/reports$/, 'My Reports'],
+  [/^\/teacher\/ai$/, 'AI Assistant'],
   [/^\/teacher\/exams$/, 'Exams & Marks'],
   [/^\/student\/exams$/, 'Exams & Results'],
   [/^\/student\/fees$/, 'Fee Records'],
@@ -172,6 +177,7 @@ const PAGE_TITLES = [
   [/^\/admin\/announcements$/, 'Announcements'],
   [/^\/admin\/reports$/, 'Reports'],
   [/^\/admin\/settings$/, 'Settings'],
+  [/^\/admin\/ai$/, 'AI Settings & Usage'],
 ];
 
 function PageTitle() {
@@ -246,6 +252,8 @@ function AppRoutes() {
         <Route path="/student/syllabus" element={<ProtectedRoute roles={['Student']}><StudentSyllabusPage /></ProtectedRoute>} />
         <Route path="/student/attendance" element={<ProtectedRoute roles={['Student']}><StudentAttendancePage /></ProtectedRoute>} />
         <Route path="/student/leave" element={<ProtectedRoute roles={['Student']}><StudentLeavePage /></ProtectedRoute>} />
+        <Route path="/student/reports" element={<ProtectedRoute roles={['Student']}><StudentReportsPage /></ProtectedRoute>} />
+        <Route path="/teacher/ai" element={<ProtectedRoute roles={['Teacher']}><TeacherAiPage /></ProtectedRoute>} />
         <Route path="/student/fees" element={<ProtectedRoute roles={['Student']}><StudentFeesPage /></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
@@ -288,6 +296,7 @@ function AppRoutes() {
         <Route path="/admin/announcements" element={<AdminRoute path="/admin/announcements"><AdminAnnouncementsPage /></AdminRoute>} />
         <Route path="/admin/reports" element={<AdminRoute path="/admin/reports"><AdminReportsPage /></AdminRoute>} />
         <Route path="/admin/settings" element={<AdminRoute path="/admin/settings"><AdminSettingsPage /></AdminRoute>} />
+        <Route path="/admin/ai" element={<AdminRoute path="/admin/ai"><AdminAiPage /></AdminRoute>} />
       </Routes>
       {user && <FloatingChatbot />}
     </>

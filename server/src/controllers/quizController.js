@@ -11,6 +11,7 @@ const { monitorRoom, canManage, quizAccess } = require('../services/quizAccess')
 // Simple shape check (something@something.tld); real delivery is up to SMTP.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const { generateQuiz } = require('../services/aiEngineClient');
+const { aiToken, logAi, currentPolicy } = require('../services/aiPolicy');
 const { sendQuizShareEmail } = require('../services/email');
 
 const BLUR_FLAG_THRESHOLD = 3;
@@ -104,8 +105,18 @@ async function generateQuizFromAI(req, res, next) {
     if (sourceType === 'youtube') aiBody.youtube_url = input;
     if (sourceType === 'prompt') aiBody.prompt = input;
 
-    const accessToken = req.headers.authorization?.split(' ')[1];
-    const aiResult = await generateQuiz({ sourceType, accessToken, body: aiBody, file: req.file });
+    // A token for this one AI feature (checked by requireAi on the route), not the user's own access token.
+    const accessToken = aiToken(req.authUser, req.aiFeature);
+    const started = Date.now();
+    let aiResult;
+    try {
+      aiResult = await generateQuiz({ sourceType, accessToken, body: aiBody, file: req.file });
+    } catch (err) {
+      await logAi(req.authUser, req.aiFeature, `Quiz from ${sourceType}`, { status: 'error', ms: Date.now() - started, error: err.message });
+      throw err;
+    }
+    // Spec v2 Phase 13: with the "review" AI setting a teacher's AI quiz must be approved before it goes live or is shared.
+    const review = isTeacher && (await currentPolicy()).publish === 'review';
 
     const quiz = await Quiz.create({
       title: aiResult.quizTitle,
@@ -117,7 +128,9 @@ async function generateQuizFromAI(req, res, next) {
       sourceType,
       aiModel: aiResult.model || null,
       questions: aiResult.questions,
+      aiReview: review ? { required: true, approvedAt: null } : undefined,
     });
+    await logAi(req.authUser, req.aiFeature, `Quiz from ${sourceType} (${numQuestions} questions)`, { model: aiResult.model || null, ms: Date.now() - started, refId: quiz._id });
     res.status(201).json({ quiz });
   } catch (err) { next(err); }
 }
@@ -441,6 +454,41 @@ async function getResults(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/** Teacher edits their quiz's title / questions while it is not live and nobody has answered it (spec v2 Phase 13). */
+async function updateQuiz(req, res, next) {
+  try {
+    const quiz = await Quiz.findById(req.params.id);
+    if (!quiz) return res.status(404).json({ error: 'Quiz not found' });
+    if (quiz.creatorId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your quiz' });
+    if (quiz.isLive) return res.status(409).json({ error: 'End the live quiz before editing it', code: 'QUIZ_LIVE' });
+    if (await QuizSubmission.exists({ quizId: quiz._id })) return res.status(409).json({ error: 'Students have already answered this quiz', code: 'HAS_SUBMISSIONS' });
+    if (req.body.title !== undefined) {
+      if (typeof req.body.title !== 'string' || !req.body.title.trim()) return res.status(400).json({ error: 'title is required' });
+      quiz.title = req.body.title.trim().slice(0, 200);
+    }
+    if (req.body.questions !== undefined) {
+      const problem = questionsError(req.body.questions);
+      if (problem) return res.status(400).json({ error: problem });
+      quiz.questions = req.body.questions.map((q) => ({ questionText: q.questionText.trim(), options: q.options.map((o) => o.trim()), correctOptionIndex: q.correctOptionIndex, explanation: q.explanation || '' }));
+    }
+    await quiz.save();
+    res.json({ quiz });
+  } catch (err) { next(err); }
+}
+
+/** Teacher approves their AI-generated quiz after reviewing it, so it can go live. */
+async function approveQuiz(req, res, next) {
+  try {
+    const quiz = await Quiz.findById(req.params.id);
+    if (!quiz) return res.status(404).json({ error: 'Quiz not found' });
+    if (quiz.creatorId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your quiz' });
+    if (!quiz.aiReview?.required) return res.status(400).json({ error: 'This quiz does not need approval' });
+    quiz.aiReview = { required: true, approvedAt: quiz.aiReview.approvedAt || new Date() };
+    await quiz.save();
+    res.json({ quiz });
+  } catch (err) { next(err); }
+}
+
 async function goLive(req, res, next) {
   try {
     const quiz = await Quiz.findById(req.params.id);
@@ -449,6 +497,9 @@ async function goLive(req, res, next) {
     if (quiz.mode !== 'teacher-led' || !quiz.courseId)
       return res.status(400).json({ error: 'Only teacher-led quizzes that belong to a course can go live' });
     if (quiz.questions.length === 0) return res.status(400).json({ error: 'This quiz has no questions' });
+    if (quiz.aiReview?.required && !quiz.aiReview.approvedAt) {
+      return res.status(409).json({ error: 'Review and approve this AI-generated quiz before it goes live', code: 'AI_REVIEW_REQUIRED' });
+    }
     quiz.isLive = true;
     quiz.endedAt = null;
     await quiz.save();
@@ -473,6 +524,6 @@ async function endQuiz(req, res, next) {
 }
 
 module.exports = {
-  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
+  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz, uniqueAccessCode,
   listMyQuizzes, listSharedWithMe, listCourseQuizzes,
 };

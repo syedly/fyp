@@ -2,10 +2,11 @@ const router = require('express').Router();
 const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { aiLimiter } = require('../middleware/rateLimiter');
+const { requireAi } = require('../services/aiPolicy');
 const multer = require('multer');
 const { validate, body, idParam, optionalId, text, oneOf, intIn } = require('../middleware/validate');
 const {
-  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
+  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz,
   listMyQuizzes, listSharedWithMe,
 } = require('../controllers/quizController');
 
@@ -50,7 +51,8 @@ const submitRules = [
   body('durationSeconds').optional().isInt().withMessage('must be a whole number of seconds').toInt(), // clamped in the controller
 ];
 
-router.post('/generate', requireAuth, aiLimiter, upload.single('pdfFile'), validate(generateRules), generateQuizFromAI);
+// Spec v2 Phase 13: the Super Admin's AI settings decide who may generate (teachers: quiz, students: practice).
+router.post('/generate', requireAuth, requireAi('quiz', 'practice'), aiLimiter, upload.single('pdfFile'), validate(generateRules), generateQuizFromAI);
 router.post('/', requireAuth, requireRole('Teacher'), validate(manualRules), createQuizManual);
 router.get('/mine', requireAuth, listMyQuizzes);
 router.get('/shared-with-me', requireAuth, listSharedWithMe);
@@ -61,6 +63,8 @@ router.post('/join', requireAuth, requireRole('Student'),
 router.post('/:id/share', requireAuth, validate(shareRules), shareQuiz);
 router.post('/:id/submit', requireAuth, requireRole('Student'), validate(submitRules), submitQuiz);
 router.get('/:id/results', requireAuth, validate(idParam()), getResults); // creator or course owner (controller)
+router.patch('/:id', requireAuth, requireRole('Teacher'), validate(idParam(), body('title').optional().isString().isLength({ max: 200 }), body('questions').optional().isArray({ min: 1, max: 50 })), updateQuiz);
+router.post('/:id/approve', requireAuth, requireRole('Teacher'), validate(idParam()), approveQuiz);
 router.post('/:id/go-live', requireAuth, requireRole('Teacher'), validate(idParam()), goLive);
 router.post('/:id/end', requireAuth, requireRole('Teacher'), validate(idParam()), endQuiz);
 

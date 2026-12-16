@@ -4,6 +4,7 @@ import { FileText, Globe, Loader2, PenLine, Plus, Sparkles, Trash2, Video } from
 import { apiJSON, friendlyError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PageNav, ErrorState, LoadingState } from '../components/ui';
+import { useAiFeatures } from '../lib/aiStore';
 
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -23,6 +24,10 @@ export default function QuizCreate() {
   const [params] = useSearchParams();
 
   const [tab, setTab] = useState('prompt');
+  // Spec v2 Phase 13: the AI tabs appear only when the university's AI settings allow it (the server checks too).
+  const ai = useAiFeatures();
+  const aiOk = !ai || ai.features.includes(isTeacher ? 'quiz' : 'practice');
+  useEffect(() => { if (ai && !aiOk && isTeacher) setTab('manual'); }, [ai, aiOk, isTeacher]);
   const [courses, setCourses] = useState([]);
   const [coursesLoading, setCoursesLoading] = useState(isTeacher);
   const [courseId, setCourseId] = useState(params.get('courseId') || '');
@@ -157,7 +162,8 @@ export default function QuizCreate() {
     }
   }
 
-  const tabs = isTeacher ? [...AI_TABS, { key: 'manual', label: 'Write manually', icon: PenLine }] : AI_TABS;
+  const aiTabs = aiOk ? AI_TABS : [];
+  const tabs = isTeacher ? [...aiTabs, { key: 'manual', label: 'Write manually', icon: PenLine }] : aiTabs;
 
   const courseSelect = isTeacher && (
     <label className="block">
@@ -209,14 +215,22 @@ export default function QuizCreate() {
         </div>
 
         <ErrorState message={error} />
+        {!aiOk && (
+          <p className="text-sm text-amber-800 bg-amber-50 border border-amber-100 rounded-xl px-4 py-3 mb-4">
+            {isTeacher ? 'AI quiz generation is turned off for teachers by the university. You can still write a quiz manually.' : 'AI practice quizzes are turned off for students by the university.'}
+          </p>
+        )}
+        {ai?.publish === 'review' && isTeacher && aiOk && tab !== 'manual' && (
+          <p className="text-sm text-gray-600 mb-4">You will review and approve the AI questions before the quiz can go live.</p>
+        )}
 
-        {!isTeacher && (
+        {!isTeacher && aiOk && (
           <p className="text-sm text-blue-800 bg-blue-50 border border-blue-100 rounded-xl px-4 py-3 mb-4">
             This will be a practice quiz. You can take it yourself and share it with friends by email or link.
           </p>
         )}
 
-        {tab !== 'manual' ? (
+        {!aiOk && !isTeacher ? null : tab !== 'manual' ? (
           <form onSubmit={generate} className="feham-panel space-y-4">
             {tab === 'prompt' && (
               <label className="block">

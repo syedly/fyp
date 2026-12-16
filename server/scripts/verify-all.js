@@ -405,6 +405,157 @@ async function runChecks() {
   await phase10Checks(ctx, p9);
   await phase11Checks(ctx);
   await phase12Checks(ctx, { stamp });
+  await phase13Checks(ctx, { stamp });
+}
+
+// ---------------------------------------------------------------------------- Spec v2 Phase 13: AI permissions, assistant, My Reports
+
+async function phase13Checks(ctx, { stamp }) {
+  const AiDraft = require('../src/models/AiDraft');
+  const AiUsage = require('../src/models/AiUsage');
+  const teacherId = (await User.findOne({ email: `verify-teacher-${stamp}@feham.test` }).select('_id').lean())._id;
+  const aiUp = await fetch(`${AI_URL}/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok).catch(() => false);
+  const setPolicy = (body) => call('PUT', '/ai/policy', ctx.super, body);
+
+  await check('AI settings: defaults (teachers and students on, Sub Admins off, review before publish); Super Admin only; bad feature 400', async () => {
+    const get = await call('GET', '/ai/policy', ctx.super);
+    const acc = await call('GET', '/ai/policy', ctx.acc);
+    const put = await call('PUT', '/ai/policy', ctx.acc, { Teacher: { enabled: false } });
+    const teacher = await call('GET', '/ai/policy', ctx.teacher);
+    const bad = await setPolicy({ Student: { features: ['assistant'] } });
+    const badPublish = await setPolicy({ publish: 'sometimes' });
+    const p = get.data.policy || {};
+    return pass(get.status === 200 && p.Teacher?.enabled && p.Student?.enabled && p.SubAdmin?.enabled === false && p.publish === 'review'
+      && p.Teacher.features.includes('assistant') && acc.status === 403 && put.status === 403 && teacher.status === 403 && bad.status === 400 && badPublish.status === 400,
+      `get ${get.status} ${short(p)}, accounts get ${acc.status} put ${put.status}, teacher ${teacher.status}, student "assistant" ${bad.status}, publish ${badPublish.status}`);
+  });
+
+  await check('AI settings: /ai/me lists each role\'s features; Sub Admin chat token 403 AI_DISABLED until enabled', async () => {
+    const [t, s, a] = await Promise.all([call('GET', '/ai/me', ctx.teacher), call('GET', '/ai/me', ctx.s1), call('GET', '/ai/me', ctx.acc)]);
+    const before = await call('POST', '/ai/chat-token', ctx.acc);
+    const on = await setPolicy({ SubAdmin: { enabled: true, features: ['chat'] } });
+    const after = await call('POST', '/ai/chat-token', ctx.acc);
+    await setPolicy({ SubAdmin: { enabled: false } });
+    return pass(JSON.stringify(t.data.features) === '["quiz","assistant","chat"]' && JSON.stringify(s.data.features) === '["practice","reports","chat"]' && a.data.features?.length === 0
+      && before.status === 403 && before.data.code === 'AI_DISABLED' && on.status === 200 && after.status === 200 && after.data.token,
+      `teacher ${short(t.data.features)}, student ${short(s.data.features)}, sub admin ${short(a.data.features)}; token before ${before.status} ${before.data.code}, after ${after.status}`);
+  });
+
+  await check('AI tokens: chat token is type "ai" and short-lived; the API refuses it (401); the AI engine refuses normal tokens and other features', async () => {
+    const r = await call('POST', '/ai/chat-token', ctx.s1);
+    const payload = JSON.parse(Buffer.from(String(r.data.token).split('.')[1] || '', 'base64url').toString() || '{}');
+    const misuse = await call('GET', '/finance/my', r.data.token);
+    let engine = 'skipped (AI engine not running)';
+    let engineOk = true;
+    if (aiUp) {
+      const post = (token) => fetch(`${AI_URL}/assistant/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ kind: 'mcq', topic: 'x' }) }).then((x) => x.status);
+      const [normal, wrongFeature] = await Promise.all([post(ctx.teacher), post(r.data.token)]);
+      engineOk = normal === 401 && wrongFeature === 403;
+      engine = `engine: access token ${normal}, chat token on assistant ${wrongFeature}`;
+    }
+    return pass(r.status === 200 && payload.type === 'ai' && payload.ai === 'chat' && payload.exp - payload.iat <= 15 * 60 && misuse.status === 401 && engineOk,
+      `token ${r.status} type ${payload.type} ai ${payload.ai} life ${payload.exp - payload.iat}s, API with it ${misuse.status}; ${engine}`);
+  });
+
+  await check('AI settings: turning off the teacher quiz feature blocks /quizzes/generate (403 AI_DISABLED) and logs it as blocked; usage is Super Admin only', async () => {
+    await setPolicy({ Teacher: { features: ['assistant', 'chat'] } });
+    const blocked = await call('POST', '/quizzes/generate', ctx.teacher, { sourceType: 'prompt', prompt: 'gravity', numQuestions: 3, courseId: ctx.free });
+    const me = await call('GET', '/ai/me', ctx.teacher);
+    await setPolicy({ Teacher: { features: ['quiz', 'assistant', 'chat'] } });
+    const logged = await AiUsage.findOne({ userId: teacherId, feature: 'quiz', status: 'blocked' }).lean();
+    const usage = await call('GET', '/ai/usage?status=blocked', ctx.super);
+    const csv = await call('GET', '/ai/usage/export', ctx.super, undefined, { raw: true });
+    const denied = await call('GET', '/ai/usage', ctx.teacher);
+    return pass(blocked.status === 403 && blocked.data.code === 'AI_DISABLED' && !me.data.features.includes('quiz') && logged && usage.status === 200 && usage.data.items?.some((i) => i.feature === 'quiz' && i.status === 'blocked')
+      && usage.data.last30Days && csv.status === 200 && denied.status === 403,
+      `generate ${blocked.status} ${blocked.data.code}, logged ${!!logged}, usage ${usage.status} (${usage.data.items?.length} blocked), csv ${csv.status}, teacher ${denied.status}`);
+  });
+
+  // Drafts are made directly so these checks do not depend on Gemini.
+  const draft = await AiDraft.create({ teacherId, kind: 'mcq', title: `Verify AI draft ${stamp}`, request: { kind: 'mcq', topic: 'Sorting' }, model: 'verify',
+    items: [{ type: 'mcq', text: 'Which sort is O(n log n) in the worst case?', options: ['Merge sort', 'Bubble sort', 'Insertion sort', 'Selection sort'], answerIndex: 0, answer: 'Merge sort', marks: 1 }] });
+  const id = String(draft._id);
+  await check('assistant drafts: only the owner sees or edits them; a broken MCQ is refused; editing an approved draft needs approval again', async () => {
+    const other = await call('GET', `/ai/drafts/${id}`, ctx.teacher2);
+    const student = await call('GET', `/ai/drafts/${id}`, ctx.s1);
+    const list = await call('GET', '/ai/drafts', ctx.teacher);
+    const bad = await call('PATCH', `/ai/drafts/${id}`, ctx.teacher, { items: [{ type: 'mcq', text: 'Q', options: ['a', 'b'], answerIndex: 0 }] });
+    const approve = await call('POST', `/ai/drafts/${id}/status`, ctx.teacher, { status: 'Approved' });
+    const edit = await call('PATCH', `/ai/drafts/${id}`, ctx.teacher, { title: 'Sorting quiz', items: [...draft.items.map((i) => i.toObject()), { type: 'short', text: 'Explain a stable sort.', marks: 2 }] });
+    const pdf = await call('GET', `/ai/drafts/${id}/pdf?answers=1`, ctx.teacher, undefined, { raw: true });
+    const otherPdf = await call('GET', `/ai/drafts/${id}/pdf`, ctx.teacher2, undefined, { raw: true });
+    return pass(other.status === 403 && student.status === 403 && list.data.items?.some((d) => String(d._id) === id) && bad.status === 400 && approve.data.draft?.status === 'Approved'
+      && edit.status === 200 && edit.data.draft.status === 'Draft' && edit.data.draft.items.length === 2 && edit.data.draft.edited && pdf.status === 200 && otherPdf.status === 403,
+      `other teacher ${other.status}, student ${student.status}, bad MCQ ${bad.status}, approve ${approve.data.draft?.status}, after edit ${edit.data.draft?.status}, pdf ${pdf.status}, other pdf ${otherPdf.status}`);
+  });
+
+  await check('assistant publish: review mode needs approval (409 AI_REVIEW_REQUIRED); only own course; quiz made from the MCQs; "direct" mode skips approval', async () => {
+    const early = await call('POST', `/ai/drafts/${id}/publish`, ctx.teacher, { as: 'quiz', courseId: ctx.free });
+    await call('POST', `/ai/drafts/${id}/status`, ctx.teacher, { status: 'Approved' });
+    const foreign = await call('POST', `/ai/drafts/${id}/publish`, ctx.teacher2, { as: 'quiz', courseId: ctx.free });
+    const t2course = await call('POST', '/courses', ctx.teacher2, { title: `Verify T2 course ${stamp}` });
+    const notMine = await call('POST', `/ai/drafts/${id}/publish`, ctx.teacher, { as: 'quiz', courseId: t2course.data.course?._id });
+    const pub = await call('POST', `/ai/drafts/${id}/publish`, ctx.teacher, { as: 'quiz', courseId: ctx.free });
+    const quiz = pub.data.created ? await Quiz.findById(pub.data.created.id).lean() : null;
+    const again = await call('POST', `/ai/drafts/${id}/publish`, ctx.teacher, { as: 'quiz', courseId: ctx.free });
+    await setPolicy({ publish: 'direct' });
+    const d2 = await AiDraft.create({ teacherId, kind: 'assignment', title: 'Verify direct assignment', items: [{ type: 'long', text: 'Compare two sorts.', marks: 10 }] });
+    const pastDue = await call('POST', `/ai/drafts/${d2._id}/publish`, ctx.teacher, { as: 'assignment', courseId: ctx.free, dueAt: '2020-01-01T00:00:00Z' });
+    const direct = await call('POST', `/ai/drafts/${d2._id}/publish`, ctx.teacher, { as: 'assignment', courseId: ctx.free, dueAt: new Date(Date.now() + 7 * 864e5).toISOString() });
+    await setPolicy({ publish: 'review' });
+    return pass(early.status === 409 && early.data.code === 'AI_REVIEW_REQUIRED' && foreign.status === 403 && notMine.status === 403 && pub.status === 201 && quiz?.questions.length === 1
+      && quiz.mode === 'teacher-led' && quiz.aiReview?.approvedAt && /^\d{6}$/.test(pub.data.created.accessCode) && again.status === 409 && pastDue.status === 400 && direct.status === 201,
+      `unapproved ${early.status} ${early.data.code}, other teacher ${foreign.status}, other teacher's course ${notMine.status}, publish ${pub.status} (${quiz?.questions.length} q), again ${again.status}, past due ${pastDue.status}, direct ${direct.status}`);
+  });
+
+  await check('AI quiz review: an unapproved AI quiz cannot go live (409); owner edits and approves it, then it goes live; others 403', async () => {
+    const q = await Quiz.create({ title: 'Verify AI review quiz', creatorId: teacherId, creatorRole: 'Teacher', mode: 'teacher-led', courseId: ctx.free, sourceType: 'prompt', accessCode: String(100000 + Math.floor(Math.random() * 899999)),
+      aiReview: { required: true, approvedAt: null }, questions: [{ questionText: 'What is 2 + 2?', options: ['3', '4', '5', '6'], correctOptionIndex: 1 }] });
+    const qid = String(q._id);
+    const early = await call('POST', `/quizzes/${qid}/go-live`, ctx.teacher);
+    const edit = await call('PATCH', `/quizzes/${qid}`, ctx.teacher, { questions: [{ questionText: 'What is 3 + 3?', options: ['5', '6', '7', '8'], correctOptionIndex: 1 }] });
+    const otherApprove = await call('POST', `/quizzes/${qid}/approve`, ctx.teacher2);
+    const approve = await call('POST', `/quizzes/${qid}/approve`, ctx.teacher);
+    const live = await call('POST', `/quizzes/${qid}/go-live`, ctx.teacher);
+    const editLive = await call('PATCH', `/quizzes/${qid}`, ctx.teacher, { title: 'changed' });
+    await call('POST', `/quizzes/${qid}/end`, ctx.teacher);
+    const saved = await Quiz.findById(qid).lean();
+    return pass(early.status === 409 && early.data.code === 'AI_REVIEW_REQUIRED' && edit.status === 200 && otherApprove.status === 403 && approve.status === 200 && live.status === 200
+      && editLive.status === 409 && saved.questions[0].questionText === 'What is 3 + 3?',
+      `go-live before ${early.status} ${early.data.code}, edit ${edit.status}, other approve ${otherApprove.status}, approve ${approve.status}, live ${live.status}, edit while live ${editLive.status}`);
+  });
+
+  await check('My Reports: the student gets only their own real record (subjects, attendance, results) plus a rule-based reading; teacher 403; blocked when reports are off', async () => {
+    const r = await call('GET', '/ai/my-report', ctx.s1);
+    const teacher = await call('GET', '/ai/my-report', ctx.teacher);
+    await setPolicy({ Student: { features: ['practice', 'chat'] } });
+    const off = await call('GET', '/ai/my-report', ctx.s1);
+    const gen = await call('POST', '/ai/my-report', ctx.s1);
+    await setPolicy({ Student: { features: ['practice', 'reports', 'chat'] } });
+    const rec = r.data.record || {};
+    const subjects = rec.subjects || [];
+    return pass(r.status === 200 && rec.student?.name === 'Verify s1' && subjects.length > 0 && subjects.every((s) => s.code && s.subject) && rec.attendance && Array.isArray(r.data.basic?.strengths)
+      && r.data.aiAllowed === true && teacher.status === 403 && off.status === 200 && off.data.aiAllowed === false && gen.status === 403 && gen.data.code === 'AI_DISABLED',
+      `report ${r.status}: ${subjects.length} subjects (${short(subjects.map((s) => `${s.code} att ${s.attendance}`))}), attendance ${rec.attendance?.percent}%, teacher ${teacher.status}, off: view ${off.status} aiAllowed ${off.data.aiAllowed}, generate ${gen.status} ${gen.data.code}`);
+  });
+
+  await check('AI (Gemini): teacher assistant makes MCQ draft for an own offering; another teacher\'s offering 403; My Reports AI analysis keeps only real subjects', async () => {
+    const CourseOffering = require('../src/models/CourseOffering');
+    const own = await CourseOffering.findOne({ teacherId }).select('_id').lean();
+    const foreign = await call('POST', '/ai/assistant', ctx.teacher2, { kind: 'mcq', topic: 'Sorting', count: 3, offeringId: own?._id });
+    if (!aiUp) return foreign.status === 403 ? skip(`AI engine is not running (other teacher's offering ${foreign.status})`) : pass(false, `other teacher's offering ${foreign.status}`);
+    const t0 = Date.now();
+    const gen = await call('POST', '/ai/assistant', ctx.teacher, { kind: 'mcq', topic: 'Sorting algorithms', count: 3, difficulty: 'easy', offeringId: own?._id }, { timeoutMs: 300000 });
+    if (gen.status === 503 && ['AI_BUSY', 'AI_ENGINE_DOWN'].includes(gen.data.code)) return skip(`${gen.data.code} after ${((Date.now() - t0) / 1000).toFixed(1)}s (Gemini busy or quota used up)`);
+    const rep = await call('POST', '/ai/my-report', ctx.s1, {}, { timeoutMs: 300000 });
+    if (rep.status === 503 && ['AI_BUSY', 'AI_ENGINE_DOWN'].includes(rep.data.code)) return skip(`report: ${rep.data.code} (Gemini busy or quota used up)`);
+    const codes = new Set((rep.data.record?.subjects || []).map((s) => s.subject));
+    const named = [...(rep.data.analysis?.strengths || []), ...(rep.data.analysis?.improvements || [])].map((x) => x.subject);
+    const ok = await AiUsage.countDocuments({ status: 'ok', feature: { $in: ['assistant', 'reports'] } });
+    return pass(foreign.status === 403 && gen.status === 201 && gen.data.draft?.items?.filter((i) => i.type === 'mcq').length >= 1 && gen.data.draft.status === 'Draft'
+      && rep.status === 201 && rep.data.analysis?.summary && named.every((c) => codes.has(c)) && ok >= 2,
+      `other teacher ${foreign.status}, generate ${gen.status} (${gen.data.draft?.items?.length} items, ${((Date.now() - t0) / 1000).toFixed(1)}s), report ${rep.status}, subjects named ${short(named)}, usage ok ${ok}`);
+  });
 }
 
 // ---------------------------------------------------------------------------- Spec v2 Phase 12: installment plans, concessions, reminders

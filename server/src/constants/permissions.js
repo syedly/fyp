@@ -126,6 +126,8 @@ const PERMISSIONS = {
   'admin.reports.view': 'Reports & Analytics — View',
   'admin.settings.view': 'System Settings — View',
   'admin.settings.edit': 'System Settings — Edit',
+  'admin.ai.manage': 'AI Settings — Manage (who may use which AI feature)',
+  'admin.ai.usage': 'AI Usage — View',
   'admin.announcements.manage': 'Announcements — Manage (legacy, same as university announcements)',
 
   // Examination office

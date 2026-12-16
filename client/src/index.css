@@ -6064,3 +6064,18 @@
 .fee-plan strong { color: #1e2f4d; font-size: .9rem; }
 .fee-chip { display: inline-flex; padding: .2rem .6rem; border-radius: 999px; background: #f0fdfa; color: #0f766e; font-size: .8rem; font-weight: 500; }
 .fee-schedule td, .fee-schedule th { padding-right: .5rem; }
+
+/* ── AI (spec v2 Phase 13) ──────────────────────────────────────────── */
+.ai-layout { display: grid; gap: 1rem; align-items: start; }
+@media (min-width: 1024px) { .ai-layout { grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); } }
+.ai-item { list-style: none; padding: .6rem .7rem; border: 1px solid #e2e8f0; border-radius: .6rem; background: #fff; }
+.ai-item-section { background: #f0fdfa; border-color: #99f6e4; }
+.ai-item-section textarea, .ai-item-section p { font-weight: 600; color: #134e4a; }
+.ai-item-point { border-style: dashed; }
+.ai-option { display: flex; align-items: center; gap: .4rem; padding: .15rem .3rem; border-radius: .45rem; }
+.ai-option.is-right { background: #ecfdf5; }
+.ai-draft-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .1rem .4rem; width: 100%; text-align: left; padding: .45rem .55rem; border-radius: .5rem; font-size: .85rem; color: #1e2f4d; }
+.ai-draft-row small { grid-column: 1 / -1; color: #64748b; font-size: .7rem; }
+.ai-draft-row:hover, .ai-draft-row.is-on { background: #f0fdfa; }
+.ai-switch { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; font-weight: 600; color: #475569; }
+.ai-switch input { width: 2.2rem; height: 1.2rem; accent-color: #0f766e; }

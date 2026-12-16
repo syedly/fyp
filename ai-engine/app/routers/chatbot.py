@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 from google.genai import types
 from pydantic import BaseModel, Field
 
-from ..core.auth import verify_token
+from ..core.auth import require_ai
 from ..core.config import settings
 from ..core.errors import AIError
 from ..core.rate_limit import RateLimiter
@@ -32,6 +32,13 @@ When asked for quiz questions, include clear options and mark the correct answer
 When asked for lesson plans, include objectives, timing, activities, and an exit check.
 The teacher is currently viewing: {context_type} ({context_id}) — tailor advice to that context
 when relevant. If `isActiveTest` is true, do not reveal live quiz answers to anyone."""
+
+
+ADMIN_PROMPT = """You are Feham AI Assistant for university office staff (admins of Feham University).
+Help with drafting announcements, notices, letters and emails, summarising policies, planning schedules and
+explaining how to use the admin dashboard. You do not have access to student records here: never invent names,
+marks, fees or attendance; ask the user to paste the figures they want help with. Be concise and professional.
+The user is currently viewing: {context_type} ({context_id})."""
 
 
 class ContextView(BaseModel):
@@ -68,11 +75,12 @@ def _event(payload) -> str:
 
 
 @router.post("/chat")
-async def chat(body: ChatRequest, user=Depends(verify_token)):
+async def chat(body: ChatRequest, user=Depends(require_ai("chat"))):
     if not chat_limiter.allow(str(user.get("sub")), settings.CHAT_RATE_LIMIT_PER_MINUTE):
         raise AIError(429, "RATE_LIMITED", "You're sending messages too quickly. Please wait a minute and try again.")
-    role = body.roleHint or user.get("role") or "Student"
-    prompt = TEACHER_PROMPT if role == "Teacher" else STUDENT_PROMPT
+    # The role comes from the server-issued token, not from the request.
+    role = user.get("role") or "Student"
+    prompt = TEACHER_PROMPT if role == "Teacher" else ADMIN_PROMPT if role == "Admin" else STUDENT_PROMPT
     system = prompt.format(
         context_type=body.contextView.type,
         context_id=body.contextView.id,

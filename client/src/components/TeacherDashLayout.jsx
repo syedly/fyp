@@ -27,6 +27,7 @@ import {
   X,
   CalendarPlus,
   ListChecks,
+  Wand2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
@@ -281,6 +282,7 @@ export default function TeacherDashLayout({
     { to: '/teacher/attendance', label: 'Attendance', icon: ClipboardList },
     { to: '/teacher/lessons', label: 'Lesson Plans', icon: BookOpen },
     { to: '/quiz/create', label: 'Live Quizzes & AI Quiz Builder', icon: Sparkles },
+    { to: '/teacher/ai', label: 'AI Teaching Assistant', icon: Wand2 },
     { to: '/quizzes', label: 'Assignments', icon: FileText },
     { to: '/teacher/gradebook', label: 'Gradebook & Results', icon: BarChart3 },
     { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },

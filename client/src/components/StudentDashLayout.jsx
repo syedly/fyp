@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   BookOpen, CalendarDays, ChevronDown, ClipboardCheck, Compass, FileText, GraduationCap, Inbox, LayoutDashboard,
-  LifeBuoy, Library, LogOut, Megaphone, Menu, MessageSquare, Search, ShoppingBag, Sparkles, Trophy, Wallet, X, Zap, Clock, ListChecks, CalendarCheck, FileSignature,
+  LifeBuoy, Library, LogOut, Megaphone, Menu, MessageSquare, Search, ShoppingBag, Sparkles, Trophy, Wallet, X, Zap, Clock, ListChecks, CalendarCheck, FileSignature, BarChart3,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useAiFeatures } from '../lib/aiStore';
 import BrandMark from './BrandMark';
 import NotificationBell from './comm/NotificationBell';
 import { MiniCalendar } from './TeacherDashLayout';
@@ -27,7 +28,7 @@ const SECTIONS = [
     items: [
       { to: '/courses/browse', label: 'Browse Courses', icon: Compass },
       { to: '/quizzes', label: 'My Quizzes', icon: FileText },
-      { to: '/quiz/create', label: 'AI Practice Quiz', icon: Sparkles },
+      { to: '/quiz/create', label: 'AI Practice Quiz', icon: Sparkles, ai: 'practice' },
       { to: '/quiz/join', label: 'Join Live Quiz', icon: Zap },
       { to: '/grades', label: 'My Grades', icon: ClipboardCheck },
       { to: '/leaderboard', label: 'Leaderboard', icon: Trophy },
@@ -39,6 +40,7 @@ const SECTIONS = [
       { to: '/student/timetable', label: 'Timetable', icon: Clock },
       { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
       { to: '/student/leave', label: 'Leave Application', icon: FileSignature },
+      { to: '/student/reports', label: 'My Reports', icon: BarChart3 },
       { to: '/student/syllabus', label: 'Course Syllabus', icon: ListChecks },
       { to: '/student/exams', label: 'Exams & Results', icon: GraduationCap },
       { to: '/student/fees', label: 'Fee Records', icon: Wallet },
@@ -132,6 +134,7 @@ function StudentRightPanel({ dash }) {
  */
 export default function StudentDashLayout({ children, rightPanel = null, title, subtitle, kicker, actions }) {
   const { user, logout } = useAuth();
+  const aiFeats = useAiFeatures();
   const { pathname } = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [coursesOpen, setCoursesOpen] = useState(true);
@@ -204,7 +207,7 @@ export default function StudentDashLayout({ children, rightPanel = null, title, 
         {SECTIONS.slice(1).map((section) => (
           <div key={section.title} className="adash-nav-section">
             <p className="adash-nav-label">{section.title}</p>
-            {section.items.map(link)}
+            {section.items.filter((i) => !i.ai || !aiFeats || aiFeats.features.includes(i.ai)).map(link)}
           </div>
         ))}
       </nav>

@@ -20,6 +20,7 @@ import {
   School,
   Search,
   Settings,
+  Sparkles,
   Trophy,
   Users,
   X,
@@ -148,6 +149,7 @@ const NAV_SECTIONS = [
       { to: '/admin/reports', label: 'Reports & Analytics', icon: Trophy },
       { to: '/admin/audit-logs', label: 'Audit Logs', icon: ScrollText },
       { to: '/admin/settings', label: 'System Settings', icon: Settings },
+      { to: '/admin/ai', label: 'AI Settings & Usage', icon: Sparkles },
     ],
   },
 ];

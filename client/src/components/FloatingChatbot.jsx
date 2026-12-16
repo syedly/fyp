@@ -14,7 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { friendlyError, getAccessToken, silentRefresh } from '../lib/api';
+import { friendlyError } from '../lib/api';
+import { chatToken, useAiFeatures } from '../lib/aiStore';
 
 const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
 const HISTORY_LIMIT = 10;
@@ -52,7 +53,14 @@ function clamp(n, min, max) {
   return Math.min(max, Math.max(min, n));
 }
 
-export default function FloatingChatbot() {
+/** Shown only when the Super Admin's AI settings allow chat for this user (spec v2 Phase 13). */
+export default function FloatingChatbotGate() {
+  const ai = useAiFeatures();
+  if (!ai?.features?.includes('chat')) return null;
+  return <FloatingChatbot />;
+}
+
+function FloatingChatbot() {
   const { user } = useAuth();
   const location = useLocation();
   const isTeacher = user?.role === 'Teacher' || user?.role === 'Admin';
@@ -197,11 +205,9 @@ export default function FloatingChatbot() {
         history,
         roleHint: user?.role || 'Student',
       };
-      let res = await post(body, getAccessToken());
-      if (res.status === 401) {
-        const token = await silentRefresh();
-        if (token) res = await post(body, token);
-      }
+      // A chat token from the server (it checks the AI settings); fetched again once if it has expired.
+      let res = await post(body, await chatToken());
+      if (res.status === 401) res = await post(body, await chatToken(true));
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         const detail = typeof data.detail === 'object' && !Array.isArray(data.detail) ? data.detail : {};

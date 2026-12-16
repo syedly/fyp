@@ -54,4 +54,14 @@ async function generateQuiz({ sourceType, accessToken, body, file }) {
   }
 }
 
-module.exports = { generateQuiz };
+/** JSON call to another AI engine endpoint (spec v2 Phase 13), with a feature token from services/aiPolicy. */
+async function callEngine(path, body, token) {
+  try {
+    const res = await axios.post(`${AI_ENGINE_URL}${path}`, body, { headers: { Authorization: `Bearer ${token}` }, timeout: AI_ENGINE_TIMEOUT_MS });
+    return res.data;
+  } catch (err) {
+    throw toAiError(err);
+  }
+}
+
+module.exports = { generateQuiz, callEngine };

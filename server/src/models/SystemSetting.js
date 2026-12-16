@@ -44,6 +44,14 @@ const systemSettingSchema = new Schema(
     libraryMaxBooks: { type: Number, default: 3, min: 1, max: 50 },
     // Online admission form open to the public.
     admissionsOpen: { type: Boolean, default: true },
+    // AI permissions (spec v2 Phase 13), set by the Super Admin: on/off and features per group, and whether
+    // AI-written quizzes and assignments need the teacher's approval before publishing. See services/aiPolicy.
+    aiPolicy: {
+      Teacher: { enabled: { type: Boolean, default: true }, features: { type: [String], default: undefined } },
+      Student: { enabled: { type: Boolean, default: true }, features: { type: [String], default: undefined } },
+      SubAdmin: { enabled: { type: Boolean, default: false }, features: { type: [String], default: undefined } },
+      publish: { type: String, enum: ['review', 'direct'], default: 'review' },
+    },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true },

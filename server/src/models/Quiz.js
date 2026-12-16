@@ -9,6 +9,8 @@ const quizSchema = new Schema({
   courseId: { type: Schema.Types.ObjectId, ref: 'Course', default: null },
   sourceType: { type: String, enum: ['pdf', 'url', 'youtube', 'prompt', 'manual'], required: true },
   aiModel: { type: String, default: null }, // Gemini model that generated the quiz (null for manual quizzes)
+  // Spec v2 Phase 13: an AI quiz made while the AI setting is "review" needs the teacher's approval before it goes live / is shared.
+  aiReview: { type: new Schema({ required: Boolean, approvedAt: Date }, { _id: false }), default: undefined },
   questions: [{
     questionText: { type: String, required: true },
     options: { type: [String], required: true },
