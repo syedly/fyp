@@ -203,7 +203,7 @@ async function updateLeaveStatus(req, res, next) {
     const leave = await LeaveRequest.findOneAndUpdate(
       { _id: req.params.id, teacherId: req.user.sub },
       { status },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!leave) return res.status(404).json({ error: 'Leave request not found' });
     res.json({ leave });

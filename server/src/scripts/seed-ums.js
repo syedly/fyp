@@ -23,6 +23,9 @@ const CourseEnrollment = require('../models/CourseEnrollment');
 const Assignment = require('../models/Assignment');
 const Submission = require('../models/Submission');
 const Announcement = require('../models/Announcement');
+const Exam = require('../models/Exam');
+const ExamMark = require('../models/ExamMark');
+const { publishOfferingResults } = require('../services/results');
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -147,6 +150,73 @@ async function coursework(o, teacher, studentsInClass) {
   }
 }
 
+/* ───────── Phase 3: examination ───────── */
+
+// Deterministic marks so every run (and every demo) gives the same results.
+const SCORES = [0.92, 0.78, 0.55, 0.84, 0.66, 0.71];
+const scoreFor = (student, exam, bump = 0) => {
+  const i = STUDENTS.findIndex((x) => x.email === student.email);
+  return Math.min(exam.totalMarks, Math.round(exam.totalMarks * Math.min(1, SCORES[i] + bump) * 2) / 2);
+};
+
+async function exam(o, spec, students, admin) {
+  const off = o.off;
+  const startsAt = spec.startsAt;
+  const e = await upsert(`exam ${off.offeringId} ${spec.title}`, Exam, { offeringId: off._id, title: spec.title }, {
+    offeringId: off._id, semesterId: off.semesterId, type: spec.type, title: spec.title, startsAt, durationMinutes: spec.durationMinutes,
+    endsAt: new Date(startsAt.getTime() + spec.durationMinutes * 60000), room: spec.room, totalMarks: spec.totalMarks, weightage: spec.weightage,
+    marksStatus: spec.status, createdBy: admin?._id,
+    ...(spec.status !== 'Draft' ? { submittedAt: new Date(startsAt.getTime() + 3 * DAY), submittedBy: off.teacherId } : {}),
+    ...(spec.status === 'Published' ? { publishedAt: new Date(startsAt.getTime() + 5 * DAY), publishedBy: admin?._id } : {}),
+  });
+  const entered = spec.enter === undefined ? students : students.slice(0, spec.enter);
+  for (const st of entered) {
+    const absent = spec.absent === st.email;
+    await ExamMark.findOneAndUpdate(
+      { examId: e._id, studentId: st._id },
+      { $setOnInsert: { offeringId: off._id, marks: absent ? null : scoreFor(st, e, spec.bump || 0), absent, enteredBy: off.teacherId } },
+      { upsert: true },
+    );
+  }
+  return e;
+}
+
+const at = (days, hour) => { const d = new Date(Date.now() + days * DAY); d.setHours(hour, 0, 0, 0); return d; };
+
+async function examinations(s, u, offs, by, admin) {
+  // Previous semester with published results, so students have a CGPA history.
+  const pastSession = await upsert('session 2025-2026', AcademicSession, { sessionId: 'SES-UMS-2025' }, { sessionId: 'SES-UMS-2025', name: '2025–2026', startDate: new Date('2025-09-01'), endDate: new Date('2026-06-30'), status: 'Completed' });
+  const spring = await upsert('semester Spring 2026', Semester, { semesterId: 'SEM-UMS-S26' }, { semesterId: 'SEM-UMS-S26', name: 'Spring 2026', sessionId: pastSession._id, semesterNumber: 2, startDate: new Date('2026-02-01'), endDate: new Date('2026-06-15'), status: 'Completed' });
+  const pastCourse = async (id, code, title) => upsert(`catalog ${code}`, CatalogCourse, { courseId: id }, { courseId: id, code, title, facultyId: s.fac._id, departmentId: s.cs._id, programIds: [s.bscs._id], creditHours: 3, theoryCreditHours: 3, recommendedSemester: 1 });
+  const ict = await pastCourse('CRS-UMS-CS100', 'CS100', 'Introduction to Computing');
+  const calc = await pastCourse('CRS-UMS-MT101', 'MT101', 'Calculus I');
+  const sp = { ...s, session: pastSession, fall: spring };
+  const csStudents = [...by('cs1a'), ...by('cs1b')];
+  for (const [id, cat, teacher, bump] of [['OFF-UMS-S26-CS100', ict, u.t1, 0.03], ['OFF-UMS-S26-MT101', calc, u.t3, -0.08]]) {
+    const o = await offering(id, sp, cat, ['cs1a', 'cs1b'], teacher, 'Spring 2026 · completed');
+    await CourseOffering.updateOne({ _id: o.off._id }, { $set: { status: 'Completed', semesterId: spring._id, sessionId: pastSession._id } });
+    o.off.semesterId = spring._id;
+    for (const st of csStudents) await enrol(sp, o, st, STUDENTS.find((x) => x.email === st.email).section, admin);
+    const base = id.endsWith('CS100') ? new Date('2026-04-06T04:00:00Z') : new Date('2026-04-08T04:00:00Z');
+    await exam(o, { type: 'Midterm', title: 'Midterm', startsAt: base, durationMinutes: 90, room: 'Hall A', totalMarks: 50, weightage: 40, status: 'Published', bump }, csStudents, admin);
+    await exam(o, { type: 'Final', title: 'Final', startsAt: new Date(base.getTime() + 60 * DAY), durationMinutes: 180, room: 'Hall A', totalMarks: 100, weightage: 60, status: 'Published', bump }, csStudents, admin);
+    const r = await publishOfferingResults(o.off._id, admin?._id);
+    summary.push({ item: `results ${id}`, status: `published for ${r.published}` });
+  }
+
+  // Fall 2026: every stage of the marks workflow.
+  const { pf, dm, eng } = offs;
+  await exam(pf, { type: 'Midterm', title: 'Midterm', startsAt: at(-21, 9), durationMinutes: 90, room: 'Hall A', totalMarks: 50, weightage: 30, status: 'Published' }, by('cs1a'), admin);
+  await exam(pf, { type: 'Sessional', title: 'Sessional work', startsAt: at(-7, 9), durationMinutes: 60, room: 'Lab 2', totalMarks: 20, weightage: 20, status: 'Submitted' }, by('cs1a'), admin);
+  await exam(pf, { type: 'Final', title: 'Final', startsAt: at(20, 9), durationMinutes: 180, room: 'Hall A', totalMarks: 100, weightage: 50, status: 'Draft', enter: 0 }, by('cs1a'), admin);
+  const dmStudents = [...by('cs1a'), ...by('cs1b')];
+  await exam(dm, { type: 'Midterm', title: 'Midterm', startsAt: at(-20, 13), durationMinutes: 90, room: 'Room 101', totalMarks: 50, weightage: 40, status: 'Draft', enter: 3 }, dmStudents, admin);
+  await exam(dm, { type: 'Final', title: 'Final', startsAt: at(22, 13), durationMinutes: 180, room: 'Room 101', totalMarks: 100, weightage: 60, status: 'Draft', enter: 0 }, dmStudents, admin);
+  const engStudents = [...by('cs1a'), ...by('se1a')];
+  await exam(eng, { type: 'Midterm', title: 'Midterm', startsAt: at(-19, 9), durationMinutes: 90, room: 'Hall B', totalMarks: 50, weightage: 40, status: 'Submitted', absent: 'ums.student6@feham.test' }, engStudents, admin);
+  await exam(eng, { type: 'Final', title: 'Final', startsAt: at(24, 9), durationMinutes: 180, room: 'Hall B', totalMarks: 100, weightage: 60, status: 'Draft', enter: 0 }, engStudents, admin);
+}
+
 runSeed('seed UMS demo data', async () => {
   const u = await people();
   const s = await structure();
@@ -165,9 +235,12 @@ runSeed('seed UMS demo data', async () => {
   await coursework(pf, u.t1, by('cs1a'));
   await coursework(dm, u.t2, [...by('cs1a'), ...by('cs1b')]);
   await coursework(eng, u.t2, [...by('cs1a'), ...by('se1a')]);
+  await examinations(s, u, { pf, dm, eng }, by, admin);
 
   console.table(summary);
   console.log(`\nDemo logins (password ${PASSWORD}):`);
   console.log('  Teachers: ums.teacher1@feham.test (CS101-A), ums.teacher2@feham.test (merged CS102 + GE101), ums.teacher3@feham.test (CS101-B)');
   console.log('  Students: ums.student1..6@feham.test (student3, student5 and student6 are below the attendance threshold in one course each)');
+  console.log('  Exams: Spring 2026 results published (CGPA); Fall 2026 CS101-A midterm published, sessional waiting for review (exams@feham.com),');
+  console.log('         CS102 midterm marks half entered by ums.teacher2, GE101 midterm submitted; finals upcoming.');
 });

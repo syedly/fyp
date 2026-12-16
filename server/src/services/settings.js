@@ -1,15 +1,31 @@
 const SystemSetting = require('../models/SystemSetting');
 
-const DEFAULTS = { attendanceThreshold: 75 };
+// HEC-style 4.0 scale used until the Examination office changes it.
+const DEFAULT_GRADING_SCALE = [
+  { grade: 'A', minPercent: 85, gradePoints: 4.0 },
+  { grade: 'A-', minPercent: 80, gradePoints: 3.67 },
+  { grade: 'B+', minPercent: 75, gradePoints: 3.33 },
+  { grade: 'B', minPercent: 71, gradePoints: 3.0 },
+  { grade: 'B-', minPercent: 68, gradePoints: 2.67 },
+  { grade: 'C+', minPercent: 64, gradePoints: 2.33 },
+  { grade: 'C', minPercent: 61, gradePoints: 2.0 },
+  { grade: 'C-', minPercent: 58, gradePoints: 1.67 },
+  { grade: 'D+', minPercent: 54, gradePoints: 1.33 },
+  { grade: 'D', minPercent: 50, gradePoints: 1.0 },
+  { grade: 'F', minPercent: 0, gradePoints: 0 },
+];
+const DEFAULTS = { attendanceThreshold: 75, passingPercent: 50, gradingScale: DEFAULT_GRADING_SCALE };
 
 /** The global settings document (created with defaults the first time). */
 async function getSettings() {
   const doc = await SystemSetting.findOneAndUpdate(
     { key: 'global' },
     { $setOnInsert: { key: 'global' } },
-    { upsert: true, new: true, setDefaultsOnInsert: true },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
   ).lean();
-  return { ...DEFAULTS, ...doc };
+  const out = { ...DEFAULTS, ...doc };
+  if (!out.gradingScale?.length) out.gradingScale = DEFAULT_GRADING_SCALE;
+  return out;
 }
 
-module.exports = { getSettings, DEFAULTS };
+module.exports = { getSettings, DEFAULTS, DEFAULT_GRADING_SCALE };

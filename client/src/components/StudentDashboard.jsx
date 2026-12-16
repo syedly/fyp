@@ -36,6 +36,7 @@ export default function StudentDashboard() {
   const links = [
     { to: '/quiz/create', label: 'Practice quiz', icon: <BookOpen className="w-4 h-4" /> },
     { to: '/quizzes', label: 'My quizzes', icon: <BookOpen className="w-4 h-4" /> },
+    { to: '/student/exams', label: 'Exams & Results', icon: <GraduationCap className="w-4 h-4" /> },
     { to: '/marketplace', label: 'Marketplace', icon: <ShoppingBag className="w-4 h-4" /> },
     { to: '/leaderboard', label: 'Leaderboard', icon: <Trophy className="w-4 h-4" /> },
   ];

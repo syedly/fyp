@@ -24,7 +24,7 @@ async function updateSettings(req, res, next) {
   try {
     await getSettings(); // make sure the document exists
     const changes = pick(req.body || {}, EDITABLE_FIELDS);
-    const settings = await SystemSetting.findOneAndUpdate({ key: 'global' }, { $set: { ...changes, updatedBy: req.user.sub } }, { new: true, runValidators: true }).lean();
+    const settings = await SystemSetting.findOneAndUpdate({ key: 'global' }, { $set: { ...changes, updatedBy: req.user.sub } }, { returnDocument: 'after', runValidators: true }).lean();
     res.json({ settings });
   } catch (err) { next(err); }
 }

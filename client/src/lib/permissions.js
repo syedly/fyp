@@ -40,7 +40,7 @@ export const ADMIN_PAGE_PERMS = {
   '/admin/roles': ['admin.users.view'],
   '/admin/audit-logs': ['audit.logs.view'],
   '/admin/attendance': ['dept.attendance.view', 'admin.reports.view'],
-  '/admin/exams': ['exam.schedule.view', 'exam.marks.view'],
+  '/admin/exams': ['exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review', 'exam.results.publish', 'exam.grading.manage', 'exam.transcripts.view'],
   '/admin/announcements': ['announcements.university.publish', 'announcements.department.publish', 'admin.announcements.manage'],
   '/admin/reports': ['admin.reports.view', 'dept.reports.view', 'finance.reports.view'],
   '/admin/settings': ['admin.settings.view'],

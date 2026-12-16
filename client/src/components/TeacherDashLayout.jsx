@@ -280,6 +280,7 @@ export default function TeacherDashLayout({
     { to: '/quiz/create', label: 'Live Quizzes & AI Quiz Builder', icon: Sparkles },
     { to: '/quizzes', label: 'Assignments', icon: FileText },
     { to: '/teacher/gradebook', label: 'Gradebook & Results', icon: BarChart3 },
+    { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
     { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
     { to: '/teacher/leave', label: 'Leave Management', icon: Plane },
     { to: '/teacher/reports', label: 'Reports & Analytics', icon: Trophy },

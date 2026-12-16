@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed.
+- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -58,7 +58,7 @@ The LMS above is being extended into a university management system (4 roles, on
 |---|---|---|---|
 | 1 — RBAC completion (Sub Admin offices, presets, enforcement, audit log, activate/deactivate) | ✅ `npm run verify` (11 new checks, 16 Dec 2026) | 🟡 builds and compiles; owner's browser check pending | 🟡 |
 | 2 — Teaching & learning (materials, assignments, course announcements, attendance %, merged classes) | ✅ `npm run verify` (12 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
-| 3 — Examination (schedule, marks, publish, GPA/CGPA, transcript) | ❌ | ❌ | ❌ |
+| 3 — Examination (schedule, marks, publish, GPA/CGPA, transcript) | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 4 — Finance (fee structures, vouchers, payments) | ❌ | ❌ | ❌ |
 | 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ❌ | ❌ | ❌ |
 | 6 — Admission, Library, HR, IT, System Settings, Reports | ❌ | ❌ | ❌ |
@@ -81,6 +81,21 @@ The LMS above is being extended into a university management system (4 roles, on
 | Self sign-up closed | ✅ | `POST /auth/register` → 403 `REGISTRATION_CLOSED` (dev switch `ALLOW_SELF_REGISTRATION=true`, students only). verify: student and teacher 403, `/auth/config` false. Login page hides "Create one" |
 | Validation on admin / academic / teacher routes | ✅ | `middleware/fieldRules.js` + `validate`. verify: bad id, operator object, repeated query, bad email, bad enum, bad day, non-object profile → 400 `VALIDATION_ERROR` |
 | Seed: one Sub Admin per office | ✅ | `npm run seed:admin` created the 9 office accounts on the dev database (16 Dec 2026); refuses in production; existing passwords kept unless `--reset-passwords` |
+
+### UMS Phase 3 — Examination
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| Exam schedule (midterm / final / sessional / quiz / lab / project / viva; date, duration, room, marks, weightage) per offering | ✅ | `models/Exam.js`, `routes/exams.js`, `controllers/examController.js`; `exam.schedule.manage`. Room clash and section clash (incl. merged sections) → 409. verify: office creates midterm + final; `ROOM_CLASH`, `SECTION_CLASH`; invalid input 400; teacher and Academic Sub Admin 403 |
+| Teacher enters marks (allocated offerings only) | ✅ | `ExamMark`; `PUT /exams/teacher/:id/marks` (draft or submit). verify: other teacher 403 `NOT_YOUR_OFFERING`; before the exam 400 `EXAM_NOT_HELD`; over total / not-enrolled student 400; incomplete submit 400 `MARKS_INCOMPLETE`; after submit 409 `MARKS_LOCKED`. Page `/teacher/exams` |
+| Exam Sub Admin reviews and publishes | ✅ | `POST /exams/:id/return` (`exam.marks.review`, remarks shown to the teacher) and `/publish` (`exam.results.publish`). verify: return → teacher sees remarks, edits, resubmits; publish; return after publish 409; teacher / student publish 403; class average in the review sheet |
+| Students see only published marks and results | ✅ | `/exams/student/schedule` (no marks), `/exams/student/results` (published exams only + published course results). verify: nothing before publication; only own marks after |
+| Grading policy, letter grades | ✅ | `SystemSetting.gradingScale` + `passingPercent` (default HEC 4.0 scale, A ≥ 85 … F < 50); `PUT /exams/grading` (`exam.grading.manage`) rejects duplicates, a scale not starting at 0 %, and grade points that rise as % falls. verify: invalid 400, teacher 403, A lowered to 80 % → republish gives an A |
+| Final result, GPA / CGPA | ✅ | `services/results.js`: weighted course % → grade → `CourseResult` on "Publish results" (blocked with `RESULTS_NOT_READY` until weights total 100 % and every exam is published). GPA per semester and CGPA credit-weighted; a repeated course counts once (latest). verify: 45/50 + 80/100 at 40/60 → 84 % → A- 3.67; absent final → F; CGPA 3.67 |
+| Transcript view and PDF | ✅ | `services/transcriptPdf.js` (pdfkit, Feham colours). Student: own transcript + PDF; office (`exam.transcripts.view`): any student. verify: JSON GPA/credits, PDF starts with `%PDF`, office views another student, Academic Sub Admin / teacher 403 |
+| Locking | ✅ | Published exams can't change marks, weightage or type (409 `EXAM_LOCKED`); exams with marks can't be deleted (409 `EXAM_HAS_MARKS`); schedule fields (room, time) can still change |
+| Client | 🟡 | `/admin/exams` (tabs: Schedule & marks with review dialog, Final results with preview + publish, Grading policy, Transcripts), `/teacher/exams` (marks sheet), `/student/exams` (schedule, results & GPA, transcript + PDF). `npm run build` passes; **not yet clicked through in a browser** |
+| Seed | ✅ | `npm run seed:ums` (16 Dec 2026): Spring 2026 semester with CS100 and MT101 results published (CGPA history for students 1–5); Fall 2026: CS101-A midterm published, sessional waiting for review, CS102 midterm marks half entered, GE101 midterm submitted (student 6 absent), finals upcoming. Smoke test on the dev server: student 1 CGPA 3.83, transcript PDF 200, `exams@feham.com` sees 2 submitted exams, `academic@feham.com` 403 |
 
 ### UMS Phase 2 — Teaching & learning
 

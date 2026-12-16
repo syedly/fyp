@@ -395,7 +395,7 @@ async function archiveCatalogCourse(req, res, next) {
     const item = await CatalogCourse.findByIdAndUpdate(
       req.params.id,
       { status: 'Archived' },
-      { new: true },
+      { returnDocument: 'after' },
     );
     if (!item) return res.status(404).json({ error: 'Course not found' });
     res.json({ item });

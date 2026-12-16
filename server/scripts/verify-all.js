@@ -393,6 +393,7 @@ async function runChecks() {
 
   await phase1Checks(ctx, { email, login });
   await phase2Checks(ctx, { stamp });
+  await phase3Checks(ctx, { email, login, stamp });
 }
 
 // ---------------------------------------------------------------------------- Phase 2: teaching & learning
@@ -419,7 +420,7 @@ async function phase2Checks(ctx, { stamp }) {
     const secs = [await sec('A'), await sec('B'), await sec('C')]; // one at a time: ids are numbered sequentially
     const [A, B, C] = secs.map((r) => r.data.item?._id);
     const cat = await su('POST', '/courses', { code: `VC${tag}`, title: 'Verify Course', facultyId: fac.data.item?._id, departmentId: dep.data.item?._id, creditHours: 3 });
-    Object.assign(ctx, { A, B, C, semId: sem.data.item?._id, sesId: ses.data.item?._id, catId: cat.data.item?._id });
+    Object.assign(ctx, { A, B, C, semId: sem.data.item?._id, sesId: ses.data.item?._id, catId: cat.data.item?._id, facId: fac.data.item?._id, depId: dep.data.item?._id });
     const off = await su('POST', '/offerings', { catalogCourseId: ctx.catId, sessionId: ctx.sesId, semesterId: ctx.semId, sectionIds: [A, B], teacherId: ctx.ids.teacher });
     ctx.offering = off.data.item;
     ctx.lms = off.data.item?.lmsCourseId;
@@ -575,6 +576,145 @@ async function phase2Checks(ctx, { stamp }) {
     const studentStill = await call('GET', `/courses/${ctx.lms}/assignments`, ctx.s1);
     return pass(alloc.status === 201 && t1.status === 403 && t2.status === 200 && t2.data.isOwner && cancel.status === 200 && t2after.status === 403 && studentStill.status === 200,
       `allocate ${alloc.status}, old teacher ${t1.status}, new teacher ${t2.status}, cancel ${cancel.status}, teacher2 after ${t2after.status}, student ${studentStill.status}`);
+  });
+}
+
+// ---------------------------------------------------------------------------- Phase 3: examination
+
+async function phase3Checks(ctx, { email, login, stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const ex = (tok, m, p, b, o) => call(m, `/exams${p}`, tok, b, o);
+  const tag = String(stamp).slice(-6);
+  const ago = (days) => new Date(Date.now() - days * 864e5).toISOString();
+
+  await check('exam setup: Examination Sub Admin; new course (4 cr) offered to section C with teacher; s1 and s2 enrolled', async () => {
+    const made = await call('POST', '/academic/users', ctx.super, { name: 'Verify Exam Office', email: email('examoffice'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Examination' });
+    ctx.office = (await login('examoffice')).data.accessToken;
+    const cat = await su('POST', '/courses', { code: `VX${tag}`, title: 'Verify Algorithms', facultyId: ctx.facId, departmentId: ctx.depId, creditHours: 4 });
+    const off = await su('POST', '/offerings', { catalogCourseId: cat.data.item?._id, sessionId: ctx.sesId, semesterId: ctx.semId, sectionIds: [ctx.C], teacherId: ctx.ids.teacher });
+    ctx.xo = off.data.item?._id;
+    const e1 = await su('POST', '/enrollments', { studentId: ctx.ids.s1, offeringId: ctx.xo });
+    const e2 = await su('POST', '/enrollments', { studentId: ctx.ids.s2, offeringId: ctx.xo });
+    return pass(made.status === 201 && ctx.office && cat.status === 201 && off.status === 201 && e1.status === 201 && e2.status === 201,
+      `office ${made.status}, course ${cat.status}, offering ${off.status}, enrol ${e1.status}/${e2.status}`);
+  });
+
+  await check('exam schedule: office creates midterm (40%) and final (60%); room clash 409, section clash 409; bad input 400; teacher / Academic Sub Admin 403', async () => {
+    const mid = await ex(ctx.office, 'POST', '', { offeringId: ctx.xo, type: 'Midterm', title: 'Midterm', startsAt: ago(10), durationMinutes: 90, room: 'Hall V', totalMarks: 50, weightage: 40 });
+    const fin = await ex(ctx.office, 'POST', '', { offeringId: ctx.xo, type: 'Final', title: 'Final', startsAt: ago(2), durationMinutes: 180, room: 'Hall V', totalMarks: 100, weightage: 60 });
+    Object.assign(ctx, { mid: mid.data.item?._id, fin: fin.data.item?._id });
+    const otherOffering = ctx.offering?._id; // sections A+B, from Phase 2
+    const roomClash = await ex(ctx.office, 'POST', '', { offeringId: otherOffering, type: 'Midterm', startsAt: ago(10), durationMinutes: 60, room: 'hall v', totalMarks: 50, weightage: 40 });
+    const sectionClash = await ex(ctx.office, 'POST', '', { offeringId: ctx.xo, type: 'Quiz', startsAt: new Date(Date.now() - 10 * 864e5 + 30 * 60000).toISOString(), durationMinutes: 30, room: 'Room 9', totalMarks: 10, weightage: 0 });
+    const bad = await ex(ctx.office, 'POST', '', { offeringId: ctx.xo, type: 'Midterm', startsAt: 'tomorrow', durationMinutes: 2, totalMarks: 0, weightage: 150 });
+    const [byTeacher, byAcad] = await Promise.all([
+      ex(ctx.teacher, 'POST', '', { offeringId: ctx.xo, type: 'Quiz', startsAt: ago(1), durationMinutes: 30, totalMarks: 10, weightage: 0 }),
+      ex(ctx.acad, 'POST', '', { offeringId: ctx.xo, type: 'Quiz', startsAt: ago(1), durationMinutes: 30, totalMarks: 10, weightage: 0 }),
+    ]);
+    return pass(mid.status === 201 && fin.status === 201 && mid.data.item?.endsAt && roomClash.status === 409 && roomClash.data.code === 'ROOM_CLASH'
+      && sectionClash.status === 409 && sectionClash.data.code === 'SECTION_CLASH' && bad.status === 400 && byTeacher.status === 403 && byAcad.status === 403,
+      `midterm ${mid.status}, final ${fin.status}, room ${roomClash.status} ${roomClash.data.code}, section ${sectionClash.status} ${sectionClash.data.code}, invalid ${bad.status}, teacher ${byTeacher.status}, academic ${byAcad.status}`);
+  });
+
+  await check('marks entry: other teacher 403; future exam 400 EXAM_NOT_HELD; over total / not enrolled 400; draft saved; incomplete submit 400; submit locks (409)', async () => {
+    const future = await ex(ctx.office, 'POST', '', { offeringId: ctx.xo, type: 'Quiz', title: 'Future quiz', startsAt: new Date(Date.now() + 5 * 864e5).toISOString(), durationMinutes: 30, totalMarks: 10, weightage: 0 });
+    const put = (tok, id, marks, submit) => ex(tok, 'PUT', `/teacher/${id}/marks`, { marks, ...(submit ? { submit: true } : {}) });
+    const [t2, notHeld, over, outsider] = await Promise.all([
+      put(ctx.teacher2, ctx.mid, [{ studentId: ctx.ids.s1, marks: 40 }]),
+      put(ctx.teacher, future.data.item?._id, [{ studentId: ctx.ids.s1, marks: 5 }]),
+      put(ctx.teacher, ctx.mid, [{ studentId: ctx.ids.s1, marks: 51 }]),
+      put(ctx.teacher, ctx.mid, [{ studentId: ctx.ids.outsider, marks: 10 }]),
+    ]);
+    const delFuture = await ex(ctx.office, 'DELETE', `/${future.data.item?._id}`);
+    const draft = await put(ctx.teacher, ctx.mid, [{ studentId: ctx.ids.s1, marks: 45 }]);
+    const incomplete = await put(ctx.teacher, ctx.mid, [{ studentId: ctx.ids.s1, marks: 45 }], true);
+    const done = await put(ctx.teacher, ctx.mid, [{ studentId: ctx.ids.s2, marks: 20 }], true);
+    const locked = await put(ctx.teacher, ctx.mid, [{ studentId: ctx.ids.s2, marks: 25 }]);
+    const studentView = await ex(ctx.s1, 'GET', '/student/results');
+    const course = studentView.data.courses?.find((c) => c.offeringId === ctx.xo);
+    return pass(t2.status === 403 && notHeld.status === 400 && notHeld.data.code === 'EXAM_NOT_HELD' && over.status === 400 && outsider.status === 400 && delFuture.status === 200
+      && draft.status === 200 && incomplete.status === 400 && incomplete.data.code === 'MARKS_INCOMPLETE' && done.status === 200 && done.data.exam?.marksStatus === 'Submitted'
+      && locked.status === 409 && locked.data.code === 'MARKS_LOCKED' && course && course.exams.length === 0,
+      `teacher2 ${t2.status}, future ${notHeld.status} ${notHeld.data.code}, over ${over.status}, outsider ${outsider.status}, draft ${draft.status}, incomplete ${incomplete.data.code}, submit ${done.data.exam?.marksStatus}, locked ${locked.status}, student sees ${course?.exams.length} exams`);
+  });
+
+  await check('review: office returns with remarks (teacher sees them, edits, resubmits) then publishes; students see only published marks; teacher/student cannot publish', async () => {
+    const ret = await ex(ctx.office, 'POST', `/${ctx.mid}/return`, { remarks: 'Check Student Two' });
+    const tv = await ex(ctx.teacher, 'GET', `/teacher/${ctx.mid}/marks`);
+    const fix = await ex(ctx.teacher, 'PUT', `/teacher/${ctx.mid}/marks`, { marks: [{ studentId: ctx.ids.s2, marks: 20 }], submit: true });
+    const [tPub, sPub, sList] = await Promise.all([ex(ctx.teacher, 'POST', `/${ctx.mid}/publish`), ex(ctx.s1, 'POST', `/${ctx.mid}/publish`), ex(ctx.s1, 'GET', '')]);
+    const pub = await ex(ctx.office, 'POST', `/${ctx.mid}/publish`);
+    const again = await ex(ctx.office, 'POST', `/${ctx.mid}/return`, { remarks: 'x' });
+    const r1 = await ex(ctx.s1, 'GET', '/student/results');
+    const m = r1.data.courses?.find((c) => c.offeringId === ctx.xo)?.exams?.[0];
+    const sheet = await ex(ctx.office, 'GET', `/${ctx.mid}/marks`);
+    return pass(ret.status === 200 && tv.data.exam?.reviewRemarks === 'Check Student Two' && tv.data.canEdit && fix.status === 200 && tPub.status === 403 && sPub.status === 403 && sList.status === 403
+      && pub.status === 200 && again.status === 409 && m?.marks === 45 && JSON.stringify(r1.data).indexOf(String(ctx.ids.s2)) === -1 && sheet.data.stats?.average === 32.5,
+      `return ${ret.status}, remarks "${tv.data.exam?.reviewRemarks}", resubmit ${fix.status}, teacher/student publish ${tPub.status}/${sPub.status}, student list ${sList.status}, publish ${pub.status}, return after publish ${again.status}, s1 sees ${m?.marks}, average ${sheet.data.stats?.average}`);
+  });
+
+  await check('results: blocked until every exam is published (400 RESULTS_NOT_READY); then 84% -> A- (3.67) for s1, absent final -> F for s2', async () => {
+    const early = await ex(ctx.office, 'POST', `/results/${ctx.xo}/publish`);
+    await ex(ctx.teacher, 'PUT', `/teacher/${ctx.fin}/marks`, { marks: [{ studentId: ctx.ids.s1, marks: 80 }, { studentId: ctx.ids.s2, absent: true }], submit: true });
+    await ex(ctx.office, 'POST', `/${ctx.fin}/publish`);
+    const preview = await ex(ctx.office, 'GET', `/results/${ctx.xo}`);
+    const pub = await ex(ctx.office, 'POST', `/results/${ctx.xo}/publish`);
+    const [r1, r2] = await Promise.all([ex(ctx.s1, 'GET', '/student/results'), ex(ctx.s2, 'GET', '/student/results')]);
+    const g1 = r1.data.courses?.find((c) => c.offeringId === ctx.xo)?.result;
+    const g2 = r2.data.courses?.find((c) => c.offeringId === ctx.xo)?.result;
+    const overview = await ex(ctx.office, 'GET', '/results');
+    return pass(early.status === 400 && early.data.code === 'RESULTS_NOT_READY' && preview.data.ready && preview.data.weightTotal === 100 && pub.status === 200 && pub.data.published === 2
+      && g1?.percentage === 84 && g1?.grade === 'A-' && g1?.gradePoints === 3.67 && g2?.grade === 'F' && g2?.passed === false && r1.data.cgpa === 3.67
+      && overview.data.items?.find((o) => o._id === ctx.xo)?.resultsPublished === 2,
+      `early ${early.status} ${early.data.code}, ready ${preview.data.ready}, publish ${pub.status} (${pub.data.published}), s1 ${g1?.percentage}% ${g1?.grade} ${g1?.gradePoints}, s2 ${g2?.grade}, CGPA ${r1.data.cgpa}`);
+  });
+
+  await check('transcript: student JSON + PDF (own only); office views any student; Academic Sub Admin / teacher 403', async () => {
+    const [mine, pdf, office, officePdf, acad, tch] = await Promise.all([
+      ex(ctx.s1, 'GET', '/student/transcript'),
+      ex(ctx.s1, 'GET', '/student/transcript/pdf', undefined, { raw: true }),
+      ex(ctx.office, 'GET', `/transcripts/${ctx.ids.s2}`),
+      ex(ctx.office, 'GET', `/transcripts/${ctx.ids.s1}/pdf`, undefined, { raw: true }),
+      ex(ctx.acad, 'GET', `/transcripts/${ctx.ids.s1}`),
+      ex(ctx.teacher, 'GET', `/transcripts/${ctx.ids.s1}`),
+    ]);
+    const sem = mine.data.transcript?.semesters?.[0];
+    return pass(mine.status === 200 && sem?.gpa === 3.67 && sem?.creditsEarned === 4 && mine.data.transcript?.cgpa === 3.67
+      && pdf.status === 200 && pdf.headers.get('content-type') === 'application/pdf' && pdf.data.subarray(0, 4).toString() === '%PDF'
+      && office.status === 200 && office.data.transcript?.cgpa === 0 && officePdf.status === 200 && acad.status === 403 && tch.status === 403,
+      `own ${mine.status} GPA ${sem?.gpa} credits ${sem?.creditsEarned}, pdf ${pdf.status} ${pdf.data.subarray(0, 4).toString()}, office ${office.status} (s2 CGPA ${office.data.transcript?.cgpa}), academic ${acad.status}, teacher ${tch.status}`);
+  });
+
+  await check('grading policy: invalid scales 400; teacher 403; office lowers A to 80% and republishing gives s1 an A (4.0); default restored', async () => {
+    const cur = await ex(ctx.office, 'GET', '/grading');
+    const scale = cur.data.gradingScale || [];
+    const [dup, noZero, tch] = await Promise.all([
+      ex(ctx.office, 'PUT', '/grading', { gradingScale: [{ grade: 'A', minPercent: 50, gradePoints: 4 }, { grade: 'A', minPercent: 0, gradePoints: 0 }] }),
+      ex(ctx.office, 'PUT', '/grading', { gradingScale: [{ grade: 'A', minPercent: 50, gradePoints: 4 }, { grade: 'F', minPercent: 10, gradePoints: 0 }] }),
+      ex(ctx.teacher, 'PUT', '/grading', { gradingScale: scale }),
+    ]);
+    const changed = scale.filter((g) => g.grade !== 'A-').map((g) => (g.grade === 'A' ? { ...g, minPercent: 80 } : g));
+    const put = await ex(ctx.office, 'PUT', '/grading', { gradingScale: changed });
+    await ex(ctx.office, 'POST', `/results/${ctx.xo}/publish`);
+    const r1 = await ex(ctx.s1, 'GET', '/student/results');
+    const g1 = r1.data.courses?.find((c) => c.offeringId === ctx.xo)?.result;
+    const restore = await ex(ctx.office, 'PUT', '/grading', { gradingScale: scale });
+    await ex(ctx.office, 'POST', `/results/${ctx.xo}/publish`);
+    return pass(scale.length === 11 && dup.status === 400 && noZero.status === 400 && tch.status === 403 && put.status === 200 && g1?.grade === 'A' && g1?.gradePoints === 4 && restore.status === 200,
+      `default grades ${scale.length}, duplicate ${dup.status}, no 0% ${noZero.status}, teacher ${tch.status}, change ${put.status}, s1 now ${g1?.grade} ${g1?.gradePoints}, restore ${restore.status}`);
+  });
+
+  await check('locking and schedule: published exam weightage change 409; delete with marks 409; room change 200; students see schedule without marks; outsider sees none', async () => {
+    const [w, del, room] = await Promise.all([
+      ex(ctx.office, 'PATCH', `/${ctx.mid}`, { weightage: 30 }),
+      ex(ctx.office, 'DELETE', `/${ctx.fin}`),
+      ex(ctx.office, 'PATCH', `/${ctx.mid}`, { room: 'Hall W' }),
+    ]);
+    const [sched, out] = await Promise.all([ex(ctx.s2, 'GET', '/student/schedule'), ex(ctx.outsider, 'GET', '/student/schedule')]);
+    const mine = sched.data.items?.filter((e) => [ctx.mid, ctx.fin].includes(e._id)) || [];
+    return pass(w.status === 409 && w.data.code === 'EXAM_LOCKED' && del.status === 409 && del.data.code === 'EXAM_HAS_MARKS' && room.status === 200 && room.data.item?.room === 'Hall W'
+      && mine.length === 2 && mine.every((e) => e.marks === undefined && e.marksStatus === undefined) && out.data.items?.length === 0,
+      `weightage ${w.status} ${w.data.code}, delete ${del.status} ${del.data.code}, room ${room.status}, s2 schedule ${mine.length}, outsider ${out.data.items?.length}`);
   });
 }
 

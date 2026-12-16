@@ -160,7 +160,7 @@ cd server
 npm run seed:admin  # Super Admin + one Sub Admin per office (Admission, Examination, … IT)
 npm run seed        # demo teacher, 2 students, 2 courses (one paid, one free), lectures, a quiz, 3 products
 npm run seed:demo   # optional: 6 more students, past attendance, 2 finished quizzes with results, streaks
-npm run seed:ums    # university demo: faculty, departments, programs, sections, 3 teachers, 6 students, offerings (2 merged), coursework
+npm run seed:ums    # university demo: structure, 3 teachers, 6 students, offerings (2 merged), coursework, exams and a past semester with results
 cd ..
 ```
 
@@ -197,7 +197,7 @@ cd server
 npm run verify
 ```
 
-`npm run verify` is an end-to-end check of the API (53 checks: auth and token types, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, the main 400/403 security rules, and the admin RBAC: Sub Admin presets and permission checks, Super-Admin-only rules, deactivation, one-time passwords, audit log and validation; materials upload/download, assignments, submissions and grading, deadlines, course announcements, attendance percentages and the threshold, merged classes and allocation hand-over).
+`npm run verify` is an end-to-end check of the API (61 checks: auth and token types, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, the main 400/403 security rules, and the admin RBAC: Sub Admin presets and permission checks, Super-Admin-only rules, deactivation, one-time passwords, audit log and validation; materials upload/download, assignments, submissions and grading, deadlines, course announcements, attendance percentages and the threshold, merged classes and allocation hand-over; exam schedule clashes, marks entry, review and publishing, results, grading policy, GPA/CGPA and transcripts).
 
 - It uses a **separate database** on the same cluster (`feham_verify`) and starts its own server on port 5055, so your data is never touched. Everything it creates is deleted at the end.
 - Start the AI engine first (`npm run dev:ai`) for the AI checks; if it isn't running, or Gemini is busy, those checks show as SKIPPED instead of FAIL.

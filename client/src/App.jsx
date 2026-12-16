@@ -38,7 +38,6 @@ import TeacherClassesDashboard from './pages/TeacherClassesDashboard';
 import TeacherStudentsDashboard from './pages/TeacherStudentsDashboard';
 import {
   AdminStudentsPage,
-  AdminExamsPage,
   AdminAttendancePage,
   AdminAnnouncementsPage,
   AdminReportsPage,
@@ -68,6 +67,9 @@ import {
   AdminRolesPermissionsPage,
 } from './pages/admin/AdminUsersManage';
 import AdminAuditLogsPage from './pages/admin/AdminAuditLogs';
+import AdminExamsPage from './pages/admin/AdminExams';
+import TeacherExamsPage from './pages/TeacherExams';
+import StudentExamsPage from './pages/StudentExams';
 import ChangePassword from './pages/ChangePassword';
 import Forbidden from './pages/Forbidden';
 import { can, ADMIN_PAGE_PERMS } from './lib/permissions';
@@ -102,6 +104,8 @@ const PAGE_TITLES = [
   [/^\/teacher\/gradebook$/, 'Gradebook'],
   [/^\/teacher\/timetable$/, 'Timetable'],
   [/^\/teacher\/leave$/, 'Leave'],
+  [/^\/teacher\/exams$/, 'Exams & Marks'],
+  [/^\/student\/exams$/, 'Exams & Results'],
   [/^\/teacher\/reports$/, 'Reports'],
   [/^\/teacher\/settings$/, 'Settings'],
   [/^\/admin\/teachers$/, 'Teachers'],
@@ -190,6 +194,8 @@ function AppRoutes() {
         <Route path="/teacher/gradebook" element={<ProtectedRoute roles={['Teacher']}><TeacherGradebookHubPage /></ProtectedRoute>} />
         <Route path="/teacher/timetable" element={<ProtectedRoute roles={['Teacher']}><TeacherTimetablePage /></ProtectedRoute>} />
         <Route path="/teacher/leave" element={<ProtectedRoute roles={['Teacher']}><TeacherLeavePage /></ProtectedRoute>} />
+        <Route path="/teacher/exams" element={<ProtectedRoute roles={['Teacher']}><TeacherExamsPage /></ProtectedRoute>} />
+        <Route path="/student/exams" element={<ProtectedRoute roles={['Student']}><StudentExamsPage /></ProtectedRoute>} />
         <Route path="/teacher/reports" element={<ProtectedRoute roles={['Teacher']}><TeacherReportsPage /></ProtectedRoute>} />
         <Route path="/teacher/settings" element={<ProtectedRoute roles={['Teacher']}><TeacherSettingsPage /></ProtectedRoute>} />
         <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
