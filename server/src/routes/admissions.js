@@ -1,0 +1,37 @@
+/** Admission office (UMS Phase 6). Mounted at /api/admissions. The /public routes need no sign-in. */
+const router = require('express').Router();
+const requireAuth = require('../middleware/auth');
+const { requirePermission } = require('../middleware/requirePermission');
+const { plainQuery, str, num, date } = require('../middleware/fieldRules');
+const { admissionLimiter } = require('../middleware/rateLimiter');
+const { validate, body, query, idParam, text, oneOf } = require('../middleware/validate');
+const a = require('../controllers/admissionController');
+
+const STATUSES = ['Submitted', 'UnderReview', 'Approved', 'Rejected'];
+const applicant = (optional) => [
+  text('name', { max: 120, optional }),
+  (optional ? body('email').optional() : body('email').exists().withMessage('is required'))
+    .isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 200 }).normalizeEmail({ gmail_remove_dots: false }),
+  (optional ? body('programId').optional() : body('programId').exists().withMessage('is required')).isMongoId().withMessage('must be a valid id'),
+  body('sessionId').optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id'),
+  str('phone', 30), str('cnic', 20), str('address', 500), str('previousQualification', 200), date('dateOfBirth'), num('marksPercent', 0, 100),
+  oneOf('gender', ['Male', 'Female', 'Other', ''], { optional: true }),
+];
+
+router.get('/public', a.publicInfo);
+router.post('/public/apply', admissionLimiter, validate(...applicant(false)), a.apply);
+router.get('/public/status', admissionLimiter, validate(query('applicationNo').isString().isLength({ min: 3, max: 40 }).withMessage('is required'), query('email').isEmail().withMessage('must be a valid email')), a.trackStatus);
+
+const office = [requireAuth, plainQuery];
+const view = requirePermission('admission.applications.view', 'admission.applications.review');
+const review = requirePermission('admission.applications.review');
+
+router.get('/', ...office, view, validate(oneOf('status', STATUSES, { optional: true, location: query }), query('programId').optional().isMongoId().withMessage('must be a valid id'), query('q').optional().isLength({ max: 60 })), a.list);
+router.get('/export', ...office, view, validate(oneOf('status', STATUSES, { optional: true, location: query })), a.exportCsv);
+router.post('/', ...office, review, validate(...applicant(false)), a.create);
+router.get('/:id', ...office, view, validate(idParam()), a.getOne);
+router.get('/:id/sections', ...office, view, validate(idParam()), a.sectionsFor);
+router.patch('/:id', ...office, review, validate(idParam(), ...applicant(true), oneOf('status', ['UnderReview', 'Rejected'], { optional: true }), str('remarks', 2000)), a.update);
+router.post('/:id/approve', ...office, review, validate(idParam(), body('sectionId').isMongoId().withMessage('must be a valid id'), str('remarks', 2000)), a.approve);
+
+module.exports = router;

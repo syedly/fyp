@@ -57,8 +57,7 @@ const userRules = (creating) => [
   (creating ? body('email').exists().withMessage('is required') : body('email').optional())
     .isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 254 }),
   body('password').optional({ values: 'falsy' }).isString().withMessage('must be text').bail()
-    .isLength({ min: 8, max: 128 }).withMessage('must be 8–128 characters')
-    .matches(/^(?=.*[a-zA-Z])(?=.*\d)/).withMessage('must contain a letter and a number'),
+    .isLength({ max: 128 }).withMessage('must be at most 128 characters'), // policy checked in the controller
   oneOf('role', ['Admin', 'Teacher', 'Student'], { optional: !creating }),
   body('adminType').optional({ values: 'null' }).isIn(['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', '']).withMessage('is not a valid admin type'),
   body('subAdminOffice').optional({ values: 'null' }).isIn([...SUB_ADMIN_OFFICES, '']).withMessage(`must be one of: ${SUB_ADMIN_OFFICES.join(', ')}`),
@@ -148,8 +147,7 @@ router.patch('/users/:id/status', requirePermission('admin.users.status', 'admin
 ), um.setUserStatus);
 router.post('/users/:id/reset-password', requirePermission('admin.users.edit', 'it.accounts.reset'), withId(
   body('password').optional({ values: 'falsy' }).isString().withMessage('must be text').bail()
-    .isLength({ min: 8, max: 128 }).withMessage('must be 8–128 characters')
-    .matches(/^(?=.*[a-zA-Z])(?=.*\d)/).withMessage('must contain a letter and a number'),
+    .isLength({ max: 128 }).withMessage('must be at most 128 characters'), // policy checked in the controller
 ), um.resetPassword);
 
 module.exports = router;

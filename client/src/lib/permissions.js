@@ -45,6 +45,10 @@ export const ADMIN_PAGE_PERMS = {
   '/admin/announcements': ['announcements.university.publish', 'announcements.department.publish', 'admin.announcements.manage', 'dept.announcements.publish'],
   // Any Sub Admin (own office) and the Super Admin; the server decides which offices each one sees.
   '/admin/applications': [],
+  '/admin/admissions': ['admission.applications.view', 'admission.applications.review'],
+  '/admin/library': ['library.books.view', 'library.books.manage', 'library.issue.manage', 'library.fines.manage'],
+  '/admin/hr': ['hr.staff.view', 'hr.staff.manage', 'hr.leave.review'],
+  '/admin/it': ['it.tickets.view', 'it.tickets.manage', 'it.accounts.reset'],
   '/admin/reports': ['admin.reports.view', 'dept.reports.view', 'finance.reports.view'],
   '/admin/settings': ['admin.settings.view'],
 };

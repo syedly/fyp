@@ -36,12 +36,18 @@ import {
 } from './pages/TeacherPortal';
 import TeacherClassesDashboard from './pages/TeacherClassesDashboard';
 import TeacherStudentsDashboard from './pages/TeacherStudentsDashboard';
-import {
-  AdminStudentsPage,
-  AdminAttendancePage,
-  AdminReportsPage,
-  AdminSettingsPage,
-} from './pages/AdminPortal';
+import { AdminStudentsPage } from './pages/AdminPortal';
+import AdminAttendancePage from './pages/admin/AdminAttendance';
+import AdminReportsPage from './pages/admin/AdminReports';
+import AdminSettingsPage from './pages/admin/AdminSettings';
+import AdminAdmissionsPage from './pages/admin/AdminAdmissions';
+import AdminLibraryPage from './pages/admin/AdminLibrary';
+import AdminHRPage from './pages/admin/AdminHR';
+import AdminITPage from './pages/admin/AdminIT';
+import ApplyPage from './pages/ApplyPage';
+import LibraryPage from './pages/comm/LibraryPage';
+import MyHrPage from './pages/comm/MyHrPage';
+import SupportPage from './pages/comm/SupportPage';
 import AdminTeachersDashboard from './pages/AdminTeachersDashboard';
 import AdminAddFaculty from './pages/AdminAddFaculty';
 import {
@@ -116,6 +122,10 @@ const PAGE_TITLES = [
   [/^\/student\/applications$/, 'Applications'],
   [/^\/announcements$/, 'Announcements'],
   [/^\/messages$/, 'Messages'],
+  [/^\/apply$/, 'Apply for admission'],
+  [/^\/library$/, 'Library'],
+  [/^\/support$/, 'IT support'],
+  [/^\/hr\/me$/, 'My HR record'],
   [/^\/teacher\/reports$/, 'Reports'],
   [/^\/teacher\/settings$/, 'Settings'],
   [/^\/admin\/teachers$/, 'Teachers'],
@@ -139,6 +149,10 @@ const PAGE_TITLES = [
   [/^\/admin\/exams$/, 'Examinations'],
   [/^\/admin\/fees$/, 'Fees & Finance'],
   [/^\/admin\/applications$/, 'Student Applications'],
+  [/^\/admin\/admissions$/, 'Admissions'],
+  [/^\/admin\/library$/, 'Library'],
+  [/^\/admin\/hr$/, 'Human Resources'],
+  [/^\/admin\/it$/, 'IT office'],
   [/^\/admin\/attendance$/, 'Attendance'],
   [/^\/admin\/announcements$/, 'Announcements'],
   [/^\/admin\/reports$/, 'Reports'],
@@ -180,6 +194,7 @@ function AppRoutes() {
         <Route path="/" element={user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
+        <Route path="/apply" element={<ApplyPage />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/courses/browse" element={<ProtectedRoute roles={['Student']}><CourseCatalog /></ProtectedRoute>} />
         <Route path="/courses/:id" element={<ProtectedRoute><CourseDetail /></ProtectedRoute>} />
@@ -212,6 +227,9 @@ function AppRoutes() {
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
         <Route path="/messages" element={<ProtectedRoute><MessagesPage /></ProtectedRoute>} />
+        <Route path="/library" element={<ProtectedRoute roles={['Student', 'Teacher']}><LibraryPage /></ProtectedRoute>} />
+        <Route path="/support" element={<ProtectedRoute><SupportPage /></ProtectedRoute>} />
+        <Route path="/hr/me" element={<ProtectedRoute roles={['Teacher', 'Admin']}><MyHrPage /></ProtectedRoute>} />
         <Route path="/teacher/reports" element={<ProtectedRoute roles={['Teacher']}><TeacherReportsPage /></ProtectedRoute>} />
         <Route path="/teacher/settings" element={<ProtectedRoute roles={['Teacher']}><TeacherSettingsPage /></ProtectedRoute>} />
         <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
@@ -235,6 +253,10 @@ function AppRoutes() {
         <Route path="/admin/exams" element={<AdminRoute path="/admin/exams"><AdminExamsPage /></AdminRoute>} />
         <Route path="/admin/fees" element={<AdminRoute path="/admin/fees"><AdminFinancePage /></AdminRoute>} />
         <Route path="/admin/applications" element={<AdminRoute path="/admin/applications"><AdminApplicationsPage /></AdminRoute>} />
+        <Route path="/admin/admissions" element={<AdminRoute path="/admin/admissions"><AdminAdmissionsPage /></AdminRoute>} />
+        <Route path="/admin/library" element={<AdminRoute path="/admin/library"><AdminLibraryPage /></AdminRoute>} />
+        <Route path="/admin/hr" element={<AdminRoute path="/admin/hr"><AdminHRPage /></AdminRoute>} />
+        <Route path="/admin/it" element={<AdminRoute path="/admin/it"><AdminITPage /></AdminRoute>} />
         <Route path="/admin/attendance" element={<AdminRoute path="/admin/attendance"><AdminAttendancePage /></AdminRoute>} />
         <Route path="/admin/announcements" element={<AdminRoute path="/admin/announcements"><AdminAnnouncementsPage /></AdminRoute>} />
         <Route path="/admin/reports" element={<AdminRoute path="/admin/reports"><AdminReportsPage /></AdminRoute>} />

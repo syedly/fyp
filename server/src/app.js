@@ -29,6 +29,11 @@ const settingsRoutes = require('./routes/settings');
 const examRoutes = require('./routes/exams');
 const financeRoutes = require('./routes/finance');
 const communicationRoutes = require('./routes/communication');
+const admissionRoutes = require('./routes/admissions');
+const libraryRoutes = require('./routes/library');
+const hrRoutes = require('./routes/hr');
+const itRoutes = require('./routes/it');
+const reportRoutes = require('./routes/reports');
 
 const app = express();
 
@@ -77,6 +82,11 @@ app.use('/api/audit-logs', auditRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/exams', examRoutes);
 app.use('/api/finance', financeRoutes);
+app.use('/api/admissions', admissionRoutes);
+app.use('/api/library', libraryRoutes);
+app.use('/api/hr', hrRoutes);
+app.use('/api/it', itRoutes);
+app.use('/api/reports', reportRoutes);
 app.use('/api', courseworkRoutes);
 app.use('/api', communicationRoutes);
 

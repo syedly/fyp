@@ -42,7 +42,7 @@ export default function Login() {
           <Link to="/register" className="feham-auth-link">Create one</Link>
         </p>
       ) : (
-        <p>Accounts are created by the university. Contact the Admission office if you don&apos;t have one.</p>
+        <p>Accounts are created by the university. New student? <Link to="/apply" className="feham-auth-link">Apply for admission</Link>.</p>
       )}
     >
       {error && (

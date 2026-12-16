@@ -14,7 +14,12 @@ const DEFAULT_GRADING_SCALE = [
   { grade: 'D', minPercent: 50, gradePoints: 1.0 },
   { grade: 'F', minPercent: 0, gradePoints: 0 },
 ];
-const DEFAULTS = { attendanceThreshold: 75, passingPercent: 50, gradingScale: DEFAULT_GRADING_SCALE };
+const DEFAULT_PASSWORD_POLICY = { minLength: 8, requireUppercase: false, requireNumber: true, requireSymbol: false };
+const DEFAULTS = {
+  attendanceThreshold: 75, passingPercent: 50, gradingScale: DEFAULT_GRADING_SCALE, passwordPolicy: DEFAULT_PASSWORD_POLICY,
+  academicCalendar: [], libraryLoanDays: 14, libraryFinePerDay: 20, libraryMaxBooks: 3, admissionsOpen: true,
+};
+let cached = null; // last settings read, for synchronous callers (password policy)
 
 /** The global settings document (created with defaults the first time). */
 async function getSettings() {
@@ -25,7 +30,11 @@ async function getSettings() {
   ).lean();
   const out = { ...DEFAULTS, ...doc };
   if (!out.gradingScale?.length) out.gradingScale = DEFAULT_GRADING_SCALE;
+  out.passwordPolicy = { ...DEFAULT_PASSWORD_POLICY, ...(doc.passwordPolicy || {}) };
+  cached = out;
   return out;
 }
 
-module.exports = { getSettings, DEFAULTS, DEFAULT_GRADING_SCALE };
+const cachedSettings = () => cached;
+
+module.exports = { getSettings, cachedSettings, DEFAULTS, DEFAULT_GRADING_SCALE, DEFAULT_PASSWORD_POLICY };

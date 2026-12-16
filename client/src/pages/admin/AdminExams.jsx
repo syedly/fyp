@@ -410,7 +410,10 @@ export default function AdminExamsPage() {
     { key: 'grading', label: 'Grading policy', show: can('exam.grading.manage', 'exam.results.publish', 'exam.marks.view', 'exam.transcripts.view') },
     { key: 'transcripts', label: 'Transcripts', show: can('exam.transcripts.view') },
   ].filter((t) => t.show), [can]);
-  const [tab, setTab] = useState(tabs[0]?.key);
+  const [tab, setTab] = useState(() => {
+    const wanted = new URLSearchParams(window.location.search).get('tab');
+    return tabs.some((t) => t.key === wanted) ? wanted : tabs[0]?.key;
+  });
 
   return (
     <AcademicShell>

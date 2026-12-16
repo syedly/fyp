@@ -31,6 +31,10 @@ import {
   ScrollText,
   KeyRound,
   Wallet,
+  Library,
+  Briefcase,
+  LifeBuoy,
+  FileSignature,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
@@ -106,6 +110,15 @@ const NAV_SECTIONS = [
       { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList },
       { to: '/admin/exams', label: 'Examinations', icon: FileText },
       { to: '/admin/fees', label: 'Fees & Finance', icon: Wallet },
+    ],
+  },
+  {
+    title: 'Offices',
+    items: [
+      { to: '/admin/admissions', label: 'Admissions', icon: FileSignature },
+      { to: '/admin/library', label: 'Library', icon: Library },
+      { to: '/admin/hr', label: 'Human Resources', icon: Briefcase },
+      { to: '/admin/it', label: 'IT Office', icon: LifeBuoy },
     ],
   },
   {

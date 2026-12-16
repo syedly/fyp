@@ -120,6 +120,17 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## University Management System — Phase 6: admission, library, HR, IT, settings, reports (16 Dec 2026)
+
+| Area | Built | Why |
+|---|---|---|
+| Admission | A public, rate-limited form at `/apply` (no account needed; self sign-up stays closed) plus office entry. Approval creates the Student with a one-time password and enrolls them in all open offerings of one class section; the account email must be new. | Spec: "applications → approve → create the student User + enrollment". |
+| Library | `Book` (copies / available) and `BookIssue`. Copies are taken with an atomic conditional update; fines are computed while a book is out and frozen on return. Members with an unpaid fine can't borrow. | Spec: books, issue / return, due dates, fines. |
+| HR | New `StaffMember` (all employees) linked to a login by email, and `StaffLeave`. `FacultyMember` (teacher profiles) is unchanged; the teacher `LeaveRequest` (student leave noted by a teacher) is unchanged. | Spec: staff records. Staff leave added because `hr.leave.review` existed with no data behind it. |
+| IT | `SupportTicket` with public replies and internal notes. Password resets reuse the existing reset route, which already accepted `it.accounts.reset`. | Spec: support tickets. |
+| Settings | Password policy, academic calendar, library rules and the admissions switch live in the single `SystemSetting` document. The password policy is checked in the controllers for every new password; route validators were relaxed to length only, so the policy is the single rule. | Spec: university info, grading scale, attendance threshold, academic calendar, password policy. |
+| Reports | Aggregated on request (no report tables), scoped by department for coordinators, exported as CSV (formula-safe) or landscape PDF (`pdfkit`). | Spec: department / teacher / student reports with CSV / PDF export. |
+
 ## University Management System — Phase 5: communication & student services (16 Dec 2026)
 
 | Area | Built | Why |

@@ -20,6 +20,26 @@ const systemSettingSchema = new Schema(
       default: undefined,
     },
     passingPercent: { type: Number, default: 50, min: 0, max: 100 },
+    // Applies to every new password (sign-in accounts); a letter is always required.
+    passwordPolicy: {
+      minLength: { type: Number, default: 8, min: 6, max: 64 },
+      requireUppercase: { type: Boolean, default: false },
+      requireNumber: { type: Boolean, default: true },
+      requireSymbol: { type: Boolean, default: false },
+    },
+    // Academic calendar shown to everyone (semester dates, exams, holidays, deadlines).
+    academicCalendar: [{
+      title: { type: String, required: true, trim: true, maxlength: 200 },
+      type: { type: String, enum: ['Semester', 'Exam', 'Holiday', 'Event', 'Deadline'], default: 'Event' },
+      startDate: { type: Date, required: true },
+      endDate: { type: Date },
+    }],
+    // Library rules.
+    libraryLoanDays: { type: Number, default: 14, min: 1, max: 180 },
+    libraryFinePerDay: { type: Number, default: 20, min: 0, max: 10000 },
+    libraryMaxBooks: { type: Number, default: 3, min: 1, max: 50 },
+    // Online admission form open to the public.
+    admissionsOpen: { type: Boolean, default: true },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true },

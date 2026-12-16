@@ -5,7 +5,7 @@ const User = require('../models/User');
 const QuizSubmission = require('../models/QuizSubmission');
 const { effectivePermissions } = require('../constants/permissions');
 const { writeAuditLog, clientIp } = require('../middleware/audit');
-const { passwordProblem } = require('../services/passwords');
+const { passwordProblem, currentPolicy } = require('../services/passwords');
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -97,7 +97,7 @@ async function register(req, res, next) {
         code: 'REGISTRATION_CLOSED',
       });
     }
-    const problem = passwordProblem(password);
+    const problem = passwordProblem(password, await currentPolicy());
     if (problem) return res.status(400).json({ error: problem });
 
     const existing = await User.findOne({ email });
@@ -186,7 +186,7 @@ async function changePassword(req, res, next) {
       authAudit(req, user, 'change-password', false, { statusCode: 400, reason: 'wrong current password' });
       return res.status(400).json({ error: 'Current password is incorrect', code: 'WRONG_PASSWORD' });
     }
-    const problem = passwordProblem(newPassword);
+    const problem = passwordProblem(newPassword, await currentPolicy());
     if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
     if (currentPassword === newPassword) {
       return res.status(400).json({ error: 'Choose a password different from the current one', code: 'SAME_PASSWORD' });

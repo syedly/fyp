@@ -396,6 +396,7 @@ async function runChecks() {
   await phase3Checks(ctx, { email, login, stamp });
   await phase4Checks(ctx, { email, login, stamp });
   await phase5Checks(ctx, { email, login, stamp });
+  await phase6Checks(ctx, { email, login, stamp });
 }
 
 // ---------------------------------------------------------------------------- Phase 2: teaching & learning
@@ -958,6 +959,161 @@ async function phase5Checks(ctx, { email, login, stamp }) {
       && leave?.status === 'Approved' && leave?.remarks === 'Get well soon.' && leave?.history?.length === 3 && lateWithdraw.status === 409 && withdraw.data.application?.status === 'Withdrawn'
       && fwd.status === 200 && fwd.data.application?.office === 'Accounts' && notes.data.notifications?.some((n) => n.type === 'application'),
       `listed ${list.data.applications?.some((a) => a._id === ctx.appLeave)}, review ${review.status}, reject w/o remarks ${rejectBare.status}, approve ${approve.status}, again ${again.status} ${again.data.code}, student sees ${leave?.status} "${leave?.remarks}" history ${leave?.history?.length}, late withdraw ${lateWithdraw.status}, withdraw ${withdraw.data.application?.status}, forward ${fwd.status} → ${fwd.data.application?.office}, bell ${notes.data.notifications?.some((n) => n.type === 'application')}`);
+  });
+}
+
+// ---------------------------------------------------------------------------- Phase 6: admission, library, HR, IT, settings, reports
+
+async function phase6Checks(ctx, { email, login, stamp }) {
+  const BookIssue = require('../src/models/BookIssue');
+  const tag = String(stamp).slice(-6);
+  const subAdmin = async (who, office) => {
+    await call('POST', '/academic/users', ctx.super, { name: `Verify ${office}`, email: email(who), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: office });
+    return (await login(who)).data.accessToken;
+  };
+
+  await check('settings: Super Admin sets password policy and academic calendar; policy enforced on new passwords; bad calendar 400; Academic Sub Admin 403', async () => {
+    const set = await call('PATCH', '/settings', ctx.super, { passwordPolicy: { minLength: 10, requireUppercase: true, requireNumber: true, requireSymbol: true }, academicCalendar: [{ title: 'Fall classes begin', type: 'Semester', startDate: '2026-09-01' }, { title: 'Winter break', type: 'Holiday', startDate: '2026-12-24', endDate: '2027-01-02' }], libraryFinePerDay: 20 });
+    const weak = await call('POST', '/academic/users', ctx.super, { name: 'Weak', email: email(`weak${tag}`), password: 'Password123', role: 'Student', mustChangePassword: false });
+    const strong = await call('POST', '/academic/users', ctx.super, { name: 'Strong', email: email(`strong${tag}`), password: 'Str0ng!Passw0rd', role: 'Student', mustChangePassword: false });
+    const restore = await call('PATCH', '/settings', ctx.super, { passwordPolicy: { minLength: 8, requireUppercase: false, requireNumber: true, requireSymbol: false } });
+    const [badCal, acad, pub] = await Promise.all([
+      call('PATCH', '/settings', ctx.super, { academicCalendar: [{ title: 'Backwards', startDate: '2026-12-10', endDate: '2026-12-01' }] }),
+      call('PATCH', '/settings', ctx.acad, { libraryLoanDays: 7 }),
+      call('GET', '/settings/public', ctx.s1),
+    ]);
+    ctx.strongId = strong.data.user?._id;
+    return pass(set.status === 200 && set.data.settings?.passwordPolicy?.minLength === 10 && weak.status === 400 && strong.status === 201 && restore.status === 200 && badCal.status === 400 && acad.status === 403 && pub.data.settings?.academicCalendar?.length === 2,
+      `set ${set.status}, weak ${weak.status} "${weak.data.error}", strong ${strong.status}, restore ${restore.status}, backwards event ${badCal.status}, academic office ${acad.status}, calendar visible ${pub.data.settings?.academicCalendar?.length}`);
+  });
+
+  await check('admission (public): programs listed; apply 201; duplicate 409; bad email 400; track status; closed admissions 403', async () => {
+    const info = await call('GET', '/admissions/public');
+    const body = { name: 'Verify Applicant', email: email(`applicant${tag}`), phone: '0300-0000000', programId: ctx.progId, previousQualification: 'FSc Pre-Engineering', marksPercent: 82 };
+    const ok = await call('POST', '/admissions/public/apply', null, body);
+    const [dup, bad] = await Promise.all([call('POST', '/admissions/public/apply', null, body), call('POST', '/admissions/public/apply', null, { ...body, email: 'not-an-email' })]);
+    const track = await call('GET', `/admissions/public/status?applicationNo=${ok.data.applicationNo}&email=${encodeURIComponent(body.email)}`);
+    const wrong = await call('GET', `/admissions/public/status?applicationNo=${ok.data.applicationNo}&email=${encodeURIComponent(email('nobody'))}`);
+    await call('PATCH', '/settings', ctx.super, { admissionsOpen: false });
+    const closed = await call('POST', '/admissions/public/apply', null, { ...body, email: email(`late${tag}`) });
+    await call('PATCH', '/settings', ctx.super, { admissionsOpen: true });
+    ctx.applicantEmail = body.email;
+    return pass(info.data.open === true && info.data.programs?.some((p) => p._id === ctx.progId) && ok.status === 201 && /^ADM-/.test(ok.data.applicationNo) && dup.status === 409 && bad.status === 400
+      && track.data.application?.status === 'Submitted' && wrong.status === 404 && closed.status === 403 && closed.data.code === 'ADMISSIONS_CLOSED',
+      `open ${info.data.open}, apply ${ok.status} ${ok.data.applicationNo}, duplicate ${dup.status}, bad email ${bad.status}, track ${track.data.application?.status}, wrong email ${wrong.status}, closed ${closed.status}`);
+  });
+
+  await check('admission (office): review, reject needs a reason, approve creates the student (one-time password) and enrolls them in the section\'s offerings; existing email 409; other offices 403', async () => {
+    ctx.adm = await subAdmin('adm', 'Admission');
+    const list = await call('GET', '/admissions?status=Submitted', ctx.adm);
+    const app = list.data.items?.find((a) => a.email === ctx.applicantEmail);
+    const [acc, tch] = await Promise.all([call('GET', '/admissions', ctx.acc), call('GET', '/admissions', ctx.teacher)]);
+    const review = await call('PATCH', `/admissions/${app?._id}`, ctx.adm, { status: 'UnderReview' });
+    const bareReject = await call('PATCH', `/admissions/${app?._id}`, ctx.adm, { status: 'Rejected' });
+    const secs = await call('GET', `/admissions/${app?._id}/sections`, ctx.adm);
+    const ok = await call('POST', `/admissions/${app?._id}/approve`, ctx.adm, { sectionId: ctx.C });
+    const again = await call('POST', `/admissions/${app?._id}/approve`, ctx.adm, { sectionId: ctx.C });
+    const newLogin = await call('POST', '/auth/login', null, { email: ctx.applicantEmail, password: ok.data.temporaryPassword });
+    const existing = await call('POST', '/admissions', ctx.adm, { name: 'Existing', email: email('s2'), programId: ctx.progId });
+    const takenApprove = await call('POST', `/admissions/${existing.data.item?._id}/approve`, ctx.adm, { sectionId: ctx.C });
+    return pass(app && acc.status === 403 && tch.status === 403 && review.data.item?.status === 'UnderReview' && bareReject.status === 400 && secs.data.sections?.some((s) => s._id === ctx.C)
+      && ok.status === 200 && ok.data.temporaryPassword && ok.data.enrolledOfferings >= 2 && again.status === 409 && newLogin.status === 200 && newLogin.data.user?.mustChangePassword === true
+      && existing.status === 201 && takenApprove.status === 409 && takenApprove.data.code === 'EMAIL_TAKEN',
+      `listed ${!!app}, Accounts ${acc.status}, teacher ${tch.status}, review ${review.data.item?.status}, reject w/o reason ${bareReject.status}, approve ${ok.status} enrolled ${ok.data.enrolledOfferings}, again ${again.status}, new student login ${newLogin.status} must change ${newLogin.data.user?.mustChangePassword}, existing email ${takenApprove.status} ${takenApprove.data.code}`);
+  });
+
+  await check('library: catalogue (duplicate accession 409); members search books; issue the only copy; second issue 409 NOT_AVAILABLE; my loans; return frees the copy; student/teacher cannot manage', async () => {
+    ctx.lib = await subAdmin('lib', 'Library');
+    const book = await call('POST', '/library/books', ctx.lib, { accessionNo: `ACC-${tag}`, title: `Verify Algorithms ${tag}`, author: 'Cormen', category: 'Computing', copies: 1 });
+    ctx.bookId = book.data.item?._id;
+    const [dup, studentAdd, search] = await Promise.all([
+      call('POST', '/library/books', ctx.lib, { accessionNo: `ACC-${tag}`, title: 'Dup' }),
+      call('POST', '/library/books', ctx.s1, { accessionNo: `X-${tag}`, title: 'x' }),
+      call('GET', `/library/books?q=${encodeURIComponent(`Algorithms ${tag}`)}`, ctx.s1),
+    ]);
+    const issue = await call('POST', '/library/issues', ctx.lib, { bookId: ctx.bookId, userId: ctx.ids.s1 });
+    const [second, teacherIssue, mine] = await Promise.all([
+      call('POST', '/library/issues', ctx.lib, { bookId: ctx.bookId, userId: ctx.ids.s2 }),
+      call('POST', '/library/issues', ctx.teacher, { bookId: ctx.bookId, userId: ctx.ids.s2 }),
+      call('GET', '/library/my', ctx.s1),
+    ]);
+    const ret = await call('POST', `/library/issues/${issue.data.item?._id}/return`, ctx.lib);
+    const after = await call('GET', `/library/books?q=${encodeURIComponent(`Algorithms ${tag}`)}`, ctx.lib);
+    return pass(book.status === 201 && dup.status === 409 && studentAdd.status === 403 && search.data.items?.length === 1 && issue.status === 201 && second.status === 409 && second.data.code === 'NOT_AVAILABLE'
+      && teacherIssue.status === 403 && mine.data.totals?.onLoan === 1 && ret.status === 200 && ret.data.item?.fine === 0 && after.data.items?.[0]?.available === 1,
+      `book ${book.status}, duplicate ${dup.status}, student add ${studentAdd.status}, search ${search.data.items?.length}, issue ${issue.status}, second ${second.status} ${second.data.code}, teacher ${teacherIssue.status}, my loans ${mine.data.totals?.onLoan}, return ${ret.status} fine ${ret.data.item?.fine}, available ${after.data.items?.[0]?.available}`);
+  });
+
+  await check('library fines: 3 days late at Rs 20/day → fine 60 on return; unpaid fine blocks borrowing (409); paying the fine lets the member borrow again', async () => {
+    const issue = await call('POST', '/library/issues', ctx.lib, { bookId: ctx.bookId, userId: ctx.ids.s1 });
+    await BookIssue.updateOne({ _id: issue.data.item?._id }, { $set: { dueAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000 - 60000) } });
+    const summary = await call('GET', '/library/summary', ctx.lib);
+    const ret = await call('POST', `/library/issues/${issue.data.item?._id}/return`, ctx.lib);
+    const blocked = await call('POST', '/library/issues', ctx.lib, { bookId: ctx.bookId, userId: ctx.ids.s1 });
+    const pay = await call('POST', `/library/issues/${issue.data.item?._id}/fine`, ctx.lib, { action: 'pay' });
+    const again = await call('POST', '/library/issues', ctx.lib, { bookId: ctx.bookId, userId: ctx.ids.s1 });
+    if (again.data.item?._id) await call('POST', `/library/issues/${again.data.item._id}/return`, ctx.lib);
+    return pass(summary.data.overdue === 1 && ret.data.item?.fine === 60 && ret.data.item?.fineStatus === 'Unpaid' && blocked.status === 409 && blocked.data.code === 'UNPAID_FINE' && pay.data.item?.fineStatus === 'Paid' && again.status === 201,
+      `overdue ${summary.data.overdue}, fine ${ret.data.item?.fine} ${ret.data.item?.fineStatus}, borrow with fine ${blocked.status} ${blocked.data.code}, pay ${pay.data.item?.fineStatus}, borrow again ${again.status}`);
+  });
+
+  await check('HR: staff record linked to the teacher\'s account; teacher applies for leave; HR approves; annual allowance enforced (409); reject needs a reason; student and Accounts 403', async () => {
+    ctx.hr = await subAdmin('hr', 'HR');
+    const staff = await call('POST', '/hr/staff', ctx.hr, { name: 'Verify Teacher', email: email('teacher'), designation: 'Lecturer', category: 'Teaching', departmentId: ctx.depId, annualLeaveDays: 20 });
+    const me = await call('GET', '/hr/me', ctx.teacher);
+    const l1 = await call('POST', '/hr/me/leaves', ctx.teacher, { type: 'Annual', from: '2026-03-02', to: '2026-03-04', reason: 'Family event' });
+    const ok = await call('PATCH', `/hr/leaves/${l1.data.item?._id}`, ctx.hr, { status: 'Approved' });
+    const l2 = await call('POST', '/hr/me/leaves', ctx.teacher, { type: 'Annual', from: '2026-06-01', to: '2026-06-25', reason: 'Travel' });
+    const over = await call('PATCH', `/hr/leaves/${l2.data.item?._id}`, ctx.hr, { status: 'Approved' });
+    const bare = await call('PATCH', `/hr/leaves/${l2.data.item?._id}`, ctx.hr, { status: 'Rejected' });
+    const [stu, acc, backwards] = await Promise.all([
+      call('GET', '/hr/me', ctx.s1), call('GET', '/hr/staff', ctx.acc),
+      call('POST', '/hr/me/leaves', ctx.teacher, { type: 'Sick', from: '2026-05-05', to: '2026-05-01', reason: 'x' }),
+    ]);
+    return pass(staff.status === 201 && staff.data.item?.userId && me.data.staff?.staffId && l1.status === 201 && l1.data.item?.days === 3 && ok.data.item?.status === 'Approved'
+      && over.status === 409 && over.data.code === 'LEAVE_BALANCE' && bare.status === 400 && stu.status === 403 && acc.status === 403 && backwards.status === 400,
+      `staff ${staff.status} linked ${!!staff.data.item?.userId}, teacher sees ${me.data.staff?.staffId}, leave ${l1.status} (${l1.data.item?.days} days), approve ${ok.data.item?.status}, 25 more days ${over.status} ${over.data.code}, reject w/o reason ${bare.status}, student ${stu.status}, Accounts ${acc.status}, backwards ${backwards.status}`);
+  });
+
+  await check('IT tickets: student opens; another student 403; IT replies and adds an internal note (hidden from the student); student cannot change priority; resolve, reopen by reply, close; IT resets a password', async () => {
+    ctx.it = await subAdmin('it', 'IT');
+    const tk = await call('POST', '/it/tickets', ctx.s1, { category: 'Account & login', subject: 'Cannot open the LMS', description: 'Page keeps loading.' });
+    const id = tk.data.item?._id;
+    const [other, list] = await Promise.all([call('GET', `/it/tickets/${id}`, ctx.s2), call('GET', '/it/tickets?status=Open', ctx.it)]);
+    await call('POST', `/it/tickets/${id}/comments`, ctx.it, { body: 'Clear the browser cache, please.' });
+    await call('POST', `/it/tickets/${id}/comments`, ctx.it, { body: 'Probably the proxy again.', internal: true });
+    const view = await call('GET', `/it/tickets/${id}`, ctx.s1);
+    const prio = await call('PATCH', `/it/tickets/${id}`, ctx.s1, { priority: 'Urgent' });
+    const resolved = await call('PATCH', `/it/tickets/${id}`, ctx.it, { status: 'Resolved', note: 'Fixed the proxy' });
+    await call('POST', `/it/tickets/${id}/comments`, ctx.s1, { body: 'Still broken on my phone.' });
+    const reopened = await call('GET', `/it/tickets/${id}`, ctx.s1);
+    const close = await call('PATCH', `/it/tickets/${id}`, ctx.s1, { status: 'Closed' });
+    const late = await call('POST', `/it/tickets/${id}/comments`, ctx.s1, { body: 'one more' });
+    const reset = await call('POST', `/academic/users/${ctx.strongId}/reset-password`, ctx.it, {});
+    const comments = view.data.item?.comments || [];
+    return pass(tk.status === 201 && other.status === 403 && list.data.items?.some((x) => x._id === id) && comments.length === 1 && !comments.some((c) => c.internal) && prio.status === 403
+      && resolved.data.item?.status === 'Resolved' && reopened.data.item?.status === 'Open' && close.data.item?.status === 'Closed' && late.status === 409 && reset.status === 200 && reset.data.temporaryPassword,
+      `ticket ${tk.status}, other student ${other.status}, in IT list ${list.data.items?.some((x) => x._id === id)}, student sees ${comments.length} comment(s), priority by student ${prio.status}, resolve ${resolved.data.item?.status}, after reply ${reopened.data.item?.status}, close ${close.data.item?.status}, comment after close ${late.status}, IT reset ${reset.status}`);
+  });
+
+  await check('reports: department / teacher / student reports as JSON, CSV and PDF; student detail; Accounts and Academic offices allowed, Examination office and teacher 403', async () => {
+    const [dep, csv, pdf, tch, stu, detail, acc, acad, exam, teacher] = await Promise.all([
+      call('GET', '/reports/departments', ctx.super),
+      call('GET', '/reports/departments?format=csv', ctx.super, undefined, { raw: true }),
+      call('GET', '/reports/students?format=pdf', ctx.super, undefined, { raw: true }),
+      call('GET', '/reports/teachers', ctx.super),
+      call('GET', `/reports/students?programId=${ctx.progId}`, ctx.super),
+      call('GET', `/reports/students/${ctx.ids.s1}`, ctx.super),
+      call('GET', '/reports/departments', ctx.acc), call('GET', '/reports/teachers', ctx.acad),
+      call('GET', '/reports/departments', ctx.office), call('GET', '/reports/departments', ctx.teacher),
+    ]);
+    const d = dep.data.items?.find((x) => x._id === ctx.depId);
+    const s1 = stu.data.items?.find((x) => x._id === ctx.ids.s1);
+    const csvText = csv.data.toString('utf8');
+    return pass(d && d.students >= 2 && d.offerings >= 2 && typeof d.feesOutstanding === 'number' && csvText.replace(/^﻿/, '').startsWith('Department,') && pdf.data.subarray(0, 4).toString() === '%PDF'
+      && tch.data.items?.some((x) => x._id === ctx.ids.teacher) && s1 && typeof s1.feesOutstanding === 'number' && Array.isArray(detail.data.attendance) && detail.data.transcript
+      && acc.status === 200 && acad.status === 200 && exam.status === 403 && teacher.status === 403,
+      `department ${d?.students} students / ${d?.offerings} offerings / due ${d?.feesOutstanding}, csv ${csv.status}, pdf ${pdf.status}, teacher row ${tch.data.items?.some((x) => x._id === ctx.ids.teacher)}, s1 CGPA ${s1?.cgpa} fees ${s1?.feesOutstanding}, detail ${detail.status}, Accounts ${acc.status}, Academic ${acad.status}, Examination ${exam.status}, teacher ${teacher.status}`);
   });
 }
 

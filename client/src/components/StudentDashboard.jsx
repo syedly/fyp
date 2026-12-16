@@ -41,6 +41,8 @@ export default function StudentDashboard() {
     { to: '/announcements', label: 'Announcements', icon: <Megaphone className="w-4 h-4" /> },
     { to: '/messages', label: 'Messages', icon: <MessageSquare className="w-4 h-4" /> },
     { to: '/student/applications', label: 'Applications', icon: <Inbox className="w-4 h-4" /> },
+    { to: '/library', label: 'Library', icon: <BookOpen className="w-4 h-4" /> },
+    { to: '/support', label: 'IT support', icon: <Compass className="w-4 h-4" /> },
     { to: '/marketplace', label: 'Marketplace', icon: <ShoppingBag className="w-4 h-4" /> },
     { to: '/leaderboard', label: 'Leaderboard', icon: <Trophy className="w-4 h-4" /> },
   ];

@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed. After UMS Phase 4 (16 Dec 2026): 68 checks, **68 passed**, 0 failed. After UMS Phase 5 (16 Dec 2026): 76 checks, **76 passed**, 0 failed.
+- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed. After UMS Phase 4 (16 Dec 2026): 68 checks, **68 passed**, 0 failed. After UMS Phase 5 (16 Dec 2026): 76 checks, **76 passed**, 0 failed. After UMS Phase 6 (16 Dec 2026): 84 checks, **84 passed**, 0 failed.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -61,7 +61,7 @@ The LMS above is being extended into a university management system (4 roles, on
 | 3 — Examination (schedule, marks, publish, GPA/CGPA, transcript) | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 4 — Finance (fee structures, vouchers, payments, fee records) | ✅ `npm run verify` (7 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
-| 6 — Admission, Library, HR, IT, System Settings, Reports | ❌ | ❌ | ❌ |
+| 6 — Admission, Library, HR, IT, System Settings, Reports | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 7 — Dashboards (Super Admin, Sub Admin, Teacher, Student portal) | ❌ | ❌ | ❌ |
 
 ### UMS Phase 1 — RBAC completion
@@ -81,6 +81,19 @@ The LMS above is being extended into a university management system (4 roles, on
 | Self sign-up closed | ✅ | `POST /auth/register` → 403 `REGISTRATION_CLOSED` (dev switch `ALLOW_SELF_REGISTRATION=true`, students only). verify: student and teacher 403, `/auth/config` false. Login page hides "Create one" |
 | Validation on admin / academic / teacher routes | ✅ | `middleware/fieldRules.js` + `validate`. verify: bad id, operator object, repeated query, bad email, bad enum, bad day, non-object profile → 400 `VALIDATION_ERROR` |
 | Seed: one Sub Admin per office | ✅ | `npm run seed:admin` created the 9 office accounts on the dev database (16 Dec 2026); refuses in production; existing passwords kept unless `--reset-passwords` |
+
+### UMS Phase 6 — Admission, Library, HR, IT, System Settings, Reports
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| Admission: applications → approve → student account + enrollment | ✅ | `models/AdmissionApplication.js`, `controllers/admissionController.js`, `/api/admissions`. Public form `/apply` (rate-limited, only while `admissionsOpen`) with status tracking by number + email; office entry; Submitted → Under review → Approved / Rejected (reason required). Approve (`admission.applications.review` + `admission.students.create`) creates the Student (one-time password, must change), sets program + department, and enrolls them in every open offering of the chosen section (merged classes included) and their LMS courses. verify: public apply 201, duplicate 409, bad email 400, tracking, closed 403; Accounts / teacher 403; reject without reason 400; approve → enrolled in 3 offerings, new student logs in with `mustChangePassword`; approve again 409; existing email 409 `EMAIL_TAKEN` |
+| Library: books, issue / return, due dates, fines | ✅ | `models/Book.js`, `models/BookIssue.js`, `controllers/libraryController.js`, `/api/library`. Loan days, fine per day, max books in System Settings. Atomic copy check; unpaid fine blocks borrowing; fine frozen on return, paid or waived; overdue list; CSV. Students and teachers: catalogue + own loans (`/library`). verify: duplicate accession 409; issue the only copy, second 409 `NOT_AVAILABLE`; return frees it; 3 days late → Rs 60; `UNPAID_FINE` 409; pay → borrow again; student / teacher manage 403 |
+| HR: staff records | ✅ | `models/StaffMember.js`, `models/StaffLeave.js`, `controllers/hrController.js`, `/api/hr`. Teaching / non-teaching / administrative records, linked to a login by email; staff leave filed by HR or by the employee (`/hr/me`), approved / rejected by `hr.leave.review` with the annual allowance enforced. verify: record linked to the teacher; teacher applies; HR approves; over the allowance 409 `LEAVE_BALANCE`; reject without reason 400; student / Accounts 403 |
+| IT: support tickets | ✅ | `models/SupportTicket.js`, `controllers/itController.js`, `/api/it`. Anyone opens tickets (`/support`); IT office assigns, sets status / priority, replies or adds internal notes (hidden from the requester); requester closes or reopens by replying. Account resets reuse `/academic/users/:id/reset-password` (`it.accounts.reset`). verify: other student 403; internal note hidden; requester can't change priority; resolve → reply reopens → close → comment 409; IT reset 200 |
+| System Settings | ✅ | `SystemSetting` gains `passwordPolicy`, `academicCalendar`, library rules and `admissionsOpen`; `/admin/settings` page (university info, attendance threshold, password policy, library, admissions, calendar; link to the grading scale). The password policy now applies to every new password (`services/passwords.js`; route validators only check the shape). verify: policy 10 chars + capital + symbol → "Password123" 400, strong 201; backwards calendar event 400; Academic Sub Admin 403; calendar visible to students |
+| Reports with CSV / PDF | ✅ | `controllers/reportController.js`, `/api/reports` (`admin.reports.view`, `finance.reports.view`; `dept.reports.view` = own department): departments (students, teachers, offerings, attendance %, pass rate, average grade points, fees), teachers (classes, sessions, attendance, marks pending, pass rate), students (attendance %, short courses, CGPA, credits, fees due) + student detail; `?format=csv` (formula-safe) or `pdf` (`services/reportPdf.js`). `/admin/attendance` now lists students below the threshold. verify: JSON / CSV / PDF, student detail; Accounts and Academic 200, Examination office and teacher 403 |
+| Pages | 🟡 | `/apply`, `/admin/admissions`, `/admin/library`, `/library`, `/admin/hr`, `/hr/me`, `/admin/it`, `/support`, `/admin/settings`, `/admin/reports`, `/admin/attendance` (the last three replace placeholders). Builds; browser check pending |
+| Demo data | ✅ | `npm run seed:ums`: academic calendar; 4 admission applications (submitted, under review, rejected); 6 books with an on-loan, an overdue and a late-returned (fine unpaid) loan; 6 staff records (teachers linked) with a pending leave; 3 IT tickets |
 
 ### UMS Phase 5 — Communication & student services
 

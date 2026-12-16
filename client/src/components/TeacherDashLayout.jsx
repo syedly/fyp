@@ -286,6 +286,9 @@ export default function TeacherDashLayout({
     { to: '/teacher/leave', label: 'Leave Management', icon: Plane },
     { to: '/messages', label: 'Messages', icon: MessageSquare },
     { to: '/announcements', label: 'Announcements', icon: Bell },
+    { to: '/library', label: 'Library', icon: BookOpen },
+    { to: '/hr/me', label: 'My HR & Leave', icon: Users },
+    { to: '/support', label: 'IT Support', icon: Settings },
     { to: '/teacher/reports', label: 'Reports & Analytics', icon: Trophy },
     { to: '/teacher/settings', label: 'Settings', icon: Settings },
   ];

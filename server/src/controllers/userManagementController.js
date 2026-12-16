@@ -6,7 +6,7 @@ const {
   PERMISSIONS, ROLE_PRESETS, PERMISSION_GROUPS, MODULE_GROUPS, OFFICE_PRESETS, SUB_ADMIN_OFFICES,
   ADMIN_ASSIGNABLE, sanitizePermissions, isSuperAdmin, hasPermission,
 } = require('../constants/permissions');
-const { passwordProblem, generateTempPassword } = require('../services/passwords');
+const { passwordProblem, currentPolicy, generateTempPassword } = require('../services/passwords');
 const { disconnectUser } = require('../sockets');
 
 const ADMIN_TYPES = ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator'];
@@ -139,7 +139,7 @@ async function createUser(req, res, next) {
       temporaryPassword = generateTempPassword();
       password = temporaryPassword;
     }
-    const problem = passwordProblem(password);
+    const problem = passwordProblem(password, await currentPolicy());
     if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
 
     const doc = {
@@ -221,7 +221,7 @@ async function updateUser(req, res, next) {
       if (body.status !== 'Active') endSessions(req, user);
     }
     if (body.password) {
-      const problem = passwordProblem(body.password);
+      const problem = passwordProblem(body.password, await currentPolicy());
       if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
       user.passwordHash = await bcrypt.hash(String(body.password), 12);
       user.mustChangePassword = !isSelf;
@@ -273,7 +273,7 @@ async function resetPassword(req, res, next) {
       temporaryPassword = generateTempPassword();
       password = temporaryPassword;
     }
-    const problem = passwordProblem(password);
+    const problem = passwordProblem(password, await currentPolicy());
     if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
 
     user.passwordHash = await bcrypt.hash(String(password), 12);

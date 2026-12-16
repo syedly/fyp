@@ -3,6 +3,7 @@
 // Safe to run repeatedly: inserts only what is missing, never overwrites or deletes.
 // Usage: npm run seed:ums
 const bcrypt = require('bcryptjs');
+const mongoose = require('mongoose');
 const { PASSWORD, summary, upsert, runSeed } = require('./seedUtils');
 const { saveUpload } = require('../services/fileStorage');
 
@@ -36,6 +37,14 @@ const Message = require('../models/Message');
 const ForumThread = require('../models/ForumThread');
 const ForumPost = require('../models/ForumPost');
 const Application = require('../models/Application');
+const AdmissionApplication = require('../models/AdmissionApplication');
+const Book = require('../models/Book');
+const BookIssue = require('../models/BookIssue');
+const StaffMember = require('../models/StaffMember');
+const StaffLeave = require('../models/StaffLeave');
+const SupportTicket = require('../models/SupportTicket');
+const SystemSetting = require('../models/SystemSetting');
+const { getSettings } = require('../services/settings');
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -333,6 +342,95 @@ async function communication(s, u, offs, admin) {
   await note(u.t1._id, 'New discussion in CS101 Programming Fundamentals', 'Pointers vs references', `/courses/${offs.pf.lms._id}?tab=forum`, 'forum');
 }
 
+// Admission, library, HR, IT and the academic calendar.
+async function offices(s, u) {
+  const settings = await getSettings();
+  if (!settings.academicCalendar?.length) {
+    await SystemSetting.updateOne({ key: 'global' }, { $set: { academicCalendar: [
+      { title: 'Fall 2026 classes begin', type: 'Semester', startDate: new Date('2026-09-01') },
+      { title: 'Midterm examinations', type: 'Exam', startDate: new Date('2026-10-26'), endDate: new Date('2026-10-31') },
+      { title: 'Course withdrawal deadline', type: 'Deadline', startDate: new Date('2026-11-20') },
+      { title: 'Winter break', type: 'Holiday', startDate: new Date('2026-12-24'), endDate: new Date('2027-01-02') },
+      { title: 'Final examinations', type: 'Exam', startDate: new Date('2027-01-04'), endDate: new Date('2027-01-15') },
+      { title: 'Spring 2027 classes begin', type: 'Semester', startDate: new Date('2027-02-01') },
+    ] } });
+    summary.push({ item: 'academic calendar', status: 'created' });
+  } else summary.push({ item: 'academic calendar', status: 'already existed' });
+
+  // Admission applications at each stage.
+  const adm = (no, doc) => upsert(`admission ${no}`, AdmissionApplication, { applicationNo: no }, { applicationNo: no, source: 'online', ...doc });
+  await adm('ADM-DEMO-001', { name: 'Hamza Tariq', email: 'hamza.applicant@feham.test', phone: '0301-1234567', programId: s.bscs._id, sessionId: s.session._id, previousQualification: 'FSc Pre-Engineering', marksPercent: 86 });
+  await adm('ADM-DEMO-002', { name: 'Ayesha Noor', email: 'ayesha.applicant@feham.test', phone: '0302-7654321', programId: s.bsse._id, sessionId: s.session._id, previousQualification: 'ICS', marksPercent: 79, status: 'UnderReview' });
+  await adm('ADM-DEMO-003', { name: 'Bilal Ahmed', email: 'bilal.applicant@feham.test', programId: s.bscs._id, sessionId: s.session._id, previousQualification: 'FA', marksPercent: 48, status: 'Rejected', remarks: 'Does not meet the 50% FSc/ICS requirement for BSCS.', source: 'office' });
+  await adm('ADM-DEMO-004', { name: 'Sana Iqbal', email: 'sana.applicant@feham.test', programId: s.bscs._id, sessionId: s.session._id, previousQualification: 'FSc Pre-Engineering', marksPercent: 91 });
+
+  // Library catalogue and loans.
+  const book = (acc, doc) => upsert(`book ${acc}`, Book, { accessionNo: acc }, { accessionNo: acc, available: doc.copies, ...doc });
+  const books = {
+    clrs: await book('LIB-0001', { title: 'Introduction to Algorithms', author: 'Cormen, Leiserson, Rivest, Stein', publisher: 'MIT Press', year: 2022, category: 'Computing', shelf: 'C-12', copies: 3, isbn: '9780262046305' }),
+    cpp: await book('LIB-0002', { title: 'C++ Primer', author: 'Lippman, Lajoie, Moo', publisher: 'Addison-Wesley', year: 2012, category: 'Computing', shelf: 'C-04', copies: 2 }),
+    dm: await book('LIB-0003', { title: 'Discrete Mathematics and Its Applications', author: 'Kenneth Rosen', publisher: 'McGraw-Hill', year: 2018, category: 'Mathematics', shelf: 'M-02', copies: 2 }),
+    eng: await book('LIB-0004', { title: 'Writing Academic English', author: 'Oshima, Hogue', publisher: 'Pearson', year: 2006, category: 'Languages', shelf: 'L-01', copies: 4 }),
+    se: await book('LIB-0005', { title: 'Software Engineering', author: 'Ian Sommerville', publisher: 'Pearson', year: 2015, category: 'Computing', shelf: 'C-20', copies: 1 }),
+    ai: await book('LIB-0006', { title: 'Artificial Intelligence: A Modern Approach', author: 'Russell, Norvig', publisher: 'Pearson', year: 2020, category: 'Computing', shelf: 'C-15', copies: 2 }),
+  };
+  const libStaff = await User.findOne({ email: 'library@feham.com' }).select('_id').lean();
+  const loan = async (label, bookDoc, user, issuedDaysAgo, dueInDays, returned) => {
+    if (await BookIssue.exists({ bookId: bookDoc._id, userId: user._id })) { summary.push({ item: `loan ${label}`, status: 'already existed' }); return; }
+    const issuedAt = new Date(Date.now() - issuedDaysAgo * DAY);
+    const dueAt = new Date(Date.now() + dueInDays * DAY);
+    const doc = { bookId: bookDoc._id, userId: user._id, issuedAt, dueAt, finePerDay: settings.libraryFinePerDay || 20, issuedBy: libStaff?._id };
+    if (returned) {
+      const late = Math.max(0, Math.floor((returned.at - dueAt) / DAY));
+      Object.assign(doc, { status: 'Returned', returnedAt: returned.at, fine: late * doc.finePerDay, fineStatus: late ? returned.fineStatus : 'None' });
+    } else await Book.updateOne({ _id: bookDoc._id, available: mongoose.trusted({ $gt: 0 }) }, { $inc: { available: -1 } });
+    await BookIssue.create(doc);
+    summary.push({ item: `loan ${label}`, status: 'created' });
+  };
+  await loan('student1 CLRS (on loan)', books.clrs, u.s1, 5, 9);
+  await loan('student3 C++ Primer (overdue)', books.cpp, u.s3, 20, -6);
+  await loan('student5 Rosen (returned late, fine unpaid)', books.dm, u.s5, 30, -16, { at: new Date(Date.now() - 12 * DAY), fineStatus: 'Unpaid' });
+  await loan('student2 Writing Academic English (returned)', books.eng, u.s2, 25, -11, { at: new Date(Date.now() - 12 * DAY), fineStatus: 'None' });
+  await loan('teacher1 AIMA (on loan)', books.ai, u.t1, 3, 25);
+
+  // Keep availability consistent with the open loans (also repairs data from older seed runs).
+  for (const b of Object.values(books)) {
+    const out = await BookIssue.countDocuments({ bookId: b._id, status: 'Issued' });
+    await Book.updateOne({ _id: b._id }, { $set: { available: Math.max(0, b.copies - out) } });
+  }
+
+  // HR staff records (teachers linked to their accounts) and leave.
+  const staff = async (key, doc) => {
+    const existing = await StaffMember.findOne({ email: doc.email }).lean();
+    if (existing) { summary.push({ item: `staff ${key}`, status: 'already existed' }); return existing; }
+    const n = await StaffMember.countDocuments();
+    const user = await User.findOne({ email: doc.email }).select('_id').lean();
+    const created = await StaffMember.create({ staffId: `STF-${String(n + 1).padStart(3, '0')}`, userId: user?._id || null, ...doc });
+    summary.push({ item: `staff ${key}`, status: 'created' });
+    return created;
+  };
+  const st1 = await staff('teacher1', { name: u.t1.name, email: u.t1.email, designation: 'Assistant Professor', category: 'Teaching', departmentId: s.cs._id, employmentType: 'Permanent', joiningDate: new Date('2019-08-15'), basicPay: 180000, annualLeaveDays: 20 });
+  await staff('teacher2', { name: u.t2.name, email: u.t2.email, designation: 'Lecturer', category: 'Teaching', departmentId: s.cs._id, employmentType: 'Permanent', joiningDate: new Date('2021-02-01'), basicPay: 120000 });
+  await staff('teacher3', { name: u.t3.name, email: u.t3.email, designation: 'Lecturer', category: 'Teaching', departmentId: s.cs._id, employmentType: 'Visiting', joiningDate: new Date('2024-09-01'), basicPay: 60000 });
+  await staff('accountant', { name: 'Mr. Naveed Akhtar', email: 'naveed.akhtar@feham.test', designation: 'Accountant', category: 'Administrative', office: 'Accounts', employmentType: 'Permanent', joiningDate: new Date('2017-03-01') });
+  await staff('librarian', { name: 'Ms. Rabia Khan', email: 'rabia.khan@feham.test', designation: 'Librarian', category: 'Non-teaching', office: 'Library', employmentType: 'Permanent', joiningDate: new Date('2016-07-10') });
+  await staff('lab', { name: 'Mr. Usman Ghani', email: 'usman.ghani@feham.test', designation: 'Lab Engineer', category: 'Non-teaching', departmentId: s.cs._id, employmentType: 'Contract', joiningDate: new Date('2023-01-15'), status: 'On Leave' });
+  if (!(await StaffLeave.exists({ staffId: st1._id }))) {
+    await StaffLeave.create({ staffId: st1._id, type: 'Casual', from: new Date(Date.now() + 7 * DAY), to: new Date(Date.now() + 8 * DAY), days: 2, reason: 'Attending a conference in Lahore.', filedBy: u.t1._id });
+    await StaffLeave.create({ staffId: st1._id, type: 'Sick', from: new Date(Date.now() - 40 * DAY), to: new Date(Date.now() - 39 * DAY), days: 2, reason: 'Flu', status: 'Approved', decidedAt: new Date(Date.now() - 41 * DAY) });
+    summary.push({ item: 'staff leave teacher1', status: 'created' });
+  }
+
+  // IT tickets.
+  const itStaff = await User.findOne({ email: 'it@feham.com' }).select('_id name').lean();
+  const ticket = (no, doc) => upsert(`ticket ${no}`, SupportTicket, { ticketNo: no }, { ticketNo: no, ...doc });
+  await ticket('TCK-DEMO-001', { userId: u.s4._id, category: 'Network & Wi-Fi', priority: 'High', subject: 'Wi-Fi drops in the CS block', description: 'The connection drops every few minutes on the second floor.', status: 'InProgress', assignedTo: itStaff?._id,
+    comments: [{ by: itStaff?._id, byName: itStaff?.name || 'IT', byRole: 'Admin', body: 'We are replacing the access point on the second floor this week.' }, { by: itStaff?._id, byName: itStaff?.name || 'IT', byRole: 'Admin', body: 'AP model is EOL, ordered a replacement.', internal: true }] });
+  await ticket('TCK-DEMO-002', { userId: u.t2._id, category: 'LMS / Feham', priority: 'Normal', subject: 'Cannot upload a 25 MB lecture video', description: 'The upload fails with "file too large".', status: 'Open' });
+  await ticket('TCK-DEMO-003', { userId: u.s1._id, category: 'Account & login', priority: 'Low', subject: 'Change my university email display name', description: 'My name is misspelt on the portal.', status: 'Resolved', resolvedAt: new Date(),
+    comments: [{ by: itStaff?._id, byName: itStaff?.name || 'IT', byRole: 'Admin', body: 'Fixed. Please log out and in again.' }] });
+}
+
 runSeed('seed UMS demo data', async () => {
   const u = await people();
   const s = await structure();
@@ -354,6 +452,7 @@ runSeed('seed UMS demo data', async () => {
   await examinations(s, u, { pf, dm, eng }, by, admin);
   await finance(s, u);
   await communication(s, u, { pf }, admin);
+  await offices(s, u);
 
   console.table(summary);
   console.log(`\nDemo logins (password ${PASSWORD}):`);
@@ -363,5 +462,6 @@ runSeed('seed UMS demo data', async () => {
   console.log('         CS102 midterm marks half entered by ums.teacher2, GE101 midterm submitted; finals upcoming.');
 console.log('  Communication: announcements (university, CS department, Examination office), messages (student1 ↔ teacher1, student2 → Accounts),');
 console.log('         a CS101-A forum thread, applications in every state (studentaffairs@feham.com, it@feham.com, exams@feham.com).');
+console.log('  Offices: admission@ (4 applications), library@ (6 books, overdue loan, unpaid fine), hr@ (6 staff, teacher1 leave pending), it@ (3 tickets).');
 console.log('  Fees (accounts@feham.com): student1/6 paid, student2 part paid, student3 overdue, student5 overdue + part paid, student4 due soon (scholarship).');
 });

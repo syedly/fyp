@@ -2,7 +2,7 @@
  * Renders a page inside the signed-in user's own layout: AppShell for students, the teacher dashboard
  * layout for teachers, the admin layout for admins. Used by pages every role can open (Messages, Announcements).
  */
-import { Inbox, Megaphone, MessageSquare } from 'lucide-react';
+import { Inbox, Library, LifeBuoy, Megaphone, MessageSquare } from 'lucide-react';
 import AppShell from '../AppShell';
 import TeacherDashLayout, { useTeacherCourses } from '../TeacherDashLayout';
 import { AcademicShell, PageHead } from '../admin/AcademicUI';
@@ -12,6 +12,8 @@ const STUDENT_LINKS = [
   { to: '/announcements', label: 'Announcements', icon: <Megaphone className="w-4 h-4" /> },
   { to: '/messages', label: 'Messages', icon: <MessageSquare className="w-4 h-4" /> },
   { to: '/student/applications', label: 'Applications', icon: <Inbox className="w-4 h-4" /> },
+  { to: '/library', label: 'Library', icon: <Library className="w-4 h-4" /> },
+  { to: '/support', label: 'IT support', icon: <LifeBuoy className="w-4 h-4" /> },
 ];
 
 function TeacherFrame({ title, subtitle, actions, children }) {

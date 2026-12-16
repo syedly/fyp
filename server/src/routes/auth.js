@@ -7,9 +7,9 @@ const { config, register, login, refresh, logout, me, changePassword } = require
 // isEmail also rejects objects such as { "$gt": "" }, so these values can never act as query operators.
 const email = () => body('email').isString().withMessage('is required').bail().trim().toLowerCase()
   .isEmail().withMessage('must be a valid email').isLength({ max: 254 }).withMessage('is too long');
+// Shape only; the password policy (System Settings) is checked in the controller.
 const newPassword = (field) => body(field).isString().withMessage('is required').bail()
-  .isLength({ min: 8, max: 128 }).withMessage('must be 8–128 characters')
-  .matches(/^(?=.*[a-zA-Z])(?=.*\d)/).withMessage('must contain a letter and a number');
+  .isLength({ min: 1, max: 128 }).withMessage('must be 1–128 characters');
 
 router.get('/config', config);
 router.post('/register', authLimiter, validate(

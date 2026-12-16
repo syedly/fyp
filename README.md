@@ -126,6 +126,7 @@ macOS/Linux: `openssl rand -hex 32`
 | `NODE_ENV` | `production` turns off demo payments and the demo seeds and hides internal error messages | (unset in development) |
 | `ALLOW_SELF_REGISTRATION` | `true` re-opens **student** self sign-up (development only). Teachers never self-register | (unset = closed) |
 | `VERIFY_DB_NAME`, `VERIFY_PORT` | Optional overrides for `npm run verify` | `feham_verify`, `5055` |
+| `ADMISSION_RATE_LIMIT_MAX` | Optional: public admission applications per IP per hour | `10` |
 
 ### `ai-engine/.env`
 
@@ -160,7 +161,7 @@ cd server
 npm run seed:admin  # Super Admin + one Sub Admin per office (Admission, Examination, … IT)
 npm run seed        # demo teacher, 2 students, 2 courses (one paid, one free), lectures, a quiz, 3 products
 npm run seed:demo   # optional: 6 more students, past attendance, 2 finished quizzes with results, streaks
-npm run seed:ums    # university demo: structure, 3 teachers, 6 students, offerings (2 merged), coursework, exams, a past semester with results, fee vouchers, announcements, messages, a forum thread and applications
+npm run seed:ums    # university demo: structure, 3 teachers, 6 students, offerings (2 merged), coursework, exams, a past semester with results, fee vouchers, announcements, messages, a forum thread, applications, admission applications, library loans, staff records, IT tickets and the academic calendar
 cd ..
 ```
 
@@ -197,7 +198,7 @@ cd server
 npm run verify
 ```
 
-`npm run verify` is an end-to-end check of the API (76 checks: auth and token types, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, the main 400/403 security rules, and the admin RBAC: Sub Admin presets and permission checks, Super-Admin-only rules, deactivation, one-time passwords, audit log and validation; materials upload/download, assignments, submissions and grading, deadlines, course announcements, attendance percentages and the threshold, merged classes and allocation hand-over; exam schedule clashes, marks entry, review and publishing, results, grading policy, GPA/CGPA and transcripts; fee structures, voucher generation, payments, late fines, online demo payment and student fee records; announcements and audiences, the notification bell, messaging and office inboxes, the course forum and student applications).
+`npm run verify` is an end-to-end check of the API (84 checks: auth and token types, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, the main 400/403 security rules, and the admin RBAC: Sub Admin presets and permission checks, Super-Admin-only rules, deactivation, one-time passwords, audit log and validation; materials upload/download, assignments, submissions and grading, deadlines, course announcements, attendance percentages and the threshold, merged classes and allocation hand-over; exam schedule clashes, marks entry, review and publishing, results, grading policy, GPA/CGPA and transcripts; fee structures, voucher generation, payments, late fines, online demo payment and student fee records; announcements and audiences, the notification bell, messaging and office inboxes, the course forum and student applications; settings and the password policy, admission (public form → approval → account and enrollment), library loans and fines, HR staff and leave, IT tickets and reports with CSV/PDF).
 
 - It uses a **separate database** on the same cluster (`feham_verify`) and starts its own server on port 5055, so your data is never touched. Everything it creates is deleted at the end.
 - Start the AI engine first (`npm run dev:ai`) for the AI checks; if it isn't running, or Gemini is busy, those checks show as SKIPPED instead of FAIL.

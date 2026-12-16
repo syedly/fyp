@@ -370,5 +370,5 @@ async function handleFeeCheckout(session) {
 
 module.exports = {
   listStructures, createStructure, updateStructure, listVouchers, generateVouchers, createVoucher, getVoucher, updateVoucher, addPayment,
-  summary, defaulters, exportVouchers, studentRecord, myFees, myVoucherPdf, officeVoucherPdf, payOnline, handleFeeCheckout, httpError,
+  summary, defaulters, exportVouchers, studentRecord, myFees, myVoucherPdf, officeVoucherPdf, payOnline, handleFeeCheckout, httpError, feeRecordOf,
 };
