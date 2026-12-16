@@ -11,7 +11,7 @@
 | ❌ | Not built |
 
 How things were verified:
-- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed. After UMS Phase 4 (16 Dec 2026): 68 checks, **68 passed**, 0 failed.
+- **`npm run verify`** (`server/scripts/verify-all.js`): end-to-end API checks on a separate `feham_verify` database. 30/30 passed on 5 Dec 2026; since UMS Phase 1 (16 Dec 2026) 41 checks: **39 passed, 2 skipped** (the AI checks, AI engine not running), 0 failed. After UMS Phase 2 (16 Dec 2026): 53 checks, **53 passed** (AI engine running), 0 failed. After UMS Phase 3 (16 Dec 2026): 61 checks, **61 passed**, 0 failed. After UMS Phase 4 (16 Dec 2026): 68 checks, **68 passed**, 0 failed. After UMS Phase 5 (16 Dec 2026): 76 checks, **76 passed**, 0 failed.
 - **`pytest`** in `ai-engine`: 49 unit tests (model fallback, SSRF, token types, chat history), all passing.
 - **Step scripts** (30 Nov – 4 Dec 2026), each through the real server, as dated in the rows below.
 - **Browser checklists** for Steps 2 and 4, run by the project owner: both fully passed.
@@ -60,7 +60,7 @@ The LMS above is being extended into a university management system (4 roles, on
 | 2 — Teaching & learning (materials, assignments, course announcements, attendance %, merged classes) | ✅ `npm run verify` (12 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 3 — Examination (schedule, marks, publish, GPA/CGPA, transcript) | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 4 — Finance (fee structures, vouchers, payments, fee records) | ✅ `npm run verify` (7 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
-| 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ❌ | ❌ | ❌ |
+| 5 — Communication & student services (announcements + bell, messaging, forum, applications) | ✅ `npm run verify` (8 new checks, 16 Dec 2026) | 🟡 builds; owner's browser check pending | 🟡 |
 | 6 — Admission, Library, HR, IT, System Settings, Reports | ❌ | ❌ | ❌ |
 | 7 — Dashboards (Super Admin, Sub Admin, Teacher, Student portal) | ❌ | ❌ | ❌ |
 
@@ -81,6 +81,18 @@ The LMS above is being extended into a university management system (4 roles, on
 | Self sign-up closed | ✅ | `POST /auth/register` → 403 `REGISTRATION_CLOSED` (dev switch `ALLOW_SELF_REGISTRATION=true`, students only). verify: student and teacher 403, `/auth/config` false. Login page hides "Create one" |
 | Validation on admin / academic / teacher routes | ✅ | `middleware/fieldRules.js` + `validate`. verify: bad id, operator object, repeated query, bad email, bad enum, bad day, non-object profile → 400 `VALIDATION_ERROR` |
 | Seed: one Sub Admin per office | ✅ | `npm run seed:admin` created the 9 office accounts on the dev database (16 Dec 2026); refuses in production; existing passwords kept unless `--reset-passwords` |
+
+### UMS Phase 5 — Communication & student services
+
+| Item | Status | Evidence / notes |
+|---|---|---|
+| University / department / office announcements | ✅ | `Announcement` scopes university, department, office (+ audience all / students / teachers / staff, pinned, expiry); `controllers/campusAnnouncementController.js`. University: `announcements.university.publish`; department: `announcements.department.publish` (any) or `dept.announcements.publish` (coordinator, own department); office: a Sub Admin as their own office. Department membership: student via enrolled program, teacher via the courses they teach (`services/audience.js`). verify: university notice for students reaches s1 not the teacher; office notice stamped "Examination"; teacher / student / Exam office university 403; department notice reaches its student and teacher, not an outsider; missing department 400; only the author edits |
+| Notification bell (Socket.io) | ✅ | `models/Notification.js` (90-day TTL) + `services/notify.js` store and emit `notification` to the user's room. Sent for announcements (incl. course announcements, now stored too), messages, forum activity and application updates. Bell in the student, teacher and admin headers (dropdown, unread badge, mark read, live). verify: bell items exist; another user cannot mark them (404); mark one / all read |
+| Messaging (student ↔ teacher, ↔ office) | ✅ | `Conversation` (direct / office) + `Message`; `controllers/messageController.js`. Students → teachers of their classes only; teachers → their students and other teachers; staff → anyone; anyone → an office inbox, answered by that office's Sub Admins (`messaging.department.inbox`) as the office. Live `message` socket event. verify: s1 → own teacher, reply, unread count; s1 → s2 and → admin 403; non-participant 403; Accounts inbox sees and answers as "Accounts"; Examination office and teacher 403 |
+| Course discussion forum | ✅ | `ForumThread`, `ForumPost`; course teacher + enrolled students; teacher pins / locks / deletes; authors delete their own. "Discussion" tab on the student and teacher course pages. verify: thread + teacher reply; outsider 403; student lock 403; locked → student reply 409 `THREAD_LOCKED`, teacher still replies; deleting another's post 403 |
+| Applications (leave, complaint, certificate, general) | ✅ | `models/Application.js`, `controllers/applicationController.js`. Routing: leave → Student Affairs; transcript / degree certificate → Examination, other certificates → Student Affairs; complaint / general → chosen office. Submitted → In review → Approved / Rejected (reason required) with remarks and full history; forward to another office; student withdraws while Submitted. Student Affairs desk and Super Admin see every office, other Sub Admins their own. verify: routing; leave without dates 400; teacher / other student / wrong office 403; review → reject without remarks 400 → approve; closed 409 `APPLICATION_CLOSED`; withdraw; forward; student notified |
+| Pages | 🟡 | `/announcements` and `/messages` (every role, in that role's layout), `/student/applications`, `/admin/announcements` (replaces the placeholder), `/admin/applications`, "Discussion" course tab. Builds; browser check pending |
+| Demo data | ✅ | `npm run seed:ums`: university, CS department and Examination office announcements; student1 ↔ teacher1 thread; student2 → Accounts (answered), student5 → Student Affairs (waiting); CS101-A forum thread; applications approved / in review / submitted (IT, Examination) / rejected; unread bell items for student1 |
 
 ### UMS Phase 4 — Finance
 

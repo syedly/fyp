@@ -11,6 +11,7 @@ import {
   FileText,
   FolderOpen,
   Megaphone,
+  MessagesSquare,
   Paperclip,
   MapPin,
   Pencil,
@@ -26,6 +27,7 @@ import { EmptyState, ErrorState, LiveBadge, LoadingState, formatDate } from '../
 import { toYouTubeEmbedUrl, toYouTubeThumbUrl } from '../lib/youtube';
 import { fetchTimetable } from '../lib/teacherStore';
 import { AnnouncementsPanel, AssignmentsPanel, AttendanceSummaryPanel, MaterialsPanel } from '../components/course/Coursework';
+import ForumPanel from '../components/course/Forum';
 
 const EMPTY_LECTURE = { title: '', type: 'youtube', contentUrl: '', richTextBody: '' };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -546,6 +548,7 @@ export default function TeacherCourseDashboard({
     { key: 'materials', label: 'Materials', count: null, icon: Paperclip },
     { key: 'assignments', label: 'Assignments', count: null, icon: ClipboardCheck },
     { key: 'announcements', label: 'Announcements', count: null, icon: Megaphone },
+    { key: 'forum', label: 'Discussion', count: null, icon: MessagesSquare },
     { key: 'quizzes', label: 'Quizzes', count: quizCount, icon: FileText },
     { key: 'roster', label: 'Roster', count: students, icon: Users },
     { key: 'attendance', label: 'Attendance', count: attPct != null ? `${attPct}%` : null, icon: ClipboardList },
@@ -734,6 +737,7 @@ export default function TeacherCourseDashboard({
         {tab === 'materials' && <section className="tcourse-section"><MaterialsPanel courseId={courseId} isOwner /></section>}
         {tab === 'assignments' && <section className="tcourse-section"><AssignmentsPanel courseId={courseId} isOwner /></section>}
         {tab === 'announcements' && <section className="tcourse-section"><AnnouncementsPanel courseId={courseId} isOwner /></section>}
+        {tab === 'forum' && <section className="tcourse-section"><ForumPanel courseId={courseId} /></section>}
         {tab === 'resources' && <ResourcesPanel lectures={lectures} />}
       </div>
     </TeacherDashLayout>

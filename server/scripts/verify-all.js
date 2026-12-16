@@ -395,6 +395,7 @@ async function runChecks() {
   await phase2Checks(ctx, { stamp });
   await phase3Checks(ctx, { email, login, stamp });
   await phase4Checks(ctx, { email, login, stamp });
+  await phase5Checks(ctx, { email, login, stamp });
 }
 
 // ---------------------------------------------------------------------------- Phase 2: teaching & learning
@@ -818,6 +819,145 @@ async function phase4Checks(ctx, { email, login, stamp }) {
     return pass(cancelPaid.status === 409 && cancelPaid.data.code === 'HAS_PAYMENTS' && cancel.status === 200 && cancel.data.item?.status === 'Cancelled' && oneOff.status === 201 && oneOff.data.item?.amount === 1500
       && sum.data.totals?.collected === 50000 && sum.data.totals?.outstanding === 0 && text.includes("'=HYPERLINK") && rec.data.totals?.outstanding === 1500 && recBlocked.status === 403,
       `cancel paid ${cancelPaid.status}, cancel unpaid ${cancel.data.item?.status}, one-off ${oneOff.status}, collected ${sum.data.totals?.collected} outstanding ${sum.data.totals?.outstanding}, csv safe ${text.includes("'=HYPERLINK")}, s2 record ${rec.data.totals?.outstanding}, exam office ${recBlocked.status}`);
+  });
+}
+
+// ---------------------------------------------------------------------------- Phase 5: communication & student services
+
+async function phase5Checks(ctx, { email, login, stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const tag = String(stamp).slice(-6);
+
+  await check('announcements: university (students only) reaches s1 not the teacher; office announcement as own office; teacher/student/Exam-office-university 403; bad scope 400', async () => {
+    // A class in the verify department taught by `teacher`, with s1 enrolled (used by the forum and messaging checks too).
+    const cat = await su('POST', '/courses', { code: `VM${tag}`, title: 'Verify Messaging Course', facultyId: ctx.facId, departmentId: ctx.depId, creditHours: 3 });
+    const off = await su('POST', '/offerings', { catalogCourseId: cat.data.item?._id, sessionId: ctx.sesId, semesterId: ctx.semId, programId: ctx.progId, sectionIds: [ctx.C], teacherId: ctx.ids.teacher });
+    await su('POST', '/enrollments', { studentId: ctx.ids.s1, offeringId: off.data.item?._id });
+    ctx.cLms = off.data.item?.lmsCourseId;
+    const post = (tok, b) => call('POST', '/announcements', tok, b);
+    const uni = await post(ctx.super, { scope: 'university', audience: 'students', title: `Verify campus notice ${tag}`, body: 'Library closes early on Friday.' });
+    const office = await post(ctx.office, { scope: 'office', title: `Verify exam notice ${tag}`, body: 'Date sheet is out.' });
+    const [tch, stu, examUni, badScope] = await Promise.all([
+      post(ctx.teacher, { scope: 'university', title: 'x', body: 'y' }), post(ctx.s1, { scope: 'university', title: 'x', body: 'y' }),
+      post(ctx.office, { scope: 'university', title: 'x', body: 'y' }), post(ctx.super, { scope: 'planet', title: 'x', body: 'y' }),
+    ]);
+    const [s1Feed, tFeed] = await Promise.all([call('GET', '/announcements/feed', ctx.s1), call('GET', '/announcements/feed', ctx.teacher)]);
+    const has = (r, title) => (r.data.announcements || []).some((a) => a.title === title);
+    ctx.uniAnn = uni.data.announcement?._id;
+    return pass(uni.status === 201 && office.status === 201 && office.data.announcement?.office === 'Examination' && has(s1Feed, `Verify campus notice ${tag}`) && !has(tFeed, `Verify campus notice ${tag}`)
+      && has(tFeed, `Verify exam notice ${tag}`) && tch.status === 403 && stu.status === 403 && examUni.status === 403 && badScope.status === 400 && ctx.cLms,
+      `university ${uni.status} (notified ${uni.data.notified}), office ${office.status} as ${office.data.announcement?.office}, s1 sees ${has(s1Feed, `Verify campus notice ${tag}`)}, teacher sees ${has(tFeed, `Verify campus notice ${tag}`)}, teacher ${tch.status}, student ${stu.status}, exam office univ ${examUni.status}, bad scope ${badScope.status}`);
+  });
+
+  await check('announcements: department notice reaches its students and teachers only; missing department 400; only the author (or a university publisher) edits it', async () => {
+    const dep = await call('POST', '/announcements', ctx.office, { scope: 'department', departmentId: ctx.depId, title: `Verify dept notice ${tag}`, body: 'Department meeting.' });
+    const noDep = await call('POST', '/announcements', ctx.office, { scope: 'department', title: 'x', body: 'y' });
+    const [s1, out, tch] = await Promise.all(['s1', 'outsider', 'teacher'].map((w) => call('GET', '/announcements/feed', ctx[w])));
+    const has = (r) => (r.data.announcements || []).some((a) => a.title === `Verify dept notice ${tag}`);
+    const otherEdit = await call('PATCH', `/announcements/${dep.data.announcement?._id}`, ctx.acc, { title: 'hijack' });
+    const ownEdit = await call('PATCH', `/announcements/${dep.data.announcement?._id}`, ctx.office, { pinned: true });
+    return pass(dep.status === 201 && noDep.status === 400 && has(s1) && has(tch) && !has(out) && [403].includes(otherEdit.status) && ownEdit.status === 200 && ownEdit.data.announcement?.pinned === true,
+      `create ${dep.status}, no dept ${noDep.status}, s1 ${has(s1)}, teacher ${has(tch)}, outsider ${has(out)}, other admin edit ${otherEdit.status}, author edit ${ownEdit.status}`);
+  });
+
+  await check('notifications: s1 has bell items for the announcements; another user cannot mark them; mark one and all read', async () => {
+    const list = await call('GET', '/notifications', ctx.s1);
+    const first = list.data.notifications?.[0]?._id;
+    const other = await call('POST', `/notifications/${first}/read`, ctx.s2);
+    const one = await call('POST', `/notifications/${first}/read`, ctx.s1);
+    const all = await call('POST', '/notifications/read-all', ctx.s1);
+    const after = await call('GET', '/notifications', ctx.s1);
+    return pass(list.status === 200 && list.data.unread >= 2 && list.data.notifications.some((n) => n.type === 'announcement') && other.status === 404 && one.status === 200 && all.status === 200 && after.data.unread === 0,
+      `list ${list.status} unread ${list.data.unread}, other user ${other.status}, mark one ${one.status}, all ${all.status}, unread after ${after.data.unread}`);
+  });
+
+  await check('messaging: s1 → own teacher ok, teacher replies (s1 unread 1); s1 → s2 and s1 → admin 403; non-participant 403; empty 400', async () => {
+    const start = await call('POST', '/messages/conversations', ctx.s1, { toUserId: ctx.ids.teacher, subject: 'Assignment question', body: 'Can I submit a day late?' });
+    const conv = start.data.conversation?._id;
+    const reply = await call('POST', `/messages/conversations/${conv}`, ctx.teacher, { body: 'Yes, by Friday.' });
+    const [unread, toStudent, toAdmin, peek, empty, contacts] = await Promise.all([
+      call('GET', '/messages/unread', ctx.s1),
+      call('POST', '/messages/conversations', ctx.s1, { toUserId: ctx.ids.s2, subject: 'hi', body: 'hi' }),
+      call('POST', '/messages/conversations', ctx.s1, { toUserId: ctx.superId, subject: 'hi', body: 'hi' }),
+      call('GET', `/messages/conversations/${conv}`, ctx.s2),
+      call('POST', `/messages/conversations/${conv}`, ctx.s1, { body: '' }),
+      call('GET', '/messages/contacts', ctx.teacher),
+    ]);
+    const open = await call('GET', `/messages/conversations/${conv}`, ctx.s1);
+    const unreadAfter = await call('GET', '/messages/unread', ctx.s1);
+    return pass(start.status === 201 && reply.status === 201 && unread.data.unread === 1 && toStudent.status === 403 && toAdmin.status === 403 && peek.status === 403 && empty.status === 400
+      && open.data.messages?.length === 2 && unreadAfter.data.unread === 0 && contacts.data.contacts?.some((c) => String(c._id) === String(ctx.ids.s1)),
+      `start ${start.status}, reply ${reply.status}, unread ${unread.data.unread}, s1→s2 ${toStudent.status}, s1→admin ${toAdmin.status}, outsider ${peek.status}, empty ${empty.status}, messages ${open.data.messages?.length}, unread after ${unreadAfter.data.unread}`);
+  });
+
+  await check('office inbox: s1 writes to Accounts; Accounts Sub Admin sees and answers as the office; Examination office and teacher 403', async () => {
+    const start = await call('POST', '/messages/conversations', ctx.s1, { office: 'Accounts', subject: 'Fee installment', body: 'Can I pay in two parts?' });
+    const conv = start.data.conversation?._id;
+    const accBox = await call('GET', '/messages/conversations?box=office', ctx.acc);
+    const ans = await call('POST', `/messages/conversations/${conv}`, ctx.acc, { body: 'Yes, apply through the portal.' });
+    const [exam, tch, examBox, both] = await Promise.all([
+      call('GET', `/messages/conversations/${conv}`, ctx.office), call('GET', `/messages/conversations/${conv}`, ctx.teacher),
+      call('GET', '/messages/conversations?box=office', ctx.office), call('POST', '/messages/conversations', ctx.s1, { office: 'Accounts', toUserId: ctx.ids.teacher, subject: 'x', body: 'y' }),
+    ]);
+    const s1View = await call('GET', `/messages/conversations/${conv}`, ctx.s1);
+    const last = s1View.data.messages?.at(-1);
+    return pass(start.status === 201 && accBox.data.conversations?.some((c) => c._id === conv && c.unread) && ans.status === 201 && last?.asOffice === 'Accounts'
+      && exam.status === 403 && tch.status === 403 && !examBox.data.conversations?.some((c) => c._id === conv) && both.status === 400,
+      `start ${start.status}, in Accounts inbox ${accBox.data.conversations?.some((c) => c._id === conv)}, answer ${ans.status} as ${last?.asOffice}, exam office ${exam.status}, teacher ${tch.status}, both targets ${both.status}`);
+  });
+
+  await check('forum: enrolled student opens a thread, teacher replies; outsider 403; only the teacher locks; locked thread refuses student replies (409); author-only delete', async () => {
+    const th = await call('POST', `/courses/${ctx.cLms}/forum`, ctx.s1, { title: 'Week 2 doubt', body: 'What is a pointer?' });
+    const id = th.data.thread?._id;
+    const rep = await call('POST', `/forum/threads/${id}/replies`, ctx.teacher, { body: 'An address in memory.' });
+    const [out, lockByStudent] = await Promise.all([call('GET', `/courses/${ctx.cLms}/forum`, ctx.s2), call('PATCH', `/forum/threads/${id}`, ctx.s1, { locked: true })]);
+    const lock = await call('PATCH', `/forum/threads/${id}`, ctx.teacher, { locked: true });
+    const [late, teacherLate] = await Promise.all([call('POST', `/forum/threads/${id}/replies`, ctx.s1, { body: 'thanks' }), call('POST', `/forum/threads/${id}/replies`, ctx.teacher, { body: 'Closed.' })]);
+    const view = await call('GET', `/forum/threads/${id}`, ctx.s1);
+    const delOther = await call('DELETE', `/forum/posts/${rep.data.post?._id}`, ctx.s1);
+    return pass(th.status === 201 && rep.status === 201 && out.status === 403 && lockByStudent.status === 403 && lock.status === 200 && late.status === 409 && late.data.code === 'THREAD_LOCKED'
+      && teacherLate.status === 201 && view.data.posts?.length === 2 && view.data.thread?.replyCount === 2 && delOther.status === 403,
+      `thread ${th.status}, reply ${rep.status}, outsider ${out.status}, student lock ${lockByStudent.status}, lock ${lock.status}, student reply ${late.status} ${late.data.code}, teacher reply ${teacherLate.status}, posts ${view.data.posts?.length}, delete other's ${delOther.status}`);
+  });
+
+  await check('applications: routing (leave → Student Affairs, transcript → Examination, complaint → chosen office); leave without dates 400; teacher 403; other student 403; wrong office 403', async () => {
+    const mk = (b, tok = ctx.s1) => call('POST', '/applications', tok, b);
+    const noDates = await mk({ type: 'Leave', subject: 'Sick leave', details: 'Fever' });
+    const leave = await mk({ type: 'Leave', subject: 'Sick leave', details: 'Fever for three days.', fromDate: '2026-12-01', toDate: '2026-12-03' });
+    const cert = await mk({ type: 'Certificate', certificateType: 'Transcript', subject: 'Transcript', details: 'For a scholarship.' });
+    const comp = await mk({ type: 'Complaint', office: 'IT', subject: 'Wi-Fi', details: 'No Wi-Fi in Lab 2.' });
+    const [tch, peek, accPatch, examList] = await Promise.all([
+      mk({ type: 'General', subject: 'x', details: 'y' }, ctx.teacher),
+      call('GET', `/applications/${leave.data.application?._id}`, ctx.s2),
+      call('PATCH', `/applications/${leave.data.application?._id}`, ctx.acc, { status: 'InReview' }),
+      call('GET', '/applications/office', ctx.office),
+    ]);
+    Object.assign(ctx, { appLeave: leave.data.application?._id, appComp: comp.data.application?._id });
+    const ids = (examList.data.applications || []).map((a) => a._id);
+    return pass(noDates.status === 400 && leave.data.application?.office === 'Student Affairs' && cert.data.application?.office === 'Examination' && comp.data.application?.office === 'IT'
+      && tch.status === 403 && peek.status === 403 && accPatch.status === 403 && ids.includes(cert.data.application?._id) && !ids.includes(ctx.appLeave),
+      `no dates ${noDates.status}, leave → ${leave.data.application?.office}, transcript → ${cert.data.application?.office}, complaint → ${comp.data.application?.office}, teacher ${tch.status}, other student ${peek.status}, Accounts office ${accPatch.status}, exam list has transcript ${ids.includes(cert.data.application?._id)} / leave ${ids.includes(ctx.appLeave)}`);
+  });
+
+  await check('applications: Student Affairs reviews → rejects need remarks (400) → approves with remarks; closed afterwards (409); student sees status; withdraw; forward to another office', async () => {
+    await call('POST', '/academic/users', ctx.super, { name: 'Verify Student Affairs', email: email('sa'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Student Affairs' });
+    const sa = (await login('sa')).data.accessToken;
+    const list = await call('GET', '/applications/office?status=Submitted', sa);
+    const review = await call('PATCH', `/applications/${ctx.appLeave}`, sa, { status: 'InReview' });
+    const rejectBare = await call('PATCH', `/applications/${ctx.appLeave}`, sa, { status: 'Rejected' });
+    const approve = await call('PATCH', `/applications/${ctx.appLeave}`, sa, { status: 'Approved', remarks: 'Get well soon.' });
+    const again = await call('PATCH', `/applications/${ctx.appLeave}`, sa, { status: 'Rejected', remarks: 'no' });
+    const mine = await call('GET', '/applications/mine', ctx.s1);
+    const leave = mine.data.applications?.find((a) => a._id === ctx.appLeave);
+    const lateWithdraw = await call('POST', `/applications/${ctx.appLeave}/withdraw`, ctx.s1);
+    const fresh = await call('POST', '/applications', ctx.s1, { type: 'General', subject: 'Bus pass', details: 'Need a bus pass.' });
+    const withdraw = await call('POST', `/applications/${fresh.data.application?._id}/withdraw`, ctx.s1);
+    const fwd = await call('PATCH', `/applications/${ctx.appComp}`, sa, { office: 'Accounts', remarks: 'Fee related' });
+    const notes = await call('GET', '/notifications?unread=true', ctx.s1);
+    return pass(list.data.applications?.some((a) => a._id === ctx.appLeave) && review.status === 200 && rejectBare.status === 400 && approve.status === 200 && again.status === 409 && again.data.code === 'APPLICATION_CLOSED'
+      && leave?.status === 'Approved' && leave?.remarks === 'Get well soon.' && leave?.history?.length === 3 && lateWithdraw.status === 409 && withdraw.data.application?.status === 'Withdrawn'
+      && fwd.status === 200 && fwd.data.application?.office === 'Accounts' && notes.data.notifications?.some((n) => n.type === 'application'),
+      `listed ${list.data.applications?.some((a) => a._id === ctx.appLeave)}, review ${review.status}, reject w/o remarks ${rejectBare.status}, approve ${approve.status}, again ${again.status} ${again.data.code}, student sees ${leave?.status} "${leave?.remarks}" history ${leave?.history?.length}, late withdraw ${lateWithdraw.status}, withdraw ${withdraw.data.application?.status}, forward ${fwd.status} → ${fwd.data.application?.office}, bell ${notes.data.notifications?.some((n) => n.type === 'application')}`);
   });
 }
 

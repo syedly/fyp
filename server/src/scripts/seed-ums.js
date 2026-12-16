@@ -30,6 +30,12 @@ const FeeStructure = require('../models/FeeStructure');
 const FeeVoucher = require('../models/FeeVoucher');
 const FeePayment = require('../models/FeePayment');
 const { recordPayment, newVoucherNo } = require('../services/finance');
+const Notification = require('../models/Notification');
+const Conversation = require('../models/Conversation');
+const Message = require('../models/Message');
+const ForumThread = require('../models/ForumThread');
+const ForumPost = require('../models/ForumPost');
+const Application = require('../models/Application');
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -263,6 +269,70 @@ async function finance(s, u) {
   }
 }
 
+// Announcements, messages, a forum discussion and applications in every state.
+async function communication(s, u, offs, admin) {
+  const staff = Object.fromEntries(await Promise.all(['exams', 'studentaffairs', 'accounts', 'academic'].map(async (k) => [k, await User.findOne({ email: `${k}@feham.com` }).select('_id name').lean()])));
+  const superAdmin = admin ? await User.findById(admin._id).select('_id name').lean() : null;
+  const ann = (key, doc) => upsert(`announcement ${key}`, Announcement, { title: doc.title, scope: doc.scope }, doc);
+  if (superAdmin) {
+    await ann('university', { scope: 'university', audience: 'all', pinned: true, title: 'Welcome to Fall 2026', body: 'Classes started on 1 September. Check your timetable, fee voucher and course pages on Feham.', authorId: superAdmin._id, authorName: superAdmin.name });
+    await ann('university students', { scope: 'university', audience: 'students', title: 'Library hours extended for exams', body: 'The central library stays open until 10 pm from 1 to 31 January.', authorId: superAdmin._id, authorName: superAdmin.name });
+  }
+  if (staff.academic) await ann('department CS', { scope: 'department', departmentId: s.cs._id, audience: 'all', title: 'CS department seminar on AI safety', body: 'Friday 3 pm in Hall A. All CS students and faculty are invited.', authorId: staff.academic._id, authorName: staff.academic.name });
+  if (staff.exams) await ann('office Examination', { scope: 'office', office: 'Examination', audience: 'students', title: 'Final exam date sheet published', body: 'Finals begin in the first week of January. See Exams & Results for your personal schedule.', authorId: staff.exams._id, authorName: staff.exams.name });
+
+  // Direct thread: student1 ↔ their CS101 teacher.
+  const thread = async (key, conv, messages) => {
+    const c = await upsert(`conversation ${key}`, Conversation, { subject: conv.subject, createdBy: conv.createdBy }, { ...conv, lastMessageAt: new Date() });
+    if (await Message.exists({ conversationId: c._id })) return;
+    let last;
+    for (const m of messages) last = await Message.create({ conversationId: c._id, ...m });
+    await Conversation.updateOne({ _id: c._id }, { $set: { lastMessage: last.body.slice(0, 200), lastMessageAt: last.createdAt, lastSenderId: last.senderId, lastFromOffice: !!last.asOffice } });
+  };
+  await thread('s1-t1', { kind: 'direct', participants: [u.s1._id, u.t1._id], subject: 'Lab 2 assignment', createdBy: u.s1._id }, [
+    { senderId: u.s1._id, senderName: u.s1.name, senderRole: 'Student', body: 'Sir, can we use Python instead of C++ for the lab task?' },
+    { senderId: u.t1._id, senderName: u.t1.name, senderRole: 'Teacher', body: 'For this lab please use C++. You can use Python for the project.' },
+  ]);
+  if (staff.accounts) {
+    await thread('s2-accounts', { kind: 'office', office: 'Accounts', participants: [u.s2._id], subject: 'Installment for the remaining fee', createdBy: u.s2._id }, [
+      { senderId: u.s2._id, senderName: u.s2.name, senderRole: 'Student', body: 'I have paid half of my fee. Can I pay the rest next month?' },
+      { senderId: staff.accounts._id, senderName: staff.accounts.name, senderRole: 'Admin', asOffice: 'Accounts', body: 'Yes. Please pay the balance before the due date shown on your voucher to avoid the late fine.' },
+    ]);
+  }
+  await thread('s5-studentaffairs', { kind: 'office', office: 'Student Affairs', participants: [u.s5._id], subject: 'Hostel room change', createdBy: u.s5._id }, [
+    { senderId: u.s5._id, senderName: u.s5.name, senderRole: 'Student', body: 'Who do I contact about changing my hostel room?' },
+  ]);
+
+  // Forum discussion in CS101-A.
+  const ft = await upsert('forum thread CS101-A', ForumThread, { courseId: offs.pf.lms._id, title: 'Pointers vs references' }, {
+    courseId: offs.pf.lms._id, authorId: u.s2._id, authorName: u.s2.name, authorRole: 'Student', title: 'Pointers vs references', body: 'When should we use a reference instead of a pointer?', pinned: true,
+  });
+  if (!(await ForumPost.exists({ threadId: ft._id }))) {
+    await ForumPost.create({ threadId: ft._id, courseId: ft.courseId, authorId: u.s3._id, authorName: u.s3.name, authorRole: 'Student', body: 'I think references cannot be null, so they are safer.' });
+    await ForumPost.create({ threadId: ft._id, courseId: ft.courseId, authorId: u.t1._id, authorName: u.t1.name, authorRole: 'Teacher', body: 'Right. Use a reference when the object must exist; use a pointer when "no object" is a valid case or you need to re-point it.' });
+    await ForumThread.updateOne({ _id: ft._id }, { $set: { replyCount: 2, lastActivityAt: new Date() } });
+  }
+
+  // Applications.
+  const app = (no, doc) => upsert(`application ${no}`, Application, { applicationNo: no }, { applicationNo: no, ...doc });
+  const sa = staff.studentaffairs;
+  await app('APP-DEMO-001', { studentId: u.s1._id, type: 'Leave', office: 'Student Affairs', subject: 'Medical leave', details: 'I had fever and could not attend classes.', fromDate: new Date(Date.now() - 10 * DAY), toDate: new Date(Date.now() - 8 * DAY), status: 'Approved', remarks: 'Approved. Please share notes with your teachers.', decidedBy: sa?._id, decidedAt: new Date(),
+    history: [{ status: 'Submitted', office: 'Student Affairs', by: u.s1._id, byName: u.s1.name }, { status: 'Approved', office: 'Student Affairs', remarks: 'Approved. Please share notes with your teachers.', by: sa?._id, byName: sa?.name || 'Student Affairs' }] });
+  await app('APP-DEMO-002', { studentId: u.s2._id, type: 'Certificate', certificateType: 'Enrollment', office: 'Student Affairs', subject: 'Enrollment certificate for a scholarship', details: 'Needed for the provincial merit scholarship.', status: 'InReview',
+    history: [{ status: 'Submitted', office: 'Student Affairs', by: u.s2._id, byName: u.s2.name }, { status: 'InReview', office: 'Student Affairs', by: sa?._id, byName: sa?.name || 'Student Affairs' }] });
+  await app('APP-DEMO-003', { studentId: u.s3._id, type: 'Complaint', office: 'IT', subject: 'Wi-Fi not working in Lab 2', details: 'The Wi-Fi in Lab 2 has been down for a week.', history: [{ status: 'Submitted', office: 'IT', by: u.s3._id, byName: u.s3.name }] });
+  await app('APP-DEMO-004', { studentId: u.s1._id, type: 'Certificate', certificateType: 'Transcript', office: 'Examination', subject: 'Transcript for internship', details: 'Please issue an official transcript.', history: [{ status: 'Submitted', office: 'Examination', by: u.s1._id, byName: u.s1.name }] });
+  await app('APP-DEMO-005', { studentId: u.s4._id, type: 'General', office: 'Accounts', subject: 'Scholarship adjustment', details: 'Please confirm my merit scholarship on the voucher.', status: 'Rejected', remarks: 'The scholarship is already applied on your voucher.', decidedBy: staff.accounts?._id, decidedAt: new Date(),
+    history: [{ status: 'Submitted', office: 'Accounts', by: u.s4._id, byName: u.s4.name }, { status: 'Rejected', office: 'Accounts', remarks: 'The scholarship is already applied on your voucher.', by: staff.accounts?._id, byName: staff.accounts?.name || 'Accounts' }] });
+
+  // A few unread bell items so the demo shows them.
+  const note = (userId, title, body, link, type) => upsert(`notification ${title}`, Notification, { userId, title }, { userId, title, body, link, type });
+  await note(u.s1._id, 'Your application APP-DEMO-001 approved', 'Approved. Please share notes with your teachers.', '/student/applications', 'application');
+  await note(u.s1._id, `New message from ${u.t1.name}`, 'Lab 2 assignment: For this lab please use C++.', '/messages', 'message');
+  await note(u.s1._id, 'University: Welcome to Fall 2026', 'Classes started on 1 September.', '/announcements', 'announcement');
+  await note(u.t1._id, 'New discussion in CS101 Programming Fundamentals', 'Pointers vs references', `/courses/${offs.pf.lms._id}?tab=forum`, 'forum');
+}
+
 runSeed('seed UMS demo data', async () => {
   const u = await people();
   const s = await structure();
@@ -283,6 +353,7 @@ runSeed('seed UMS demo data', async () => {
   await coursework(eng, u.t2, [...by('cs1a'), ...by('se1a')]);
   await examinations(s, u, { pf, dm, eng }, by, admin);
   await finance(s, u);
+  await communication(s, u, { pf }, admin);
 
   console.table(summary);
   console.log(`\nDemo logins (password ${PASSWORD}):`);
@@ -290,5 +361,7 @@ runSeed('seed UMS demo data', async () => {
   console.log('  Students: ums.student1..6@feham.test (student3, student5 and student6 are below the attendance threshold in one course each)');
   console.log('  Exams: Spring 2026 results published (CGPA); Fall 2026 CS101-A midterm published, sessional waiting for review (exams@feham.com),');
   console.log('         CS102 midterm marks half entered by ums.teacher2, GE101 midterm submitted; finals upcoming.');
+console.log('  Communication: announcements (university, CS department, Examination office), messages (student1 ↔ teacher1, student2 → Accounts),');
+console.log('         a CS101-A forum thread, applications in every state (studentaffairs@feham.com, it@feham.com, exams@feham.com).');
 console.log('  Fees (accounts@feham.com): student1/6 paid, student2 part paid, student3 overdue, student5 overdue + part paid, student4 due soon (scholarship).');
 });

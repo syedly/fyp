@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
+import NotificationBell from './comm/NotificationBell';
 import { fetchDashboardExtras, fetchTeacherProfile } from '../lib/teacherStore';
 
 function initials(name = '') {
@@ -283,6 +284,8 @@ export default function TeacherDashLayout({
     { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
     { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
     { to: '/teacher/leave', label: 'Leave Management', icon: Plane },
+    { to: '/messages', label: 'Messages', icon: MessageSquare },
+    { to: '/announcements', label: 'Announcements', icon: Bell },
     { to: '/teacher/reports', label: 'Reports & Analytics', icon: Trophy },
     { to: '/teacher/settings', label: 'Settings', icon: Settings },
   ];
@@ -388,10 +391,7 @@ export default function TeacherDashLayout({
           </form>
 
           <div className="tdash-top-actions">
-            <Link to="/teacher/leave" className="tdash-icon-btn" aria-label="Notifications" title="Leave & alerts">
-              <Bell className="w-4 h-4" />
-              {pendingBell && <span className="tdash-badge" />}
-            </Link>
+            <NotificationBell alert={{ active: pendingBell, to: '/teacher/leave', label: 'You have leave requests waiting' }} />
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>

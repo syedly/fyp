@@ -8,16 +8,15 @@ const Announcement = require('../models/Announcement');
 const Course = require('../models/Course');
 const User = require('../models/User');
 const { courseAccess } = require('../services/quizAccess');
-const { userRoom } = require('../sockets');
+const { notify } = require('../services/notify');
 
 function notifyStudents(req, course, announcement) {
-  const io = req.app.get('io');
-  if (!io) return;
-  const payload = {
-    type: 'course-announcement', title: announcement.title, courseId: course._id, courseTitle: course.title,
-    announcementId: announcement._id, createdAt: announcement.createdAt,
-  };
-  for (const s of course.enrolledStudents) io.to(userRoom(s)).emit('notification', payload);
+  // Stored for the bell and pushed live ('notification' socket event).
+  notify(req.app.get('io'), course.enrolledStudents, {
+    type: 'course-announcement', title: `${course.title}: ${announcement.title}`, body: announcement.body.slice(0, 200),
+    link: `/courses/${course._id}?tab=announcements`,
+    extra: { courseId: course._id, courseTitle: course.title, announcementId: announcement._id },
+  });
 }
 
 async function createCourseAnnouncement(req, res, next) {

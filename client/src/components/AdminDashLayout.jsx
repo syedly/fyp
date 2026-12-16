@@ -36,6 +36,7 @@ import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
 import { fetchAdminExtras } from '../lib/adminStore';
 import BrandMark from './BrandMark';
+import NotificationBell from './comm/NotificationBell';
 import { MiniCalendar } from './TeacherDashLayout';
 
 const SIDEBAR_COLLAPSE_KEY = 'feham-adash-sidebar-collapsed';
@@ -105,7 +106,15 @@ const NAV_SECTIONS = [
       { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList },
       { to: '/admin/exams', label: 'Examinations', icon: FileText },
       { to: '/admin/fees', label: 'Fees & Finance', icon: Wallet },
+    ],
+  },
+  {
+    title: 'Communication',
+    items: [
       { to: '/admin/announcements', label: 'Announcements', icon: Megaphone },
+      { to: '/announcements', label: 'Notice Board', icon: Bell },
+      { to: '/messages', label: 'Messages', icon: MessageSquare },
+      { to: '/admin/applications', label: 'Student Applications', icon: ClipboardList },
     ],
   },
   {
@@ -275,15 +284,9 @@ export default function AdminDashLayout({
           </form>
 
           <div className="tdash-top-actions">
-            <Link
-              to={can(user, ADMIN_PAGE_PERMS['/admin/teachers']) ? '/admin/teachers' : '/dashboard'}
-              className="tdash-icon-btn"
-              aria-label="Notifications"
-              title={pendingLeaves > 0 ? `${pendingLeaves} pending leave request(s)` : 'Alerts'}
-            >
-              <Bell className="w-4 h-4" />
-              {pendingLeaves > 0 && <span className="tdash-badge" />}
-            </Link>
+            <NotificationBell
+              alert={{ active: pendingLeaves > 0 && can(user, ADMIN_PAGE_PERMS['/admin/teachers']), to: '/admin/teachers', label: `${pendingLeaves} teacher leave request(s) pending` }}
+            />
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>

@@ -42,7 +42,9 @@ export const ADMIN_PAGE_PERMS = {
   '/admin/attendance': ['dept.attendance.view', 'admin.reports.view'],
   '/admin/fees': ['finance.fees.view', 'finance.fees.manage', 'finance.vouchers.manage', 'finance.payments.record', 'finance.reports.view'],
   '/admin/exams': ['exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review', 'exam.results.publish', 'exam.grading.manage', 'exam.transcripts.view'],
-  '/admin/announcements': ['announcements.university.publish', 'announcements.department.publish', 'admin.announcements.manage'],
+  '/admin/announcements': ['announcements.university.publish', 'announcements.department.publish', 'admin.announcements.manage', 'dept.announcements.publish'],
+  // Any Sub Admin (own office) and the Super Admin; the server decides which offices each one sees.
+  '/admin/applications': [],
   '/admin/reports': ['admin.reports.view', 'dept.reports.view', 'finance.reports.view'],
   '/admin/settings': ['admin.settings.view'],
 };

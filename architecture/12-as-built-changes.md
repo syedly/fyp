@@ -120,6 +120,16 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## University Management System — Phase 5: communication & student services (16 Dec 2026)
+
+| Area | Built | Why |
+|---|---|---|
+| Announcements | The Phase 2 `Announcement` model now also carries university, department and office notices (audience, pinned, expiry). Office notices are always stamped with the publisher's own office. Department membership is derived (student: program of an active enrollment; teacher: department of a catalog course they teach; or `User.departmentId`) instead of a new field. | Spec: university-wide and department announcements. Deriving membership keeps one source of truth. |
+| Notifications | New `Notification` collection (per user, read flag, 90-day TTL). `services/notify.js` writes rows and emits the existing `notification` socket event to `user:<id>`, so the bell works for users who were offline. Course announcements use it too. | Spec: "notification bell (Socket.io already exists)". |
+| Messaging | `Conversation` (direct or office) + `Message`. Direct threads only between people who share a class (or staff); student ↔ "department" is implemented as the student ↔ **office** inbox, because Sub Admins are organised by office; the office answers as a team. | Spec: student↔teacher and student↔department messaging, with ownership checks. |
+| Forum | One forum per LMS course (`ForumThread`, `ForumPost`), same access rule as the course (owner + enrolled). | Spec: per-course forum. |
+| Applications | `Application` with routing rules, status workflow, remarks and history. The Student Affairs desk (`student_affairs.applications.*`) and the Super Admin see every office; other Sub Admins see their own office's applications. Student leave goes through here; the teacher `LeaveRequest` is unchanged. | Spec: applications routed to the right Sub Admin office; approved default "keep the teacher LeaveRequest". |
+
 ## University Management System — Phase 4: finance (16 Dec 2026)
 
 New module for the Accounts office; the marketplace purchases (doc 07) are unchanged.

@@ -1,6 +1,7 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
+import NotificationBell from './comm/NotificationBell';
 
 function initials(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -46,6 +47,7 @@ export default function AppShell({
               </Link>
             ))}
             {primaryAction}
+            {user && <NotificationBell className="feham-nav-link" />}
             <span className="feham-user-chip" title={user?.email || user?.name}>
               <span className="feham-user-avatar" aria-hidden="true">{initials(user?.name)}</span>
               <span className="truncate">{user?.name || 'Account'}</span>

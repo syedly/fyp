@@ -28,6 +28,7 @@ const courseworkRoutes = require('./routes/coursework');
 const settingsRoutes = require('./routes/settings');
 const examRoutes = require('./routes/exams');
 const financeRoutes = require('./routes/finance');
+const communicationRoutes = require('./routes/communication');
 
 const app = express();
 
@@ -77,6 +78,7 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/exams', examRoutes);
 app.use('/api/finance', financeRoutes);
 app.use('/api', courseworkRoutes);
+app.use('/api', communicationRoutes);
 
 app.use(errorHandler);
 

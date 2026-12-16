@@ -7,6 +7,7 @@ import { EmptyState, ErrorState, LiveBadge, LoadingState, PageNav, formatDate } 
 import { toYouTubeEmbedUrl } from '../lib/youtube';
 import TeacherCourseDashboard from './TeacherCourseDashboard';
 import { AnnouncementsPanel, AssignmentsPanel, AttendanceSummaryPanel, MaterialsPanel } from '../components/course/Coursework';
+import ForumPanel from '../components/course/Forum';
 
 const EMPTY_LECTURE = { title: '', type: 'video', contentUrl: '', richTextBody: '' };
 
@@ -331,7 +332,7 @@ export default function CourseDetail() {
     </section>
   );
 
-  const STUDENT_TABS = [['learn', 'Lectures & quizzes'], ['materials', 'Materials'], ['assignments', 'Assignments'], ['announcements', 'Announcements'], ['attendance', 'My attendance']];
+  const STUDENT_TABS = [['learn', 'Lectures & quizzes'], ['materials', 'Materials'], ['assignments', 'Assignments'], ['announcements', 'Announcements'], ['forum', 'Discussion'], ['attendance', 'My attendance']];
   const TABS = [['lectures', 'Lectures'], ['quizzes', 'Quizzes'], ['roster', 'Roster'], ['attendance', 'Attendance']];
 
   return (
@@ -386,6 +387,7 @@ export default function CourseDetail() {
             {studentTab === 'materials' && <MaterialsPanel courseId={id} isOwner={false} />}
             {studentTab === 'assignments' && <AssignmentsPanel courseId={id} isOwner={false} />}
             {studentTab === 'announcements' && <AnnouncementsPanel courseId={id} isOwner={false} />}
+            {studentTab === 'forum' && <ForumPanel courseId={id} />}
             {studentTab === 'attendance' && <AttendanceSummaryPanel courseId={id} isOwner={false} />}
           </>
         )}

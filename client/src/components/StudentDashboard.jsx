@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  AlertTriangle, BookOpen, ClipboardCheck, Compass, Flame, GraduationCap, ShoppingBag, Timer, Trophy, Wallet,
+  AlertTriangle, BookOpen, ClipboardCheck, Compass, Flame, GraduationCap, Inbox, Megaphone, MessageSquare, ShoppingBag, Timer, Trophy, Wallet,
 } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -38,6 +38,9 @@ export default function StudentDashboard() {
     { to: '/quizzes', label: 'My quizzes', icon: <BookOpen className="w-4 h-4" /> },
     { to: '/student/exams', label: 'Exams & Results', icon: <GraduationCap className="w-4 h-4" /> },
     { to: '/student/fees', label: 'Fee Records', icon: <Wallet className="w-4 h-4" /> },
+    { to: '/announcements', label: 'Announcements', icon: <Megaphone className="w-4 h-4" /> },
+    { to: '/messages', label: 'Messages', icon: <MessageSquare className="w-4 h-4" /> },
+    { to: '/student/applications', label: 'Applications', icon: <Inbox className="w-4 h-4" /> },
     { to: '/marketplace', label: 'Marketplace', icon: <ShoppingBag className="w-4 h-4" /> },
     { to: '/leaderboard', label: 'Leaderboard', icon: <Trophy className="w-4 h-4" /> },
   ];
