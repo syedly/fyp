@@ -73,6 +73,10 @@ import {
 } from './pages/admin/AdminUsersManage';
 import AdminAuditLogsPage from './pages/admin/AdminAuditLogs';
 import AdminCurriculumPage from './pages/admin/AdminCurriculum';
+import { AdminClassroomsPage, AdminTimetablePage } from './pages/admin/AdminTimetable';
+import AdminMakeupPage from './pages/admin/AdminMakeup';
+import { TeacherOfficialTimetablePage, TeacherSyllabusPage, TeacherMakeupPage } from './pages/TeacherAcademics';
+import { StudentTimetablePage, StudentSyllabusPage } from './pages/StudentTimetable';
 import AdminExamsPage from './pages/admin/AdminExams';
 import TeacherExamsPage from './pages/TeacherExams';
 import StudentExamsPage from './pages/StudentExams';
@@ -145,6 +149,9 @@ const PAGE_TITLES = [
   [/^\/admin\/sessions$/, 'Sessions & Semesters'],
   [/^\/admin\/sections$/, 'Class Sections'],
   [/^\/admin\/curriculum$/, 'Curriculum'],
+  [/^\/admin\/timetable$/, 'Timetable'],
+  [/^\/admin\/classrooms$/, 'Classrooms'],
+  [/^\/admin\/makeup$/, 'Makeup Classes'],
   [/^\/admin\/offerings$/, 'Course Offerings'],
   [/^\/admin\/allocation$/, 'Course Allocation'],
   [/^\/admin\/enrollment$/, 'Course Enrollment'],
@@ -221,10 +228,15 @@ function AppRoutes() {
         <Route path="/teacher/attendance" element={<ProtectedRoute roles={['Teacher']}><TeacherAttendanceHubPage /></ProtectedRoute>} />
         <Route path="/teacher/lessons" element={<ProtectedRoute roles={['Teacher']}><TeacherLessonsPage /></ProtectedRoute>} />
         <Route path="/teacher/gradebook" element={<ProtectedRoute roles={['Teacher']}><TeacherGradebookHubPage /></ProtectedRoute>} />
-        <Route path="/teacher/timetable" element={<ProtectedRoute roles={['Teacher']}><TeacherTimetablePage /></ProtectedRoute>} />
+        <Route path="/teacher/timetable" element={<ProtectedRoute roles={['Teacher']}><TeacherOfficialTimetablePage /></ProtectedRoute>} />
+        <Route path="/teacher/timetable/personal" element={<ProtectedRoute roles={['Teacher']}><TeacherTimetablePage /></ProtectedRoute>} />
+        <Route path="/teacher/syllabus" element={<ProtectedRoute roles={['Teacher']}><TeacherSyllabusPage /></ProtectedRoute>} />
+        <Route path="/teacher/makeup" element={<ProtectedRoute roles={['Teacher']}><TeacherMakeupPage /></ProtectedRoute>} />
         <Route path="/teacher/leave" element={<ProtectedRoute roles={['Teacher']}><TeacherLeavePage /></ProtectedRoute>} />
         <Route path="/teacher/exams" element={<ProtectedRoute roles={['Teacher']}><TeacherExamsPage /></ProtectedRoute>} />
         <Route path="/student/exams" element={<ProtectedRoute roles={['Student']}><StudentExamsPage /></ProtectedRoute>} />
+        <Route path="/student/timetable" element={<ProtectedRoute roles={['Student']}><StudentTimetablePage /></ProtectedRoute>} />
+        <Route path="/student/syllabus" element={<ProtectedRoute roles={['Student']}><StudentSyllabusPage /></ProtectedRoute>} />
         <Route path="/student/fees" element={<ProtectedRoute roles={['Student']}><StudentFeesPage /></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
@@ -239,6 +251,9 @@ function AppRoutes() {
         <Route path="/admin/departments" element={<AdminRoute path="/admin/departments"><AdminDepartmentsPage /></AdminRoute>} />
         <Route path="/admin/programs" element={<AdminRoute path="/admin/programs"><AdminProgramsManagePage /></AdminRoute>} />
         <Route path="/admin/curriculum" element={<AdminRoute path="/admin/curriculum"><AdminCurriculumPage /></AdminRoute>} />
+        <Route path="/admin/timetable" element={<AdminRoute path="/admin/timetable"><AdminTimetablePage /></AdminRoute>} />
+        <Route path="/admin/classrooms" element={<AdminRoute path="/admin/classrooms"><AdminClassroomsPage /></AdminRoute>} />
+        <Route path="/admin/makeup" element={<AdminRoute path="/admin/makeup"><AdminMakeupPage /></AdminRoute>} />
         <Route path="/admin/courses" element={<AdminRoute path="/admin/courses"><AdminCatalogCoursesPage /></AdminRoute>} />
         <Route path="/admin/courses/archived" element={<AdminRoute path="/admin/courses"><AdminArchivedCoursesPage /></AdminRoute>} />
         <Route path="/admin/courses/:id" element={<AdminRoute path="/admin/courses"><AdminCatalogCourseDetailPage /></AdminRoute>} />

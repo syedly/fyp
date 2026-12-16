@@ -35,6 +35,9 @@ const hrRoutes = require('./routes/hr');
 const itRoutes = require('./routes/it');
 const reportRoutes = require('./routes/reports');
 const dashboardRoutes = require('./routes/dashboard');
+const timetableRoutes = require('./routes/timetable');
+const makeupRoutes = require('./routes/makeup');
+const syllabusRoutes = require('./routes/syllabus');
 
 const app = express();
 
@@ -89,6 +92,9 @@ app.use('/api/hr', hrRoutes);
 app.use('/api/it', itRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/timetable', timetableRoutes);
+app.use('/api/makeup', makeupRoutes);
+app.use('/api/syllabus', syllabusRoutes);
 app.use('/api', courseworkRoutes);
 app.use('/api', communicationRoutes);
 

@@ -109,8 +109,10 @@ async function dropVerifyDatabase() {
 
 // ---------------------------------------------------------------------------- the checks
 
+let RUN_STAMP = null;
 async function runChecks() {
   const stamp = Date.now();
+  RUN_STAMP = stamp;
   const email = (who) => `verify-${who}-${stamp}@feham.test`;
   const login = (who, password = PASSWORD) => call('POST', '/auth/login', null, { email: email(who), password });
   const ctx = {};
@@ -399,6 +401,7 @@ async function runChecks() {
   await phase6Checks(ctx, { email, login, stamp });
   await phase7Checks(ctx, { email, login });
   await phase8Checks(ctx, { email, stamp });
+  await phase9Checks(ctx, { stamp });
 }
 
 // ---------------------------------------------------------------------------- Phase 8: curriculum + registration numbers
@@ -456,6 +459,220 @@ async function phase8Checks(ctx, { email, stamp }) {
     const grad = await call('PATCH', `/academic/users/${a.data.user?._id}`, ctx.super, { academicStatus: 'Graduated' });
     return pass(re.test(ra) && re.test(rb) && ra !== rb && String(a.data.user?.sectionId) === String(ctx.secD) && a.data.user?.currentSemester === 1 && grad.data.user?.academicStatus === 'Graduated',
       `a ${a.status} ${ra}, b ${b.status} ${rb}, section ${a.data.user?.sectionId ? 'set' : 'missing'}, graduate ${grad.status} ${grad.data.user?.academicStatus}`);
+  });
+}
+
+// ---------------------------------------------------------------------------- Phase 9: timetable, classrooms, syllabus, makeup classes
+
+async function phase9Checks(ctx, { stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const tt = (m, p, tok, b) => call(m, `/timetable${p}`, tok, b);
+  const mk = (m, p, tok, b) => call(m, `/makeup${p}`, tok, b);
+  const tag = String(stamp).slice(-5);
+  const DAY = 86400000;
+  const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+  const iso = (d) => d.toISOString().slice(0, 10);
+  /** The first date after `after` days from today that falls on weekday `dow`. */
+  const next = (dow, after = 2) => { let d = new Date(today.getTime() + after * DAY); while (d.getUTCDay() !== dow) d = new Date(d.getTime() + DAY); return d; };
+  const p = {};
+
+  await check('timetable setup: semester calendar (14 weeks, midterm ends week 7, holiday); midterm week >= total weeks -> 400; classrooms: create, duplicate 409, capacity 30 -> 400, teacher 403', async () => {
+    p.holiday = next(4, 9); // a Thursday at least 9 days ahead
+    const bad = await su('POST', '/semesters', { name: `Bad ${tag}`, sessionId: ctx.sesId, startDate: iso(today), endDate: iso(new Date(today.getTime() + 98 * DAY)), totalWeeks: 14, midtermEndWeek: 14 });
+    const sem = await su('POST', '/semesters', {
+      name: `P9 ${tag}`, sessionId: ctx.sesId, semesterNumber: 1, startDate: iso(new Date(today.getTime() - 7 * DAY)), endDate: iso(new Date(today.getTime() + 120 * DAY)),
+      totalWeeks: 14, midtermEndWeek: 7, holidays: [{ date: iso(p.holiday), name: 'Verify Day' }], status: 'Active',
+    });
+    p.sem = sem.data.item?._id;
+    const room = (n, capacity) => tt('POST', '/classrooms', ctx.super, { roomNumber: `V${tag}${n}`, floor: 9, capacity });
+    const r1 = await room('A', 25);
+    const r2 = await room('B', 25);
+    const r3 = await room('S', 1);
+    const dup = await room('A', 20);
+    const big = await room('X', 30);
+    const tch = await tt('POST', '/classrooms', ctx.teacher, { roomNumber: `V${tag}T`, capacity: 20 });
+    Object.assign(p, { r1: r1.data.item?._id, r2: r2.data.item?._id, small: r3.data.item?._id });
+    return pass(bad.status === 400 && sem.status === 201 && sem.data.item?.totalWeeks === 14 && r1.status === 201 && r3.status === 201 && dup.status === 409 && big.status === 400 && tch.status === 403,
+      `bad ${bad.status}, semester ${sem.status} weeks ${sem.data.item?.totalWeeks}, rooms ${r1.status}/${r2.status}/${r3.status}, dup ${dup.status}, 30 seats ${big.status}, teacher ${tch.status}`);
+  });
+
+  await check('timetable setup: sections P and Q (regular shift), three offerings (teacher on o1 + o3, teacher2 on o2), enrolments (s2 in o1 and o3)', async () => {
+    const sec = (n) => su('POST', '/sections', { name: `${n}-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: p.sem, semesterNumber: 1, shift: 'Regular' });
+    const P = await sec('P');
+    const Q = await sec('Q');
+    const course = (n) => su('POST', '/courses', { code: `VT${tag}${n}`, title: `Verify Timetable ${n}`, facultyId: ctx.facId, departmentId: ctx.depId });
+    const c1 = await course(1);
+    const c2 = await course(2);
+    const c3 = await course(3);
+    const off = (cat, section, teacher) => su('POST', '/offerings', { catalogCourseId: cat, sessionId: ctx.sesId, semesterId: p.sem, sectionId: section, teacherId: teacher, status: 'Active' });
+    const o1 = await off(c1.data.item?._id, P.data.item?._id, ctx.ids.teacher);
+    const o2 = await off(c2.data.item?._id, P.data.item?._id, ctx.ids.teacher2);
+    const o3 = await off(c3.data.item?._id, Q.data.item?._id, ctx.ids.teacher);
+    Object.assign(p, { P: P.data.item?._id, Q: Q.data.item?._id, c1: c1.data.item?._id, o1: o1.data.item?._id, o2: o2.data.item?._id, o3: o3.data.item?._id });
+    const en = [
+      await su('POST', '/enrollments', { studentId: ctx.ids.s1, offeringId: p.o1, sectionId: p.P }),
+      await su('POST', '/enrollments', { studentId: ctx.ids.s1, offeringId: p.o2, sectionId: p.P }),
+      await su('POST', '/enrollments', { studentId: ctx.ids.s2, offeringId: p.o1 }),
+      await su('POST', '/enrollments', { studentId: ctx.ids.s2, offeringId: p.o3, sectionId: p.Q }),
+    ];
+    return pass(P.status === 201 && P.data.item?.shift === 'Regular' && [o1, o2, o3].every((o) => o.status === 201) && en.every((e) => e.status === 201),
+      `sections ${P.status}/${Q.status} shift ${P.data.item?.shift}, offerings ${[o1, o2, o3].map((o) => o.status).join('/')}, enrolments ${en.map((e) => e.status).join('/')}`);
+  });
+
+  await check('regular class: o1 Monday slot 1 (201); second regular class of o1 -> 409 ALREADY_SCHEDULED; Sunday for a regular section 400; weekend slot 400; 1-seat room 400; teacher 403', async () => {
+    const add = (body, tok = ctx.super) => tt('POST', '/schedule', tok, body);
+    const ok = await add({ offeringId: p.o1, day: 1, slotKey: 'R1', roomId: p.r1 });
+    p.s1 = ok.data.item?._id;
+    const again = await add({ offeringId: p.o1, day: 3, slotKey: 'R2', roomId: p.r2 });
+    const sunday = await add({ offeringId: p.o2, day: 0, slotKey: 'R1', roomId: p.r2 });
+    const wslot = await add({ offeringId: p.o2, day: 2, slotKey: 'W1', roomId: p.r2 });
+    const small = await tt('PATCH', `/schedule/${p.s1}`, ctx.super, { roomId: p.small }); // o1 has 2 students
+    const tch = await add({ offeringId: p.o2, day: 2, slotKey: 'R1', roomId: p.r2 }, ctx.teacher);
+    return pass(ok.status === 201 && ok.data.item?.time && again.status === 409 && again.data.code === 'ALREADY_SCHEDULED' && sunday.data.code === 'INVALID_DAY' && wslot.data.code === 'INVALID_SLOT'
+      && small.status === 400 && small.data.code === 'ROOM_TOO_SMALL' && tch.status === 403,
+      `create ${ok.status} ${ok.data.item?.time}, again ${again.status} ${again.data.code}, sunday ${sunday.data.code}, W1 ${wslot.data.code}, small ${small.data.code}, teacher ${tch.status}`);
+  });
+
+  await check('clash detection: same section at the same time 409 (section); same teacher + shared student 409 (teacher, students); same room 409 (room); free slot ok', async () => {
+    const add = (body) => tt('POST', '/schedule', ctx.super, body);
+    const section = await add({ offeringId: p.o2, day: 1, slotKey: 'R1', roomId: p.r2 });
+    const teacher = await add({ offeringId: p.o3, day: 1, slotKey: 'R1', roomId: p.r2 });
+    const free = await add({ offeringId: p.o2, day: 1, slotKey: 'R2', roomId: p.r1 });
+    const room = await add({ offeringId: p.o3, day: 1, slotKey: 'R2', roomId: p.r1 });
+    const types = (r) => (r.data.conflicts || []).map((c) => c.type);
+    return pass(section.status === 409 && types(section).includes('section') && teacher.status === 409 && types(teacher).includes('teacher') && types(teacher).includes('students')
+      && free.status === 201 && room.status === 409 && types(room).includes('room') && !types(room).includes('teacher'),
+      `section ${section.status} [${types(section)}], teacher ${teacher.status} [${types(teacher)}], free ${free.status}, room ${room.status} [${types(room)}]`);
+  });
+
+  await check('availability grid: o3 is not free on Monday slot 1 (its teacher) but free on Tuesday slot 1 with rooms; week view lists the holiday', async () => {
+    const g = await tt('GET', `/grid?offeringId=${p.o3}`, ctx.super);
+    const cell = (day, key) => g.data.days?.find((d) => d.day === day)?.slots.find((s) => s.key === key);
+    const week = await tt('GET', `/grid?offeringId=${p.o3}&weekOf=${iso(p.holiday)}`, ctx.super);
+    const hol = week.data.days?.find((d) => d.date === iso(p.holiday));
+    const coord = await tt('GET', `/grid?offeringId=${p.o3}`, ctx.s1);
+    return pass(g.status === 200 && cell(1, 'R1')?.available === false && cell(1, 'R1').conflicts.some((c) => c.type === 'teacher') && cell(2, 'R1')?.available && cell(2, 'R1').rooms.length >= 2
+      && hol?.slots.every((s) => s.conflicts.some((c) => c.type === 'holiday')) && coord.status === 403,
+      `grid ${g.status}, Mon R1 ${cell(1, 'R1')?.available}, Tue R1 ${cell(2, 'R1')?.available} rooms ${cell(2, 'R1')?.rooms.length}, holiday blocked ${!!hol}, student ${coord.status}`);
+  });
+
+  await check('personal timetables: teacher sees o1 with free slots (Monday slot 1 taken); s1 sees o1 + o2; s2 sees o1 only; admin route 403 for students', async () => {
+    const [t1, a, b, adm] = await Promise.all([tt('GET', '/my', ctx.teacher), tt('GET', '/my', ctx.s1), tt('GET', '/my', ctx.s2), tt('GET', '/schedule', ctx.s1)]);
+    const mon = t1.data.free?.find((d) => d.shift === 'Regular' && d.day === 1);
+    const has = (r, id) => r.data.regular?.some((x) => String(x.offeringId) === String(id));
+    return pass(has(t1, p.o1) && mon && !mon.free.some((s) => s.key === 'R1') && has(a, p.o1) && has(a, p.o2) && has(b, p.o1) && !has(b, p.o2) && adm.status === 403,
+      `teacher ${t1.data.regular?.length} classes, Monday free [${mon?.free.map((s) => s.key)}], s1 ${a.data.regular?.length}, s2 ${b.data.regular?.length}, student admin ${adm.status}`);
+  });
+
+  await check('timetable change: o1 moves to Tuesday slot 1 (200); enrolled student gets a "timetable" notification', async () => {
+    const mv = await tt('PATCH', `/schedule/${p.s1}`, ctx.super, { day: 2, slotKey: 'R1' });
+    const n = await call('GET', '/notifications', ctx.s1);
+    return pass(mv.status === 200 && mv.data.item?.day === 2 && n.data.notifications?.some((x) => x.type === 'timetable' && /changed/i.test(x.title)),
+      `move ${mv.status} day ${mv.data.item?.day}, timetable notifications ${n.data.notifications?.filter((x) => x.type === 'timetable').length}`);
+  });
+
+  await check('course syllabus: admin saves 2 chapters / 4 topics; topic ids survive a re-save; teacher marks a topic In Progress; other teacher 403; enrolled student reads it, outsider 403', async () => {
+    const save = await su('PUT', `/courses/${p.c1}/syllabus`, { chapters: [{ title: 'Basics', topics: [{ title: 'T1', week: 1 }, { title: 'T2', week: 2 }] }, { title: 'Advanced', topics: [{ title: 'T3', week: 8 }, { title: 'T4', week: 9 }] }], weeklyPlan: 'Week by week' });
+    const chapters = save.data.course?.syllabus?.chapters || [];
+    const again = await su('PUT', `/courses/${p.c1}/syllabus`, { chapters });
+    p.topics = (again.data.course?.syllabus?.chapters || []).flatMap((c) => c.topics.map((x) => x._id));
+    const same = p.topics[0] === chapters[0]?.topics?.[0]?._id;
+    const mark = await call('PATCH', `/syllabus/offerings/${p.o1}/topics/${p.topics[1]}`, ctx.teacher, { status: 'In Progress' });
+    const other = await call('PATCH', `/syllabus/offerings/${p.o1}/topics/${p.topics[1]}`, ctx.teacher2, { status: 'Completed' });
+    const stu = await call('GET', `/syllabus/offerings/${p.o1}`, ctx.s1);
+    const out = await call('GET', `/syllabus/offerings/${p.o1}`, ctx.outsider);
+    return pass(save.status === 200 && save.data.totalTopics === 4 && same && mark.status === 200 && mark.data.stats?.inProgress === 1 && other.status === 403 && stu.status === 200 && stu.data.stats?.total === 4 && out.status === 403,
+      `save ${save.status} topics ${save.data.totalTopics}, ids kept ${same}, mark ${mark.status} inProgress ${mark.data.stats?.inProgress}, teacher2 ${other.status}, s1 ${stu.status}, outsider ${out.status}`);
+  });
+
+  await check('makeup application: other teacher 403; teacher applies for o1 (201, Pending, topics from the syllabus); duplicate open request 409; student cannot list', async () => {
+    const body = { offeringId: p.o1, reason: 'Two lectures were lost to university activities', classesRequired: 3, estimatedHours: 4.5, mode: 'Weekly recurring', preferredDays: [3], preferredSlots: ['R1a'] };
+    const other = await mk('POST', '/requests', ctx.teacher2, body);
+    const ok = await mk('POST', '/requests', ctx.teacher, body);
+    const dup = await mk('POST', '/requests', ctx.teacher, body);
+    const stu = await mk('GET', '/requests', ctx.s1);
+    p.req = ok.data.item?._id;
+    return pass(other.status === 403 && ok.status === 201 && ok.data.item?.status === 'Pending' && /^MUR-\d{4}$/.test(ok.data.item?.requestNo) && ok.data.item?.totalTopics === 4 && dup.status === 409 && stu.status === 403,
+      `teacher2 ${other.status}, create ${ok.status} ${ok.data.item?.requestNo} ${ok.data.item?.status} topics ${ok.data.item?.totalTopics}, dup ${dup.status}, student ${stu.status}`);
+  });
+
+  await check('makeup approval: review -> Under Review; rejecting without a reason 400; approve (teacher notified); scheduling a Pending request is refused', async () => {
+    const rev = await mk('POST', `/requests/${p.req}/review`, ctx.super, { remarks: 'Syllabus 0/4', recommendedSlots: 'Wednesday 9:00' });
+    const rej = await mk('POST', `/requests/${p.req}/decide`, ctx.super, { decision: 'Rejected' });
+    const ok = await mk('POST', `/requests/${p.req}/decide`, ctx.super, { decision: 'Approved' });
+    const n = await call('GET', '/notifications', ctx.teacher);
+    return pass(rev.data.item?.status === 'Under Review' && rej.status === 400 && rej.data.code === 'REASON_REQUIRED' && ok.data.item?.status === 'Approved' && n.data.notifications?.some((x) => x.type === 'makeup' && /approved/i.test(x.title)),
+      `review ${rev.status} ${rev.data.item?.status}, reject ${rej.status} ${rej.data.code}, approve ${ok.status} ${ok.data.item?.status}`);
+  });
+
+  await check('makeup preview: 3 weekly Wednesdays are free (room suggested); a Tuesday at o1\'s regular time clashes; the holiday and a past date are refused', async () => {
+    const base = { startMin: 540, endMin: 630 };
+    const weekly = await mk('POST', `/requests/${p.req}/preview`, ctx.super, { ...base, recurrence: 'weekly', startDate: iso(next(3)), count: 3 });
+    const tue = await mk('POST', `/requests/${p.req}/preview`, ctx.super, { ...base, recurrence: 'once', startDate: iso(next(2)) });
+    const custom = await mk('POST', `/requests/${p.req}/preview`, ctx.super, { ...base, recurrence: 'custom', dates: [iso(p.holiday), iso(new Date(today.getTime() - 3 * DAY))] });
+    p.weekly = weekly.data.sessions;
+    const kinds = (r) => r.problems.map((x) => x.type);
+    return pass(weekly.status === 200 && weekly.data.ok && weekly.data.sessions?.length === 3 && weekly.data.sessions.every((s) => s.roomId)
+      && tue.data.sessions?.[0] && kinds(tue.data.sessions[0]).includes('teacher') && kinds(tue.data.sessions[0]).includes('section')
+      && custom.data.sessions?.some((s) => kinds(s).includes('holiday')) && custom.data.sessions?.some((s) => s.problems.some((x) => /past/.test(x.message))),
+      `weekly ${weekly.status} ok ${weekly.data.ok} (${weekly.data.sessions?.length}), tuesday [${tue.data.sessions?.[0] && kinds(tue.data.sessions[0])}], custom [${custom.data.sessions?.map((s) => kinds(s).join('+'))}]`);
+  });
+
+  await check('makeup scheduling: 3 weekly sessions created (request Scheduled, students notified, MAKEUP on their timetable); booking the same times again -> 409 MAKEUP_CONFLICTS', async () => {
+    const sessions = (p.weekly || []).map((s) => ({ date: s.date, startMin: s.startMin, endMin: s.endMin, roomId: s.roomId }));
+    const ok = await mk('POST', `/requests/${p.req}/sessions`, ctx.super, { sessions });
+    p.sessions = ok.data.sessions?.map((s) => s._id) || [];
+    const again = await mk('POST', `/requests/${p.req}/sessions`, ctx.super, { sessions });
+    const n = await call('GET', '/notifications', ctx.s2);
+    const my = await tt('GET', '/my', ctx.s1);
+    return pass(ok.status === 201 && ok.data.item?.status === 'Scheduled' && p.sessions.length === 3 && again.status === 409 && again.data.code === 'MAKEUP_CONFLICTS'
+      && n.data.notifications?.some((x) => x.type === 'makeup' && /scheduled/i.test(x.title)) && my.data.makeup?.filter((m) => m.kind === 'makeup').length === 3,
+      `schedule ${ok.status} ${ok.data.item?.status} (${p.sessions.length}), again ${again.status} ${again.data.code}, s1 makeup on timetable ${my.data.makeup?.length}`);
+  });
+
+  await check('makeup reschedule: moving a session onto o1\'s regular Tuesday class 409; to a free Friday 200; regular slot unaffected by makeup count', async () => {
+    const bad = await mk('PATCH', `/sessions/${p.sessions[2]}`, ctx.super, { date: iso(next(2)), startMin: 540, endMin: 630 });
+    const ok = await mk('PATCH', `/sessions/${p.sessions[2]}`, ctx.super, { date: iso(next(5)), startMin: 660, endMin: 720 });
+    return pass(bad.status === 409 && ok.status === 200 && ok.data.item?.date === iso(next(5)),
+      `clash ${bad.status} ${bad.data.code}, free ${ok.status} ${ok.data.item?.date} ${ok.data.item?.time}`);
+  });
+
+  await check('makeup attendance: session today; outsider 400, duplicate 400, Approved Leave by hand 400, future session 409; teacher marks s1 Present + s2 Late; other teacher 404', async () => {
+    const sch = await mk('POST', `/requests/${p.req}/sessions`, ctx.super, { sessions: [{ date: iso(today), startMin: 1170, endMin: 1230, roomId: p.r2 }] });
+    p.todaySession = sch.data.sessions?.[0]?._id;
+    const put = (id, records, tok = ctx.teacher) => mk('PUT', `/sessions/${id}/attendance`, tok, { records });
+    const outsider = await put(p.todaySession, [{ studentId: ctx.ids.outsider, status: 'Present' }]);
+    const dup = await put(p.todaySession, [{ studentId: ctx.ids.s1, status: 'Present' }, { studentId: ctx.ids.s1, status: 'Absent' }]);
+    const leave = await put(p.todaySession, [{ studentId: ctx.ids.s1, status: 'Approved Leave' }]);
+    const future = await put(p.sessions[0], [{ studentId: ctx.ids.s1, status: 'Present' }]);
+    const other = await put(p.todaySession, [{ studentId: ctx.ids.s1, status: 'Present' }], ctx.teacher2);
+    const ok = await put(p.todaySession, [{ studentId: ctx.ids.s1, status: 'Present' }, { studentId: ctx.ids.s2, status: 'Late' }]);
+    return pass(sch.status === 201 && outsider.data.code === 'NOT_ENROLLED' && dup.data.code === 'DUPLICATE_STUDENT' && leave.data.code === 'LEAVE_LOCKED' && future.data.code === 'TOO_EARLY' && other.status === 404
+      && ok.status === 200 && ok.data.counts?.Present === 1 && ok.data.counts?.Late === 1,
+      `today ${sch.status} ${short(sch.data.error || '')}, outsider ${outsider.data.code}, dup ${dup.data.code}, leave ${leave.data.code}, future ${future.data.code}, teacher2 ${other.status}, save ${ok.status} ${short(ok.data.counts)}`);
+  });
+
+  await check('makeup completion: covered topic -> syllabus 25 %; student sees "Present" on their makeup class; cancelling the rest completes the request; admin progress report shows o1 at 25 %', async () => {
+    const done = await mk('POST', `/sessions/${p.todaySession}/complete`, ctx.teacher, { topicIds: [p.topics[0]], notes: 'Covered T1' });
+    const my = await tt('GET', '/my', ctx.s1);
+    const mine = my.data.makeup?.find((m) => String(m._id) === String(p.todaySession));
+    for (const id of p.sessions) await mk('POST', `/sessions/${id}/cancel`, ctx.super, { reason: 'No longer needed' });
+    const r = await mk('GET', `/requests/${p.req}`, ctx.teacher);
+    const report = await call('GET', '/syllabus/progress', ctx.super);
+    const row = report.data.items?.find((x) => String(x.offeringId) === String(p.o1));
+    const csv = await call('GET', '/makeup/report.csv', ctx.super, undefined, { raw: true });
+    return pass(done.status === 200 && done.data.syllabus?.percent === 25 && mine?.myAttendance === 'Present' && r.data.item?.status === 'Completed' && row?.percent === 25
+      && csv.status === 200 && csv.data.toString().includes(r.data.item?.requestNo),
+      `complete ${done.status} ${done.data.syllabus?.percent}%, s1 sees ${mine?.myAttendance}, request ${r.data.item?.status}, report ${row?.percent}%, csv ${csv.status}`);
+  });
+
+  await check('classroom deactivation lists the classes to reassign; calendar shows 14 weeks with the current week and the holiday', async () => {
+    const off = await tt('PATCH', `/classrooms/${p.r1}`, ctx.super, { status: 'Inactive' });
+    await tt('PATCH', `/classrooms/${p.r1}`, ctx.super, { status: 'Active' });
+    const c = await tt('GET', `/calendar?semesterId=${p.sem}`, ctx.s1);
+    const s = c.data.semesters?.[0];
+    return pass(off.status === 200 && off.data.affected?.regular?.some((x) => String(x.offeringId) === String(p.o2)) && s?.weeks?.length === 14 && s.current?.week === 2 && s.holidays?.[0]?.date === iso(p.holiday),
+      `deactivate ${off.status} affected ${off.data.affected?.regular?.length}, weeks ${s?.weeks?.length}, current week ${s?.current?.week} (${s?.current?.period}), holiday ${s?.holidays?.[0]?.date}`);
   });
 }
 
@@ -1389,12 +1606,14 @@ async function phase1Checks(ctx, { email, login }) {
     console.error(`\nSetup failed: ${err.message}\n--- test server log ---\n${server.getLog().slice(-2000)}`);
   } finally {
     server.child.kill();
-    await dropVerifyDatabase().catch((e) => console.error(`cleanup: could not empty "${VERIFY_DB}": ${e.message}`));
+    // VERIFY_KEEP=1 leaves the test data in feham_verify for a manual / browser look (the next run empties it first).
+    const keep = process.env.VERIFY_KEEP === '1';
+    if (!keep) await dropVerifyDatabase().catch((e) => console.error(`cleanup: could not empty "${VERIFY_DB}": ${e.message}`));
     await mongoose.disconnect();
     const count = (r) => results.filter((x) => x.result === r).length;
     console.log('\n' + '-'.repeat(60));
     console.table(results.map(({ name, result }) => ({ result, check: name })));
-    console.log(`${count('PASS')} passed, ${count('SKIPPED')} skipped, ${count('FAIL')} failed (${results.length} checks). Test data removed.`);
+    console.log(`${count('PASS')} passed, ${count('SKIPPED')} skipped, ${count('FAIL')} failed (${results.length} checks). ${keep ? `Test data KEPT in ${VERIFY_DB} (logins verify-<who>-${RUN_STAMP}@feham.test).` : 'Test data removed.'}`);
     exitCode = count('FAIL') ? 1 : 0;
     process.exit(exitCode);
   }

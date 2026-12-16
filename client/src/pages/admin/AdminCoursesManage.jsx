@@ -6,6 +6,7 @@ import {
   ErrorState, LoadingState,
 } from '../../components/admin/AcademicUI';
 import * as api from '../../lib/academicStore';
+import SyllabusEditor from '../../components/admin/SyllabusEditor';
 
 const emptyCourse = () => ({
   code: '',
@@ -463,6 +464,7 @@ export function AdminCatalogCourseDetailPage() {
           <p><strong>Prerequisites:</strong> {c.prerequisites.map((p) => p.code).join(', ')}</p>
         )}
       </div>
+      <SyllabusEditor courseId={c._id} />
     </AcademicShell>
   );
 }

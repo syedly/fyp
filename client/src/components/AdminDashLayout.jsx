@@ -35,6 +35,9 @@ import {
   Briefcase,
   LifeBuoy,
   FileSignature,
+  CalendarClock,
+  DoorOpen,
+  CalendarPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
@@ -83,6 +86,14 @@ const NAV_SECTIONS = [
       { to: '/admin/departments', label: 'Departments', icon: School },
       { to: '/admin/programs', label: 'Degree Programs', icon: GraduationCap },
       { to: '/admin/curriculum', label: 'Curriculum', icon: BookOpen },
+    ],
+  },
+  {
+    title: 'Timetable & Classes',
+    items: [
+      { to: '/admin/timetable', label: 'Timetable', icon: CalendarClock },
+      { to: '/admin/classrooms', label: 'Classrooms', icon: DoorOpen },
+      { to: '/admin/makeup', label: 'Makeup Classes', icon: CalendarPlus },
     ],
   },
   {

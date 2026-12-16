@@ -35,6 +35,7 @@ async function getSettings() {
   return out;
 }
 
-const cachedSettings = () => cached;
+/** The last settings read; loads them the first time (right after a restart nothing is cached yet). Returns a value or a promise. */
+const cachedSettings = () => cached || getSettings();
 
 module.exports = { getSettings, cachedSettings, DEFAULTS, DEFAULT_GRADING_SCALE, DEFAULT_PASSWORD_POLICY };

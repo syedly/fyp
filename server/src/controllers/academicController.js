@@ -512,6 +512,18 @@ async function listSemesters(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/** Academic-calendar fields of a semester body (only those present). */
+function calendarFields(body) {
+  const out = {};
+  if (body.totalWeeks != null && body.totalWeeks !== '') out.totalWeeks = Number(body.totalWeeks);
+  if (body.midtermEndWeek != null && body.midtermEndWeek !== '') out.midtermEndWeek = Number(body.midtermEndWeek);
+  for (const k of ['midtermExamStart', 'midtermExamEnd', 'finalExamStart', 'finalExamEnd']) if (body[k] !== undefined) out[k] = body[k] ? new Date(body[k]) : null;
+  for (const k of ['holidays', 'prepDays']) {
+    if (Array.isArray(body[k])) out[k] = body[k].filter((h) => h && h.date).map((h) => ({ date: new Date(`${String(h.date).slice(0, 10)}T00:00:00.000Z`), ...(h.name ? { name: String(h.name).trim() } : {}) }));
+  }
+  return out;
+}
+
 async function createSemester(req, res, next) {
   try {
     const {
@@ -520,6 +532,8 @@ async function createSemester(req, res, next) {
     if (!name?.trim() || !sessionId || !startDate || !endDate) {
       return res.status(400).json({ error: 'Name, session, and dates are required' });
     }
+    const cal = calendarFields(req.body || {});
+    if ((cal.midtermEndWeek || 7) >= (cal.totalWeeks || 14)) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
     const semesterId = await nextSimpleId(Semester, 'semesterId', 'SEM');
     const item = await Semester.create({
       semesterId,
@@ -531,6 +545,7 @@ async function createSemester(req, res, next) {
       registrationStart: registrationStart ? new Date(registrationStart) : null,
       registrationEnd: registrationEnd ? new Date(registrationEnd) : null,
       status: status || 'Upcoming',
+      ...calendarFields(req.body || {}),
     });
     const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
     res.status(201).json({ item: populated });
@@ -554,6 +569,9 @@ async function updateSemester(req, res, next) {
       item.registrationEnd = body.registrationEnd ? new Date(body.registrationEnd) : null;
     }
     if (body.status) item.status = body.status;
+    Object.assign(item, calendarFields(body));
+    if (item.midtermEndWeek >= item.totalWeeks) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
+    if (item.endDate < item.startDate) return res.status(400).json({ error: 'The semester must end after it starts', code: 'VALIDATION_ERROR' });
     await item.save();
     const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
     res.json({ item: populated });
@@ -595,7 +613,7 @@ async function listSections(req, res, next) {
 
 async function createSection(req, res, next) {
   try {
-    const { name, programId, sessionId, semesterId, maxCapacity, status, semesterNumber } = req.body || {};
+    const { name, programId, sessionId, semesterId, maxCapacity, status, semesterNumber, shift } = req.body || {};
     if (!name?.trim() || !programId || !sessionId || !semesterId) {
       return res.status(400).json({ error: 'Name, program, session, and semester are required' });
     }
@@ -608,6 +626,7 @@ async function createSection(req, res, next) {
       semesterId,
       maxCapacity: Number(maxCapacity) || 50,
       semesterNumber: Number(semesterNumber) || 1,
+      shift: shift || 'Regular',
       status: status || 'Active',
     });
     const populated = await ClassSection.findById(item._id)
@@ -633,6 +652,7 @@ async function updateSection(req, res, next) {
     if (body.semesterId) item.semesterId = body.semesterId;
     if (body.maxCapacity != null) item.maxCapacity = Number(body.maxCapacity) || 50;
     if (body.semesterNumber != null) item.semesterNumber = Number(body.semesterNumber) || 1;
+    if (body.shift) item.shift = body.shift;
     if (body.status) item.status = body.status;
     await item.save();
     const populated = await ClassSection.findById(item._id)
@@ -1061,7 +1081,7 @@ async function academicLookups(req, res, next) {
       DegreeProgram.find({ status: 'Active' }).select('name code departmentId programId').sort({ name: 1 }).lean(),
       AcademicSession.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId').sort({ startDate: -1 }).lean(),
       Semester.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId semesterId').sort({ startDate: -1 }).lean(),
-      ClassSection.find({ status: 'Active' }).select('name programId sessionId semesterId sectionId semesterNumber').sort({ name: 1 }).lean(),
+      ClassSection.find({ status: 'Active' }).select('name programId sessionId semesterId sectionId semesterNumber shift').sort({ name: 1 }).lean(),
       User.find({ role: 'Teacher', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
       User.find({ role: 'Student', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
       CatalogCourse.find({ status: 'Active' }).select('code title courseId departmentId facultyId creditHours').sort({ code: 1 }).lean(),

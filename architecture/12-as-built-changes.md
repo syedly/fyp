@@ -120,6 +120,19 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## Spec v2 — P9: calendar, classrooms, timetable, syllabus, makeup classes (16 Dec 2026)
+
+| Area | Built | Why |
+|---|---|---|
+| Calendar | `Semester` gains `totalWeeks` (14), `midtermEndWeek` (7), midterm/final exam dates, `holidays[]`, `prepDays[]`. `GET /timetable/calendar` gives the current week and period. | Spec: 14-week semester set by the Super Admin. |
+| Classrooms | New `classrooms` collection (`roomNumber`, `building`, `floor`, `capacity` ≤ 25, `status`, `facilities`). Seeded deterministically (50 rooms, 1C1–5C10). A room can't shrink below a booked class; deactivating returns the affected classes for reassignment. | Spec's classroom module and numbering. |
+| Shifts | `constants/timetable.js`; `ClassSection.shift` Regular / Weekend. Makeup classes may use a full slot or either half around the break. | Spec timings. |
+| Official timetable | `ClassSchedule`, one per offering (unique index = max one regular class per subject per week). Teachers and sections are read from the offering, so reallocations follow automatically. Clashes are found by `services/timetable.js` (teacher, section, students enrolled in both, room) for weekly and date-specific bookings. Separate from the old personal `TeacherTimetable` page, which stays at `/teacher/timetable/personal`. | "Teachers cannot add to the official timetable"; the personal planner is kept, not rewritten. |
+| Syllabus | `CatalogCourse.syllabus` (chapters → topics, weekly plan, practical work); per-offering `SyllabusProgress` rows (status, optional makeup session). | Topics are per course, progress per class taught. |
+| Makeup | `MakeupRequest` (`MUR-NNNN`, status history, coordinator review, admin decision) and `MakeupSession` (date, time, room, attendance, topics covered). Permissions `admin.makeup.view/approve/schedule`, `dept.makeup.review`, plus timetable/classroom/syllabus rights added to the Coordination and Academic presets. | Spec's makeup workflow; approval and scheduling can be given to different offices. |
+| Attendance | Makeup attendance is stored on the session and folded into the student's overall attendance. "Approved Leave" can't be set by hand yet; it will come from approved leave in P10. | No duplicate records; leave integration belongs to P10. |
+| Fix | `services/settings.js` `cachedSettings()` fetched nothing on a cold start, so dashboards returned 500 after a restart; it now loads the settings. | Found in the browser walkthrough. |
+
 ## Spec v2 — P8: academic structure, curriculum, registration numbers (16 Dec 2026)
 
 From the owner's second spec ("Feham LMS – functions and features" + the faculty/department/course list).

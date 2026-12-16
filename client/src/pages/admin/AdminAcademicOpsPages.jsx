@@ -23,6 +23,17 @@ function useCrudList(loader) {
   return { items, loading, error, load };
 }
 
+/** Holidays / prep days <-> "YYYY-MM-DD Name" lines. */
+function daysText(list) {
+  return (list || []).map((h) => `${dateInput(h.date)} ${h.name || ''}`.trim()).join('\n');
+}
+function parseDays(text) {
+  return String(text || '').split('\n').map((line) => line.trim()).filter(Boolean).map((line) => {
+    const [date, ...name] = line.split(/\s+/);
+    return { date, name: name.join(' ') || undefined };
+  }).filter((h) => /^\d{4}-\d{2}-\d{2}$/.test(h.date));
+}
+
 function dateInput(v) {
   if (!v) return '';
   const d = new Date(v);
@@ -65,6 +76,14 @@ export function AdminSessionsManagePage() {
         endDate: dateInput(row.endDate),
         registrationStart: dateInput(row.registrationStart),
         registrationEnd: dateInput(row.registrationEnd),
+        totalWeeks: row.totalWeeks || 14,
+        midtermEndWeek: row.midtermEndWeek || 7,
+        midtermExamStart: dateInput(row.midtermExamStart),
+        midtermExamEnd: dateInput(row.midtermExamEnd),
+        finalExamStart: dateInput(row.finalExamStart),
+        finalExamEnd: dateInput(row.finalExamEnd),
+        holidaysText: daysText(row.holidays),
+        prepText: daysText(row.prepDays),
         status: row.status,
       }
       : {
@@ -75,6 +94,10 @@ export function AdminSessionsManagePage() {
         endDate: '',
         registrationStart: '',
         registrationEnd: '',
+        totalWeeks: 14,
+        midtermEndWeek: 7,
+        holidaysText: '',
+        prepText: '',
         status: 'Upcoming',
       });
   }
@@ -88,8 +111,10 @@ export function AdminSessionsManagePage() {
         else await api.updateSession(editing.row._id, form);
         sessions.load();
       } else {
-        if (editing.row === 'new') await api.createSemester(form);
-        else await api.updateSemester(editing.row._id, form);
+        const { holidaysText, prepText, ...rest } = form;
+        const body = { ...rest, holidays: parseDays(holidaysText), prepDays: parseDays(prepText) };
+        if (editing.row === 'new') await api.createSemester(body);
+        else await api.updateSemester(editing.row._id, body);
         semesters.load();
       }
       flash('Saved');
@@ -218,6 +243,30 @@ export function AdminSessionsManagePage() {
                   <Field label="Registration end">
                     <input className="feham-field" type="date" value={form.registrationEnd || ''} onChange={(e) => setForm({ ...form, registrationEnd: e.target.value })} />
                   </Field>
+                  <Field label="Academic weeks (default 14)">
+                    <input className="feham-field" type="number" min="1" max="30" value={form.totalWeeks || 14} onChange={(e) => setForm({ ...form, totalWeeks: e.target.value })} />
+                  </Field>
+                  <Field label="Midterm period ends after week">
+                    <input className="feham-field" type="number" min="1" max="29" value={form.midtermEndWeek || 7} onChange={(e) => setForm({ ...form, midtermEndWeek: e.target.value })} />
+                  </Field>
+                  <Field label="Midterm exams from">
+                    <input className="feham-field" type="date" value={form.midtermExamStart || ''} onChange={(e) => setForm({ ...form, midtermExamStart: e.target.value })} />
+                  </Field>
+                  <Field label="Midterm exams to">
+                    <input className="feham-field" type="date" value={form.midtermExamEnd || ''} onChange={(e) => setForm({ ...form, midtermExamEnd: e.target.value })} />
+                  </Field>
+                  <Field label="Final exams from">
+                    <input className="feham-field" type="date" value={form.finalExamStart || ''} onChange={(e) => setForm({ ...form, finalExamStart: e.target.value })} />
+                  </Field>
+                  <Field label="Final exams to">
+                    <input className="feham-field" type="date" value={form.finalExamEnd || ''} onChange={(e) => setForm({ ...form, finalExamEnd: e.target.value })} />
+                  </Field>
+                  <Field label="University holidays (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
+                    <textarea className="feham-field" rows={3} value={form.holidaysText || ''} onChange={(e) => setForm({ ...form, holidaysText: e.target.value })} placeholder="2027-03-23 Pakistan Day" />
+                  </Field>
+                  <Field label="Exam preparation days (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
+                    <textarea className="feham-field" rows={2} value={form.prepText || ''} onChange={(e) => setForm({ ...form, prepText: e.target.value })} placeholder="2027-02-20 Midterm preparation" />
+                  </Field>
                 </>
               )}
               <Field label="Start date" required>
@@ -264,7 +313,8 @@ export function AdminSectionsPage() {
         sessionId: selectValue(row.sessionId),
         semesterId: selectValue(row.semesterId),
         semesterNumber: row.semesterNumber || 1,
-        maxCapacity: row.maxCapacity || 50,
+        shift: row.shift || 'Regular',
+        maxCapacity: row.maxCapacity || 25,
         status: row.status,
       }
       : {
@@ -273,7 +323,8 @@ export function AdminSectionsPage() {
         sessionId: lookups.sessions?.[0]?._id || '',
         semesterId: lookups.semesters?.[0]?._id || '',
         semesterNumber: 1,
-        maxCapacity: 50,
+        shift: 'Regular',
+        maxCapacity: 25,
         status: 'Active',
       });
   }
@@ -309,6 +360,7 @@ export function AdminSectionsPage() {
           { key: 'session', label: 'Session', render: (r) => labelOf(r.sessionId) },
           { key: 'semester', label: 'Term', render: (r) => labelOf(r.semesterId) },
           { key: 'level', label: 'Program semester', render: (r) => r.semesterNumber || 1 },
+          { key: 'shift', label: 'Shift', render: (r) => r.shift || 'Regular' },
           { key: 'cap', label: 'Capacity', render: (r) => r.maxCapacity },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
           {
@@ -357,7 +409,7 @@ export function AdminSectionsPage() {
                 <input className="feham-field" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
               </Field>
               <Field label="Max capacity">
-                <input className="feham-field" type="number" min="1" value={form.maxCapacity || 50} onChange={(e) => setForm({ ...form, maxCapacity: e.target.value })} />
+                <input className="feham-field" type="number" min="1" value={form.maxCapacity || 25} onChange={(e) => setForm({ ...form, maxCapacity: e.target.value })} />
               </Field>
               <Field label="Degree program" required>
                 <select className="feham-field" value={form.programId || ''} onChange={(e) => setForm({ ...form, programId: e.target.value })} required>
@@ -373,6 +425,12 @@ export function AdminSectionsPage() {
               </Field>
               <Field label="Program semester (1–8)" required>
                 <input className="feham-field" type="number" min="1" max="20" value={form.semesterNumber || 1} onChange={(e) => setForm({ ...form, semesterNumber: Number(e.target.value) })} required />
+              </Field>
+              <Field label="Shift">
+                <select className="feham-field" value={form.shift || 'Regular'} onChange={(e) => setForm({ ...form, shift: e.target.value })}>
+                  <option value="Regular">Regular (Mon–Sat)</option>
+                  <option value="Weekend">Weekend (Sat–Sun)</option>
+                </select>
               </Field>
               <Field label="Term" required>
                 <select className="feham-field" value={form.semesterId || ''} onChange={(e) => setForm({ ...form, semesterId: e.target.value })} required>

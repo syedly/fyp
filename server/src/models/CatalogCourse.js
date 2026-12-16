@@ -28,6 +28,18 @@ const catalogCourseSchema = new Schema(
     objectives: { type: String, trim: true, default: '' },
     recommendedBooks: { type: String, trim: true, default: '' },
     referenceMaterials: { type: String, trim: true, default: '' },
+    // Course syllabus: chapters -> topics (each topic has a stable _id that SyllabusProgress points to).
+    syllabus: {
+      chapters: [{
+        title: { type: String, trim: true, maxlength: 200, required: true },
+        topics: [{
+          title: { type: String, trim: true, maxlength: 300, required: true },
+          week: { type: Number, min: 1, max: 30, default: null },
+        }],
+      }],
+      weeklyPlan: { type: String, trim: true, maxlength: 5000, default: '' },
+      practicalWork: { type: String, trim: true, maxlength: 3000, default: '' },
+    },
     status: { type: String, enum: ['Active', 'Inactive', 'Archived'], default: 'Active', index: true },
   },
   { timestamps: true },

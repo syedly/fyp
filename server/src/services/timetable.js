@@ -1,0 +1,266 @@
+/**
+ * Timetable availability engine (spec v2, Phase 9).
+ *
+ * Every class (a weekly regular class or a dated makeup session) is turned into a "booking"
+ * { kind, id, offeringId, teacherId, sectionIds, roomId, day, date, startMin, endMin, label }.
+ * A new class is free only when, for every overlapping booking, it shares neither the teacher, nor a class section,
+ * nor an enrolled student, nor the classroom; and the room seats the class.
+ */
+const mongoose = require('mongoose');
+const ClassSchedule = require('../models/ClassSchedule');
+const MakeupSession = require('../models/MakeupSession');
+const CourseOffering = require('../models/CourseOffering');
+const CourseEnrollment = require('../models/CourseEnrollment');
+const Classroom = require('../models/Classroom');
+const Semester = require('../models/Semester');
+const User = require('../models/User');
+const { SHIFTS, DAY_NAMES, clock, overlaps, makeupBlocks } = require('../constants/timetable');
+
+const t = mongoose.trusted;
+const LIVE_OFFERING = ['Planned', 'Active'];
+const DAY_MS = 86400000;
+
+/** 'YYYY-MM-DD' (or a Date) -> Date at UTC midnight; null when invalid. */
+function dayDate(v) {
+  const d = v instanceof Date ? new Date(v) : new Date(`${String(v).slice(0, 10)}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime())) return null;
+  d.setUTCHours(0, 0, 0, 0);
+  return d;
+}
+const isoDay = (d) => new Date(d).toISOString().slice(0, 10);
+const todayUTC = () => dayDate(new Date());
+const sectionIdsOf = (o) => [...new Set([o?.sectionId, ...(o?.sectionIds || [])].filter(Boolean).map((s) => String(s._id || s)))];
+const timeText = (b) => `${b.date ? isoDay(b.date) : DAY_NAMES[b.day]} ${clock(b.startMin)}–${clock(b.endMin)}`;
+
+/** Holiday or exam-preparation day of a semester on this date (or null). */
+function closedDay(semester, date) {
+  const key = isoDay(date);
+  const h = (semester?.holidays || []).find((x) => isoDay(x.date) === key);
+  if (h) return { type: 'Holiday', name: h.name };
+  const p = (semester?.prepDays || []).find((x) => isoDay(x.date) === key);
+  return p ? { type: 'Exam preparation', name: p.name } : null;
+}
+
+/** Semester week number (1-based) and period of a date, or null outside the teaching weeks. */
+function weekOf(semester, date) {
+  if (!semester?.startDate) return null;
+  const start = dayDate(semester.startDate);
+  const diff = Math.floor((dayDate(date) - start) / DAY_MS);
+  if (diff < 0) return null;
+  const week = Math.floor(diff / 7) + 1;
+  const total = semester.totalWeeks || 14;
+  if (week > total) return null;
+  return { week, totalWeeks: total, period: week <= (semester.midtermEndWeek || 7) ? 'Midterm' : 'Final term' };
+}
+
+/** Offering + its sections, teacher, shift and class size (the larger of its enrollments and its sections' students). */
+async function offeringContext(offeringId) {
+  const offering = await CourseOffering.findById(offeringId)
+    .populate('catalogCourseId', 'code title departmentId syllabus')
+    .populate('sectionId', 'name shift semesterNumber programId')
+    .populate('sectionIds', 'name shift semesterNumber programId')
+    .populate('semesterId')
+    .populate('teacherId', 'name email departmentId')
+    .populate('programId', 'name code departmentId')
+    .lean();
+  if (!offering) return null;
+  const sections = [offering.sectionId, ...(offering.sectionIds || [])].filter((s) => s && s._id)
+    .filter((s, i, all) => all.findIndex((x) => String(x._id) === String(s._id)) === i);
+  const sectionIds = sections.map((s) => String(s._id));
+  const [enrolled, inSections] = await Promise.all([
+    CourseEnrollment.countDocuments({ offeringId: offering._id, status: 'Enrolled' }),
+    sectionIds.length ? User.countDocuments({ role: 'Student', status: 'Active', sectionId: t({ $in: sectionIds }) }) : 0,
+  ]);
+  return {
+    offering,
+    sections,
+    sectionIds,
+    teacherId: offering.teacherId ? String(offering.teacherId._id) : null,
+    semester: offering.semesterId,
+    shift: sections[0]?.shift || 'Regular',
+    size: Math.max(enrolled, inSections),
+    label: `${offering.catalogCourseId?.code || ''} ${offering.catalogCourseId?.title || ''}`.trim(),
+    studentCache: new Map(),
+  };
+}
+
+function bookingFromRegular(s) {
+  const o = s.offeringId;
+  return {
+    kind: 'regular', id: String(s._id), offeringId: String(o._id), teacherId: o.teacherId ? String(o.teacherId._id || o.teacherId) : null,
+    sectionIds: sectionIdsOf(o), roomId: String(s.roomId?._id || s.roomId), room: s.roomId?.roomNumber || '', day: s.day, date: null,
+    startMin: s.startMin, endMin: s.endMin, semesterId: String(s.semesterId), slotKey: s.slotKey,
+    label: `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim(),
+  };
+}
+function bookingFromMakeup(m) {
+  const o = m.offeringId;
+  return {
+    kind: 'makeup', id: String(m._id), offeringId: String(o._id), teacherId: o.teacherId ? String(o.teacherId._id || o.teacherId) : null,
+    sectionIds: sectionIdsOf(o), roomId: String(m.roomId?._id || m.roomId), room: m.roomId?.roomNumber || '', day: new Date(m.date).getUTCDay(), date: m.date,
+    startMin: m.startMin, endMin: m.endMin, requestId: String(m.requestId), status: m.status,
+    label: `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim(),
+  };
+}
+const OFFERING_POP = { path: 'offeringId', select: 'teacherId sectionId sectionIds catalogCourseId status', populate: { path: 'catalogCourseId', select: 'code title' } };
+
+/** Regular classes of the given semesters (live offerings only). */
+async function regularBookings(semesterIds) {
+  if (!semesterIds.length) return [];
+  const rows = await ClassSchedule.find({ semesterId: t({ $in: semesterIds }) }).populate(OFFERING_POP).populate('roomId', 'roomNumber').lean();
+  return rows.filter((r) => r.offeringId && LIVE_OFFERING.includes(r.offeringId.status)).map(bookingFromRegular);
+}
+
+/** Semesters whose dates overlap [start, end]. */
+const semestersBetween = (start, end) => Semester.find({ startDate: t({ $lte: end }), endDate: t({ $gte: start }) }).lean();
+
+/** Weekly bookings that matter for a semester's regular timetable (every semester running at the same time). */
+async function weeklyBookings(semester) {
+  const sems = await semestersBetween(semester.startDate, semester.endDate);
+  return regularBookings(sems.map((s) => s._id));
+}
+
+/** Everything taught on one date: regular classes of running semesters (skipping their closed days) + makeup sessions. */
+async function bookingsOn(date) {
+  const sems = await semestersBetween(date, date);
+  const open = sems.filter((s) => !closedDay(s, date));
+  const day = date.getUTCDay();
+  const regular = (await regularBookings(open.map((s) => s._id))).filter((b) => b.day === day);
+  const makeups = await MakeupSession.find({ date, status: t({ $ne: 'Cancelled' }) }).populate(OFFERING_POP).populate('roomId', 'roomNumber').lean();
+  return [...regular, ...makeups.filter((m) => m.offeringId).map(bookingFromMakeup)];
+}
+
+/** Enrolled students per offering, cached on the context. */
+async function studentsOf(ctx, offeringIds) {
+  const missing = offeringIds.filter((id) => !ctx.studentCache.has(id));
+  if (missing.length) {
+    const rows = await CourseEnrollment.find({ offeringId: t({ $in: missing }), status: 'Enrolled' }).select('offeringId studentId').lean();
+    for (const id of missing) ctx.studentCache.set(id, new Set());
+    for (const r of rows) ctx.studentCache.get(String(r.offeringId)).add(String(r.studentId));
+  }
+  return (id) => ctx.studentCache.get(id) || new Set();
+}
+
+/**
+ * Conflicts of a class of `ctx` at [startMin, endMin) against `bookings` (already limited to the same day/date).
+ * `ignore(b)` skips bookings that are being replaced (the class being moved).
+ */
+async function conflictsFor(ctx, bookings, { startMin, endMin, roomId = null, ignore = () => false }) {
+  const own = String(ctx.offering._id);
+  const hits = bookings.filter((b) => !ignore(b) && overlaps(startMin, endMin, b.startMin, b.endMin));
+  const studentsFor = await studentsOf(ctx, [...new Set([own, ...hits.map((b) => b.offeringId)])]);
+  const mine = studentsFor(own);
+  const out = [];
+  for (const b of hits) {
+    const what = `${b.label} (${b.kind === 'makeup' ? 'makeup' : 'regular'}, ${timeText(b)}${b.room ? `, room ${b.room}` : ''})`;
+    if (ctx.teacherId && b.teacherId === ctx.teacherId) out.push({ type: 'teacher', message: `Teacher already teaches ${what}` });
+    if (b.sectionIds.some((s) => ctx.sectionIds.includes(s))) out.push({ type: 'section', message: `Section already has ${what}` });
+    else if (b.offeringId !== own) {
+      const theirs = studentsFor(b.offeringId);
+      const shared = [...mine].filter((s) => theirs.has(s)).length;
+      if (shared) out.push({ type: 'students', message: `${shared} enrolled student(s) also attend ${what}` });
+    }
+    if (roomId && b.roomId === String(roomId)) out.push({ type: 'room', message: `Room ${b.room} is booked for ${what}` });
+  }
+  return out;
+}
+
+/** Active rooms that seat the class and are not booked at that time, smallest suitable room first. */
+function freeRooms(rooms, bookings, size, startMin, endMin, ignore = () => false) {
+  const busy = new Set(bookings.filter((b) => !ignore(b) && overlaps(startMin, endMin, b.startMin, b.endMin)).map((b) => b.roomId));
+  return rooms.filter((r) => r.capacity >= size && !busy.has(String(r._id)))
+    .sort((a, b) => a.capacity - b.capacity || a.floor - b.floor || a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }))
+    .map((r) => ({ _id: r._id, roomNumber: r.roomNumber, capacity: r.capacity, floor: r.floor }));
+}
+const activeRooms = () => Classroom.find({ status: 'Active' }).select('roomNumber capacity floor building').lean();
+
+/** Weekly regular-slot grid for an offering: per day and slot, who is busy and which rooms are free. */
+async function weeklyGrid(ctx) {
+  const [bookings, rooms] = await Promise.all([weeklyBookings(ctx.semester), activeRooms()]);
+  const ignore = (b) => b.kind === 'regular' && b.offeringId === String(ctx.offering._id);
+  const shift = SHIFTS[ctx.shift];
+  const days = [];
+  for (const day of shift.days) {
+    const sameDay = bookings.filter((b) => b.day === day);
+    const slots = [];
+    for (const s of shift.slots) {
+      const conflicts = await conflictsFor(ctx, sameDay, { startMin: s.start, endMin: s.end, ignore });
+      const rs = freeRooms(rooms, sameDay, ctx.size, s.start, s.end, ignore);
+      slots.push({ key: s.key, label: s.label, start: s.start, end: s.end, time: `${clock(s.start)}–${clock(s.end)}`, conflicts, rooms: rs, available: !conflicts.length && rs.length > 0 });
+    }
+    days.push({ day, name: DAY_NAMES[day], slots });
+  }
+  const current = bookings.find(ignore) || null;
+  return { shift: ctx.shift, size: ctx.size, days, current };
+}
+
+/** Problems with a makeup date that are not clashes: outside the semester, in the past, a holiday. */
+function dateProblems(semester, date) {
+  const out = [];
+  if (date < todayUTC()) out.push({ type: 'date', message: 'Date is in the past' });
+  if (semester && (date < dayDate(semester.startDate) || date > dayDate(semester.endDate))) out.push({ type: 'date', message: 'Date is outside the semester' });
+  const closed = closedDay(semester, date);
+  if (closed) out.push({ type: 'holiday', message: `${closed.type}: ${closed.name}` });
+  return out;
+}
+
+/** Checks one dated makeup session; `ignoreId` = the session being moved. */
+async function checkMakeup(ctx, { date, startMin, endMin, roomId, ignoreId = null }, rooms = null) {
+  const bookings = await bookingsOn(date);
+  const ignore = (b) => b.kind === 'makeup' && ignoreId && b.id === String(ignoreId);
+  const problems = [...dateProblems(ctx.semester, date), ...(await conflictsFor(ctx, bookings, { startMin, endMin, roomId, ignore }))];
+  const list = rooms || (await activeRooms());
+  const suggestions = freeRooms(list, bookings, ctx.size, startMin, endMin, ignore);
+  if (roomId) {
+    const room = list.find((r) => String(r._id) === String(roomId));
+    if (!room) problems.push({ type: 'room', message: 'Room is not active' });
+    else if (room.capacity < ctx.size) problems.push({ type: 'capacity', message: `Room ${room.roomNumber} seats ${room.capacity}; the class has ${ctx.size} students` });
+  }
+  return { date: isoDay(date), startMin, endMin, roomId: roomId ? String(roomId) : null, problems, rooms: suggestions.slice(0, 8) };
+}
+
+/** A week (Monday start) of makeup availability for the offering's shift days. */
+async function dateGrid(ctx, weekStart) {
+  const monday = dayDate(weekStart);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const rooms = await activeRooms();
+  const blocks = makeupBlocks(ctx.shift);
+  const allowed = SHIFTS[ctx.shift].days;
+  const days = [];
+  for (let i = 0; i < 7; i += 1) {
+    const date = new Date(monday.getTime() + i * DAY_MS);
+    if (!allowed.includes(date.getUTCDay())) continue;
+    const bookings = await bookingsOn(date);
+    const base = dateProblems(ctx.semester, date);
+    const slots = [];
+    for (const b of blocks) {
+      const conflicts = [...base, ...(await conflictsFor(ctx, bookings, { startMin: b.start, endMin: b.end }))];
+      const rs = freeRooms(rooms, bookings, ctx.size, b.start, b.end);
+      slots.push({ key: b.key, label: b.label, start: b.start, end: b.end, time: `${clock(b.start)}–${clock(b.end)}`, conflicts, rooms: rs.slice(0, 6), available: !conflicts.length && rs.length > 0 });
+    }
+    days.push({ date: isoDay(date), day: date.getUTCDay(), name: DAY_NAMES[date.getUTCDay()], week: weekOf(ctx.semester, date), slots });
+  }
+  return { shift: ctx.shift, size: ctx.size, weekStart: isoDay(monday), days };
+}
+
+/** Dates for a recurrence: once | weekly (every 7 days) | weekdays (chosen days each week) | custom (explicit dates). */
+function recurrenceDates({ recurrence, startDate, count = 1, weekdays = [], dates = [] }) {
+  const max = 60;
+  if (recurrence === 'custom') return [...new Set(dates.map((d) => dayDate(d)).filter(Boolean).map(isoDay))].sort().slice(0, max).map(dayDate);
+  const start = dayDate(startDate);
+  if (!start) return [];
+  if (recurrence === 'once') return [start];
+  const n = Math.min(Math.max(Number(count) || 1, 1), max);
+  if (recurrence === 'weekly') return Array.from({ length: n }, (_, i) => new Date(start.getTime() + i * 7 * DAY_MS));
+  const days = new Set((weekdays || []).map(Number));
+  if (!days.size) return [];
+  const out = [];
+  for (let d = start; out.length < n && d - start < 400 * DAY_MS; d = new Date(d.getTime() + DAY_MS)) if (days.has(d.getUTCDay())) out.push(d);
+  return out;
+}
+
+module.exports = {
+  dayDate, isoDay, todayUTC, closedDay, weekOf, offeringContext, regularBookings, weeklyBookings, bookingsOn,
+  conflictsFor, freeRooms, activeRooms, weeklyGrid, dateGrid, checkMakeup, dateProblems, recurrenceDates, sectionIdsOf, timeText,
+  bookingFromRegular, bookingFromMakeup, OFFERING_POP, LIVE_OFFERING, DAY_MS,
+};

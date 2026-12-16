@@ -25,6 +25,8 @@ import {
   Clock,
   Plane,
   X,
+  CalendarPlus,
+  ListChecks,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
@@ -283,6 +285,8 @@ export default function TeacherDashLayout({
     { to: '/teacher/gradebook', label: 'Gradebook & Results', icon: BarChart3 },
     { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
     { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
+    { to: '/teacher/syllabus', label: 'Course Syllabus', icon: ListChecks },
+    { to: '/teacher/makeup', label: 'Makeup Class Requests', icon: CalendarPlus },
     { to: '/teacher/leave', label: 'Leave Management', icon: Plane },
     { to: '/messages', label: 'Messages', icon: MessageSquare },
     { to: '/announcements', label: 'Announcements', icon: Bell },

@@ -69,6 +69,7 @@ export async function apiJSON(path, options = {}) {
     const err = new Error(data.error || `Request failed (HTTP ${res.status})`);
     err.code = data.code;
     err.status = res.status;
+    err.data = data; // e.g. clash lists on 409 TIMETABLE_CLASH / MAKEUP_CONFLICTS
     // An admin reset this password while the user was logged in: AuthContext reloads the user and redirects.
     if (data.code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('feham:password-change-required'));
     throw err;

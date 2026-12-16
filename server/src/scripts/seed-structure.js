@@ -14,6 +14,7 @@ const Department = require('../models/Department');
 const DegreeProgram = require('../models/DegreeProgram');
 const CatalogCourse = require('../models/CatalogCourse');
 const ProgramCourse = require('../models/ProgramCourse');
+const Classroom = require('../models/Classroom');
 const STRUCTURE = require('./data/fehamStructure');
 
 const PER_PROGRAM = /^(elective|final year project|final research project|internship)/i;
@@ -61,8 +62,28 @@ function planCourses() {
   return [...courses.values()];
 }
 
+/**
+ * The 50 classrooms: floor F has rooms FC1..FC10 (1C1..5C10). Capacities are 15-25 seats, drawn from a fixed-seed
+ * generator so every run (and every machine) gets the same rooms.
+ */
+function planClassrooms() {
+  let seed = 20261216;
+  const rand = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const rooms = [];
+  for (let n = 1; n <= 10; n += 1) {
+    for (let floor = 1; floor <= 5; floor += 1) {
+      const capacity = 15 + Math.floor(rand() * 11);
+      rooms.push({
+        roomNumber: `${floor}C${n}`, building: 'Main Block', floor, capacity, status: 'Active',
+        facilities: ['Whiteboard', 'Multimedia projector', ...(capacity >= 22 ? ['Air conditioning'] : [])],
+      });
+    }
+  }
+  return rooms;
+}
+
 async function seedStructure() {
-  const counts = { faculties: 0, departments: 0, programs: 0, courses: 0, curriculum: 0 };
+  const counts = { faculties: 0, departments: 0, programs: 0, courses: 0, curriculum: 0, classrooms: 0 };
   const ids = { faculty: {}, department: {}, program: {} };
   const keep = async (Model, filter, doc, counter) => {
     const res = await Model.findOneAndUpdate(filter, { $setOnInsert: doc }, { upsert: true, returnDocument: 'after', includeResultMetadata: true, runValidators: true, setDefaultsOnInsert: true });
@@ -98,6 +119,8 @@ async function seedStructure() {
     }
   }
 
+  for (const room of planClassrooms()) await keep(Classroom, { roomNumber: room.roomNumber }, room, 'classrooms');
+
   console.log('Created (existing records are kept):');
   console.table(counts);
   console.log(`Structure: ${STRUCTURE.length} faculties, ${STRUCTURE.reduce((n, f) => n + f.departments.length, 0)} departments/programs, ${planCourses().length} catalog courses.`);
@@ -106,4 +129,4 @@ async function seedStructure() {
 
 if (require.main === module) runSeed('seed the Feham academic structure', seedStructure);
 
-module.exports = { planCourses, seedStructure };
+module.exports = { planCourses, planClassrooms, seedStructure };

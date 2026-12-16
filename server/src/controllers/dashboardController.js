@@ -19,6 +19,9 @@ const CatalogCourse = require('../models/CatalogCourse');
 const AcademicFaculty = require('../models/AcademicFaculty');
 const Semester = require('../models/Semester');
 const TimetableSlot = require('../models/TimetableSlot');
+const ClassSchedule = require('../models/ClassSchedule');
+const MakeupSession = require('../models/MakeupSession');
+const { clock } = require('../constants/timetable');
 const Exam = require('../models/Exam');
 const Assignment = require('../models/Assignment');
 const Submission = require('../models/Submission');
@@ -44,7 +47,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 function upcomingCalendar(settings, limit = 6) {
   const today = new Date(new Date().toDateString());
-  return (settings.academicCalendar || [])
+  return (settings?.academicCalendar || [])
     .filter((e) => new Date(e.endDate || e.startDate) >= today)
     .sort((a, b) => new Date(a.startDate) - new Date(b.startDate))
     .slice(0, limit)
@@ -95,7 +98,8 @@ async function student(req, res, next) {
     const courseIds = lmsCourses.map((c) => c._id);
 
     // Round 2: what depends on the enrollments and courses.
-    const [offerings, section, program, department, counts, slots, exams, assignments] = await Promise.all([
+    const currentIds = current.map((e) => e.offeringId);
+    const [offerings, section, program, department, counts, slots, exams, assignments, official, makeups] = await Promise.all([
       CourseOffering.find({ _id: t({ $in: enrollments.map((e) => e.offeringId) }) }).populate(OFFERING_POPULATE).lean(),
       sectionId ? ClassSection.findById(sectionId).select('name semesterId').populate('semesterId', 'name').lean() : null,
       programId ? DegreeProgram.findById(programId).select('name code departmentId').lean() : null,
@@ -104,6 +108,8 @@ async function student(req, res, next) {
       TimetableSlot.find({ courseId: t({ $in: courseIds }) }).populate('teacherId', 'name').sort({ day: 1, time: 1 }).lean(),
       Exam.find({ offeringId: t({ $in: current.map((e) => e.offeringId) }), endsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
       Assignment.find({ courseId: t({ $in: courseIds }), dueAt: t({ $gte: now }) }).select('title dueAt courseId').sort({ dueAt: 1 }).limit(20).lean(),
+      ClassSchedule.find({ offeringId: t({ $in: currentIds }) }).populate('roomId', 'roomNumber').lean(),
+      MakeupSession.find({ offeringId: t({ $in: currentIds }), status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
     ]);
     const dept = department || (program?.departmentId ? await Department.findById(program.departmentId).select('name code').lean() : null);
     const offeringsById = Object.fromEntries(offerings.map((o) => [String(o._id), o]));
@@ -122,6 +128,19 @@ async function student(req, res, next) {
 
     const titleOf = Object.fromEntries(lmsCourses.map((c) => [String(c._id), c.title]));
     const attendance = lmsCourses.map((c) => ({ courseId: c._id, title: c.title, ...row(counts[String(c._id)], sid, limit) }));
+    // Makeup classes have their own attendance; it counts towards the course (Approved Leave is not held against the student).
+    for (const m of makeups.filter((x) => x.attendanceTakenAt)) {
+      const mark = (m.attendance || []).find((a) => String(a.studentId) === String(sid));
+      if (mark?.status === 'Approved Leave') continue;
+      const o = offeringsById[String(m.offeringId)];
+      let r = attendance.find((a) => o?.lmsCourseId && String(a.courseId) === String(o.lmsCourseId));
+      if (!r) { r = { courseId: o?.lmsCourseId || null, title: o?.catalogCourseId?.title || 'Course', attended: 0, held: 0 }; attendance.push(r); }
+      r.held += 1;
+      if (['Present', 'Late'].includes(mark?.status)) r.attended += 1;
+      r.makeupHeld = (r.makeupHeld || 0) + 1;
+      r.percent = Math.round((r.attended / r.held) * 100);
+      r.short = r.percent < limit;
+    }
     const held = attendance.reduce((n, a) => n + a.held, 0);
     const attended = attendance.reduce((n, a) => n + a.attended, 0);
     const submitted = new Set(submissions.map((s) => String(s.assignmentId)));
@@ -134,7 +153,17 @@ async function student(req, res, next) {
         department: dept?.name || '', section: section?.name || '', semester: section?.semesterId?.name || offerings[0]?.semesterId?.name || '',
       },
       courses,
-      timetable: slots.map((s) => ({ _id: s._id, day: s.day, time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '', teacher: s.teacherId?.name || '' })),
+      timetable: [
+        ...official.map((s) => {
+          const o = offeringsById[String(s.offeringId)];
+          return { _id: s._id, kind: 'regular', day: s.day, startMin: s.startMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', title: o?.catalogCourseId?.code || '', course: o?.catalogCourseId?.title || '', teacher: o?.teacherId?.name || '' };
+        }),
+        ...makeups.filter((m) => m.status === 'Scheduled' && m.date >= new Date(now.toISOString().slice(0, 10)) && m.date - now < 7 * 86400000).map((m) => {
+          const o = offeringsById[String(m.offeringId)];
+          return { _id: m._id, kind: 'makeup', day: m.date.getUTCDay(), date: m.date.toISOString().slice(0, 10), startMin: m.startMin, time: `${clock(m.startMin)}–${clock(m.endMin)}`, room: m.roomId?.roomNumber || '', title: 'MAKEUP CLASS', course: o?.catalogCourseId?.title || '', teacher: o?.teacherId?.name || '' };
+        }),
+        ...slots.map((s) => ({ _id: s._id, kind: 'personal', day: s.day, time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '', teacher: s.teacherId?.name || '' })),
+      ],
       attendance: { threshold: limit, overall: held ? Math.round((attended / held) * 100) : null, courses: attendance, short: attendance.filter((a) => a.short).length },
       exams: exams.map((e) => examItem(e, offeringsById)),
       assignmentsDue: assignments.filter((a) => !submitted.has(String(a._id))).slice(0, 6)
@@ -155,6 +184,21 @@ async function student(req, res, next) {
 }
 
 /* ───────── Teacher ───────── */
+
+/** Today's official classes of these offerings: regular ones (unless today is a holiday of their semester) + makeup sessions. */
+async function officialToday(offeringIds, offeringsById, now) {
+  const { closedDay, todayUTC } = require('../services/timetable');
+  const today = todayUTC();
+  const [regular, makeups] = await Promise.all([
+    ClassSchedule.find({ offeringId: t({ $in: offeringIds }), day: today.getUTCDay() }).populate('roomId', 'roomNumber').populate('semesterId', 'holidays prepDays').lean(),
+    MakeupSession.find({ offeringId: t({ $in: offeringIds }), status: 'Scheduled', date: today }).populate('roomId', 'roomNumber').lean(),
+  ]);
+  const name = (id) => courseName(offeringsById[String(id)] || {});
+  return [
+    ...regular.filter((s) => !closedDay(s.semesterId, today)).map((s) => ({ _id: s._id, kind: 'regular', startMin: s.startMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', title: name(s.offeringId), course: name(s.offeringId) })),
+    ...makeups.map((m) => ({ _id: m._id, kind: 'makeup', startMin: m.startMin, time: `${clock(m.startMin)}–${clock(m.endMin)}`, room: m.roomId?.roomNumber || '', title: `MAKEUP CLASS · ${name(m.offeringId)}`, course: name(m.offeringId) })),
+  ].sort((a, b) => a.startMin - b.startMin);
+}
 
 async function teacher(req, res, next) {
   try {
@@ -184,13 +228,14 @@ async function teacher(req, res, next) {
     const nOf = Object.fromEntries(enrolCounts.map((r) => [String(r._id), r.n]));
     const titleOf = Object.fromEntries(courses.map((c) => [String(c._id), c.title]));
     const assignments = await Assignment.find({ _id: t({ $in: pendingRows.map((r) => r._id) }) }).select('title').lean();
+    const todayList = [...(await officialToday(offeringIds, offeringsById, now)), ...slots.map((s) => ({ _id: s._id, kind: 'personal', time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '' }))];
     const aTitle = Object.fromEntries(assignments.map((a) => [String(a._id), a.title]));
 
     res.json({
       stats: {
         offerings: offerings.length,
         students: new Set(courses.flatMap((c) => c.enrolledStudents.map(String))).size,
-        todayClasses: slots.length,
+        todayClasses: todayList.length,
         pendingGrading: pendingRows.reduce((n, r) => n + r.pending, 0),
         marksToEnter: heldDraft.length,
         upcomingExams: upcoming.length,
@@ -201,7 +246,7 @@ async function teacher(req, res, next) {
         semester: o.semesterId?.name || '', sections: sectionNames(o), students: nOf[String(o._id)] || 0, status: o.status,
         courseId: o.lmsCourseId || null, onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '',
       })),
-      today: slots.map((s) => ({ _id: s._id, time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '' })),
+      today: todayList,
       grading: pendingRows.map((r) => ({ assignmentId: r._id, title: aTitle[String(r._id)] || 'Assignment', courseId: r.courseId, course: titleOf[String(r.courseId)] || '', pending: r.pending }))
         .sort((a, b) => b.pending - a.pending).slice(0, 6),
       marksToEnter: heldDraft.map((e) => examItem(e, offeringsById)),

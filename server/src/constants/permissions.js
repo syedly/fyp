@@ -21,6 +21,8 @@ const PERMISSIONS = {
   'dept.offerings.view': 'View Course Offerings',
   'dept.allocation.review': 'Review Course Allocation',
   'dept.timetable.view': 'View Timetable',
+  'dept.makeup.review': 'Review Makeup Class Applications',
+  'dept.syllabus.view': 'Monitor Syllabus Progress',
   'dept.attendance.view': 'View Attendance Reports',
   'dept.performance.view': 'View Academic Performance',
   'dept.reports.view': 'View Department Reports',
@@ -109,6 +111,16 @@ const PERMISSIONS = {
   'admin.allocation.manage': 'Course Allocation — Manage',
   'admin.enrollment.view': 'Course Enrollment — View',
   'admin.enrollment.manage': 'Course Enrollment — Manage',
+
+  'admin.timetable.view': 'Timetable — View',
+  'admin.timetable.manage': 'Timetable — Create / Edit Regular Classes',
+  'admin.classrooms.view': 'Classrooms — View',
+  'admin.classrooms.manage': 'Classrooms — Add / Edit / Deactivate',
+  'admin.makeup.view': 'Makeup Classes — View Applications',
+  'admin.makeup.approve': 'Makeup Classes — Approve / Reject',
+  'admin.makeup.schedule': 'Makeup Classes — Schedule / Reschedule / Cancel',
+  'admin.syllabus.view': 'Course Syllabus — View Progress',
+  'admin.syllabus.manage': 'Course Syllabus — Edit',
 
   'admin.reports.view': 'Reports & Analytics — View',
   'admin.settings.view': 'System Settings — View',
@@ -204,6 +216,8 @@ const OFFICE_PRESETS = {
     'admin.allocation.view', 'admin.allocation.manage',
     'admin.enrollment.view', 'admin.enrollment.manage',
     'admin.teachers.view', 'admin.students.view',
+    'admin.timetable.view', 'admin.timetable.manage', 'admin.classrooms.view', 'admin.classrooms.manage',
+    'admin.makeup.view', 'admin.makeup.schedule', 'admin.syllabus.view', 'admin.syllabus.manage',
     'announcements.department.publish', 'messaging.department.inbox', ...STAFF_BASICS,
   ],
   Accounts: [
@@ -226,6 +240,8 @@ const OFFICE_PRESETS = {
     'admin.allocation.view', 'admin.allocation.manage',
     'admin.enrollment.view', 'admin.enrollment.manage',
     'admin.teachers.view', 'admin.students.view',
+    'admin.timetable.view', 'admin.timetable.manage', 'admin.classrooms.view', 'admin.classrooms.manage',
+    'admin.makeup.view', 'admin.makeup.schedule', 'admin.syllabus.view', 'admin.syllabus.manage', 'admin.makeup.approve',
     'admin.reports.view', 'announcements.department.publish', ...STAFF_BASICS,
   ],
   Library: [

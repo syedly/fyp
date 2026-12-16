@@ -38,8 +38,11 @@ const sessionRules = [str('name', 120), date('startDate'), date('endDate'), stat
 const semesterRules = [
   str('name', 120), id('sessionId'), num('semesterNumber', 1, 20), date('startDate'), date('endDate'),
   date('registrationStart'), date('registrationEnd'), status(TERM),
+  num('totalWeeks', 1, 30), num('midtermEndWeek', 1, 29), date('midtermExamStart'), date('midtermExamEnd'), date('finalExamStart'), date('finalExamEnd'),
+  body('holidays').optional().isArray({ max: 100 }).withMessage('must be a list'), body('holidays.*.date').isISO8601().withMessage('must be a date'), str('holidays.*.name', 120),
+  body('prepDays').optional().isArray({ max: 100 }).withMessage('must be a list'), body('prepDays.*.date').isISO8601().withMessage('must be a date'), str('prepDays.*.name', 120),
 ];
-const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('semesterId'), num('maxCapacity', 1, 1000), num('semesterNumber', 1, 20), status(ACTIVE)];
+const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('semesterId'), num('maxCapacity', 1, 1000), num('semesterNumber', 1, 20), oneOf('shift', ['Regular', 'Weekend'], { optional: true }), status(ACTIVE)];
 const offeringRules = [
   id('catalogCourseId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'), ...ids('sectionIds', 20), id('teacherId'),
   oneOf('teachingType', ['Theory', 'Lab', 'Both'], { optional: true }), str('scheduleNote', 300),
@@ -92,6 +95,15 @@ router.delete('/programs/:id', requirePermission('admin.programs.delete'), withI
 /* Catalog courses */
 router.get('/courses', requirePermission('admin.courses.view', 'dept.courses.view'), ac.listCatalogCourses);
 router.get('/courses/:id', requirePermission('admin.courses.view', 'dept.courses.view'), withId(), ac.getCatalogCourse);
+// Course syllabus (chapters -> topics); topic ids are kept on save so teachers' progress stays attached.
+const syl = require('../controllers/syllabusController');
+router.get('/courses/:id/syllabus', requirePermission('admin.courses.view', 'admin.syllabus.view', 'admin.syllabus.manage', 'dept.courses.view', 'dept.syllabus.view'), withId(), syl.getCourseSyllabus);
+router.put('/courses/:id/syllabus', requirePermission('admin.syllabus.manage', 'admin.courses.edit', 'dept.courses.manage'), withId(
+  body('chapters').optional().isArray({ max: 60 }).withMessage('must be a list of chapters'), str('chapters.*.title', 200), body('chapters.*._id').optional({ values: 'falsy' }).isMongoId(),
+  body('chapters.*.topics').optional().isArray({ max: 80 }), str('chapters.*.topics.*.title', 300), body('chapters.*.topics.*._id').optional({ values: 'falsy' }).isMongoId(),
+  body('chapters.*.topics.*.week').optional({ values: 'null' }).isInt({ min: 1, max: 30 }).withMessage('must be a week 1-30'),
+  str('weeklyPlan', 5000), str('practicalWork', 3000), str('description', 4000), str('objectives', 4000), ...strs('learningOutcomes', 500, 50), str('recommendedBooks', 4000),
+), syl.saveCourseSyllabus);
 router.post('/courses', requirePermission('admin.courses.create', 'dept.courses.manage'), validate(...courseRules), ac.createCatalogCourse);
 router.patch('/courses/:id', requirePermission('admin.courses.edit', 'dept.courses.manage'), withId(...courseRules), ac.updateCatalogCourse);
 router.post('/courses/:id/archive', requirePermission('admin.courses.edit'), withId(), ac.archiveCatalogCourse);

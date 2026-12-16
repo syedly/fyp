@@ -5902,3 +5902,37 @@
     white-space: nowrap;
   }
 }
+
+/* ───────── Timetable (spec v2 Phase 9) ───────── */
+.tt-week { display: grid; grid-template-columns: repeat(var(--tt-cols, 6), minmax(9.5rem, 1fr)); gap: .6rem; overflow-x: auto; padding-bottom: .25rem; }
+.tt-day { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: .9rem; padding: .55rem; min-height: 6rem; }
+.tt-day.is-today { border-color: #0d8f84; box-shadow: 0 0 0 2px rgba(13,143,132,.15); }
+.tt-day-head { font-weight: 700; font-size: .8rem; color: #0f2744; margin-bottom: .4rem; }
+.tt-empty { font-size: .75rem; color: #94a3b8; }
+.tt-class { display: flex; flex-direction: column; gap: .15rem; width: 100%; text-align: left; background: #fff; border: 1px solid #dbeafe; border-left: 4px solid #0f2744; border-radius: .65rem; padding: .45rem .55rem; margin-bottom: .45rem; font-size: .78rem; }
+.tt-class:enabled:hover { border-color: #0d8f84; }
+.tt-class.is-makeup { border-left-color: #d97706; background: #fffbeb; }
+.tt-class.is-cancelled { opacity: .55; text-decoration: line-through; }
+.tt-time { font-weight: 700; color: #0d8f84; font-size: .72rem; }
+.tt-course { color: #0f172a; line-height: 1.25; }
+.tt-meta { color: #64748b; font-size: .72rem; }
+.tt-badge { display: inline-block; font-size: .65rem; font-weight: 800; letter-spacing: .04em; padding: .1rem .45rem; border-radius: 999px; align-self: flex-start; }
+.tt-badge-makeup { background: #f59e0b; color: #fff; }
+.tt-tag { display: inline-block; font-size: .7rem; font-weight: 700; padding: .12rem .5rem; border-radius: 999px; white-space: nowrap; }
+.tt-amber { background: #fef3c7; color: #92400e; } .tt-blue { background: #dbeafe; color: #1e40af; } .tt-teal { background: #ccfbf1; color: #115e59; }
+.tt-green { background: #dcfce7; color: #166534; } .tt-red { background: #fee2e2; color: #991b1b; } .tt-gray { background: #f1f5f9; color: #475569; }
+.tt-progress { display: flex; align-items: center; gap: .5rem; min-width: 10rem; }
+.tt-progress-track { flex: 1; height: .45rem; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
+.tt-progress-fill { height: 100%; background: linear-gradient(90deg, #0d8f84, #14b8a6); }
+.tt-avail { width: 100%; border-collapse: separate; border-spacing: .35rem; }
+.tt-avail th { font-size: .75rem; color: #475569; text-align: left; }
+.tt-cell { border-radius: .6rem; padding: .45rem; font-size: .72rem; border: 1px solid #e2e8f0; vertical-align: top; min-width: 8.5rem; }
+.tt-cell.is-free { background: #ecfdf5; border-color: #6ee7b7; cursor: pointer; }
+.tt-cell.is-busy { background: #fef2f2; border-color: #fecaca; }
+.tt-cell.is-picked { outline: 2px solid #0d8f84; }
+.tt-cell ul { margin: .2rem 0 0; padding-left: 1rem; color: #991b1b; }
+.tt-chip-row { display: flex; flex-wrap: wrap; gap: .35rem; }
+.tt-chip { border: 1px solid #cbd5e1; border-radius: 999px; padding: .2rem .6rem; font-size: .75rem; background: #fff; }
+.tt-chip.is-on { background: #0d8f84; border-color: #0d8f84; color: #fff; }
+.tt-problems { color: #b91c1c; font-size: .72rem; margin: .15rem 0 0; padding-left: 1rem; }
+@media (max-width: 767px) { .tt-week { grid-template-columns: repeat(var(--tt-cols, 6), minmax(11rem, 1fr)); } }
