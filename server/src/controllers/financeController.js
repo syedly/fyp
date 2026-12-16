@@ -12,7 +12,10 @@ const DegreeProgram = require('../models/DegreeProgram');
 const Semester = require('../models/Semester');
 const CourseEnrollment = require('../models/CourseEnrollment');
 const User = require('../models/User');
-const { voucherView, recordPayment, newVoucherNo, httpError } = require('../services/finance');
+const FeeConcession = require('../models/FeeConcession');
+const FeePlan = require('../models/FeePlan');
+const { voucherView, recordPayment, newVoucherNo, httpError, rebalanceInstallments } = require('../services/finance');
+const { applyConcessions, studentBlock, ensureDefaultPlans } = require('./feePlanController');
 const { sendVoucherPdf } = require('../services/voucherPdf');
 const { getSettings } = require('../services/settings');
 const { getStripe, stripeConfigured, demoPaymentsEnabled } = require('../services/stripe');
@@ -124,20 +127,25 @@ async function generateVouchers(req, res, next) {
     const dueDate = req.body.dueDate ? new Date(req.body.dueDate) : new Date(Date.now() + fs.dueDays * DAY);
     let created = 0;
     let skipped = 0;
+    let withConcession = 0;
+    // Scholarships / concessions of these students, applied as each voucher is issued (spec v2 Phase 12).
+    const concessions = await FeeConcession.find({ studentId: t({ $in: students.map((s) => s._id) }), status: 'Active' }).lean();
     for (const st of students) {
       try {
-        await FeeVoucher.create({
+        const doc = await FeeVoucher.create({
           voucherNo: newVoucherNo(), studentId: st._id, feeStructureId: fs._id, programId: fs.programId, semesterId: semester._id,
           title: `${fs.title} — ${semester.name}`, items: fs.items, amount: fs.total, lateFinePerDay: fs.lateFinePerDay, maxFine: fs.maxFine,
           dueDate, issuedBy: req.user.sub,
         });
         created += 1;
+        const own = concessions.filter((c) => String(c.studentId) === String(st._id));
+        if (own.length && await applyConcessions(doc, own)) withConcession += 1;
       } catch (err) {
         if (err.code === 11000) { skipped += 1; continue; }
         throw err;
       }
     }
-    res.status(201).json({ created, skipped, students: students.length, dueDate });
+    res.status(201).json({ created, skipped, students: students.length, dueDate, withConcession });
   } catch (err) { next(err); }
 }
 
@@ -178,9 +186,14 @@ async function updateVoucher(req, res, next) {
     if (v.status === 'Paid' && (req.body.discount !== undefined || req.body.waiveFine !== undefined)) {
       return fail(res, 409, 'This voucher is already paid', 'ALREADY_PAID');
     }
+    if (req.body.dueDate !== undefined && v.installments?.length) {
+      return fail(res, 400, 'This voucher is paid in installments: change its plan (or first due date) instead', 'PLAN_DUE_DATES');
+    }
     if (req.body.discount !== undefined) {
       if (req.body.discount > v.amount) return fail(res, 400, 'Discount cannot exceed the voucher amount', 'VALIDATION_ERROR');
+      if (v.amount - req.body.discount < v.paidAmount) return fail(res, 400, `The student has already paid ${v.paidAmount}; the discount can be at most ${v.amount - v.paidAmount}`, 'VALIDATION_ERROR');
       v.discount = req.body.discount;
+      rebalanceInstallments(v);
     }
     if (req.body.dueDate !== undefined) v.dueDate = new Date(req.body.dueDate);
     if (req.body.waiveFine === true) { v.fineWaived = true; v.fineAmount = 0; }
@@ -275,15 +288,24 @@ async function studentRecord(req, res, next) {
 }
 
 async function feeRecordOf(student) {
-  const [vouchers, payments] = await Promise.all([
+  await ensureDefaultPlans();
+  const [vouchers, payments, concessions, plansOpen] = await Promise.all([
     FeeVoucher.find({ studentId: student._id }).populate(VOUCHER_POPULATE).sort({ issueDate: -1 }).lean(),
     FeePayment.find({ studentId: student._id }).populate('voucherId', 'voucherNo title').sort({ paidAt: -1 }).lean(),
+    FeeConcession.find({ studentId: student._id }).populate('semesterId', 'name').sort({ createdAt: -1 }).lean(),
+    FeePlan.countDocuments({ active: true, installments: t({ $gt: 1 }) }),
   ]);
-  const views = vouchers.map((v) => voucherView(v));
+  const views = vouchers.map((v) => ({ ...voucherView(v), canChoosePlan: plansOpen > 0 && !studentBlock(v) }));
   const live = views.filter((v) => v.status !== 'Cancelled');
+  // The next amount the student has to pay, across all vouchers.
+  const upcoming = live.filter((v) => v.outstanding > 0)
+    .map((v) => ({ voucherId: v._id, voucherNo: v.voucherNo, title: v.title, amount: v.nextInstallment ? v.nextInstallment.amount : v.outstanding, dueDate: v.dueDate, installment: v.nextInstallment, overdue: v.overdue }))
+    .sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate));
   return {
     student,
     vouchers: views,
+    upcoming,
+    concessions: concessions.map((c) => ({ _id: c._id, kind: c.kind, title: c.title, percent: c.percent, amount: c.amount, semester: c.semesterId?.name || null, status: c.status, createdAt: c.createdAt })),
     payments: payments.map((p) => ({ _id: p._id, receiptNo: p.receiptNo, amount: p.amount, method: p.method, reference: p.reference, paidAt: p.paidAt, voucherNo: p.voucherId?.voucherNo, voucherTitle: p.voucherId?.title })),
     totals: {
       billed: live.reduce((n, v) => n + v.payable, 0),
@@ -339,19 +361,21 @@ async function payOnline(req, res, next) {
     if (!v) return fail(res, 404, 'Voucher not found');
     const view = voucherView(v);
     if (view.outstanding <= 0 || v.status === 'Cancelled') return fail(res, 409, 'Nothing to pay on this voucher', 'ALREADY_PAID');
+    // scope "installment": only the next installment (on a plan); otherwise everything outstanding.
+    const amount = req.body?.scope === 'installment' && view.nextInstallment ? Math.min(view.outstanding, view.nextInstallment.amount) : view.outstanding;
     if (demoPaymentsEnabled()) {
       const sessionId = `demo_fee_${crypto.randomBytes(12).toString('hex')}`;
-      const out = await recordPayment(v._id, { amount: view.outstanding, method: 'Online', reference: 'Demo online payment', onlineSessionId: sessionId });
+      const out = await recordPayment(v._id, { amount, method: 'Online', reference: view.nextInstallment?.no && amount < view.outstanding ? `Demo online payment · installment ${view.nextInstallment.no}` : 'Demo online payment', onlineSessionId: sessionId });
       return res.status(201).json({ ...out, demo: true });
     }
     if (!stripeConfigured()) return fail(res, 503, 'Online payments are not set up on this server.', 'PAYMENTS_NOT_CONFIGURED');
     const session = await getStripe().checkout.sessions.create({
       mode: 'payment',
       payment_method_types: ['card'],
-      line_items: [{ price_data: { currency: 'pkr', product_data: { name: `${v.title} (${v.voucherNo})` }, unit_amount: view.outstanding * 100 }, quantity: 1 }],
+      line_items: [{ price_data: { currency: 'pkr', product_data: { name: `${v.title} (${v.voucherNo})` }, unit_amount: amount * 100 }, quantity: 1 }],
       success_url: `${process.env.CLIENT_URL}/student/fees?paid=${v.voucherNo}`,
       cancel_url: `${process.env.CLIENT_URL}/student/fees`,
-      metadata: { feeVoucherId: String(v._id), studentId: String(v.studentId), amount: String(view.outstanding) },
+      metadata: { feeVoucherId: String(v._id), studentId: String(v.studentId), amount: String(amount) },
     });
     res.json({ checkoutUrl: session.url });
   } catch (err) { next(err); }

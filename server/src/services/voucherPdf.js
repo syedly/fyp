@@ -48,6 +48,13 @@ function sendVoucherPdf(res, { voucher: v, student, university, program, semeste
       doc.font(['Payable', 'Outstanding'].includes(k) ? 'Helvetica-Bold' : 'Helvetica').text(k, left + width / 2, y).text(money(val), left, y, { width: width - 6, align: 'right' });
       y += 13;
     }
+    if (v.installments?.length) {
+      // Installment plan (spec v2 Phase 12): the schedule with what is paid of each.
+      y += 2;
+      const parts = v.installments.map((it) => `${it.no}) ${money(it.amount)} due ${dateText(it.dueDate)}${it.status === 'Paid' ? ' — paid' : it.paid ? ` — ${money(it.paid)} paid` : ''}`);
+      doc.font('Helvetica-Bold').fontSize(8).fillColor(NAVY).text(`Installments${v.plan?.name ? ` (${v.plan.name})` : ''}:`, left, y, { width })
+        .font('Helvetica').fillColor('#111827').text(parts.join('   ·   '), left, doc.y + 1, { width });
+    }
     doc.font('Helvetica').fontSize(7.5).fillColor('#6b7280')
       .text(`After the due date a fine of ${money(v.lateFinePerDay)} per day applies (up to ${money(v.maxFine)}). Pay at the Accounts office, by bank deposit quoting the voucher number, or online from the student portal.`, left, top + copyHeight - 34, { width });
     if (i === 0) doc.moveTo(left, top + copyHeight - 6).lineTo(left + width, top + copyHeight - 6).dash(4, { space: 3 }).strokeColor('#9ca3af').stroke().undash();

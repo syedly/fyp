@@ -3,7 +3,8 @@
  * cancel, PDF, CSV) and defaulters. Tabs and buttons follow finance.* permissions; the server enforces them.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, FilePlus2, Receipt, Wallet } from 'lucide-react';
+import { BellRing, Download, FilePlus2, Receipt, Wallet } from 'lucide-react';
+import { ConcessionsTab, PlansTab, VoucherPlan } from './FinancePlans';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as academic from '../../lib/academicStore';
@@ -143,7 +144,7 @@ function GenerateForm({ structure, lookups, onClose, onDone }) {
     e.preventDefault(); setSaving(true); setErr('');
     try {
       const r = await fin.generateVouchers({ feeStructureId: structure._id, semesterId, dueDate: dueDate || undefined });
-      onDone(`${r.created} voucher(s) issued${r.skipped ? `, ${r.skipped} already had one` : ''}${r.students === 0 ? ' — no students of this program are enrolled in that semester' : ''}`);
+      onDone(`${r.created} voucher(s) issued${r.withConcession ? ` (${r.withConcession} with a scholarship / concession)` : ''}${r.skipped ? `, ${r.skipped} already had one` : ''}${r.students === 0 ? ' — no students of this program are enrolled in that semester' : ''}`);
     } catch (x) { setErr(friendlyError(x)); } finally { setSaving(false); }
   }
   return (
@@ -223,13 +224,13 @@ function VoucherDetail({ id, can, onClose, onChanged }) {
       <ErrorState message={err} />
       {!v ? <LoadingState /> : (
         <>
-          <div className="grid md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 [&>*]:min-w-0">
             <div>
               <table className="w-full text-sm">
                 <tbody>
                   {v.items.map((i) => <tr key={i.head}><td className="py-0.5">{i.head}</td><td className="text-right">{fin.rs(i.amount)}</td></tr>)}
                   <tr className="border-t"><td className="py-0.5">Total</td><td className="text-right">{fin.rs(v.amount)}</td></tr>
-                  {v.discount > 0 && <tr><td>Discount</td><td className="text-right">−{fin.rs(v.discount)}</td></tr>}
+                  {v.discount > 0 && <tr><td>Discount{v.concessions?.length ? <div className="text-xs text-gray-400">{v.concessions.map((c) => `${c.title} ${fin.rs(c.amount)}`).join(' · ')}</div> : null}</td><td className="text-right">−{fin.rs(v.discount)}</td></tr>}
                   <tr><td>Late fine{v.fineWaived ? ' (waived)' : ''}</td><td className="text-right">{fin.rs(v.fine)}</td></tr>
                   <tr className="font-semibold"><td>Payable</td><td className="text-right">{fin.rs(v.payable)}</td></tr>
                   <tr><td>Paid</td><td className="text-right">{fin.rs(v.paidAmount)}</td></tr>
@@ -242,11 +243,12 @@ function VoucherDetail({ id, can, onClose, onChanged }) {
               <h4 className="font-semibold text-sm mb-1">Payments</h4>
               {data.payments.length === 0 ? <p className="text-sm text-gray-500">None yet.</p> : (
                 <ul className="text-sm space-y-1">
-                  {data.payments.map((p) => <li key={p._id} className="flex justify-between"><span>{fmtDate(p.paidAt)} · {p.method}{p.reference ? ` · ${p.reference}` : ''}<div className="text-xs text-gray-400">{p.receiptNo}{p.receivedBy ? ` · ${p.receivedBy.name}` : ''}</div></span><strong>{fin.rs(p.amount)}</strong></li>)}
+                  {data.payments.map((p) => <li key={p._id} className="flex justify-between gap-2"><span className="min-w-0 break-words">{fmtDate(p.paidAt)} · {p.method}{p.reference ? ` · ${p.reference}` : ''}<div className="text-xs text-gray-400">{p.receiptNo}{p.receivedBy ? ` · ${p.receivedBy.name}` : ''}</div></span><strong>{fin.rs(p.amount)}</strong></li>)}
                 </ul>
               )}
             </div>
           </div>
+          <VoucherPlan v={v} can={can} busy={busy} act={act} />
           {['Unpaid', 'Partial'].includes(v.status) && (
             <div className="mt-4 border-t pt-3 space-y-3">
               {can('finance.payments.record') && (
@@ -328,6 +330,11 @@ function Vouchers({ can, flash }) {
         </select>
         <div className="flex-1" />
         {can('finance.reports.view', 'finance.vouchers.manage') && <button type="button" className="tdash-btn-ghost" onClick={() => fin.exportVouchers({ status: filters.status, search: filters.search }).catch((e) => flash(friendlyError(e)))}><Download className="w-4 h-4" /> CSV</button>}
+        {can('finance.vouchers.manage', 'finance.payments.record') && (
+          <button type="button" className="tdash-btn-ghost" title="Notify students whose fee or installment is due within 3 days or overdue (also sent automatically every day)" onClick={() => fin.sendReminders(3).then((r) => flash(r.sent ? `Reminder sent to ${r.sent} voucher holder(s)` : 'No one to remind (everyone was reminded in the last 3 days or nothing is due)')).catch((e) => flash(friendlyError(e)))}>
+            <BellRing className="w-4 h-4" /> Send fee reminders
+          </button>
+        )}
         {can('finance.vouchers.manage') && <button type="button" className="tdash-btn-primary" onClick={() => setOneOff(true)}><FilePlus2 className="w-4 h-4" /> One-off voucher</button>}
       </div>
       <ErrorState message={err} />
@@ -341,7 +348,7 @@ function Vouchers({ can, flash }) {
           { key: 't', label: 'Title', render: (v) => v.title },
           { key: 'p', label: 'Payable', render: (v) => fin.rs(v.payable) },
           { key: 'o', label: 'Outstanding', render: (v) => <strong className={v.outstanding ? 'text-red-700' : ''}>{fin.rs(v.outstanding)}</strong> },
-          { key: 'd', label: 'Due', render: (v) => fmtDate(v.dueDate) },
+          { key: 'd', label: 'Due', render: (v) => <span className="whitespace-nowrap">{fmtDate(v.dueDate)}{v.nextInstallment?.no ? <div className="text-xs text-gray-400">Installment {v.nextInstallment.no}/{v.nextInstallment.of}</div> : null}</span> },
           { key: 'st', label: 'Status', render: (v) => <Pill status={v.displayStatus} /> },
           { key: 'a', label: '', render: (v) => <button type="button" className="afac-view" onClick={() => setOpen(v._id)}>Open</button> },
         ]}
@@ -366,11 +373,13 @@ export default function AdminFinancePage() {
     { key: 'overview', label: 'Overview', show: can('finance.reports.view', 'finance.fees.view') },
     { key: 'vouchers', label: 'Vouchers & payments', show: can('finance.fees.view', 'finance.vouchers.manage', 'finance.payments.record', 'finance.reports.view') },
     { key: 'structures', label: 'Fee structures', show: can('finance.fees.view', 'finance.fees.manage', 'finance.vouchers.manage') },
+    { key: 'plans', label: 'Installment plans', show: can('finance.fees.view', 'finance.fees.manage', 'finance.vouchers.manage') },
+    { key: 'concessions', label: 'Scholarships & concessions', show: can('finance.fees.view', 'finance.vouchers.manage') },
   ].filter((t) => t.show), [can]);
   const [tab, setTab] = useState(tabs[0]?.key);
   return (
     <AcademicShell>
-      <PageHead title="Fees & Finance" subtitle="Fee structures per program and semester, vouchers, payments, fines and dues." actions={<Wallet className="w-6 h-6 text-[#2ebfb0]" />} />
+      <PageHead title="Fees & Finance" subtitle="Fee structures, vouchers, installment plans, scholarships, payments, fines and dues." actions={<Wallet className="w-6 h-6 text-[#2ebfb0]" />} />
       <Toast message={toast} />
       <div className="feham-tabs mb-4" role="tablist">
         {tabs.map((t) => <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className="feham-tab" onClick={() => setTab(t.key)}>{t.label}</button>)}
@@ -378,6 +387,8 @@ export default function AdminFinancePage() {
       {tab === 'overview' && <Overview />}
       {tab === 'vouchers' && <Vouchers can={can} flash={flash} />}
       {tab === 'structures' && <Structures can={can} flash={flash} />}
+      {tab === 'plans' && <PlansTab can={can} flash={flash} />}
+      {tab === 'concessions' && <ConcessionsTab can={can} flash={flash} />}
     </AcademicShell>
   );
 }

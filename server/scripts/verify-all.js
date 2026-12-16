@@ -79,7 +79,7 @@ function startServer(uri) {
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000' },
+    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -404,6 +404,112 @@ async function runChecks() {
   const p9 = await phase9Checks(ctx, { stamp });
   await phase10Checks(ctx, p9);
   await phase11Checks(ctx);
+  await phase12Checks(ctx, { stamp });
+}
+
+// ---------------------------------------------------------------------------- Spec v2 Phase 12: installment plans, concessions, reminders
+
+async function phase12Checks(ctx, { stamp }) {
+  const fin = (tok, m, p, b, o) => call(m, `/finance${p}`, tok, b, o);
+  const tag = String(stamp).slice(-6);
+  const DAY = 864e5;
+  const p12 = {};
+
+  await check('installment plans: three defaults (full, two halves, four monthly); Accounts adds a 50/25/25 plan; shares not adding to 100 -> 400; teacher, student, Examination office 403', async () => {
+    const list = await fin(ctx.acc, 'GET', '/plans');
+    const names = (list.data.items || []).map((x) => x.name);
+    p12.four = list.data.items?.find((x) => x.installments === 4)?._id;
+    p12.two = list.data.items?.find((x) => x.installments === 2)?._id;
+    const ok = await fin(ctx.acc, 'POST', '/plans', { name: `Verify three-part ${tag}`, installments: 3, intervalMonths: 1, percents: [50, 25, 25] });
+    p12.three = ok.data.item?._id;
+    const [short, sum, tch, st, ex] = await Promise.all([
+      fin(ctx.acc, 'POST', '/plans', { name: `Verify bad ${tag}`, installments: 3, percents: [50, 50] }),
+      fin(ctx.acc, 'POST', '/plans', { name: `Verify bad2 ${tag}`, installments: 3, percents: [50, 20, 20] }),
+      fin(ctx.teacher, 'GET', '/plans'), fin(ctx.s1, 'POST', '/plans', { name: 'x', installments: 2 }), fin(ctx.office, 'POST', '/plans', { name: 'y', installments: 2 }),
+    ]);
+    return pass(list.status === 200 && ['Full payment', 'Two installments (half each)', 'Four monthly installments'].every((n) => names.includes(n)) && ok.status === 201
+      && short.status === 400 && sum.status === 400 && tch.status === 403 && st.status === 403 && ex.status === 403,
+      `plans ${names.length} (${names.slice(0, 3).join(', ')}), create ${ok.status}, wrong count ${short.status}, sum 90 ${sum.status}, teacher ${tch.status}, student ${st.status}, exam office ${ex.status}`);
+  });
+
+  await check('student chooses a plan: options show 4 x 10 000 a month apart; another student 404; switched-off plan 400; chosen once (again 409); due date of a planned voucher cannot be edited', async () => {
+    const fs2 = await fin(ctx.acc, 'POST', '/structures', { title: 'Verify sem 2 fee', programId: ctx.progId, semesterNumber: 2, items: [{ head: 'Tuition', amount: 40000 }] });
+    p12.fs2 = fs2.data.item?._id;
+    await fin(ctx.acc, 'POST', '/vouchers/generate', { feeStructureId: p12.fs2, semesterId: ctx.semId, studentIds: [ctx.ids.s1] });
+    const list = await fin(ctx.acc, 'GET', `/vouchers?feeStructureId=${p12.fs2}`);
+    p12.v = list.data.items?.[0]?._id;
+    const [mine, opts, other] = await Promise.all([fin(ctx.s1, 'GET', '/my'), fin(ctx.s1, 'GET', `/my/vouchers/${p12.v}/plans`), fin(ctx.s2, 'GET', `/my/vouchers/${p12.v}/plans`)]);
+    const four = opts.data.options?.find((o) => String(o.planId) === String(p12.four));
+    const gap = four ? (new Date(four.schedule[1].dueDate) - new Date(four.schedule[0].dueDate)) / DAY : 0;
+    await fin(ctx.acc, 'PATCH', `/plans/${p12.three}`, { active: false });
+    const off = await fin(ctx.s1, 'POST', `/my/vouchers/${p12.v}/plan`, { planId: p12.three });
+    const choose = await fin(ctx.s1, 'POST', `/my/vouchers/${p12.v}/plan`, { planId: p12.four });
+    const again = await fin(ctx.s1, 'POST', `/my/vouchers/${p12.v}/plan`, { planId: p12.two });
+    const due = await fin(ctx.acc, 'PATCH', `/vouchers/${p12.v}`, { dueDate: new Date().toISOString() });
+    const can = mine.data.vouchers?.find((v) => v._id === p12.v)?.canChoosePlan;
+    return pass(can === true && four?.schedule?.length === 4 && four.schedule.every((s) => s.amount === 10000) && gap >= 28 && gap <= 31 && other.status === 404
+      && off.status === 400 && choose.status === 200 && choose.data.item?.installments?.length === 4 && choose.data.item?.nextInstallment?.amount === 10000
+      && again.status === 409 && again.data.code === 'PLAN_LOCKED' && due.status === 400 && due.data.code === 'PLAN_DUE_DATES',
+      `can choose ${can}, schedule ${four?.schedule?.map((s) => s.amount).join('/')} gap ${Math.round(gap)} days, other ${other.status}, off plan ${off.status}, choose ${choose.status}, again ${again.status} ${again.data.code}, due date edit ${due.status}`);
+  });
+
+  await check('pay the next installment online (demo): Rs 10 000, Partial, installment 1 Paid, due date moves to installment 2; fee record lists it as upcoming', async () => {
+    const pay = await fin(ctx.s1, 'POST', `/my/vouchers/${p12.v}/pay`, { scope: 'installment' });
+    const v = pay.data.voucher;
+    const mine = await fin(ctx.s1, 'GET', '/my');
+    const up = mine.data.upcoming?.find((u) => u.voucherId === p12.v);
+    return pass(pay.status === 201 && pay.data.payment?.amount === 10000 && v?.status === 'Partial' && v?.installments?.[0]?.status === 'Paid' && v?.nextInstallment?.no === 2
+      && new Date(v?.dueDate).getTime() === new Date(v?.installments?.[1]?.dueDate).getTime() && up?.amount === 10000 && up?.installment?.no === 2,
+      `pay ${pay.status} ${pay.data.payment?.amount} ${v?.status}, inst1 ${v?.installments?.[0]?.status}, next ${v?.nextInstallment?.no}, upcoming ${up?.amount} #${up?.installment?.no}`);
+  });
+
+  await check('late installment: office puts an overdue voucher on two halves -> Rs 500 fine; paying installment 1 keeps the fine and ends Overdue; plan locked after payment (409); a student cannot plan a one-off voucher', async () => {
+    const one = await fin(ctx.acc, 'POST', '/vouchers', { studentId: ctx.ids.s2, title: 'Verify hostel fee', items: [{ head: 'Hostel', amount: 20000 }], dueDate: new Date(Date.now() - 10 * DAY - 3600e3).toISOString(), lateFinePerDay: 50, maxFine: 2000 });
+    p12.hostel = one.data.item?._id;
+    const set = await fin(ctx.acc, 'PUT', `/vouchers/${p12.hostel}/plan`, { planId: p12.two });
+    const st = await fin(ctx.s2, 'POST', `/my/vouchers/${p12.hostel}/plan`, { planId: p12.two });
+    const pay = await fin(ctx.acc, 'POST', `/vouchers/${p12.hostel}/payments`, { amount: 10000, method: 'Cash' });
+    const after = pay.data.voucher;
+    const lock = await fin(ctx.acc, 'PUT', `/vouchers/${p12.hostel}/plan`, { planId: p12.four });
+    return pass(set.status === 200 && set.data.item?.fine === 500 && set.data.item?.overdue === true && set.data.item?.installments?.length === 2
+      && st.status === 409 && pay.status === 201 && after?.fine === 500 && after?.overdue === false && after?.outstanding === 10500 && after?.nextInstallment?.no === 2
+      && lock.status === 409 && lock.data.code === 'HAS_PAYMENTS',
+      `set ${set.status} fine ${set.data.item?.fine} overdue ${set.data.item?.overdue}, student ${st.status}, pay ${pay.status} fine ${after?.fine} overdue ${after?.overdue} left ${after?.outstanding}, re-plan ${lock.status}`);
+  });
+
+  await check('scholarship: 25 % for s2 applied when the semester voucher is issued (discount 10 000, plan splits 30 000); both percent and amount 400; student sees it but cannot list concessions; revoke keeps issued vouchers', async () => {
+    const sch = await fin(ctx.acc, 'POST', '/concessions', { studentId: ctx.ids.s2, kind: 'Scholarship', title: 'Verify merit scholarship', percent: 25, semesterId: ctx.semId });
+    const [both, big, tch] = await Promise.all([
+      fin(ctx.acc, 'POST', '/concessions', { studentId: ctx.ids.s2, kind: 'Concession', title: 'x', percent: 10, amount: 100 }),
+      fin(ctx.acc, 'POST', '/concessions', { studentId: ctx.ids.s2, kind: 'Concession', title: 'x', percent: 150 }),
+      fin(ctx.teacher, 'POST', '/concessions', { studentId: ctx.ids.s2, kind: 'Concession', title: 'x', percent: 10 }),
+    ]);
+    const gen = await fin(ctx.acc, 'POST', '/vouchers/generate', { feeStructureId: p12.fs2, semesterId: ctx.semId, studentIds: [ctx.ids.s2] });
+    const list = await fin(ctx.acc, 'GET', `/vouchers?feeStructureId=${p12.fs2}&studentId=${ctx.ids.s2}`);
+    p12.v2 = list.data.items?.[0]?._id;
+    const disc = list.data.items?.[0];
+    const choose = await fin(ctx.s2, 'POST', `/my/vouchers/${p12.v2}/plan`, { planId: p12.four });
+    const [mine, blocked] = await Promise.all([fin(ctx.s2, 'GET', '/my'), fin(ctx.s2, 'GET', '/concessions')]);
+    const revoke = await fin(ctx.acc, 'PATCH', `/concessions/${sch.data.item?._id}`, { status: 'Revoked' });
+    const still = await fin(ctx.acc, 'GET', `/vouchers/${p12.v2}`);
+    return pass(sch.status === 201 && both.status === 400 && big.status === 400 && tch.status === 403 && gen.data.withConcession === 1 && disc?.discount === 10000
+      && disc?.concessions?.[0]?.title === 'Verify merit scholarship' && choose.data.item?.installments?.every((i) => i.amount === 7500)
+      && mine.data.concessions?.length === 1 && blocked.status === 403 && revoke.data.item?.status === 'Revoked' && still.data.item?.discount === 10000,
+      `create ${sch.status}, both ${both.status}, 150% ${big.status}, teacher ${tch.status}, issued with concession ${gen.data.withConcession} discount ${disc?.discount}, plan ${choose.data.item?.installments?.map((i) => i.amount).join('/')}, student sees ${mine.data.concessions?.length}, list as student ${blocked.status}, revoke ${revoke.data.item?.status}, discount after ${still.data.item?.discount}`);
+  });
+
+  await check('discount on a planned voucher rebalances the last installments (10/10/10/6 thousand); a discount below what is paid 400; fee reminders: due within 30 days notified once (again 0); student 403', async () => {
+    const d = await fin(ctx.acc, 'PATCH', `/vouchers/${p12.v}`, { discount: 4000 });
+    const tooBig = await fin(ctx.acc, 'PATCH', `/vouchers/${p12.v}`, { discount: 35000 });
+    const r1 = await fin(ctx.acc, 'POST', '/reminders', { days: 30 });
+    const r2 = await fin(ctx.acc, 'POST', '/reminders', { days: 30 });
+    const st = await fin(ctx.s2, 'POST', '/reminders', {});
+    const n = await call('GET', '/notifications', ctx.s2);
+    const fee = (n.data.notifications || []).filter((x) => x.type === 'fee').map((x) => x.title);
+    return pass(d.status === 200 && d.data.item?.installments?.map((i) => i.amount).join() === '10000,10000,10000,6000' && tooBig.status === 400
+      && r1.status === 200 && r1.data.sent >= 2 && r2.data.sent === 0 && st.status === 403 && fee.includes('Fee due soon') && fee.includes('Scholarship granted'),
+      `rebalanced ${d.data.item?.installments?.map((i) => i.amount).join('/')}, too big ${tooBig.status}, reminders ${r1.data.sent} then ${r2.data.sent}, student ${st.status}, s2 fee notifications ${fee.join(' | ')}`);
+  });
 }
 
 // ---------------------------------------------------------------------------- Phase 8: curriculum + registration numbers

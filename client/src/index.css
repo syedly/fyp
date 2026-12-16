@@ -5060,6 +5060,7 @@
 .afac-modal-body {
   padding: 0.9rem 1.1rem 1.1rem;
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* one column that never grows past the dialog on phones */
   gap: 0.85rem;
 }
 
@@ -6052,3 +6053,14 @@
 .leave-big-inner { position: relative; max-width: 744px; margin: 0 auto; }
 .leave-big-close { position: sticky; top: 0; z-index: 1; margin: 0 0 .5rem auto; display: flex; }
 @media (max-width: 1023px) { .leave-fullsize { display: none !important; } }
+
+/* ── Fee installment plans (spec v2 Phase 12) ───────────────────────── */
+.fee-plans { border: 1px solid #ccfbf1; background: #f8fffe; border-radius: .75rem; padding: .9rem; }
+.fee-plan-grid { display: grid; gap: .6rem; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+.fee-plan { display: flex; flex-direction: column; gap: .25rem; padding: .75rem; border: 1px solid #e2e8f0; border-radius: .6rem; background: #fff; cursor: pointer; white-space: pre-line; transition: border-color .15s, box-shadow .15s; }
+.fee-plan:hover, .fee-plan:focus-within { border-color: #0f766e; }
+.fee-plan.is-on { border-color: #0f766e; box-shadow: 0 0 0 2px rgba(15, 118, 110, .25); }
+.fee-plan.is-off { opacity: .55; cursor: not-allowed; }
+.fee-plan strong { color: #1e2f4d; font-size: .9rem; }
+.fee-chip { display: inline-flex; padding: .2rem .6rem; border-radius: 999px; background: #f0fdfa; color: #0f766e; font-size: .8rem; font-weight: 500; }
+.fee-schedule td, .fee-schedule th { padding-right: .5rem; }

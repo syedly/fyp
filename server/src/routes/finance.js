@@ -3,12 +3,14 @@
  * Office routes: finance.* permissions (Admins only; Super Admin always). /my routes: the signed-in student only.
  */
 const router = require('express').Router();
+const mongoose = require('mongoose');
 const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { requirePermission } = require('../middleware/requirePermission');
 const { validate, body, query, param, idParam, text, oneOf } = require('../middleware/validate');
 const { plainQuery } = require('../middleware/fieldRules');
 const c = require('../controllers/financeController');
+const p = require('../controllers/feePlanController');
 
 router.use(requireAuth, plainQuery);
 
@@ -30,7 +32,35 @@ const listRules = [
 /* Student */
 router.get('/my', student, c.myFees);
 router.get('/my/vouchers/:id/pdf', student, validate(idParam()), c.myVoucherPdf);
-router.post('/my/vouchers/:id/pay', student, validate(idParam()), c.payOnline);
+router.post('/my/vouchers/:id/pay', student, validate(idParam(), oneOf('scope', ['installment', 'all'], { optional: true })), c.payOnline);
+router.get('/my/vouchers/:id/plans', student, validate(idParam()), p.myPlanOptions);
+router.post('/my/vouchers/:id/plan', student, validate(idParam(), body('planId').isMongoId().withMessage('must be a valid id')), p.chooseMyPlan);
+
+/* Installment plans (spec v2 Phase 12) */
+const planRules = (optional) => [
+  text('name', { max: 80, optional }), text('description', { min: 0, max: 300, optional: true }),
+  (optional ? body('installments').optional() : body('installments').exists().withMessage('is required')).isInt({ min: 1, max: 12 }).withMessage('must be 1–12').toInt(),
+  body('intervalMonths').optional().isInt({ min: 0, max: 6 }).withMessage('must be 0–6').toInt(),
+  body('percents').optional({ values: 'null' }).isArray({ max: 12 }).withMessage('must be a list of shares'),
+  body('percents.*').isFloat({ min: 0.01, max: 100 }).withMessage('must be a share from 0.01 to 100').toFloat(),
+  money('minAmount'), body('active').optional().isBoolean({ strict: true }).withMessage('must be true or false'),
+  body('order').optional().isInt({ min: 0, max: 1000 }).toInt(),
+];
+router.get('/plans', requirePermission('finance.fees.view', 'finance.fees.manage', 'finance.vouchers.manage'), p.listPlans);
+router.post('/plans', requirePermission('finance.fees.manage'), validate(planRules(false)), p.createPlan);
+router.patch('/plans/:id', requirePermission('finance.fees.manage'), validate(idParam(), ...planRules(true)), p.updatePlan);
+
+/* Scholarships and concessions */
+router.get('/concessions', requirePermission('finance.fees.view', 'finance.vouchers.manage'), validate(optQId('studentId'), oneOf('status', ['Active', 'Revoked'], { optional: true, location: query })), p.listConcessions);
+router.post('/concessions', requirePermission('finance.vouchers.manage'), validate(
+  body('studentId').isMongoId().withMessage('must be a valid id'), oneOf('kind', ['Scholarship', 'Concession']), text('title', { max: 120 }),
+  body('percent').optional({ values: 'falsy' }).isFloat({ min: 0.01, max: 100 }).withMessage('must be 0.01–100').toFloat(), money('amount'),
+  body('semesterId').optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id'), text('remarks', { min: 0, max: 500, optional: true }),
+), p.createConcession);
+router.patch('/concessions/:id', requirePermission('finance.vouchers.manage'), validate(idParam(), oneOf('status', ['Revoked'], { optional: true }), text('remarks', { min: 0, max: 500, optional: true })), p.updateConcession);
+
+/* Fee reminders (also sent daily by the server) */
+router.post('/reminders', requirePermission('finance.vouchers.manage', 'finance.payments.record'), validate(body('days').optional().isInt({ min: 0, max: 30 }).withMessage('must be 0–30').toInt()), p.remindNow);
 
 /* Fee structures */
 router.get('/structures', requirePermission('finance.fees.view', 'finance.fees.manage', 'finance.vouchers.manage'), validate(optQId('programId'), oneOf('status', ['Active', 'Archived'], { optional: true, location: query })), c.listStructures);
@@ -65,6 +95,10 @@ router.patch('/vouchers/:id', requirePermission('finance.vouchers.manage'), vali
   idParam(), money('discount'), body('dueDate').optional().isISO8601().withMessage('must be a date'),
   body('waiveFine').optional().isBoolean({ strict: true }), oneOf('status', ['Cancelled'], { optional: true }), text('remarks', { min: 0, max: 500, optional: true }),
 ), c.updateVoucher);
+router.put('/vouchers/:id/plan', requirePermission('finance.vouchers.manage'), validate(
+  idParam(), body('planId').custom((v) => v === null || mongoose.isValidObjectId(v)).withMessage('must be a plan id or null'),
+  body('firstDueDate').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date'),
+), p.setVoucherPlan);
 router.post('/vouchers/:id/payments', requirePermission('finance.payments.record'), validate(
   idParam(), money('amount', { optional: false, min: 1 }), oneOf('method', ['Cash', 'Bank', 'Cheque', 'Online']), text('reference', { min: 0, max: 100, optional: true }),
 ), c.addPayment);

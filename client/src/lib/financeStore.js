@@ -24,7 +24,29 @@ export const studentFeeRecord = (id) => apiJSON(`/finance/students/${id}`);
 
 export const myFees = () => apiJSON('/finance/my');
 export const myVoucherPdf = (id, no) => apiDownload(`/finance/my/vouchers/${id}/pdf`, `voucher-${no}.pdf`);
-export const payOnline = (id) => apiJSON(`/finance/my/vouchers/${id}/pay`, { method: 'POST' });
+export const payOnline = (id, scope = 'all') => apiJSON(`/finance/my/vouchers/${id}/pay`, json('POST', { scope }));
+export const myPlanOptions = (id) => apiJSON(`/finance/my/vouchers/${id}/plans`);
+export const chooseMyPlan = (id, planId) => apiJSON(`/finance/my/vouchers/${id}/plan`, json('POST', { planId }));
+
+// Installment plans, scholarships / concessions, reminders (spec v2 Phase 12)
+export const listPlans = () => apiJSON('/finance/plans');
+export const createPlan = (b) => apiJSON('/finance/plans', json('POST', b));
+export const updatePlan = (id, b) => apiJSON(`/finance/plans/${id}`, json('PATCH', b));
+export const setVoucherPlan = (id, planId, firstDueDate) => apiJSON(`/finance/vouchers/${id}/plan`, json('PUT', { planId, ...(firstDueDate ? { firstDueDate } : {}) }));
+export const listConcessions = (p) => apiJSON(`/finance/concessions${qs(p)}`);
+export const createConcession = (b) => apiJSON('/finance/concessions', json('POST', b));
+export const updateConcession = (id, b) => apiJSON(`/finance/concessions/${id}`, json('PATCH', b));
+export const sendReminders = (days) => apiJSON('/finance/reminders', json('POST', { days }));
+
+export const INSTALLMENT_STYLE = {
+  Paid: 'bg-emerald-100 text-emerald-800',
+  Partial: 'bg-sky-100 text-sky-800',
+  Due: 'bg-amber-100 text-amber-800',
+  Upcoming: 'bg-gray-100 text-gray-700',
+  Overdue: 'bg-red-100 text-red-700',
+  Cancelled: 'bg-gray-100 text-gray-400',
+};
+export const planText = (p) => (p.installments === 1 ? 'One payment' : `${p.installments} installments, ${p.intervalMonths} month${p.intervalMonths === 1 ? '' : 's'} apart${p.percents?.length ? ` (${p.percents.join(' / ')} %)` : ''}`);
 
 export const rs = (n) => `Rs ${Number(n || 0).toLocaleString('en-PK')}`;
 export const STATUS_STYLE = {

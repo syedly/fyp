@@ -26,6 +26,16 @@ const feeVoucherSchema = new Schema(
     status: { type: String, enum: ['Unpaid', 'Partial', 'Paid', 'Cancelled'], default: 'Unpaid', index: true },
     paidAt: Date,
     remarks: { type: String, default: '' },
+    // Installment plan (spec v2 Phase 12). With a plan, dueDate is the due date of the first installment not yet
+    // covered; it moves on as payments come in, and the fine run up so far is kept in fineAccrued.
+    plan: {
+      type: new Schema({ planId: { type: Schema.Types.ObjectId, ref: 'FeePlan' }, name: String, chosenAt: Date, chosenBy: { type: Schema.Types.ObjectId, ref: 'User' }, byOffice: Boolean }, { _id: false }),
+      default: null,
+    },
+    installments: { type: [{ _id: false, no: Number, amount: Number, dueDate: Date }], default: undefined },
+    fineAccrued: { type: Number, default: 0, min: 0 },
+    concessions: { type: [{ _id: false, concessionId: { type: Schema.Types.ObjectId, ref: 'FeeConcession' }, kind: String, title: String, amount: Number }], default: undefined },
+    remindedAt: { type: Date, default: null },
     issuedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
   { timestamps: true },
