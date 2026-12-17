@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { apiJSON } from '../lib/api';
+import { useAuth } from '../context/AuthContext';
 import AdminDashLayout from '../components/AdminDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 
@@ -43,6 +44,7 @@ function ComingModule({ title, subtitle, bullets }) {
 }
 
 export function AdminStudentsPage() {
+  const { can } = useAuth();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -59,7 +61,7 @@ export function AdminStudentsPage() {
       <PageHead
         title="Students"
         subtitle="Learner accounts across Feham."
-        actions={<Link to="/dashboard" className="tdash-btn-primary"><Plus className="w-4 h-4" /> Add Student</Link>}
+        actions={can('admin.users.create') ? <Link to="/admin/users?create=Student" className="tdash-btn-primary"><Plus className="w-4 h-4" /> Add Student</Link> : null}
       />
       {error && <ErrorState message={error} />}
       {loading ? <LoadingState text="Loading students…" /> : rows.length === 0 ? (

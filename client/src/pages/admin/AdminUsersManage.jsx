@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable,
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
@@ -152,6 +153,19 @@ export function AdminUsersManagePage() {
       permissions: [], departmentId: '', programId: '', sectionId: '', currentSemester: 1, academicStatus: 'Active', status: 'Active', mustChangePassword: true,
     });
   }
+
+  // "Add Student" / "Add Teacher" links elsewhere open the create form here
+  // (/admin/users?create=Student). Wait for the office list so the defaults are complete.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    const want = searchParams.get('create');
+    if (!want || autoOpened.current || !can('admin.users.create') || !catalog.offices?.length) return;
+    autoOpened.current = true;
+    openCreate();
+    if (roleOptions.includes(want)) setForm((f) => ({ ...f, role: want }));
+    setSearchParams({}, { replace: true });
+  }, [searchParams, catalog, roleOptions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openEdit(row) {
     setEditing(row);
