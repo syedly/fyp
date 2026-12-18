@@ -378,10 +378,10 @@ export default function AdminDashLayout({
           title="Open Feham AI"
           onClick={openAssistant}
         >
-          <img src="/feham-ai-robot.jpg" alt="" className="tdash-ai-robot" width={56} height={56} />
+          <img src="/feham-ai-bot.png" alt="" className="tdash-ai-robot" width={56} height={56} />
         </button>
         <div className="adash-ai-copy-block">
-          <p className="tdash-ai-title adash-ai-title"><Sparkles className="w-4 h-4" aria-hidden="true" />Meet Feham AI</p>
+          <p className="tdash-ai-title adash-ai-title"><span className="feham-ai-mark" aria-hidden="true"><img src="/feham-ai-bot-face.png" alt="" width={24} height={24} /></span>Meet Feham AI</p>
           <p className="tdash-ai-copy">Govern AI tools, policies, and campus copilots from one place.</p>
           <button type="button" className="tdash-ai-btn adash-ai-btn" onClick={openAssistant}>
             <Sparkles className="w-4 h-4" aria-hidden="true" /> Chat

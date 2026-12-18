@@ -4,7 +4,6 @@
  * which AI feature. The server enforces admin.ai.manage / admin.ai.usage.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Bot } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ai from '../../lib/aiStore';
@@ -126,7 +125,7 @@ export default function AdminAiPage() {
   const [tab, setTab] = useState(showSettings ? 'settings' : 'usage');
   return (
     <AcademicShell>
-      <PageHead title="AI Settings & Usage" subtitle="Who may use which AI feature, how AI content is published, and the AI activity log." actions={<Bot className="w-6 h-6 text-[#2ebfb0]" />} />
+      <PageHead title="AI Settings & Usage" subtitle="Who may use which AI feature, how AI content is published, and the AI activity log." actions={<span className="feham-ai-mark is-lg" aria-hidden="true"><img src="/feham-ai-bot-face.png" alt="" width={40} height={40} /></span>} />
       <Toast message={toast} />
       <div className="feham-tabs mb-4" role="tablist">
         {showSettings && <button type="button" role="tab" aria-selected={tab === 'settings'} className="feham-tab" onClick={() => setTab('settings')}>AI permissions</button>}

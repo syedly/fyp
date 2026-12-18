@@ -88,7 +88,7 @@ export default function StudentReportsPage() {
               <div className="mb-6"><Analysis strengths={data.basic.strengths} improvements={data.basic.improvements} /></div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <h3 className="font-display font-bold text-lg text-gray-700 flex items-center gap-2"><Sparkles className="w-5 h-5 text-[#0f766e]" /> AI analysis</h3>
+                <h3 className="font-display font-bold text-lg text-gray-700 flex items-center gap-2"><span className="feham-ai-mark" aria-hidden="true"><img src="/feham-ai-bot-face.png" alt="" width={28} height={28} /></span> AI analysis</h3>
                 {data.aiAllowed && <button type="button" className="feham-btn" disabled={busy} onClick={generate}><Sparkles className="w-4 h-4" /> {busy ? 'Analysing…' : a ? 'Analyse again' : 'Generate AI analysis'}</button>}
               </div>
               {!data.aiAllowed && <p className="feham-alert mb-4">The AI analysis is turned off for students by the university. The report above is still up to date.</p>}

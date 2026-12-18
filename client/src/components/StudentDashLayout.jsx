@@ -214,7 +214,7 @@ export default function StudentDashLayout({ children, rightPanel = null, title, 
       </nav>
 
       <div className="tdash-ai-card">
-        <img src="/feham-ai-robot.jpg" alt="" className="tdash-ai-robot" width={56} height={56} />
+        <img src="/feham-ai-bot.png" alt="" className="tdash-ai-robot" width={56} height={56} />
         <p className="tdash-ai-title">Meet Feham AI</p>
         <p className="tdash-ai-copy">Your study partner for questions, revision and practice quizzes.</p>
         <button type="button" className="tdash-ai-btn" onClick={openAssistant}>Chat with Feham AI</button>

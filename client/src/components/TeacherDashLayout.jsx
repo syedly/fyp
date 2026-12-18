@@ -367,7 +367,7 @@ export default function TeacherDashLayout({
       </nav>
 
       <div className="tdash-ai-card">
-        <img src="/feham-ai-robot.jpg" alt="" className="tdash-ai-robot" width={56} height={56} />
+        <img src="/feham-ai-bot.png" alt="" className="tdash-ai-robot" width={56} height={56} />
         <p className="tdash-ai-title">Meet Feham AI</p>
         <p className="tdash-ai-copy">Your teaching co-pilot for quizzes, plans, and questions.</p>
         <button type="button" className="tdash-ai-btn" onClick={openAssistant}>

@@ -1,15 +1,23 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
-  BookOpen,
+  ArrowRight,
+  BookOpenCheck,
   ClipboardCheck,
+  Code2,
+  FileText,
   HelpCircle,
+  Lightbulb,
+  ListChecks,
+  ListOrdered,
   Maximize2,
   MessageSquare,
+  MessageSquareText,
   Mic,
   Minimize2,
   Paperclip,
-  Send,
+  Sparkles,
+  TrendingUp,
   Wand2,
   X,
 } from 'lucide-react';
@@ -21,18 +29,20 @@ const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
 const HISTORY_LIMIT = 10;
 const MAX_CHARS = 4000;
 
+const BOT_FACE = '/feham-ai-bot-face.png';
+
 const TEACHER_SUGGESTIONS = [
-  'Generate a quiz on Python OOP',
-  'Draft a 50-minute lesson plan',
-  'Analyze class performance',
-  'Draft student feedback',
+  { text: 'Generate a quiz on Python OOP', icon: Code2 },
+  { text: 'Draft a 50-minute lesson plan', icon: FileText },
+  { text: 'Analyze class performance', icon: TrendingUp },
+  { text: 'Draft student feedback', icon: MessageSquareText },
 ];
 
 const STUDENT_SUGGESTIONS = [
-  'Explain this lecture simply',
-  'Give me practice questions',
-  'Help me revise for a quiz',
-  'Break this topic into steps',
+  { text: 'Explain this lecture simply', icon: Lightbulb },
+  { text: 'Give me practice questions', icon: ListChecks },
+  { text: 'Help me revise for a quiz', icon: BookOpenCheck },
+  { text: 'Break this topic into steps', icon: ListOrdered },
 ];
 
 const LESSON_TOOLS = [
@@ -64,6 +74,7 @@ function FloatingChatbot() {
   const { user } = useAuth();
   const location = useLocation();
   const isTeacher = user?.role === 'Teacher' || user?.role === 'Admin';
+  const subtitle = user?.role === 'Admin' ? 'Your 24/7 Teacher & Admin Copilot' : isTeacher ? 'Your 24/7 Teacher Copilot' : 'Your 24/7 Study Companion';
   const firstName = user?.name?.split(' ')[0] || user?.name || 'there';
 
   const [open, setOpen] = useState(false);
@@ -106,6 +117,14 @@ function FloatingChatbot() {
     window.addEventListener('feham:open-assistant', onOpen);
     return () => window.removeEventListener('feham:open-assistant', onOpen);
   }, []);
+
+  // Esc closes the assistant.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
 
   useEffect(() => {
     if (!dragging) return undefined;
@@ -299,8 +318,8 @@ function FloatingChatbot() {
     rec.start();
   }
 
-  const panelWidth = expanded ? 'min(34rem, calc(100vw - 1.5rem))' : 'min(24rem, calc(100vw - 1.5rem))';
-  const panelHeight = expanded ? 'min(40rem, calc(100vh - 5.5rem))' : 'min(32rem, calc(100vh - 5.5rem))';
+  const panelWidth = expanded ? 'min(44rem, calc(100vw - 1.5rem))' : 'min(27rem, calc(100vw - 1.5rem))';
+  const panelHeight = expanded ? 'min(46rem, calc(100vh - 5.5rem))' : 'min(40rem, calc(100vh - 5.5rem))';
 
   return (
     <div className="feham-fab-root" style={fabStyle}>
@@ -314,7 +333,7 @@ function FloatingChatbot() {
           <header className="feham-ai-head">
             <div className="feham-ai-head-main">
               <div className="feham-ai-avatar">
-                <img src="/feham-ai-robot.jpg" alt="" width={44} height={44} />
+                <img src={BOT_FACE} alt="" width={48} height={48} />
               </div>
               <div className="min-w-0">
                 <p className="feham-ai-title">
@@ -323,9 +342,7 @@ function FloatingChatbot() {
                     <i /> Online
                   </span>
                 </p>
-                <p className="feham-ai-sub">
-                  {isTeacher ? 'Your 24/7 Teacher Copilot & Lesson Assistant.' : 'Your 24/7 study companion.'}
-                </p>
+                <p className="feham-ai-sub">{subtitle}</p>
               </div>
             </div>
             <div className="feham-ai-head-actions">
@@ -334,7 +351,7 @@ function FloatingChatbot() {
               </button>
               <button
                 type="button"
-                className="feham-ai-icon-btn"
+                className="feham-ai-icon-btn feham-ai-expand"
                 aria-label={expanded ? 'Shrink' : 'Expand'}
                 title={expanded ? 'Shrink' : 'Expand'}
                 onClick={() => setExpanded((v) => !v)}
@@ -350,13 +367,13 @@ function FloatingChatbot() {
           {isTeacher && (
             <div className="feham-ai-tabs" role="tablist" aria-label="Assistant modes">
               <button type="button" role="tab" aria-selected={tab === 'chat'} className={tab === 'chat' ? 'is-active' : ''} onClick={() => setTab('chat')}>
-                <MessageSquare className="w-3.5 h-3.5" /> Chat
+                <MessageSquare className="w-4 h-4" /> Chat
               </button>
               <button type="button" role="tab" aria-selected={tab === 'lesson'} className={tab === 'lesson' ? 'is-active' : ''} onClick={() => setTab('lesson')}>
-                <BookOpen className="w-3.5 h-3.5" /> Lesson Tools
+                <Wand2 className="w-4 h-4" /> Lesson Tools
               </button>
               <button type="button" role="tab" aria-selected={tab === 'grading'} className={tab === 'grading' ? 'is-active' : ''} onClick={() => setTab('grading')}>
-                <ClipboardCheck className="w-3.5 h-3.5" /> Grading
+                <ClipboardCheck className="w-4 h-4" /> Grading
               </button>
             </div>
           )}
@@ -368,11 +385,13 @@ function FloatingChatbot() {
                   <div key={i} className={`feham-ai-row ${m.role === 'user' ? 'is-user' : 'is-bot'}`}>
                     {m.role !== 'user' && (
                       <span className="feham-ai-bubble-avatar" aria-hidden="true">
-                        <img src="/feham-ai-robot.jpg" alt="" />
+                        <img src={BOT_FACE} alt="" />
                       </span>
                     )}
                     <div className={`feham-ai-bubble ${m.error ? 'is-error' : ''}`}>
-                      {m.content || (streaming && i === messages.length - 1 ? '…' : '')}
+                      {m.content || (streaming && i === messages.length - 1
+                        ? <span className="feham-ai-typing" aria-label="Feham is typing"><i /><i /><i /></span>
+                        : '')}
                     </div>
                   </div>
                 ))}
@@ -380,12 +399,13 @@ function FloatingChatbot() {
                 {messages.length <= 2 && !streaming && (
                   <div className="feham-ai-suggest">
                     <p className="feham-ai-suggest-title">
-                      Quick Suggestions / Prompt for {isTeacher ? 'TEACHERS' : 'STUDENTS'}:
+                      Quick suggestions / Prompt for {isTeacher ? 'teachers' : 'students'}:
                     </p>
                     <div className="feham-ai-chips">
-                      {suggestions.map((s) => (
-                        <button key={s} type="button" onClick={() => sendText(s)} disabled={streaming}>
-                          {s}
+                      {suggestions.map(({ text, icon: Icon }) => (
+                        <button key={text} type="button" onClick={() => sendText(text)} disabled={streaming}>
+                          <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                          <span>{text}</span>
                         </button>
                       ))}
                     </div>
@@ -400,7 +420,7 @@ function FloatingChatbot() {
                 <p className="feham-ai-tools-lead">Lesson Tools — tap a tool to generate with Feham AI.</p>
                 {LESSON_TOOLS.map((t) => (
                   <button key={t.label} type="button" className="feham-ai-tool-card" onClick={() => sendText(t.prompt)} disabled={streaming}>
-                    <BookOpen className="w-4 h-4" />
+                    <Wand2 className="w-4 h-4" />
                     <span>{t.label}</span>
                   </button>
                 ))}
@@ -427,7 +447,7 @@ function FloatingChatbot() {
           <div className="feham-ai-composer">
             <button type="button" className="feham-ai-upload" onClick={() => fileRef.current?.click()} disabled={streaming}>
               <Paperclip className="w-3.5 h-3.5" />
-              Upload syllabus, student answers, materials
+              {isTeacher ? 'Attach syllabus, student answers, or materials' : 'Attach notes or study materials'}
             </button>
             <input ref={fileRef} type="file" className="hidden" onChange={onFileChange} accept=".txt,.md,.csv,.json,.pdf,.doc,.docx,image/*" />
             {attachNote && <p className="feham-ai-attach-note">{attachNote.split('\n')[0]}</p>}
@@ -452,10 +472,10 @@ function FloatingChatbot() {
                 disabled={streaming || !input.trim()}
                 onClick={() => setInput((v) => (v ? `Improve and expand this teaching request clearly: ${v}` : v))}
               >
-                <Wand2 className="w-4 h-4" />
+                <Sparkles className="w-4 h-4" />
               </button>
               <button type="submit" className="feham-ai-send" disabled={streaming || (!input.trim() && !attachNote)} aria-label="Send">
-                <Send className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4" />
               </button>
             </form>
           </div>
@@ -474,7 +494,7 @@ function FloatingChatbot() {
             Ask Feham AI <span aria-hidden="true">✨</span>
           </span>
           <span className="feham-fab-orb" aria-hidden="true">
-            <img src="/feham-ai-robot.jpg" alt="" className="feham-fab-robot" />
+            <img src={BOT_FACE} alt="" className="feham-fab-robot" />
           </span>
         </button>
       )}
