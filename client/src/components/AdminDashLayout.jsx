@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell,
   BookOpen,
@@ -40,6 +40,8 @@ import {
   CalendarClock,
   DoorOpen,
   CalendarPlus,
+  ChevronDown,
+  Landmark,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
@@ -49,6 +51,7 @@ import NotificationBell from './comm/NotificationBell';
 import { MiniCalendar } from './TeacherDashLayout';
 
 const SIDEBAR_COLLAPSE_KEY = 'feham-adash-sidebar-collapsed';
+const SIDEBAR_GROUPS_KEY = 'feham-adash-sidebar-groups';
 
 function initials(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -61,6 +64,14 @@ function readSidebarCollapsed() {
     return localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1';
   } catch {
     return false;
+  }
+}
+
+function readOpenGroups() {
+  try {
+    return JSON.parse(localStorage.getItem(SIDEBAR_GROUPS_KEY) || 'null');
+  } catch {
+    return null;
   }
 }
 
@@ -83,6 +94,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'University Structure',
+    icon: Landmark,
     items: [
       { to: '/admin/faculties', label: 'Faculties', icon: Building2 },
       { to: '/admin/departments', label: 'Departments', icon: School },
@@ -92,6 +104,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'Timetable & Classes',
+    icon: CalendarDays,
     items: [
       { to: '/admin/timetable', label: 'Timetable', icon: CalendarClock },
       { to: '/admin/classrooms', label: 'Classrooms', icon: DoorOpen },
@@ -100,6 +113,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'Academic Management',
+    icon: Layers,
     items: [
       { to: '/admin/courses', label: 'Courses', icon: BookOpen },
       { to: '/admin/sessions', label: 'Sessions & Semesters', icon: Layers },
@@ -111,6 +125,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'People Management',
+    icon: Users,
     items: [
       { to: '/admin/users', label: 'All Users', icon: Users },
       { to: '/admin/teachers', label: 'Teachers', icon: GraduationCap },
@@ -121,6 +136,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'LMS Management',
+    icon: GraduationCap,
     items: [
       { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList },
       { to: '/admin/exams', label: 'Examinations', icon: FileText },
@@ -129,6 +145,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'Offices',
+    icon: Building2,
     items: [
       { to: '/admin/admissions', label: 'Admissions', icon: FileSignature },
       { to: '/admin/library', label: 'Library', icon: Library },
@@ -138,6 +155,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'Communication',
+    icon: MessageSquare,
     items: [
       { to: '/admin/announcements', label: 'Announcements', icon: Megaphone },
       { to: '/announcements', label: 'Notice Board', icon: Bell },
@@ -147,6 +165,7 @@ const NAV_SECTIONS = [
   },
   {
     title: 'System',
+    icon: Settings,
     items: [
       { to: '/admin/reports', label: 'Reports & Analytics', icon: Trophy },
       { to: '/admin/audit-logs', label: 'Audit Logs', icon: ScrollText },
@@ -174,6 +193,10 @@ export default function AdminDashLayout({
 }) {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [menuQuery, setMenuQuery] = useState('');
+  const [openGroups, setOpenGroups] = useState(readOpenGroups);
+  const menuSearchRef = useRef(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed);
   const [query, setQuery] = useState('');
@@ -220,10 +243,45 @@ export default function AdminDashLayout({
     return pathname === to || pathname.startsWith(`${to}/`);
   }
 
+  const sections = useMemo(() => visibleSections(user), [user]);
+  const activeGroup = sections.find((s) => s.title && s.items.some((i) => isActive(i.to, i.exact)))?.title;
+  // First visit: open the first group; the group of the current page is always open.
+  const groupOpen = (title) => title === activeGroup || (openGroups ? !!openGroups[title] : title === sections.find((s) => s.title)?.title);
+  function toggleGroup(title) {
+    // Start from what is on screen now (first visit: the first group is open by default).
+    const shown = Object.fromEntries(sections.filter((s) => s.title).map((s) => [s.title, groupOpen(s.title)]));
+    const next = { ...shown, [title]: !groupOpen(title) };
+    setOpenGroups(next);
+    try { localStorage.setItem(SIDEBAR_GROUPS_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+  }
+
+  // Menu search: matches link names and group names; every matching group is shown open.
+  const q = menuQuery.trim().toLowerCase();
+  const shownSections = q
+    ? sections
+      .map((s) => ({ ...s, items: (s.title || '').toLowerCase().includes(q) ? s.items : s.items.filter((i) => i.label.toLowerCase().includes(q)) }))
+      .filter((s) => s.items.length)
+    : sections;
+  const firstMatch = q ? shownSections[0]?.items[0] : null;
+
+  // Ctrl/Cmd + K focuses the menu search.
+  useEffect(() => {
+    function onKey(e) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCollapsed(false);
+        if (window.innerWidth < 1024) setMobileOpen(true);
+        setTimeout(() => menuSearchRef.current?.focus(), 30);
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const sidebar = (
     <>
       <div className="tdash-brand adash-brand-row">
-        <BrandMark size="sm" variant="light" className="rounded-lg shrink-0" to="/dashboard" />
+        <span className="adash-logo-tile"><BrandMark size="sm" variant="light" className="rounded-lg shrink-0" to="/dashboard" /></span>
         <div className="min-w-0 adash-brand-text">
           <p className="tdash-brand-name">FEHAM</p>
           <p className="tdash-brand-sub">Admin Portal · {adminTitle(user)}</p>
@@ -239,25 +297,77 @@ export default function AdminDashLayout({
         </button>
       </div>
 
-      <nav className="tdash-side-nav" aria-label="Admin">
-        {visibleSections(user).map((section, si) => (
-          <div key={section.title || `sec-${si}`} className="adash-nav-section">
-            {section.title && <p className="adash-nav-label">{section.title}</p>}
-            {section.items.map(({ to, label, icon: Icon, exact }) => (
-              <Link
-                key={to}
-                to={to}
-                className={`tdash-side-link ${isActive(to, exact) ? 'is-active' : ''}`}
-                aria-current={isActive(to, exact) ? 'page' : undefined}
-                title={label}
-                onClick={() => setMobileOpen(false)}
-              >
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="adash-side-label">{label}</span>
-              </Link>
-            ))}
-          </div>
-        ))}
+      <div
+        className="adash-menu-search"
+        role="search"
+        title={collapsed ? 'Search menu (Ctrl+K)' : undefined}
+        onClick={() => { if (collapsed) { setCollapsed(false); setTimeout(() => menuSearchRef.current?.focus(), 30); } }}
+      >
+        <Search className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <label className="sr-only" htmlFor="adash-menu-search">Search menu</label>
+        <input
+          id="adash-menu-search"
+          ref={menuSearchRef}
+          value={menuQuery}
+          onChange={(e) => setMenuQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setMenuQuery('');
+            if (e.key === 'Enter' && firstMatch) { navigate(firstMatch.to); setMenuQuery(''); setMobileOpen(false); }
+          }}
+          placeholder="Search menu..."
+          autoComplete="off"
+        />
+        {menuQuery ? (
+          <button type="button" className="adash-menu-clear" aria-label="Clear menu search" onClick={() => setMenuQuery('')}><X className="w-3.5 h-3.5" /></button>
+        ) : (
+          <kbd className="adash-menu-kbd" aria-hidden="true">⌘K</kbd>
+        )}
+      </div>
+
+      <nav className="tdash-side-nav adash-side-nav" aria-label="Admin">
+        {shownSections.length === 0 && <p className="adash-menu-empty">No menu items match “{menuQuery}”.</p>}
+        {shownSections.map((section, si) => {
+          const open = !section.title || !!q || groupOpen(section.title);
+          const GroupIcon = section.icon;
+          const groupId = `adash-group-${si}`;
+          return (
+            <div key={section.title || `sec-${si}`} className={`adash-nav-section ${section.title ? 'is-group' : ''} ${open ? 'is-open' : ''}`}>
+              {section.title && (
+                <button
+                  type="button"
+                  className={`adash-nav-head ${section.title === activeGroup ? 'has-active' : ''}`}
+                  aria-expanded={open}
+                  aria-controls={groupId}
+                  onClick={() => toggleGroup(section.title)}
+                  disabled={!!q}
+                >
+                  {GroupIcon && <GroupIcon className="adash-nav-head-icon" aria-hidden="true" />}
+                  <span className="adash-nav-label">{section.title}</span>
+                  {!open && <span className="adash-nav-count" aria-label={`${section.items.length} pages`}>{section.items.length}</span>}
+                  <ChevronDown className="adash-nav-chevron" aria-hidden="true" />
+                </button>
+              )}
+              <div id={groupId} className="adash-nav-items">
+                <div className="adash-nav-items-inner">
+                  {section.items.map(({ to, label, icon: Icon, exact }) => (
+                    <Link
+                      key={to}
+                      to={to}
+                      className={`tdash-side-link ${isActive(to, exact) ? 'is-active' : ''}`}
+                      aria-current={isActive(to, exact) ? 'page' : undefined}
+                      title={label}
+                      tabIndex={open || collapsed ? undefined : -1}
+                      onClick={() => { setMobileOpen(false); setMenuQuery(''); }}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="adash-side-label">{label}</span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })}
       </nav>
 
       <div className="tdash-ai-card adash-ai-card">
@@ -271,10 +381,10 @@ export default function AdminDashLayout({
           <img src="/feham-ai-robot.jpg" alt="" className="tdash-ai-robot" width={56} height={56} />
         </button>
         <div className="adash-ai-copy-block">
-          <p className="tdash-ai-title">Meet Feham AI</p>
+          <p className="tdash-ai-title adash-ai-title"><Sparkles className="w-4 h-4" aria-hidden="true" />Meet Feham AI</p>
           <p className="tdash-ai-copy">Govern AI tools, policies, and campus copilots from one place.</p>
-          <button type="button" className="tdash-ai-btn" onClick={openAssistant}>
-            Chat
+          <button type="button" className="tdash-ai-btn adash-ai-btn" onClick={openAssistant}>
+            <Sparkles className="w-4 h-4" aria-hidden="true" /> Chat
           </button>
         </div>
       </div>
