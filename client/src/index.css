@@ -499,9 +499,10 @@
     color: #fff;
   }
 
+  /* flex-start + margin:auto on the card: centred when it fits, scrollable from the top when it is taller than the screen */
   .feham-auth-form-pane {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: center;
     height: 100%;
     min-height: 0;
@@ -521,6 +522,7 @@
   }
 
   .feham-auth-form-card {
+    margin-block: auto;
     width: min(100%, 26rem);
     background: #fff;
     border: 1px solid rgba(30, 47, 77, 0.08);
@@ -6085,3 +6087,34 @@
 .rec-timeline > li { position: relative; display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: .6rem; align-items: baseline; }
 .rec-timeline > li::before { content: ''; position: absolute; left: -1.27rem; top: .35rem; width: .6rem; height: .6rem; border-radius: 999px; background: #2ebfb0; box-shadow: 0 0 0 3px #fff; }
 @media (max-width: 480px) { .rec-timeline > li { grid-template-columns: minmax(0, 1fr); gap: .15rem; } }
+
+/* ── Online admission form ──────────────────────────────────────────── */
+.feham-auth-form-card.is-wide { width: min(100%, 44rem); }
+.apply-mobile-brand { display: flex; align-items: center; gap: .6rem; margin-bottom: 1rem; }
+.apply-mobile-brand strong { font-family: var(--font-display); font-weight: 800; color: #1e2f4d; line-height: 1.1; }
+.apply-mobile-brand small { display: block; font-size: .75rem; color: #5a6b7d; }
+@media (min-width: 768px) { .apply-mobile-brand { display: none; } }
+.apply-form { display: grid; gap: 1.1rem; }
+.apply-section { margin: 0; min-width: 0; border: 1px solid #e3ecea; border-radius: .9rem; padding: .95rem 1rem 1.05rem; background: #fbfdfd; }
+.apply-section-title { display: flex; align-items: center; gap: .5rem; margin: 0 0 .75rem; font-family: var(--font-display); font-weight: 700; font-size: .95rem; color: #1e2f4d; }
+.apply-step { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; border-radius: 999px; background: #14a89a; color: #fff; font-size: .75rem; font-weight: 700; }
+.apply-grid { display: grid; gap: .8rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr)); }
+.apply-grid .is-full { grid-column: 1 / -1; }
+.apply-field { display: flex; flex-direction: column; gap: .3rem; min-width: 0; font-size: .875rem; font-weight: 600; color: #33475b; }
+.apply-field .feham-field { margin: 0; width: 100%; min-width: 0; font-weight: 400; }
+.apply-field small { font-weight: 400; font-size: .75rem; color: #6b7c8d; }
+.apply-req { color: #dc2626; }
+.apply-actions { display: flex; flex-direction: column; gap: .5rem; }
+.apply-actions p { margin: 0; text-align: center; font-size: .78rem; color: #6b7c8d; }
+.apply-done { text-align: center; padding: 1.25rem 1rem; border-radius: 1rem; background: linear-gradient(160deg, #ecfdf5, #f0fdfa); border: 1px solid #a7f3d0; animation: apply-pop .35s ease-out both; }
+.apply-done-icon { width: 3rem; height: 3rem; margin: 0 auto .6rem; display: grid; place-items: center; border-radius: 999px; background: #10b981; color: #fff; }
+.apply-no { display: inline-flex; align-items: center; gap: .5rem; flex-wrap: wrap; justify-content: center; margin: .6rem 0; padding: .5rem .8rem; border-radius: .6rem; background: #fff; border: 1px dashed #34d399; font-family: ui-monospace, monospace; font-size: 1.05rem; font-weight: 700; color: #065f46; word-break: break-all; }
+.apply-status { margin-top: .25rem; padding: 1rem; border-radius: .9rem; border: 1px solid #e3ecea; background: #fbfdfd; display: grid; gap: .45rem; font-size: .9rem; animation: apply-pop .3s ease-out both; }
+.apply-status-row { display: flex; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.apply-status-row span:first-child { color: #6b7c8d; }
+@keyframes apply-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (max-width: 480px) {
+  .feham-auth-form-pane { padding: .75rem; }
+  .feham-auth-form-card.is-wide { padding: 1.25rem 1rem; border-radius: 1rem; }
+  .apply-section { padding: .85rem .8rem .95rem; }
+}

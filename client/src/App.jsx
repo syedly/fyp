@@ -210,14 +210,19 @@ function AdminRoute({ path, children }) {
   return <ProtectedRoute roles={['Admin']} perms={ADMIN_PAGE_PERMS[path]}>{children}</ProtectedRoute>;
 }
 
+// Public pages (sign-in, admission): no AI chat here, even if someone is still signed in.
+const PUBLIC_PAGES = ['/login', '/register', '/apply'];
+
 function AppRoutes() {
   const { user } = useAuth();
+  const { pathname } = useLocation();
+  const publicPage = PUBLIC_PAGES.includes(pathname.replace(/\/+$/, '') || '/');
   return (
     <>
       <PageTitle />
       <Routes>
         <Route path="/" element={user ? <Navigate to="/dashboard" replace /> : <Navigate to="/login" replace />} />
-        <Route path="/login" element={<Login />} />
+        <Route path="/login" element={user ? <Navigate to="/dashboard" replace /> : <Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/apply" element={<ApplyPage />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
@@ -305,7 +310,7 @@ function AppRoutes() {
         <Route path="/admin/ai" element={<AdminRoute path="/admin/ai"><AdminAiPage /></AdminRoute>} />
         <Route path="/admin/records" element={<AdminRoute path="/admin/records"><AdminRecordsPage /></AdminRoute>} />
       </Routes>
-      {user && <FloatingChatbot />}
+      {user && !publicPage && <FloatingChatbot />}
     </>
   );
 }
