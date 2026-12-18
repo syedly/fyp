@@ -10,7 +10,9 @@ const qs = (p = {}) => {
 // Admission
 export const admissionPublic = () => apiJSON('/admissions/public');
 export const applyAdmission = (b) => apiJSON('/admissions/public/apply', json('POST', b));
-export const admissionStatus = (applicationNo, email) => apiJSON(`/admissions/public/status${qs({ applicationNo, email })}`);
+// The online form verifies the applicant's email with a 6-digit code before they can apply.
+export const sendAdmissionCode = (email) => apiJSON('/admissions/public/email-code', json('POST', { email }));
+export const verifyAdmissionCode = (email, code) => apiJSON('/admissions/public/email-code/verify', json('POST', { email, code }));
 export const admissions = (p) => apiJSON(`/admissions${qs(p)}`);
 export const exportAdmissions = (p, type = 'csv') => apiDownload(`/admissions/export${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : undefined })}`, `admissions.${type}`);
 export const createAdmission = (b) => apiJSON('/admissions', json('POST', b));

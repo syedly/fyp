@@ -1,6 +1,6 @@
 /** Admission office: applications → review → approve (creates the student and enrolls them) or reject. */
 import { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, KeyRound } from 'lucide-react';
+import { BadgeCheck, ExternalLink, KeyRound, Mail, MailWarning } from 'lucide-react';
 import { AcademicShell, DataTable, Field, FormActions, FormGrid, Modal, PageHead, PrimaryAdd, Toast, useFlash } from '../../components/admin/AcademicUI';
 import { ErrorState } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
@@ -10,6 +10,8 @@ import { listPrograms } from '../../lib/academicStore';
 import ExportButtons from '../../components/ExportButtons';
 
 const STATUSES = ['Submitted', 'UnderReview', 'Approved', 'Rejected'];
+const EMAIL_KINDS = { Submitted: 'Application received', UnderReview: 'Under review', Rejected: 'Not approved (with reason)', Approved: 'Approved, with login details' };
+const emailNote = (r) => (r?.emailSent === true ? ' · applicant emailed' : r?.emailSent === false ? ' · email not sent' : '');
 const Pill = ({ s }) => <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${ums.ADMISSION_STATUS_STYLE[s]}`}>{ums.spaced(s)}</span>;
 
 function NewApplication({ programs, onClose, onSaved }) {
@@ -23,7 +25,7 @@ function NewApplication({ programs, onClose, onSaved }) {
     try {
       const b = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== ''));
       if (b.marksPercent) b.marksPercent = Number(b.marksPercent);
-      await ums.createAdmission(b); onSaved('Application added');
+      const r = await ums.createAdmission(b); onSaved(`Application added${emailNote(r)}`);
     } catch (e2) { setErr(friendlyError(e2)); } finally { setSaving(false); }
   }
   return (
@@ -55,15 +57,18 @@ function Review({ app, canCreate, onClose, onSaved }) {
   useEffect(() => { if (open) ums.admissionSections(app._id).then((d) => setSections(d.sections)).catch((e) => setErr(friendlyError(e))); }, [app._id, open]);
   async function act(fn, msg) {
     setBusy(true); setErr('');
-    try { const r = await fn(); if (r?.temporaryPassword) setResult(r); else onSaved(msg); } catch (e) { setErr(friendlyError(e)); } finally { setBusy(false); }
+    try { const r = await fn(); if (r?.temporaryPassword) setResult(r); else onSaved(`${msg}${emailNote(r)}`); } catch (e) { setErr(friendlyError(e)); } finally { setBusy(false); }
   }
   if (result) {
     return (
-      <Modal title="Student account created" onClose={() => onSaved('Application approved')}>
+      <Modal title="Student account created" onClose={() => onSaved(`Application approved${emailNote(result)}`)}>
         <div className="space-y-2 text-sm">
           <p><strong>{result.student.name}</strong> ({result.student.email}) was enrolled in {result.enrolledOfferings} course offering(s).</p>
-          <p className="p-3 rounded bg-amber-50 text-amber-900"><KeyRound className="w-4 h-4 inline" /> One-time password: <code className="font-bold">{result.temporaryPassword}</code><br />Give it to the student; it is shown only once and must be changed at first login.</p>
-          <div className="flex justify-end"><button type="button" className="tdash-btn-primary" onClick={() => onSaved('Application approved')}>Done</button></div>
+          <p className="p-3 rounded bg-amber-50 text-amber-900"><KeyRound className="w-4 h-4 inline" /> One-time password: <code className="font-bold">{result.temporaryPassword}</code><br />{result.emailSent ? 'It was emailed to the student with their registration number; ' : 'Give it to the student; '}it is shown only once here and must be changed at first login.</p>
+          {result.emailSent
+            ? <p className="p-3 rounded bg-emerald-50 text-emerald-900 flex gap-2 items-start"><Mail className="w-4 h-4 mt-0.5 shrink-0" /> An approval email with the login details was sent to {result.student.email}.</p>
+            : <p className="p-3 rounded bg-red-50 text-red-800 flex gap-2 items-start"><MailWarning className="w-4 h-4 mt-0.5 shrink-0" /> The approval email could not be sent (email is not set up on the server, or sending failed). Please pass on the details yourself.</p>}
+          <div className="flex justify-end"><button type="button" className="tdash-btn-primary" onClick={() => onSaved(`Application approved${emailNote(result)}`)}>Done</button></div>
         </div>
       </Modal>
     );
@@ -75,7 +80,21 @@ function Review({ app, canCreate, onClose, onSaved }) {
           <div key={k} className="flex gap-2"><dt className="text-gray-500 w-28 shrink-0">{k}</dt><dd className="text-gray-800">{v}</dd></div>
         ))}
         {app.studentUserId && <div className="flex gap-2"><dt className="text-gray-500 w-28">Student</dt><dd>{app.studentUserId.email} · {app.sectionId?.name} · {app.enrolledOfferings} offering(s)</dd></div>}
+        {app.emailVerified && <div className="flex gap-2"><dt className="text-gray-500 w-28 shrink-0">Email check</dt><dd className="text-emerald-700 inline-flex items-center gap-1"><BadgeCheck className="w-4 h-4" /> Verified by code</dd></div>}
       </dl>
+      {app.emails?.length > 0 && (
+        <div className="mb-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-gray-500 mb-1">Emails to the applicant</p>
+          <ul className="text-sm divide-y border rounded-lg">
+            {app.emails.map((m, i) => (
+              <li key={i} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <span className="inline-flex items-center gap-2">{m.sent ? <Mail className="w-4 h-4 text-emerald-600" /> : <MailWarning className="w-4 h-4 text-red-600" />}{EMAIL_KINDS[m.kind] || m.kind}</span>
+                <span className={`text-xs ${m.sent ? 'text-gray-500' : 'text-red-700'}`}>{m.sent ? 'Sent' : 'Not sent'} · {new Date(m.at).toLocaleString()}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ErrorState message={err} />
       {open && (
         <div className="space-y-3">

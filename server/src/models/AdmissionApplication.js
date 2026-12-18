@@ -27,6 +27,10 @@ const admissionApplicationSchema = new Schema(
     studentUserId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     sectionId: { type: Schema.Types.ObjectId, ref: 'ClassSection', default: null },
     enrolledOfferings: { type: Number, default: 0 },
+    // Online applications: the applicant proved they own the email (verification code).
+    emailVerified: { type: Boolean, default: false },
+    // Emails sent to the applicant (received, under review, rejected, approved), newest last.
+    emails: [{ _id: false, kind: String, at: Date, sent: Boolean, error: String }],
   },
   { timestamps: true },
 );

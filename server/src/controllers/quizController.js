@@ -12,7 +12,7 @@ const { monitorRoom, canManage, quizAccess } = require('../services/quizAccess')
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const { generateQuiz } = require('../services/aiEngineClient');
 const { aiToken, logAi, currentPolicy } = require('../services/aiPolicy');
-const { sendQuizShareEmail } = require('../services/email');
+const { sendQuizShareEmail, isEmailConfigured } = require('../services/email');
 
 const BLUR_FLAG_THRESHOLD = 3;
 
@@ -210,7 +210,7 @@ async function shareQuiz(req, res, next) {
     // The link works without email; email is only sent when SMTP is configured.
     const shareLink = `${process.env.CLIENT_URL}/quiz/${quiz._id}/take`;
     let emailSent = false;
-    if (process.env.SMTP_HOST) {
+    if (isEmailConfigured()) {
       try {
         const sender = await User.findById(req.user.sub).select('name');
         await sendQuizShareEmail(emails, quiz._id, sender?.name || 'A classmate');

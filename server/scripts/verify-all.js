@@ -79,7 +79,7 @@ function startServer(uri) {
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
+    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -1830,20 +1830,59 @@ async function phase6Checks(ctx, { email, login, stamp }) {
       `set ${set.status}, weak ${weak.status} "${weak.data.error}", strong ${strong.status}, restore ${restore.status}, backwards event ${badCal.status}, academic office ${acad.status}, calendar visible ${pub.data.settings?.academicCalendar?.length}`);
   });
 
-  await check('admission (public): programs listed; apply 201; duplicate 409; bad email 400; track status; closed admissions 403', async () => {
+  // The emailed code is random and only its hash is stored, so the test sets a known code (same hash as the server).
+  const setAdmissionCode = async (addr, code) => {
+    const hash = require('crypto').createHmac('sha256', process.env.JWT_SECRET).update(`admission:${addr}:${code}`).digest('hex');
+    await mongoose.connection.db.collection('emailverifications').updateOne({ email: addr, purpose: 'admission' }, { $set: { codeHash: hash } });
+  };
+  const verifiedToken = async (addr) => {
+    await call('POST', '/admissions/public/email-code', null, { email: addr });
+    await setAdmissionCode(addr, '424242');
+    return (await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '424242' })).data.verificationToken;
+  };
+
+  await check('admission (public): email code required (send, resend cooldown, wrong code, too many tries); apply 201 only with the verified email; duplicate 409; no public status lookup; closed 403', async () => {
     const info = await call('GET', '/admissions/public');
-    const body = { name: 'Verify Applicant', email: email(`applicant${tag}`), phone: '0300-0000000', programId: ctx.progId, previousQualification: 'FSc Pre-Engineering', marksPercent: 82 };
-    const ok = await call('POST', '/admissions/public/apply', null, body);
-    const [dup, bad] = await Promise.all([call('POST', '/admissions/public/apply', null, body), call('POST', '/admissions/public/apply', null, { ...body, email: 'not-an-email' })]);
-    const track = await call('GET', `/admissions/public/status?applicationNo=${ok.data.applicationNo}&email=${encodeURIComponent(body.email)}`);
-    const wrong = await call('GET', `/admissions/public/status?applicationNo=${ok.data.applicationNo}&email=${encodeURIComponent(email('nobody'))}`);
+    const addr = email(`applicant${tag}`);
+    const body = { name: 'Verify Applicant', email: addr, phone: '0300-0000000', programId: ctx.progId, previousQualification: 'FSc Pre-Engineering', marksPercent: 82 };
+    const noToken = await call('POST', '/admissions/public/apply', null, body);
+    const fake = await call('POST', '/admissions/public/apply', null, { ...body, verificationToken: 'not-a-real-token-at-all' });
+    const send = await call('POST', '/admissions/public/email-code', null, { email: addr });
+    const again = await call('POST', '/admissions/public/email-code', null, { email: addr });
+    await setAdmissionCode(addr, '424242');
+    const wrongCode = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '111111' });
+    const badShape = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '12ab' });
+    const right = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '424242' });
+    const reuse = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '424242' });
+    const token = right.data.verificationToken;
+    const otherEmail = await call('POST', '/admissions/public/apply', null, { ...body, email: email(`someone${tag}`), verificationToken: token });
+    const ok = await call('POST', '/admissions/public/apply', null, { ...body, verificationToken: token });
+    const [dup, bad] = await Promise.all([
+      call('POST', '/admissions/public/apply', null, { ...body, verificationToken: token }),
+      call('POST', '/admissions/public/apply', null, { ...body, email: 'not-an-email', verificationToken: token }),
+    ]);
+    const saved = await mongoose.connection.db.collection('admissionapplications').findOne({ applicationNo: ok.data.applicationNo });
+    // Five wrong guesses lock the code.
+    const lockAddr = email(`lock${tag}`);
+    await call('POST', '/admissions/public/email-code', null, { email: lockAddr });
+    for (let i = 0; i < 5; i += 1) await call('POST', '/admissions/public/email-code/verify', null, { email: lockAddr, code: '000000' });
+    const locked = await call('POST', '/admissions/public/email-code/verify', null, { email: lockAddr, code: '000000' });
+    const status = await call('GET', `/admissions/public/status?applicationNo=${ok.data.applicationNo}&email=${encodeURIComponent(addr)}`);
     await call('PATCH', '/settings', ctx.super, { admissionsOpen: false });
-    const closed = await call('POST', '/admissions/public/apply', null, { ...body, email: email(`late${tag}`) });
+    const closedCode = await call('POST', '/admissions/public/email-code', null, { email: email(`late${tag}`) });
+    const closed = await call('POST', '/admissions/public/apply', null, { ...body, email: email(`late${tag}`), verificationToken: token });
     await call('PATCH', '/settings', ctx.super, { admissionsOpen: true });
-    ctx.applicantEmail = body.email;
-    return pass(info.data.open === true && info.data.programs?.some((p) => p._id === ctx.progId) && ok.status === 201 && /^ADM-/.test(ok.data.applicationNo) && dup.status === 409 && bad.status === 400
-      && track.data.application?.status === 'Submitted' && wrong.status === 404 && closed.status === 403 && closed.data.code === 'ADMISSIONS_CLOSED',
-      `open ${info.data.open}, apply ${ok.status} ${ok.data.applicationNo}, duplicate ${dup.status}, bad email ${bad.status}, track ${track.data.application?.status}, wrong email ${wrong.status}, closed ${closed.status}`);
+    ctx.applicantEmail = addr;
+    ctx.applicationNo = ok.data.applicationNo;
+    return pass(info.data.open === true && info.data.programs?.some((p) => p._id === ctx.progId)
+      && noToken.status === 400 && fake.status === 400 && fake.data.code === 'EMAIL_NOT_VERIFIED'
+      && send.status === 200 && send.data.emailSent === false && again.status === 429 && again.data.code === 'RESEND_TOO_SOON'
+      && wrongCode.status === 400 && wrongCode.data.code === 'WRONG_CODE' && badShape.status === 400 && right.status === 200 && !!token && reuse.status === 400
+      && otherEmail.status === 400 && ok.status === 201 && /^ADM-/.test(ok.data.applicationNo) && ok.data.emailSent === false
+      && saved?.emailVerified === true && saved?.emails?.[0]?.kind === 'Submitted' && saved?.emails?.[0]?.sent === false
+      && dup.status === 409 && bad.status === 400 && locked.status === 429 && locked.data.code === 'TOO_MANY_ATTEMPTS'
+      && status.status === 404 && closedCode.status === 403 && closed.status === 403 && closed.data.code === 'ADMISSIONS_CLOSED',
+      `no token ${noToken.status}, fake ${fake.status} ${fake.data.code}, send ${send.status} (emailed ${send.data.emailSent}), resend ${again.status}, wrong ${wrongCode.status}, bad shape ${badShape.status}, right ${right.status}, reuse ${reuse.status}, other email ${otherEmail.status}, apply ${ok.status} ${ok.data.applicationNo}, verified ${saved?.emailVerified}, email log ${saved?.emails?.[0]?.kind}/${saved?.emails?.[0]?.sent}, dup ${dup.status}, bad ${bad.status}, locked ${locked.status}, status lookup ${status.status}, closed ${closedCode.status}/${closed.status}`);
   });
 
   await check('admission (office): review, reject needs a reason, approve creates the student (one-time password) and enrolls them in the section\'s offerings; existing email 409; other offices 403', async () => {
@@ -1862,7 +1901,28 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     return pass(app && acc.status === 403 && tch.status === 403 && review.data.item?.status === 'UnderReview' && bareReject.status === 400 && secs.data.sections?.some((s) => s._id === ctx.C)
       && ok.status === 200 && ok.data.temporaryPassword && ok.data.enrolledOfferings >= 2 && again.status === 409 && newLogin.status === 200 && newLogin.data.user?.mustChangePassword === true
       && existing.status === 201 && takenApprove.status === 409 && takenApprove.data.code === 'EMAIL_TAKEN',
+      // (the emails for these steps are checked in the next check)
       `listed ${!!app}, Accounts ${acc.status}, teacher ${tch.status}, review ${review.data.item?.status}, reject w/o reason ${bareReject.status}, approve ${ok.status} enrolled ${ok.data.enrolledOfferings}, again ${again.status}, new student login ${newLogin.status} must change ${newLogin.data.user?.mustChangePassword}, existing email ${takenApprove.status} ${takenApprove.data.code}`);
+  });
+
+  await check('admission emails: every step is emailed to the applicant and logged (received, under review, approved / rejected with reason); templates escape what the applicant typed', async () => {
+    const approvedApp = await mongoose.connection.db.collection('admissionapplications').findOne({ applicationNo: ctx.applicationNo });
+    const kinds = (approvedApp?.emails || []).map((e) => e.kind).join(',');
+    // A second online application that the office rejects.
+    const addr = email(`rejected${tag}`);
+    const token = await verifiedToken(addr);
+    const made = await call('POST', '/admissions/public/apply', null, { name: 'Verify Rejected', email: addr, programId: ctx.progId, verificationToken: token });
+    const row = (await call('GET', '/admissions?status=Submitted', ctx.adm)).data.items?.find((a) => a.email === addr);
+    const rej = await call('PATCH', `/admissions/${row?._id}`, ctx.adm, { status: 'Rejected', remarks: 'Marks below the merit list' });
+    const rejected = await mongoose.connection.db.collection('admissionapplications').findOne({ email: addr });
+    const tpl = require('../src/services/emailTemplates');
+    const evil = tpl.approved({ university: 'Feham University', app: { name: '<script>alert(1)</script>', applicationNo: 'ADM-1' }, program: 'BSCS', section: 'A', registrationNo: 'FU-1', loginEmail: 'x@y.z', temporaryPassword: 'Tmp#123', loginUrl: 'http://localhost:5173/login' });
+    const code = tpl.verificationCode({ university: 'Feham University', code: '123456', minutes: 10 });
+    const rkinds = (rejected?.emails || []).map((e) => e.kind).join(',');
+    return pass(kinds === 'Submitted,UnderReview,Approved' && made.status === 201 && rej.status === 200 && rej.data.emailSent === false && rkinds === 'Submitted,Rejected'
+      && !evil.html.includes('<script>') && evil.html.includes('&lt;script&gt;') && evil.html.includes('Tmp#123') && evil.text.includes('Temporary password: Tmp#123')
+      && code.subject.startsWith('123456') && code.html.includes('10 minutes'),
+      `approved application emails ${kinds}, rejected application emails ${rkinds} (emailed ${rej.data.emailSent}), script escaped ${!evil.html.includes('<script>')}`);
   });
 
   await check('library: catalogue (duplicate accession 409); members search books; issue the only copy; second issue 409 NOT_AVAILABLE; my loans; return frees the copy; student/teacher cannot manage', async () => {

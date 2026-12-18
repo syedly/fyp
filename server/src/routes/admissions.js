@@ -3,15 +3,17 @@ const router = require('express').Router();
 const requireAuth = require('../middleware/auth');
 const { requirePermission } = require('../middleware/requirePermission');
 const { plainQuery, str, num, date } = require('../middleware/fieldRules');
-const { admissionLimiter } = require('../middleware/rateLimiter');
+const { admissionLimiter, emailCodeLimiter } = require('../middleware/rateLimiter');
 const { validate, body, query, idParam, text, oneOf } = require('../middleware/validate');
 const a = require('../controllers/admissionController');
 
 const STATUSES = ['Submitted', 'UnderReview', 'Approved', 'Rejected'];
+// Same normalisation everywhere, so the verified email matches the one on the application.
+const emailField = (optional) => (optional ? body('email').optional() : body('email').exists().withMessage('is required'))
+  .isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 200 }).normalizeEmail({ gmail_remove_dots: false });
 const applicant = (optional) => [
   text('name', { max: 120, optional }),
-  (optional ? body('email').optional() : body('email').exists().withMessage('is required'))
-    .isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 200 }).normalizeEmail({ gmail_remove_dots: false }),
+  emailField(optional),
   (optional ? body('programId').optional() : body('programId').exists().withMessage('is required')).isMongoId().withMessage('must be a valid id'),
   body('sessionId').optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id'),
   str('phone', 30), str('cnic', 20), str('address', 500), str('previousQualification', 200), date('dateOfBirth'), num('marksPercent', 0, 100),
@@ -19,8 +21,10 @@ const applicant = (optional) => [
 ];
 
 router.get('/public', a.publicInfo);
-router.post('/public/apply', admissionLimiter, validate(...applicant(false)), a.apply);
-router.get('/public/status', admissionLimiter, validate(query('applicationNo').isString().isLength({ min: 3, max: 40 }).withMessage('is required'), query('email').isEmail().withMessage('must be a valid email')), a.trackStatus);
+// Online form: verify the email with a code first, then apply with the token the check returns.
+router.post('/public/email-code', emailCodeLimiter, validate(emailField(false)), a.sendCode);
+router.post('/public/email-code/verify', emailCodeLimiter, validate(emailField(false), body('code').isString().withMessage('is required').bail().trim().matches(/^\d{6}$/).withMessage('must be the 6-digit code')), a.verifyCode);
+router.post('/public/apply', admissionLimiter, validate(...applicant(false), body('verificationToken').isString().withMessage('is required').bail().isLength({ min: 10, max: 2000 }).withMessage('is required')), a.apply);
 
 const office = [requireAuth, plainQuery];
 const view = requirePermission('admission.applications.view', 'admission.applications.review');

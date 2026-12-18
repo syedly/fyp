@@ -1,7 +1,7 @@
-/** Public admission form (no sign-in) and application status tracking. */
-import { useEffect, useState } from 'react';
+/** Public admission form (no sign-in). The applicant verifies their email with a code; every later step is emailed to them. */
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2 } from 'lucide-react';
+import { BadgeCheck, CheckCircle2, Mail, MailWarning } from 'lucide-react';
 import AuthShell from '../components/AuthShell';
 import BrandMark from '../components/BrandMark';
 import { CopyButton } from '../components/ui';
@@ -9,12 +9,14 @@ import { friendlyError } from '../lib/api';
 import * as ums from '../lib/umsStore';
 
 const STEPS = [
-  'Fill in your details and choose a program',
+  'Verify your email and fill in your details',
   'The Admission office reviews your application',
-  'Approved? Your student account is created for you',
+  'You get an email at every step, and your login when approved',
 ];
 
 const EMPTY = { name: '', email: '', phone: '', cnic: '', dateOfBirth: '', gender: '', address: '', previousQualification: '', marksPercent: '', programId: '' };
+const NO_CHECK = { stage: 'idle', token: '', code: '', sending: false, checking: false, wait: 0, error: '', notice: '' };
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 function Field({ label, required, hint, full, children }) {
   return (
@@ -28,49 +30,90 @@ function Field({ label, required, hint, full, children }) {
 
 export default function ApplyPage() {
   const [info, setInfo] = useState(null);
-  const [mode, setMode] = useState('apply');
   const [f, setF] = useState(EMPTY);
-  const [track, setTrack] = useState({ applicationNo: '', email: '' });
+  const [check, setCheck] = useState(NO_CHECK); // email verification
   const [done, setDone] = useState(null);
-  const [status, setStatus] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  const codeRef = useRef(null);
   useEffect(() => { ums.admissionPublic().then(setInfo).catch((e) => setErr(friendlyError(e))); }, []);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const university = info?.university || 'Feham University';
   const today = new Date().toISOString().slice(0, 10);
+  const verified = check.stage === 'verified';
 
-  function switchMode(m) { setMode(m); setErr(''); }
+  // Resend countdown.
+  useEffect(() => {
+    if (check.wait <= 0) return undefined;
+    const id = setTimeout(() => setCheck((c) => ({ ...c, wait: c.wait - 1 })), 1000);
+    return () => clearTimeout(id);
+  }, [check.wait]);
+
+  function changeEmail(e) {
+    setF((x) => ({ ...x, email: e.target.value }));
+    if (check.stage !== 'idle') setCheck(NO_CHECK); // a new address needs a new code
+  }
+
+  async function sendCode() {
+    const email = f.email.trim();
+    if (!EMAIL_RE.test(email)) { setCheck((c) => ({ ...c, error: 'Enter a valid email address first.' })); return; }
+    setCheck((c) => ({ ...c, sending: true, error: '', notice: '' }));
+    try {
+      const r = await ums.sendAdmissionCode(email);
+      setCheck((c) => ({
+        ...c, stage: 'sent', code: '', sending: false, wait: r.resendAfter || 60,
+        notice: r.emailSent
+          ? `We sent a 6-digit code to ${email}. It expires in ${r.expiresInMinutes} minutes. Check your spam folder if you don't see it.`
+          : 'Email is not set up on this server yet, so the code was printed in the server console (development only).',
+      }));
+      setTimeout(() => codeRef.current?.focus(), 50);
+    } catch (e) {
+      setCheck((c) => ({ ...c, sending: false, error: friendlyError(e), wait: e.data?.retryAfter || c.wait }));
+    }
+  }
+
+  async function verifyCode(code = check.code) {
+    if (!/^\d{6}$/.test(code)) { setCheck((c) => ({ ...c, error: 'Enter the 6-digit code from the email.' })); return; }
+    setCheck((c) => ({ ...c, checking: true, error: '' }));
+    try {
+      const r = await ums.verifyAdmissionCode(f.email.trim(), code);
+      setCheck({ ...NO_CHECK, stage: 'verified', token: r.verificationToken });
+    } catch (e) {
+      setCheck((c) => ({ ...c, checking: false, error: friendlyError(e), code: '' }));
+      codeRef.current?.focus();
+    }
+  }
+
+  function onCode(e) {
+    const code = e.target.value.replace(/\D/g, '').slice(0, 6);
+    setCheck((c) => ({ ...c, code, error: '' }));
+    if (code.length === 6 && !check.checking) verifyCode(code);
+  }
 
   async function submit(e) {
     e.preventDefault();
+    if (!verified) { setErr('Please verify your email address before submitting.'); return; }
     setBusy(true); setErr('');
     try {
       const body = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([, v]) => v !== ''));
       if (body.marksPercent) body.marksPercent = Number(body.marksPercent);
-      const res = await ums.applyAdmission(body);
+      const res = await ums.applyAdmission({ ...body, verificationToken: check.token });
       setDone({ ...res, email: body.email });
       window.scrollTo?.({ top: 0 });
-    } catch (e2) { setErr(friendlyError(e2)); } finally { setBusy(false); }
+    } catch (e2) {
+      if (e2.code === 'EMAIL_NOT_VERIFIED') setCheck(NO_CHECK); // the verification expired
+      setErr(friendlyError(e2));
+    } finally { setBusy(false); }
   }
-  async function check(e) {
-    e.preventDefault();
-    setBusy(true); setErr(''); setStatus(null);
-    try { setStatus((await ums.admissionStatus(track.applicationNo.trim(), track.email.trim())).application); } catch (e2) { setErr(friendlyError(e2)); } finally { setBusy(false); }
-  }
-  function trackThis() {
-    setTrack({ applicationNo: done.applicationNo, email: done.email || '' });
-    setStatus(null);
-    switchMode('track');
-  }
-  function applyAgain() { setDone(null); setF(EMPTY); }
+
+  function applyAgain() { setDone(null); setF(EMPTY); setCheck(NO_CHECK); setErr(''); }
 
   return (
     <AuthShell
       wide
-      title={mode === 'apply' ? 'Apply for admission' : 'Check your application'}
-      subtitle={mode === 'apply' ? `${university} · online admission` : 'Enter your application number and the email you applied with.'}
-      brandCopy={`Join ${university}. Apply online in a few minutes and track your application anytime.`}
+      title="Apply for admission"
+      subtitle={`${university} · online admission`}
+      brandCopy={`Join ${university}. Apply online in a few minutes; we'll keep you updated by email.`}
       points={STEPS}
       mobileBrand={(
         <div className="apply-mobile-brand">
@@ -80,21 +123,23 @@ export default function ApplyPage() {
       )}
       footer={<p>Already a student? <Link to="/login" className="feham-auth-link">Log in</Link></p>}
     >
-      <div className="feham-tabs mb-4" role="tablist">
-        <button type="button" role="tab" aria-selected={mode === 'apply'} className="feham-tab" onClick={() => switchMode('apply')}>Apply</button>
-        <button type="button" role="tab" aria-selected={mode === 'track'} className="feham-tab" onClick={() => switchMode('track')}>Track status</button>
-      </div>
       {err && <p className="feham-alert feham-alert-error text-sm mb-4" role="alert">{err}</p>}
 
-      {mode === 'apply' && (done ? (
+      {done ? (
         <div className="apply-done" role="status">
           <span className="apply-done-icon"><CheckCircle2 className="w-7 h-7" aria-hidden="true" /></span>
           <p className="font-semibold text-emerald-900 text-lg">Application received</p>
           <p className="text-sm text-emerald-900 mt-1">Your application number is</p>
           <div className="apply-no">{done.applicationNo} <CopyButton text={done.applicationNo} /></div>
-          <p className="text-sm text-emerald-900">Keep it with your email to track the status. The Admission office will contact you.</p>
+          {done.emailSent ? (
+            <p className="text-sm text-emerald-900 inline-flex items-start gap-2 text-left"><Mail className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+              <span>We've emailed a confirmation to <strong>{done.email}</strong>. You'll get an email whenever your application status changes, including your student login if you're approved.</span></p>
+          ) : (
+            <p className="text-sm text-amber-800 inline-flex items-start gap-2 text-left"><MailWarning className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+              <span>We couldn't send the confirmation email right now. Please keep your application number; the Admission office will contact you at <strong>{done.email}</strong>.</span></p>
+          )}
           <div className="flex flex-wrap justify-center gap-2 mt-4">
-            <button type="button" className="feham-btn" onClick={trackThis}>Track this application</button>
+            <Link to="/login" className="feham-btn">Back to login</Link>
             <button type="button" className="feham-btn-ghost" onClick={applyAgain}>New application</button>
           </div>
         </div>
@@ -103,14 +148,49 @@ export default function ApplyPage() {
       ) : (
         <form onSubmit={submit} className="apply-form">
           <fieldset className="apply-section">
+            <legend className="sr-only">Verify your email</legend>
+            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">1</span>Verify your email</p>
+            <div className="apply-email-row">
+              <Field label="Email" required hint={verified ? undefined : 'Use an email you can open: we send a code to it, and every update about your application.'}>
+                <span className={`apply-email-input ${verified ? 'is-verified' : ''}`}>
+                  <input type="email" className="feham-field" required maxLength={200} autoComplete="email" inputMode="email"
+                    placeholder="you@gmail.com" value={f.email} onChange={changeEmail} readOnly={verified} aria-describedby="apply-email-status" />
+                  {verified && <span className="apply-verified"><BadgeCheck className="w-4 h-4" aria-hidden="true" />Verified</span>}
+                </span>
+              </Field>
+              {verified ? (
+                <button type="button" className="feham-btn-ghost apply-email-btn" onClick={() => setCheck(NO_CHECK)}>Change</button>
+              ) : (
+                <button type="button" className="feham-btn apply-email-btn" onClick={sendCode} disabled={check.sending || check.wait > 0 || !info}>
+                  {check.sending ? 'Sending…' : check.stage === 'sent' ? (check.wait > 0 ? `Resend in ${check.wait}s` : 'Resend code') : 'Send code'}
+                </button>
+              )}
+            </div>
+
+            {check.stage === 'sent' && (
+              <div className="apply-code">
+                <Field label="6-digit code" required>
+                  <input ref={codeRef} className="feham-field apply-code-input" inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+                    placeholder="••••••" value={check.code} onChange={onCode} aria-describedby="apply-email-status" />
+                </Field>
+                <button type="button" className="feham-btn apply-email-btn" onClick={() => verifyCode()} disabled={check.checking || check.code.length !== 6}>
+                  {check.checking ? 'Checking…' : 'Verify'}
+                </button>
+              </div>
+            )}
+            <div id="apply-email-status" aria-live="polite">
+              {check.notice && check.stage === 'sent' && <p className="apply-note">{check.notice}</p>}
+              {check.error && <p className="apply-note is-error" role="alert">{check.error}</p>}
+              {verified && <p className="apply-note is-ok">Email verified. Now fill in the rest of the form.</p>}
+            </div>
+          </fieldset>
+
+          <fieldset className={`apply-section ${verified ? '' : 'is-waiting'}`} disabled={!verified}>
             <legend className="sr-only">Personal details</legend>
-            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">1</span>Personal details</p>
+            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">2</span>Personal details</p>
             <div className="apply-grid">
               <Field label="Full name" required full>
                 <input className="feham-field" required maxLength={120} autoComplete="name" value={f.name} onChange={set('name')} />
-              </Field>
-              <Field label="Email" required hint="We'll use it for your application updates.">
-                <input type="email" className="feham-field" required maxLength={200} autoComplete="email" inputMode="email" value={f.email} onChange={set('email')} />
               </Field>
               <Field label="Phone">
                 <input type="tel" className="feham-field" maxLength={30} autoComplete="tel" inputMode="tel" placeholder="03xx-xxxxxxx" value={f.phone} onChange={set('phone')} />
@@ -129,9 +209,9 @@ export default function ApplyPage() {
             </div>
           </fieldset>
 
-          <fieldset className="apply-section">
+          <fieldset className={`apply-section ${verified ? '' : 'is-waiting'}`} disabled={!verified}>
             <legend className="sr-only">Academic details</legend>
-            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">2</span>Academic details</p>
+            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">3</span>Academic details</p>
             <div className="apply-grid">
               <Field label="Program" required full>
                 <select className="feham-field" required value={f.programId} onChange={set('programId')} disabled={!info}>
@@ -145,44 +225,18 @@ export default function ApplyPage() {
               <Field label="Marks %">
                 <input type="number" min="0" max="100" step="0.1" inputMode="decimal" className="feham-field" placeholder="e.g. 78.5" value={f.marksPercent} onChange={set('marksPercent')} />
               </Field>
+              <Field label="Home address" full>
+                <textarea className="feham-field" rows={2} maxLength={500} autoComplete="street-address" value={f.address} onChange={set('address')} />
+              </Field>
             </div>
-          </fieldset>
-
-          <fieldset className="apply-section">
-            <legend className="sr-only">Address</legend>
-            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">3</span>Address</p>
-            <Field label="Home address" full>
-              <textarea className="feham-field" rows={2} maxLength={500} autoComplete="street-address" value={f.address} onChange={set('address')} />
-            </Field>
           </fieldset>
 
           <div className="apply-actions">
-            <button type="submit" className="feham-btn w-full justify-center" disabled={busy || !info}>{busy ? 'Submitting…' : 'Submit application'}</button>
-            <p>Fields marked <span className="apply-req">*</span> are required.</p>
+            <button type="submit" className="feham-btn w-full justify-center" disabled={busy || !info || !verified}>
+              {busy ? 'Submitting…' : verified ? 'Submit application' : 'Verify your email to continue'}
+            </button>
+            <p>Fields marked <span className="apply-req">*</span> are required. You'll receive a confirmation email.</p>
           </div>
-        </form>
-      ))}
-
-      {mode === 'track' && (
-        <form onSubmit={check} className="apply-form">
-          <div className="apply-grid">
-            <Field label="Application number" required>
-              <input className="feham-field" required maxLength={40} autoCapitalize="characters" placeholder="ADM-2026-…" value={track.applicationNo} onChange={(e) => setTrack({ ...track, applicationNo: e.target.value })} />
-            </Field>
-            <Field label="Email" required>
-              <input type="email" className="feham-field" required inputMode="email" autoComplete="email" value={track.email} onChange={(e) => setTrack({ ...track, email: e.target.value })} />
-            </Field>
-          </div>
-          <button type="submit" className="feham-btn w-full justify-center" disabled={busy}>{busy ? 'Checking…' : 'Check status'}</button>
-          {status && (
-            <div className="apply-status" role="status">
-              <div className="apply-status-row"><span>Application</span><strong>{status.applicationNo}</strong></div>
-              {status.programId?.name && <div className="apply-status-row"><span>Program</span><strong>{status.programId.name}</strong></div>}
-              <div className="apply-status-row"><span>Status</span><span className={`px-2 py-0.5 rounded-full text-xs font-semibold ${ums.ADMISSION_STATUS_STYLE[status.status]}`}>{ums.spaced(status.status)}</span></div>
-              {status.remarks && <p className="text-gray-600">{status.remarks}</p>}
-              {status.status === 'Approved' && <p>Your student account has been created. The Admission office will give you your first password; then <Link to="/login" className="feham-auth-link">log in</Link>.</p>}
-            </div>
-          )}
         </form>
       )}
     </AuthShell>

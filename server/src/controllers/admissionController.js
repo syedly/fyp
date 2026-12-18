@@ -7,8 +7,10 @@
  */
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const AdmissionApplication = require('../models/AdmissionApplication');
+const EmailVerification = require('../models/EmailVerification');
 const DegreeProgram = require('../models/DegreeProgram');
 const AcademicSession = require('../models/AcademicSession');
 const ClassSection = require('../models/ClassSection');
@@ -22,6 +24,9 @@ const { generateTempPassword } = require('../services/passwords');
 const { nextSimpleId } = require('../services/idGen');
 const { sendCsv } = require('../services/csv');
 const { logRecord, snapshotOf } = require('../services/studentRecords');
+const { sendEmail, isEmailConfigured } = require('../services/email');
+const templates = require('../services/emailTemplates');
+const { emailApplicant } = require('../services/admissionEmails');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json(code ? { error, code } : { error });
@@ -42,6 +47,83 @@ async function checkProgram(body) {
 
 /* ───────── Public ───────── */
 
+// Email verification for the online form: a 6-digit code, valid 10 minutes, 5 tries, one send a minute, 8 a day.
+const CODE_MINUTES = 10;
+const RESEND_SECONDS = 60;
+const MAX_ATTEMPTS = 5;
+const MAX_SENDS_PER_DAY = 8;
+const codeHash = (email, code) => crypto.createHmac('sha256', process.env.JWT_SECRET).update(`admission:${email}:${code}`).digest('hex');
+const sameHash = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+
+/** Send a verification code to the applicant's email. */
+async function sendCode(req, res, next) {
+  try {
+    const settings = await getSettings();
+    if (!settings.admissionsOpen) return fail(res, 403, 'Admissions are closed at the moment', 'ADMISSIONS_CLOSED');
+    if (!isEmailConfigured() && process.env.NODE_ENV === 'production') {
+      return fail(res, 503, 'Email verification is not available right now. Please contact the Admission office.', 'EMAIL_NOT_CONFIGURED');
+    }
+    const email = req.body.email;
+    const now = new Date();
+    const day = now.toISOString().slice(0, 10);
+    const existing = await EmailVerification.findOne({ email, purpose: 'admission' }).lean();
+    if (existing) {
+      const wait = Math.ceil(RESEND_SECONDS - (now - existing.sentAt) / 1000);
+      if (wait > 0) return res.status(429).json({ error: `Please wait ${wait} seconds before requesting a new code`, code: 'RESEND_TOO_SOON', retryAfter: wait });
+      if (existing.sendsDay === day && existing.sendsToday >= MAX_SENDS_PER_DAY) {
+        return fail(res, 429, 'Too many codes requested for this email today. Please try again tomorrow.', 'TOO_MANY_CODES');
+      }
+    }
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const sendsToday = existing && existing.sendsDay === day ? existing.sendsToday + 1 : 1;
+    await EmailVerification.findOneAndUpdate(
+      { email, purpose: 'admission' },
+      { codeHash: codeHash(email, code), expiresAt: new Date(now.getTime() + CODE_MINUTES * 60000), attempts: 0, sentAt: now, sendsToday, sendsDay: day },
+      { upsert: true, setDefaultsOnInsert: true },
+    );
+    const msg = templates.verificationCode({ university: settings.universityName, contactEmail: settings.contactEmail, code, minutes: CODE_MINUTES });
+    const result = await sendEmail({ to: email, subject: msg.subject, html: msg.html, text: msg.text, fromName: settings.universityName });
+    if (!result.sent && isEmailConfigured()) {
+      await EmailVerification.updateOne({ email, purpose: 'admission' }, { sentAt: new Date(0) }); // allow an immediate retry
+      return fail(res, 502, 'We could not send an email to this address. Check it and try again.', 'EMAIL_FAILED');
+    }
+    res.json({ sent: true, emailSent: result.sent, expiresInMinutes: CODE_MINUTES, resendAfter: RESEND_SECONDS });
+  } catch (err) { next(err); }
+}
+
+/** Check the code; returns a short-lived token that the application must carry. */
+async function verifyCode(req, res, next) {
+  try {
+    const { email, code } = req.body;
+    const now = new Date();
+    // Count the try first (atomically), so guesses can't race past the limit.
+    const rec = await EmailVerification.findOneAndUpdate(
+      { email, purpose: 'admission', expiresAt: t({ $gt: now }), attempts: t({ $lt: MAX_ATTEMPTS }) },
+      { $inc: { attempts: 1 } },
+      { returnDocument: 'after' },
+    );
+    if (!rec) {
+      const any = await EmailVerification.findOne({ email, purpose: 'admission' }).lean();
+      if (any && any.expiresAt > now) return fail(res, 429, 'Too many wrong codes. Please request a new code.', 'TOO_MANY_ATTEMPTS');
+      return fail(res, 400, 'This code has expired. Please request a new code.', 'CODE_EXPIRED');
+    }
+    if (!sameHash(rec.codeHash, codeHash(email, code))) {
+      const left = MAX_ATTEMPTS - rec.attempts;
+      return fail(res, 400, left > 0 ? `That code is not correct. ${left} attempt${left === 1 ? '' : 's'} left.` : 'That code is not correct. Please request a new code.', 'WRONG_CODE');
+    }
+    await EmailVerification.updateOne({ _id: rec._id }, { codeHash: 'used', expiresAt: now });
+    const verificationToken = jwt.sign({ type: 'admission-email', email }, process.env.JWT_SECRET, { expiresIn: '2h' });
+    res.json({ verified: true, verificationToken });
+  } catch (err) { next(err); }
+}
+
+function emailVerifiedBy(token, email) {
+  try {
+    const p = jwt.verify(String(token || ''), process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    return p.type === 'admission-email' && p.email === email;
+  } catch { return false; }
+}
+
 async function publicInfo(req, res, next) {
   try {
     const settings = await getSettings();
@@ -53,22 +135,16 @@ async function publicInfo(req, res, next) {
 async function apply(req, res, next) {
   try {
     if (!(await getSettings()).admissionsOpen) return fail(res, 403, 'Admissions are closed at the moment', 'ADMISSIONS_CLOSED');
+    if (!emailVerifiedBy(req.body.verificationToken, req.body.email)) {
+      return fail(res, 400, 'Please verify your email with the code we sent before submitting.', 'EMAIL_NOT_VERIFIED');
+    }
     const problem = await checkProgram(req.body);
     if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
     const dup = await AdmissionApplication.exists({ email: req.body.email.toLowerCase(), programId: req.body.programId, status: t({ $in: ['Submitted', 'UnderReview'] }) });
     if (dup) return fail(res, 409, 'An application with this email for this program is already being processed', 'DUPLICATE_APPLICATION');
-    const app = await AdmissionApplication.create({ ...pick(req.body), applicationNo: newNo(), source: 'online' });
-    res.status(201).json({ applicationNo: app.applicationNo, status: app.status });
-  } catch (err) { next(err); }
-}
-
-/** Applicant checks their status with the application number and email. */
-async function trackStatus(req, res, next) {
-  try {
-    const app = await AdmissionApplication.findOne({ applicationNo: String(req.query.applicationNo || ''), email: String(req.query.email || '').toLowerCase() })
-      .populate('programId', 'name').select('applicationNo status remarks programId createdAt').lean();
-    if (!app) return fail(res, 404, 'No application matches that number and email');
-    res.json({ application: app });
+    const app = await AdmissionApplication.create({ ...pick(req.body), applicationNo: newNo(), source: 'online', emailVerified: true });
+    const mail = await emailApplicant(app, 'Submitted');
+    res.status(201).json({ applicationNo: app.applicationNo, status: app.status, emailSent: mail.sent });
   } catch (err) { next(err); }
 }
 
@@ -105,7 +181,8 @@ async function create(req, res, next) {
     const problem = await checkProgram(req.body);
     if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
     const app = await AdmissionApplication.create({ ...pick(req.body), applicationNo: newNo(), source: 'office' });
-    res.status(201).json({ item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean() });
+    const mail = await emailApplicant(app, 'Submitted');
+    res.status(201).json({ item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean(), emailSent: mail.sent });
   } catch (err) { next(err); }
 }
 
@@ -129,11 +206,14 @@ async function update(req, res, next) {
       const problem = await checkProgram(req.body);
       if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
     }
+    const before = app.status;
     Object.assign(app, pick(req.body));
     if (status) { app.status = status; app.reviewedBy = req.user.sub; app.reviewedAt = new Date(); }
     if (remarks !== undefined) app.remarks = remarks;
     await app.save();
-    res.json({ item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean() });
+    // Tell the applicant when the status changes (under review / rejected).
+    const mail = status && status !== before ? await emailApplicant(app, status) : null;
+    res.json({ item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean(), emailSent: mail ? mail.sent : undefined });
   } catch (err) { next(err); }
 }
 
@@ -175,10 +255,13 @@ async function approve(req, res, next) {
     await logRecord(student._id, 'Admitted', { to: snapshotOf(student), source: 'Admission', refId: app._id, by: req.user.sub, remarks: `Application ${app.applicationNo}; enrolled in ${enrolled} course(s)` });
     Object.assign(app, { status: 'Approved', remarks: req.body.remarks || app.remarks, reviewedBy: req.user.sub, reviewedAt: new Date(), studentUserId: student._id, sectionId: section._id, enrolledOfferings: enrolled });
     await app.save();
+    const mail = await emailApplicant(app, 'Approved', {
+      section: section.name, registrationNo: student.registrationNo, loginEmail: student.email, temporaryPassword: tempPassword,
+    });
     res.json({
       item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean(),
-      student: { _id: student._id, name: student.name, email: student.email },
-      temporaryPassword: tempPassword, enrolledOfferings: enrolled,
+      student: { _id: student._id, name: student.name, email: student.email, registrationNo: student.registrationNo },
+      temporaryPassword: tempPassword, enrolledOfferings: enrolled, emailSent: mail.sent,
     });
   } catch (err) {
     if (err.code === 11000) return fail(res, 409, 'An account with this email already exists', 'EMAIL_TAKEN');
@@ -197,4 +280,4 @@ async function sectionsFor(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { publicInfo, apply, trackStatus, list, exportCsv, create, getOne, update, approve, sectionsFor };
+module.exports = { publicInfo, sendCode, verifyCode, apply, list, exportCsv, create, getOne, update, approve, sectionsFor };

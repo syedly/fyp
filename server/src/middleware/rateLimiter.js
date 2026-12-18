@@ -25,4 +25,13 @@ const admissionLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-module.exports = { authLimiter, aiLimiter, admissionLimiter };
+// Admission email codes (send + check), per network. The controller also limits each email address.
+const emailCodeLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: Number(process.env.EMAIL_CODE_RATE_LIMIT_MAX) || 30,
+  message: { error: 'Too many verification requests from this network, please try again later' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+module.exports = { authLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };
