@@ -23,7 +23,7 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - View course assignments and submit or replace typed work or a text-based PDF.
 - Marketplace: buy textbooks, study guides and course access; download purchased files.
 - Study chatbot with file/image attachments, web search, optional read-only connected-app tools, and saved personal memories; during a quiz it explains concepts but disables attachments and tools and will not reveal answers.
-- Choose Gemini or OpenRouter models and reasoning effort. OpenRouter is Bring Your Own Key (BYOK); each user's key is encrypted before it is stored.
+- Bring Your Own Key (BYOK) for Gemini, OpenAI, Anthropic, OpenRouter, or a custom OpenAI-compatible provider. Keys are encrypted per user; users can select a model and reasoning effort.
 
 ## Architecture
 
@@ -35,7 +35,7 @@ flowchart LR
   S["Node / Express API<br/>+ Socket.io<br/>:5000"]
   A["AI engine<br/>FastAPI (Python)<br/>:8000"]
   M[("MongoDB<br/>(Atlas or local)")]
-  G["Google Gemini<br/>(model fallback chain)"]
+  G["User-selected AI provider<br/>(BYOK)"]
   P["Stripe<br/>(optional; demo payments without keys)"]
 
   C -- "REST /api (JWT)" --> S
@@ -51,10 +51,12 @@ flowchart LR
 ```
 
 - The **server** owns LMS data and encrypted AI profiles in MongoDB. The **AI engine** uses MongoDB through Mem0 for user-scoped chatbot memories and turns learning content into quizzes and streamed chat answers. Both verify the same JWT (shared `JWT_SECRET`).
+- The server forwards decrypted provider keys only to the AI engine for an authenticated request. Keep `AI_ENGINE_URL` on a private network or use HTTPS in production; never expose provider keys to the browser or logs.
 - Assignment review is teacher-triggered. Similarity checks compare only up to the 500 most recent submissions for the same assignment; they are not an internet plagiarism search. Gemini observations are advisory, require quoted evidence from the submission, and cannot establish authorship or misconduct.
-- Quiz generation goes client → server → AI engine → Gemini; the server saves the result. Chat goes through the authenticated server proxy so it can apply each user's provider, model, effort, files, and encrypted OpenRouter key.
+- Quiz generation, assignment reviews, and chat go through the authenticated server proxy, which applies each user's provider, model, effort, and encrypted provider key. Gemini, OpenAI-compatible APIs, and Anthropic use provider-specific adapters.
 - Chat file support: PDF, TXT, Markdown, CSV, JSON, DOCX, PPTX, and common images; up to 5 files, 10 MB per file, 20 MB total, and 30,000 extracted text characters. Scanned PDFs have no OCR. Active quizzes block uploads, web search, and connected-app tools.
-- Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete memories from the chat. Memory extraction and embeddings use the configured Gemini key; chat uses the selected provider.
+- Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete memories from the chat. Memory extraction uses the selected provider key; embeddings use a local FastEmbed model, so no separate memory API key is needed.
+- Gemini and OpenRouter support web search. Read-only connected-app tools work with all supported providers. Custom API endpoints must use public HTTPS URLs; private/local destinations are blocked.
 - Design documents are in [`architecture/`](architecture/) (docs 00–11). Where the built system deliberately differs from them, see [`architecture/12-as-built-changes.md`](architecture/12-as-built-changes.md).
 
 ## Tech stack
@@ -63,7 +65,7 @@ flowchart LR
 |---|---|
 | Client | React 19, Vite, Tailwind CSS v4, React Router, socket.io-client, lucide-react icons |
 | Server | Node.js 22+, Express 5, Mongoose 9 (MongoDB), Socket.io, express-validator, helmet, JWT (jsonwebtoken), bcryptjs, multer, Stripe SDK, nodemailer |
-| AI engine | Python 3.12, FastAPI, uvicorn, google-genai (Gemini), Mem0, httpx (OpenRouter), pydantic, pdfplumber, BeautifulSoup, youtube-transcript-api, tiktoken |
+| AI engine | Python 3.12, FastAPI, uvicorn, google-genai, Anthropic Messages API, OpenAI-compatible Chat Completions, Mem0, FastEmbed, httpx, pydantic, pdfplumber, BeautifulSoup, youtube-transcript-api, tiktoken |
 | Tests | `npm run verify` (end-to-end API suite), pytest (AI engine) |
 
 ## Prerequisites
@@ -71,7 +73,7 @@ flowchart LR
 - **Node.js 22 or newer** (`node -v`)
 - **Python 3.12** (`py -3.12 --version` on Windows, `python3.12 --version` elsewhere). Newer versions may fail to install some packages.
 - **A MongoDB connection string**: a local MongoDB server or a free MongoDB Atlas cluster
-- **A Gemini API key** from Google AI Studio (the free tier works; see "Known limitations")
+- **An AI provider API key per user** for Gemini, OpenAI, Anthropic, OpenRouter, or an OpenAI-compatible service. Users add their keys in **AI chat → Settings**.
 - Optional: **Stripe test keys** (real checkout) and **SMTP settings** (emailing quiz invites)
 
 ## Setup
@@ -128,8 +130,8 @@ macOS/Linux: `openssl rand -hex 32`
 | `JWT_SECRET` | Signs access and refresh tokens. **Must match the AI engine** | `replace_with_a_long_random_string_min_32_chars` |
 | `CLIENT_URL` | Client origin (CORS, Socket.io, links in emails and checkout) | `http://localhost:5173` |
 | `AI_ENGINE_URL` | Where the server calls the AI engine | `http://localhost:8000` |
-| `AI_ENGINE_TIMEOUT_MS` | How long to wait for quiz generation; keep it above the AI engine's `GEMINI_TOTAL_TIMEOUT_SECONDS` | `300000` |
-| `OPENROUTER_ENCRYPTION_KEY` | Random 32-byte key (64 hex characters) used to encrypt user OpenRouter keys with AES-256-GCM. Keep stable and private; changing it makes existing keys unreadable. | generated locally |
+| `AI_ENGINE_TIMEOUT_MS` | How long to wait for AI generation; keep it above the AI engine's `GEMINI_TOTAL_TIMEOUT_SECONDS` | `300000` |
+| `AI_PROVIDER_ENCRYPTION_KEY` | Random 32-byte key (64 hex characters) used to encrypt all user AI provider keys with AES-256-GCM. Keep stable and private; changing it makes existing keys unreadable. Existing installs may keep `OPENROUTER_ENCRYPTION_KEY` as a compatibility alias. | generated locally |
 | `STRIPE_SECRET_KEY` | Stripe test key. Without a real key (and outside production) the marketplace uses demo payments | `sk_test_PLACEHOLDER` |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures | `whsec_PLACEHOLDER` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Optional: email quiz invites. Without `SMTP_HOST` sharing still works by link | `smtp.example.com`, `587`, … |
@@ -141,25 +143,24 @@ macOS/Linux: `openssl rand -hex 32`
 | Variable | Purpose | Example (placeholder) |
 |---|---|---|
 | `JWT_SECRET` | **Exactly the same value as in `server/.env`** | `replace_with_a_long_random_string_min_32_chars` |
-| `GEMINI_API_KEY` | Your Gemini API key | `PLACEHOLDER_REPLACE_WITH_REAL_KEY` |
 | `COMPOSIO_API_KEY` | Optional Composio project key for per-user Gmail, Drive and Sheets connections | `PLACEHOLDER_REPLACE_WITH_COMPOSIO_PROJECT_KEY` |
 | `MONGODB_URI` | MongoDB connection used by Mem0 for chat memories. The launcher copies the server URI when set. | `mongodb://localhost:27017/edupulse` |
 | `MEM0_DB_NAME` | MongoDB database for user-scoped memories and embeddings; separate from LMS collections. | `edupulse_mem0` |
 | `CLIENT_URL` | Client URL used as the OAuth callback after connecting an app | `http://localhost:5173` |
-| `GEMINI_MODELS` | Model fallback chain, tried in order. On the free tier each model has its own rate limit, so lighter models go first | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash` |
+| `GEMINI_MODELS` | Suggested Gemini model fallback chain used when a user selects the default model | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash` |
 | `GEMINI_MODEL` | Older single-model setting, only used when `GEMINI_MODELS` is empty | `gemini-3.5-flash-lite` |
-| `GEMINI_THINKING_LEVEL` / `GEMINI_CHAT_THINKING_LEVEL` | Thinking level for quizzes / for the chatbot (lower is faster); unsupported levels are raised automatically | `minimal` / `low` |
+| `GEMINI_THINKING_LEVEL` / `GEMINI_CHAT_THINKING_LEVEL` | Default thinking level for generation / chatbot; unsupported levels are raised automatically | `minimal` / `low` |
 | `GEMINI_CALL_TIMEOUT_SECONDS` / `GEMINI_TOTAL_TIMEOUT_SECONDS` | Time limit per model attempt / per request | `60` / `240` |
-| `GEMINI_OVERLOAD_COOLDOWN_SECONDS` | How long a busy model is skipped | `300` |
+| `GEMINI_OVERLOAD_COOLDOWN_SECONDS` | How long a busy Gemini model is skipped for the same provider key | `300` |
 | `GEMINI_MAX_CONCURRENCY` | Parallel requests when summarising a very long document | `3` |
 | `CHUNK_TOKEN_THRESHOLD` / `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | Only inputs longer than the threshold are split and summarised first | `100000` / `50000` / `500` |
 | `CORS_ORIGINS` | Browser origins allowed to call AI-engine routes directly (for connected-app flows), comma-separated | `http://localhost:5173` |
 | `CHAT_RATE_LIMIT_PER_MINUTE` | Chatbot messages per user per minute | `20` |
 | `OPENROUTER_MODELS` | Suggested OpenRouter model IDs shown in chat settings; users may also enter another model ID supported by OpenRouter. | `openai/gpt-4o-mini,...` |
 
-Generate a 32-byte encryption key locally (for example, `openssl rand -hex 32`) and put the 64-character result in `server/.env`. Do not reuse the JWT secret or commit this value. OpenRouter keys are entered in **AI chat → Settings**; they are encrypted at rest and are never returned to the browser. The AI engine receives the key only for the authenticated chat request.
+Generate a 32-byte encryption key locally (for example, `openssl rand -hex 32`) and put the 64-character result in `server/.env` as `AI_PROVIDER_ENCRYPTION_KEY`. Do not reuse the JWT secret or commit this value. Users add provider keys in **AI chat → Settings**; they are encrypted at rest and never returned to the browser. The API forwards a key only to the AI engine for that user's authenticated request.
 
-To use memories, configure a valid `GEMINI_API_KEY` and `MONGODB_URI`. Mem0 extracts useful facts and uses an in-memory vector index during extraction; the durable facts and embeddings are stored in MongoDB, with per-user cosine search in the AI engine. No Atlas Search index is required. Mem0 telemetry is disabled. Chat messages and attachments are sent to the selected AI provider; memory extraction uses Gemini.
+To use memories, configure `MONGODB_URI` in the AI engine and ensure the local FastEmbed model can be downloaded on first use. Mem0 extracts useful facts with the user's selected provider and creates embeddings locally; durable facts and embeddings are stored in MongoDB, with per-user cosine search in the AI engine. No Atlas Search index is required. Mem0 telemetry is disabled. Chat messages and attachments are sent to the selected AI provider; memory extraction uses the same provider key and may incur provider charges.
 
 ### Composio connected apps
 
@@ -170,7 +171,7 @@ To let the assistant search a user's Gmail, Google Drive, or Google Sheets:
 3. Restart the AI engine, sign in, and open **Connected apps** from the dashboard or the chat window. Each user connects their own Google account there.
 4. Ask the assistant about that connected account in chat.
 
-The app uses Composio-managed OAuth and keeps the Composio key and provider credentials on the AI backend. Chat sessions are scoped to the signed-in user and only enable read-only tools. When asked about connected data, matching results are sent to Gemini to answer; users see this disclosure on the Connected apps screen. No email sending or file editing actions are enabled.
+The app uses Composio-managed OAuth and keeps the Composio key on the AI backend. Chat sessions are scoped to the signed-in user and only enable read-only tools. When asked about connected data, matching results are sent to the user's selected AI provider to answer; users see this disclosure on the Connected apps screen. No email sending or file editing actions are enabled.
 
 ### `client/.env`
 
