@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     JWT_SECRET: str = "change_me"
     GEMINI_API_KEY: str = "PLACEHOLDER"
     COMPOSIO_API_KEY: str = ""
+    MONGODB_URI: str = ""
+    MEM0_DB_NAME: str = "edupulse_mem0"
     CLIENT_URL: str = "http://localhost:5173"
     # Comma-separated fallback chain, tried in order.
     GEMINI_MODELS: str = ""
@@ -28,6 +30,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: str = "http://localhost:5173"
     # Chat messages allowed per user per minute.
     CHAT_RATE_LIMIT_PER_MINUTE: int = 20
+    OPENROUTER_MODELS: str = "openai/gpt-4o-mini,anthropic/claude-3.5-haiku,google/gemini-2.5-flash,deepseek/deepseek-chat"
 
     class Config:
         env_file = ".env"
@@ -43,6 +46,9 @@ class Settings(BaseSettings):
 
     def cors_origins(self) -> list[str]:
         return [o.strip().rstrip("/") for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    def openrouter_models(self) -> list[str]:
+        return [model.strip() for model in self.OPENROUTER_MODELS.split(",") if model.strip()]
 
 
 settings = Settings()
