@@ -1,5 +1,4 @@
 import json
-from types import SimpleNamespace
 
 import jwt
 from fastapi.testclient import TestClient
@@ -24,23 +23,31 @@ def access_token():
 
 
 def test_review_only_returns_verbatim_submission_evidence(monkeypatch):
-    async def fake_generate(prompt, config, purpose):
-        assert purpose == "assignment-review"
+    async def fake_generate(prompt, **kwargs):
+        assert kwargs["purpose"] == "assignment-review"
+        assert kwargs["provider"] == "gemini"
+        assert kwargs["api_key"] == "test-provider-key"
+        assert kwargs["model"] == "gemini-test"
         assert "must not decide or claim whether a person used AI" in prompt
-        response = SimpleNamespace(text=json.dumps({
+        return json.dumps({
             "summary": "Use a neutral conversation.",
             "observations": [
                 {"evidence": "This submission contains enough text", "note": "Observable wording."},
                 {"evidence": "This quote is not in the submission", "note": "Unsupported."},
             ],
-        }))
-        return response, "test-model"
+        }), "test-model"
 
-    monkeypatch.setattr(assignment_review.ai, "generate", fake_generate)
+    monkeypatch.setattr(assignment_review, "generate_text", fake_generate)
     with TestClient(app) as client:
         response = client.post(
             "/assignments/review",
-            headers={"Authorization": f"Bearer {access_token()}"},
+            headers={
+                "Authorization": f"Bearer {access_token()}",
+                "X-AI-Provider": "gemini",
+                "X-AI-API-Key": "test-provider-key",
+                "X-AI-Model": "gemini-test",
+                "X-AI-Effort": "low",
+            },
             json={"title": "Short essay", "instructions": "Explain the topic.", "content": CONTENT},
         )
 
@@ -84,3 +91,15 @@ def test_review_requires_access_token():
         )
 
     assert response.status_code == 401
+
+
+def test_review_requires_user_provider_key():
+    with TestClient(app) as client:
+        response = client.post(
+            "/assignments/review",
+            headers={"Authorization": f"Bearer {access_token()}"},
+            json={"title": "Short essay", "content": CONTENT},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "AI_KEY_REQUIRED"
