@@ -12,6 +12,7 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - Go live with a 6-digit access code, watch submissions arrive live (names, scores, flagged students), end the quiz (students still answering are auto-submitted).
 - Results per quiz (average, flagged count, tab switches) and a course gradebook with manual grade overrides.
 - Attendance: open a 15-minute check-in window with a 4-digit code, optionally limited to a radius around the teacher's location; attendance history and a roster with attendance % and average score.
+- Course assignments: create due-dated work, receive typed-text or text-based PDF submissions, compare five-word phrase overlap within the same assignment, and optionally run a cautious AI writing-style review.
 
 ### Student
 - Browse the course catalogue: join free courses, buy paid ones in the marketplace.
@@ -19,6 +20,7 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - Make practice quizzes with the AI and share them with friends by link or email.
 - My grades (per course, with averages), streak, study minutes and quizzes taken on the dashboard, global and per-course leaderboards.
 - Attendance check-in (with location when the class requires it).
+- View course assignments and submit or replace typed work or a text-based PDF.
 - Marketplace: buy textbooks, study guides and course access; download purchased files.
 - Study chatbot with conversation memory (last 10 messages); during a quiz it explains concepts but will not reveal answers.
 
@@ -45,6 +47,7 @@ flowchart LR
 ```
 
 - The **server** owns all data (MongoDB). The **AI engine** is stateless: it never touches the database, it only turns text into quizzes and streams chatbot answers. Both verify the same JWT (shared `JWT_SECRET`).
+- Assignment review is teacher-triggered. Similarity checks compare only up to the 500 most recent submissions for the same assignment; they are not an internet plagiarism search. Gemini observations are advisory, require quoted evidence from the submission, and cannot establish authorship or misconduct.
 - Quiz generation goes client → server → AI engine → Gemini; the server saves the result. The chatbot is called by the client directly.
 - Design documents are in [`architecture/`](architecture/) (docs 00–11). Where the built system deliberately differs from them, see [`architecture/12-as-built-changes.md`](architecture/12-as-built-changes.md).
 
