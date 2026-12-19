@@ -47,6 +47,7 @@ All routes are prefixed `/api`. `Auth` column: 🔓 public, 🔐 any logged-in u
 | Method | Path | Auth | Body | Response |
 |---|---|---|---|---|
 | POST | `/quizzes/generate` | 🔐 | `{ sourceType, courseId?, pdfFile? / url? / youtubeUrl? / prompt, difficulty, numQuestions }` | `{ quiz }` — server calls `ai-engine`, persists result |
+| POST | `/quizzes/assistant` | 🔐 | `{ topic, numQuestions, difficulty? }` | `{ quiz }` — chat skill uses the normal AI generation and persistence flow |
 | POST | `/quizzes` | 🔐T | full quiz body (manual creation, no AI) | `{ quiz }` |
 | GET | `/quizzes/:id` | 🔐 (creator, enrolled student, or via accessCode) | — | `{ quiz }` (strip `correctOptionIndex` for students before quiz is submitted) |
 | POST | `/quizzes/join` | 🔐S | `{ accessCode }` | `{ quizId }` |
@@ -79,9 +80,18 @@ All routes are prefixed `/api`. `Auth` column: 🔓 public, 🔐 any logged-in u
 |---|---|---|---|---|
 | GET | `/leaderboard` | 🔐 | query: `?scope=global\|course&courseId=` | `{ entries: [{ user, totalScore, streak, studyMinutes, rank }] }` |
 
-## Chatbot proxy note
+## Chat threads
 
-The chatbot itself is **not** proxied through Node — the client calls `ai-engine`'s `/chat` endpoint directly with its access token (see doc 01 and doc 05). Node only needs to expose the JWT secret to `ai-engine` via shared environment config; no chatbot route exists in this table on purpose.
+| Method | Path | Auth | Body | Response |
+|---|---|---|---|---|
+| GET | `/ai/threads` | 🔐 | — | `{ threads: [{ _id, title, createdAt, updatedAt }] }` |
+| POST | `/ai/threads` | 🔐 | `{ message, attachmentNames? }` | `{ thread }` — creates a thread with its first user message |
+| GET | `/ai/threads/:threadId` | 🔐 (owner) | — | `{ thread }` — saved messages, sources, and quiz cards |
+| POST | `/ai/threads/:threadId/messages` | 🔐 (owner) | `{ role, text, attachmentNames?, sources?, warnings?, quizCreated? }` | `{ thread }` |
+
+## Chatbot proxy and skills
+
+The client sends chat requests through the authenticated Node API, which forwards the user's provider credentials to `ai-engine`. When a task skill needs to change EduPulse data, the AI engine calls a server action with the user's JWT. The server rechecks authorization and owns all persistence.
 
 ## Standard error shape
 
