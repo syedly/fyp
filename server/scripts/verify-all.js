@@ -138,6 +138,39 @@ async function runChecks() {
     ctx.s2 = login.data.accessToken;
     return pass(a.status === 401 && b.status === 401, `refresh-as-bearer ${a.status}, access-at-refresh ${b.status}`);
   });
+  await check('chat threads: messages persist, quiz cards reload, and threads stay user-scoped', async () => {
+    const created = await call('POST', '/ai/threads', ctx.s1, {
+      message: 'Create a quiz about photosynthesis',
+      attachmentNames: ['notes.pdf'],
+    });
+    const threadId = created.data.thread?._id;
+    if (created.status !== 201 || !threadId) {
+      return pass(false, `create ${created.status}`);
+    }
+    const appended = await call('POST', `/ai/threads/${threadId}/messages`, ctx.s1, {
+      role: 'assistant',
+      text: 'How many questions should it have?',
+      quizCreated: {
+        id: '507f1f77bcf86cd799439011',
+        title: 'Saved quiz',
+        questionCount: 3,
+        mode: 'peer-to-peer',
+        path: '/quiz/507f1f77bcf86cd799439011/take',
+        accessCode: null,
+      },
+    });
+    const loaded = await call('GET', `/ai/threads/${threadId}`, ctx.s1);
+    const mine = await call('GET', '/ai/threads', ctx.s1);
+    const other = await call('GET', `/ai/threads/${threadId}`, ctx.s2);
+    const otherList = await call('GET', '/ai/threads', ctx.s2);
+    return pass(appended.status === 200 && loaded.status === 200
+      && loaded.data.thread.messages.length === 2
+      && loaded.data.thread.messages[0].attachmentNames[0] === 'notes.pdf'
+      && loaded.data.thread.messages[1].quizCreated?.title === 'Saved quiz'
+      && mine.data.threads.some((thread) => thread._id === threadId)
+      && other.status === 404 && !otherList.data.threads.some((thread) => thread._id === threadId),
+      `create ${created.status}, append/load ${appended.status}/${loaded.status}, other-user read ${other.status}`);
+  });
   await check('AI profile: encrypted OpenRouter key, redacted response, and per-user isolation', async () => {
     const secret = 'sk-or-v1-test-key-for-verification-123456';
     const saved = await call('PUT', '/ai/profile/openrouter-key', ctx.s1, { apiKey: secret });
@@ -217,6 +250,17 @@ async function runChecks() {
     return pass(chat.status === 400 && chat.data.code === 'AI_KEY_REQUIRED'
       && quiz.status === 400 && quiz.data.code === 'AI_KEY_REQUIRED',
       `chat ${chat.status}/${chat.data.code}, quiz ${quiz.status}/${quiz.data.code}`);
+  });
+  await check('chat quiz skill: requires a topic and question count before creation', async () => {
+    const [missingTopic, missingCount, completeWithoutKey] = await Promise.all([
+      call('POST', '/quizzes/assistant', ctx.s1, { numQuestions: 3 }),
+      call('POST', '/quizzes/assistant', ctx.s1, { topic: 'photosynthesis' }),
+      call('POST', '/quizzes/assistant', ctx.s1, { topic: 'photosynthesis', numQuestions: 3 }),
+    ]);
+    return pass(missingTopic.status === 400 && missingTopic.data.code === 'VALIDATION_ERROR'
+      && missingCount.status === 400 && missingCount.data.code === 'VALIDATION_ERROR'
+      && completeWithoutKey.status === 400 && completeWithoutKey.data.code === 'AI_KEY_REQUIRED',
+      `missing topic/count ${missingTopic.status}/${missingCount.status}; complete request ${completeWithoutKey.status}/${completeWithoutKey.data.code}`);
   });
   await check('auth: validation and injection ({"email":{"$gt":""}} -> 400, bad email -> 400)', async () => {
     const inj = await call('POST', '/auth/login', null, { email: { $gt: '' }, password: 'x' });
