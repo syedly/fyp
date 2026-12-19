@@ -7,6 +7,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import CourseDetail from './pages/CourseDetail';
+import AssignmentDetail from './pages/AssignmentDetail';
 import AttendancePage from './pages/AttendancePage';
 import QuizTaker from './pages/QuizTaker';
 import LiveQuizMonitor from './pages/LiveQuizMonitor';
@@ -35,6 +36,7 @@ const PAGE_TITLES = [
   [/^\/courses\/browse$/, 'Browse courses'],
   [/^\/courses\/[^/]+\/attendance$/, 'Attendance'],
   [/^\/courses\/[^/]+$/, 'Course'],
+  [/^\/assignments\/[^/]+$/, 'Assignment'],
   [/^\/quiz\/join$/, 'Join quiz'],
   [/^\/quiz\/create$/, 'Create quiz'],
   [/^\/quiz\/[^/]+\/take$/, 'Quiz'],
@@ -82,6 +84,7 @@ function AppRoutes() {
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
         <Route path="/courses/browse" element={<ProtectedRoute roles={['Student']}><CourseCatalog /></ProtectedRoute>} />
         <Route path="/courses/:id" element={<ProtectedRoute><CourseDetail /></ProtectedRoute>} />
+        <Route path="/assignments/:id" element={<ProtectedRoute roles={['Teacher', 'Student']}><AssignmentDetail /></ProtectedRoute>} />
         <Route path="/courses/:id/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
         <Route path="/quiz/:id/take" element={<ProtectedRoute roles={['Student']}><QuizTaker /></ProtectedRoute>} />
         <Route path="/quiz/:id/live-monitor" element={<ProtectedRoute roles={['Teacher']}><LiveQuizMonitor /></ProtectedRoute>} />
