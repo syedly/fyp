@@ -27,6 +27,7 @@ const PurchaseLedger = require('../src/models/PurchaseLedger');
 const Attendance = require('../src/models/Attendance');
 const AIProfile = require('../src/models/AIProfile');
 const { decryptSecret } = require('../src/services/secretEncryption');
+const { loadUserAISettings } = require('../src/services/userAIProfile');
 
 const VERIFY_DB = process.env.VERIFY_DB_NAME || 'edupulse_verify';
 const PORT = process.env.VERIFY_PORT || '5055';
@@ -160,6 +161,62 @@ async function runChecks() {
       && !responseText.includes(secret)
       && removed.status === 200 && !removed.data.openRouterKeyConfigured,
       `save ${saved.status}, own/other configured ${ownProfile.data.openRouterKeyConfigured}/${otherProfile.data.openRouterKeyConfigured}, remove ${removed.status}`);
+  });
+  await check('AI profile: encrypts and isolates keys for multiple providers', async () => {
+    const openaiKey = 'sk-test-openai-provider-key-123456789';
+    const anthropicKey = 'sk-ant-test-provider-key-123456789';
+    const [savedOpenAI, savedAnthropic] = await Promise.all([
+      call('PUT', '/ai/profile/keys/openai', ctx.s1, { apiKey: openaiKey }),
+      call('PUT', '/ai/profile/keys/anthropic', ctx.s1, { apiKey: anthropicKey }),
+    ]);
+    const user = await User.findOne({ email: email('s1') });
+    const stored = await AIProfile.findOne({ userId: user?._id })
+      .select(
+        '+providerKeys.openai.ciphertext +providerKeys.openai.iv +providerKeys.openai.authTag ' +
+        '+providerKeys.anthropic.ciphertext +providerKeys.anthropic.iv +providerKeys.anthropic.authTag',
+      )
+      .lean();
+    const own = await call('GET', '/ai/profile', ctx.s1);
+    const other = await call('GET', '/ai/profile', ctx.s2);
+    await call('PATCH', '/ai/profile', ctx.s1, { provider: 'openai' });
+    const selected = await loadUserAISettings(user?._id);
+    const removed = await call('DELETE', '/ai/profile/keys/openai', ctx.s1);
+    const responseText = JSON.stringify([savedOpenAI.data, savedAnthropic.data, own.data, other.data]);
+    return pass(savedOpenAI.status === 200 && savedAnthropic.status === 200
+      && decryptSecret(stored?.providerKeys?.openai) === openaiKey
+      && decryptSecret(stored?.providerKeys?.anthropic) === anthropicKey
+      && selected.provider === 'openai' && selected.apiKey === openaiKey && selected.model === 'gpt-4o-mini'
+      && own.status === 200 && own.data.configuredProviders.includes('openai') && own.data.configuredProviders.includes('anthropic')
+      && other.status === 200 && !other.data.configuredProviders.includes('openai')
+      && !responseText.includes(openaiKey) && !responseText.includes(anthropicKey)
+      && removed.status === 200 && !removed.data.configuredProviders.includes('openai'),
+      `save openai/anthropic ${savedOpenAI.status}/${savedAnthropic.status}, remove ${removed.status}`);
+  });
+  await check('AI profile: custom endpoints require HTTPS and reject embedded credentials', async () => {
+    const insecure = await call('PATCH', '/ai/profile', ctx.s1, { provider: 'custom', customBaseUrl: 'http://example.com/v1' });
+    const embeddedCredentials = await call('PATCH', '/ai/profile', ctx.s1, { provider: 'custom', customBaseUrl: 'https://user:pass@api.example.com/v1' });
+    const valid = await call('PATCH', '/ai/profile', ctx.s1, { provider: 'custom', customBaseUrl: 'https://api.example.com/v1', model: 'test-model' });
+    await call('PATCH', '/ai/profile', ctx.s1, { provider: 'gemini' });
+    return pass(insecure.status === 400 && embeddedCredentials.status === 400 && valid.status === 200
+      && valid.data.provider === 'custom' && valid.data.customBaseUrl === 'https://api.example.com/v1',
+      `insecure/credentials/valid ${insecure.status}/${embeddedCredentials.status}/${valid.status}`);
+  });
+  await check('AI BYOK: chat and quiz requests explain when the selected provider key is missing', async () => {
+    const [chat, quiz] = await Promise.all([
+      call('POST', '/ai/chat', ctx.s1, {
+        message: 'Hello',
+        contextView: { type: 'general', id: '/' },
+      }),
+      call('POST', '/quizzes/generate', ctx.s1, {
+        sourceType: 'prompt',
+        prompt: 'photosynthesis',
+        difficulty: 'easy',
+        numQuestions: 3,
+      }),
+    ]);
+    return pass(chat.status === 400 && chat.data.code === 'AI_KEY_REQUIRED'
+      && quiz.status === 400 && quiz.data.code === 'AI_KEY_REQUIRED',
+      `chat ${chat.status}/${chat.data.code}, quiz ${quiz.status}/${quiz.data.code}`);
   });
   await check('auth: validation and injection ({"email":{"$gt":""}} -> 400, bad email -> 400)', async () => {
     const inj = await call('POST', '/auth/login', null, { email: { $gt: '' }, password: 'x' });
@@ -366,20 +423,25 @@ async function runChecks() {
       `${short(names)}, outsider ${out.status}`);
   });
 
-  // ----- AI generation (real Gemini call) + peer-to-peer quiz
+  // ----- AI generation (requires a user BYOK) + peer-to-peer quiz
   const aiUp = await fetch(`${AI_URL}/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok).catch(() => false);
-  await check('AI: generate a practice quiz from the prompt "photosynthesis" (3 questions)', async () => {
+  await check('AI: generate a practice quiz using the user provider key', async () => {
     if (!aiUp) return skip('AI engine is not running');
+    const profile = await call('GET', '/ai/profile', ctx.s1);
+    if (!profile.data.configuredProviders?.includes(profile.data.provider)) return skip('test account has no key configured for its selected provider');
     const t0 = Date.now();
     const r = await call('POST', '/quizzes/generate', ctx.s1, { sourceType: 'prompt', prompt: 'photosynthesis', difficulty: 'easy', numQuestions: 3 }, { timeoutMs: 300000 });
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
-    if (r.status === 503 && ['AI_BUSY', 'AI_ENGINE_DOWN'].includes(r.data.code)) return skip(`${r.data.code} after ${secs}s (Gemini busy or quota used up)`);
+    if (r.status === 400 && r.data.code === 'AI_KEY_REQUIRED') return skip('test account has no provider key configured');
+    if (r.status === 503 && ['AI_BUSY', 'AI_ENGINE_DOWN'].includes(r.data.code)) return skip(`${r.data.code} after ${secs}s (provider busy or quota used up)`);
     ctx.peer = r.data.quiz;
     return pass(r.status === 201 && ctx.peer.questions.length === 3 && ctx.peer.mode === 'peer-to-peer', `HTTP ${r.status} in ${secs}s, model ${ctx.peer?.aiModel}`);
   });
   await check('AI: URL source blocks private addresses (http://127.0.0.1 -> 422 INVALID_URL)', async () => {
     if (!aiUp) return skip('AI engine is not running');
+    await call('PUT', '/ai/profile/keys/gemini', ctx.s1, { apiKey: 'test-gemini-provider-key-123456' });
     const r = await call('POST', '/quizzes/generate', ctx.s1, { sourceType: 'url', url: 'http://127.0.0.1', numQuestions: 3 });
+    await call('DELETE', '/ai/profile/keys/gemini', ctx.s1);
     return pass(r.status === 422 && r.data.code === 'INVALID_URL', `${r.status} ${r.data.code}`);
   });
   if (!ctx.peer) {
