@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { loadUserAISettings } = require('./userAIProfile');
 
 const AI_ENGINE_URL = process.env.AI_ENGINE_URL || 'http://localhost:8000';
 // Must stay longer than the ai-engine's GEMINI_TOTAL_TIMEOUT_SECONDS (240 s) plus text extraction.
@@ -32,8 +33,20 @@ function toAiError(err) {
   return err;
 }
 
-async function generateQuiz({ sourceType, accessToken, body, file }) {
+function aiHeaders(accessToken, aiSettings) {
+  return {
+    Authorization: `Bearer ${accessToken}`,
+    'X-AI-Provider': aiSettings.provider,
+    'X-AI-API-Key': aiSettings.apiKey,
+    'X-AI-Model': aiSettings.model,
+    'X-AI-Effort': aiSettings.effort,
+    ...(aiSettings.baseUrl ? { 'X-AI-Base-URL': aiSettings.baseUrl } : {}),
+  };
+}
+
+async function generateQuiz({ sourceType, accessToken, userId, body, file }) {
   const endpoint = `${AI_ENGINE_URL}/generate/${sourceType}`;
+  const aiSettings = await loadUserAISettings(userId);
   let payload = body;
   if (sourceType === 'pdf') {
     // Node 22+ has FormData and Blob built in; axios sets the multipart boundary header itself.
@@ -44,7 +57,7 @@ async function generateQuiz({ sourceType, accessToken, body, file }) {
   }
   try {
     const res = await axios.post(endpoint, payload, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: aiHeaders(accessToken, aiSettings),
       timeout: AI_ENGINE_TIMEOUT_MS,
       maxBodyLength: Infinity,
     });
@@ -69,10 +82,11 @@ async function extractAssignmentPdf({ accessToken, file }) {
   }
 }
 
-async function reviewAssignment({ accessToken, title, instructions, content }) {
+async function reviewAssignment({ accessToken, userId, title, instructions, content }) {
+  const aiSettings = await loadUserAISettings(userId);
   try {
     const res = await axios.post(`${AI_ENGINE_URL}/assignments/review`, { title, instructions, content }, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: aiHeaders(accessToken, aiSettings),
       timeout: AI_ENGINE_TIMEOUT_MS,
     });
     return res.data;
