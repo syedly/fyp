@@ -1,4 +1,4 @@
-# 05 — AI Engine (FastAPI + Gemini)
+# 05 — AI Engine (FastAPI + user-selected providers)
 
 ## Routes
 
@@ -8,14 +8,15 @@
 | POST | `/generate/url` | JWT | `{ url, difficulty, numQuestions }` | `{ quizTitle, questions[] }` |
 | POST | `/generate/youtube` | JWT | `{ youtubeUrl, difficulty, numQuestions }` | `{ quizTitle, questions[] }` |
 | POST | `/generate/prompt` | JWT | `{ prompt, difficulty, numQuestions }` | `{ quizTitle, questions[] }` |
-| POST | `/chat` | JWT | `{ message, contextView: { type, id }, isActiveTest: bool }` | streaming text response |
+| POST | `/assignments/review` | JWT + server-forwarded provider credentials | `{ title, instructions, content }` | cautious writing review |
+| POST | `/chat` | JWT + server-forwarded provider credentials | `{ message, contextView: { type, id }, isActiveTest: bool }` | streaming text response |
 
-Note: `server` is the caller for all four `/generate/*` routes (server-to-server, see doc 01). `/chat` is the one route the client calls directly.
+The authenticated Node server proxies all generative AI requests and forwards the selected provider, model, effort, and decrypted user key in request headers. Keys are encrypted at rest in the server's MongoDB profile and are never sent back to the browser. The AI engine supports Gemini, OpenAI, Anthropic, OpenRouter, and public HTTPS OpenAI-compatible endpoints.
 
 ## Pipeline (shared across all four generate routes)
 
 ```
-raw input → extract plain text → chunk if large → build Gemini prompt → call Gemini with structured output → validate against Pydantic schema → return JSON
+raw input → extract plain text → chunk if large → build provider-neutral prompt → call selected provider → validate against Pydantic schema → return JSON
 ```
 
 ### Step 1 — Text extraction per source type
@@ -30,15 +31,15 @@ raw input → extract plain text → chunk if large → build Gemini prompt → 
 Use `tiktoken` (or Gemini's own tokenizer if available) to count tokens. If the extracted text exceeds the threshold:
 
 1. Split into chunks of ~4000 tokens with a ~200 token overlap (so a concept split across a chunk boundary isn't lost).
-2. For each chunk, call Gemini with a **summarization** prompt: "Summarize the key concepts, facts, and topics in this text that would be useful for generating quiz questions. Be dense, not narrative."
+2. For each chunk, call the user's selected provider with a **summarization** prompt: "Summarize the key concepts, facts, and topics in this text that would be useful for generating quiz questions. Be dense, not narrative."
 3. Concatenate the chunk summaries into a single condensed document.
 4. Run the quiz-generation prompt (step 3 below) against the condensed document instead of the raw text.
 
 This is a basic map-reduce pattern. It keeps the final quiz-generation call well under context limits regardless of source document size, and keeps Gemini API costs predictable since the summarization passes are cheap relative to one giant raw-context call.
 
-### Step 3 — Gemini call with structured output
+### Step 3 — Provider call with structured output
 
-Use the `google-genai` SDK's function-calling / structured-output mode so the response is constrained to a JSON schema instead of free text that needs regex parsing. Example shape:
+Gemini uses the `google-genai` SDK's structured-output mode. OpenAI-compatible providers use JSON response mode, while Anthropic receives an explicit JSON schema in the prompt. All outputs are validated by the same Pydantic model. Example Gemini call:
 
 ```python
 from google import genai
@@ -70,7 +71,7 @@ response_schema = {
     "required": ["quizTitle", "questions"]
 }
 
-client = genai.Client(api_key=settings.GEMINI_API_KEY)
+client = genai.Client(api_key=user_api_key)
 
 result = client.models.generate_content(
     model="gemini-2.5-flash",
@@ -113,7 +114,7 @@ class GeneratedQuiz(BaseModel):
     questions: list[QuizQuestion]
 ```
 
-If validation fails, retry the Gemini call once with an appended instruction reiterating the schema violation found, before surfacing an error to `server`.
+If validation fails, retry the selected provider once with an appended instruction reiterating the schema violation found, before surfacing an error to `server`.
 
 ## Chatbot companion (`/chat`)
 
