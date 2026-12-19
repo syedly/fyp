@@ -24,6 +24,7 @@ import CourseCatalog from './pages/CourseCatalog';
 import DemoCheckout from './pages/DemoCheckout';
 import MyPurchases from './pages/MyPurchases';
 import MyGrades from './pages/MyGrades';
+import Integrations from './pages/Integrations';
 import FloatingChatbot from './components/FloatingChatbot';
 
 // Browser tab title per route: "EduPulse — <page>".
@@ -49,6 +50,7 @@ const PAGE_TITLES = [
   [/^\/grades$/, 'My grades'],
   [/^\/leaderboard$/, 'Leaderboard'],
   [/^\/gradebook\/[^/]+$/, 'Gradebook'],
+  [/^\/integrations$/, 'Connected apps'],
 ];
 
 function PageTitle() {
@@ -94,6 +96,7 @@ function AppRoutes() {
         <Route path="/marketplace/demo-checkout/:sessionId" element={<ProtectedRoute><DemoCheckout /></ProtectedRoute>} />
         <Route path="/purchases" element={<ProtectedRoute><MyPurchases /></ProtectedRoute>} />
         <Route path="/grades" element={<ProtectedRoute roles={['Student']}><MyGrades /></ProtectedRoute>} />
+        <Route path="/integrations" element={<ProtectedRoute><Integrations /></ProtectedRoute>} />
         <Route path="/leaderboard" element={<ProtectedRoute><Leaderboard /></ProtectedRoute>} />
         <Route path="/gradebook/:courseId" element={<ProtectedRoute roles={['Teacher']}><Gradebook /></ProtectedRoute>} />
       </Routes>
