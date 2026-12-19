@@ -22,6 +22,25 @@ def test_no_history_is_just_the_message():
     assert [c.parts[0].text for c in build_contents(req.history, req.message)] == ["hi"]
 
 
+def test_optional_tools_and_web_search_are_off_by_default():
+    req = ChatRequest(message="hi", contextView=CTX)
+    assert req.useTools is False
+    assert req.webSearch is False
+
+
+def test_quiz_and_tool_choices_are_parsed_explicitly():
+    req = ChatRequest(
+        message="Explain this concept",
+        contextView=CTX,
+        isActiveTest=True,
+        webSearch=True,
+        useTools=True,
+    )
+    assert req.isActiveTest is True
+    assert req.webSearch is True
+    assert req.useTools is True
+
+
 @pytest.mark.parametrize("history", [
     [{"role": "user", "text": "x"}] * 11,                 # more than 10 turns
     [{"role": "user", "text": "x" * 4001}],               # a turn that is too long
