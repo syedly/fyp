@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, MapPin, Pencil, Plus, Trash2 } from 'lucide-
 import { apiJSON, friendlyError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { EmptyState, ErrorState, LiveBadge, LoadingState, formatDate } from '../components/ui';
+import AssignmentsSection from '../components/AssignmentsSection';
 
 const EMPTY_LECTURE = { title: '', type: 'video', contentUrl: '', richTextBody: '' };
 
@@ -288,7 +289,7 @@ export default function CourseDetail() {
     </section>
   );
 
-  const TABS = [['lectures', 'Lectures'], ['quizzes', 'Quizzes'], ['roster', 'Roster'], ['attendance', 'Attendance']];
+  const TABS = [['lectures', 'Lectures'], ['quizzes', 'Quizzes'], ['assignments', 'Assignments'], ['roster', 'Roster'], ['attendance', 'Attendance']];
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -315,11 +316,13 @@ export default function CourseDetail() {
             </div>
             {tab === 'lectures' && lecturesSection}
             {tab === 'quizzes' && <QuizzesSection courseId={id} isOwner />}
+            {tab === 'assignments' && <AssignmentsSection courseId={id} isOwner />}
             {tab === 'roster' && <RosterTab courseId={id} />}
             {tab === 'attendance' && <AttendanceTab courseId={id} />}
           </>
         ) : (
           <div className="mt-6">
+            <AssignmentsSection courseId={id} isOwner={false} />
             {lecturesSection}
             <QuizzesSection courseId={id} isOwner={false} />
           </div>
