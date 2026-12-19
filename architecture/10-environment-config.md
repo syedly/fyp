@@ -29,11 +29,14 @@ EMAIL_FROM=noreply@edupulse.app
 ```
 PORT=8000
 JWT_SECRET=replace_with_a_long_random_string_min_32_chars   # MUST match server's JWT_SECRET exactly
+EDUPULSE_API_URL=http://localhost:5000/api
 GEMINI_MODEL=gemini-2.5-flash
 CHUNK_TOKEN_THRESHOLD=6000
 CHUNK_SIZE_TOKENS=4000
 CHUNK_OVERLAP_TOKENS=200
 ```
+
+`EDUPULSE_API_URL` is the trusted server API base used by authenticated chatbot skills. Set the private HTTPS/internal URL for your deployment when services do not share a host.
 
 ## `client/.env.example`
 
