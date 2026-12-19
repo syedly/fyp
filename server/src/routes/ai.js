@@ -5,6 +5,8 @@ const { validate, body, oneOf, param } = require('../middleware/validate');
 const {
   getProfile,
   updateProfile,
+  saveProviderKey,
+  removeProviderKey,
   saveOpenRouterKey,
   removeOpenRouterKey,
   proxyChat,
@@ -30,16 +32,37 @@ const chatUpload = multer({
 
 router.get('/profile', requireAuth, getProfile);
 router.patch('/profile', requireAuth, validate(
-  oneOf('provider', ['gemini', 'openrouter'], { optional: true }),
+  oneOf('provider', ['gemini', 'openai', 'anthropic', 'openrouter', 'custom'], { optional: true }),
   body('model').optional().isString().withMessage('must be text').bail().trim()
     .isLength({ min: 2, max: 120 }).withMessage('must be 2–120 characters')
     .matches(/^[A-Za-z0-9._:/-]+$/).withMessage('contains invalid characters'),
+  body('customBaseUrl').optional().isString().withMessage('must be text').bail()
+    .isLength({ max: 500 }).withMessage('must be at most 500 characters')
+    .custom((value) => {
+      if (!value) return true;
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password
+          && (!url.port || url.port === '443') && !url.search && !url.hash;
+      } catch {
+        return false;
+      }
+    }).withMessage('must be a public HTTPS API base URL without credentials'),
   oneOf('effort', ['minimal', 'low', 'medium', 'high'], { optional: true }),
 ), updateProfile);
+router.put('/profile/keys/:provider', requireAuth, validate(
+  param('provider').isIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']),
+  body('apiKey').isString().withMessage('is required').bail().trim()
+    .isLength({ min: 8, max: 2048 }).withMessage('must be 8–2048 characters')
+    .matches(/^[^\s\u0000-\u001f\u007f]+$/).withMessage('must not contain whitespace or control characters'),
+), saveProviderKey);
+router.delete('/profile/keys/:provider', requireAuth, validate(
+  param('provider').isIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']),
+), removeProviderKey);
 router.put('/profile/openrouter-key', requireAuth, validate(
   body('apiKey').isString().withMessage('is required').bail().trim()
-    .isLength({ min: 20, max: 512 }).withMessage('must be 20–512 characters')
-    .matches(/^[A-Za-z0-9._-]+$/).withMessage('contains invalid characters'),
+    .isLength({ min: 8, max: 2048 }).withMessage('must be 8–2048 characters')
+    .matches(/^[^\s\u0000-\u001f\u007f]+$/).withMessage('must not contain whitespace or control characters'),
 ), saveOpenRouterKey);
 router.delete('/profile/openrouter-key', requireAuth, removeOpenRouterKey);
 router.get('/chat/options', requireAuth, chatOptions);
