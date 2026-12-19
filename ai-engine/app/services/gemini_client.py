@@ -2,13 +2,12 @@ import asyncio
 import json
 import logging
 
-from google.genai import types
-
 from ..core.config import settings
 from ..core.errors import AIError
+from ..core.provider_credentials import AIProviderCredentials
 from ..schemas.quiz import GeneratedQuiz
 from .chunker import needs_chunking, chunk_text, count_tokens
-from .gemini import ai
+from .provider_ai import generate_text
 
 log = logging.getLogger("edupulse.ai")
 
@@ -33,9 +32,6 @@ RESPONSE_SCHEMA = {
     "required": ["quizTitle", "questions"],
 }
 
-QUIZ_CONFIG = types.GenerateContentConfig(response_mime_type="application/json", response_schema=RESPONSE_SCHEMA)
-
-
 def build_prompt(source_text: str, difficulty: str, num_questions: int) -> str:
     """For pdf / url / youtube: questions must come only from the given material."""
     return (
@@ -58,36 +54,55 @@ def build_topic_prompt(topic: str, difficulty: str, num_questions: int) -> str:
     )
 
 
-async def _summarize_chunk(chunk: str, sem: asyncio.Semaphore, deadline: float) -> str:
+async def _summarize_chunk(chunk: str, sem: asyncio.Semaphore, credentials: AIProviderCredentials) -> str:
     async with sem:  # limits how many requests run at once (free-tier requests-per-minute)
-        response, _ = await ai.generate(
+        response, _ = await generate_text(
             "Summarize the key concepts, facts, and topics in this text that would be useful for generating "
             f"quiz questions. Be dense, not narrative.\n\n{chunk}",
+            provider=credentials.provider,
+            api_key=credentials.api_key,
+            model=credentials.model,
+            effort=credentials.effort,
+            base_url=credentials.base_url,
             purpose="summary",
-            deadline=deadline,
         )
-        return response.text or ""
+        return response
 
 
-async def generate_quiz(source_text: str, difficulty: str, num_questions: int, *, is_topic: bool = False) -> GeneratedQuiz:
-    deadline = ai.new_deadline()
-
+async def generate_quiz(
+    source_text: str,
+    difficulty: str,
+    num_questions: int,
+    credentials: AIProviderCredentials,
+    *,
+    is_topic: bool = False,
+) -> GeneratedQuiz:
     if not is_topic and needs_chunking(source_text):
         chunks = chunk_text(source_text, settings.CHUNK_SIZE_TOKENS, settings.CHUNK_OVERLAP_TOKENS)
         log.info("chunking: %d tokens -> chunks=%d", count_tokens(source_text), len(chunks))
         sem = asyncio.Semaphore(settings.GEMINI_MAX_CONCURRENCY)
-        summaries = await asyncio.gather(*(_summarize_chunk(c, sem, deadline) for c in chunks))
+        summaries = await asyncio.gather(*(_summarize_chunk(c, sem, credentials) for c in chunks))
         source_text = "\n\n".join(summaries)
 
     if is_topic:
         prompt = build_topic_prompt(source_text, difficulty, num_questions)
     else:
         prompt = build_prompt(source_text, difficulty, num_questions)
+    prompt += "\n\nReturn only valid JSON with this shape:\n" + json.dumps(RESPONSE_SCHEMA)
 
     for attempt in range(2):
-        response, model = await ai.generate(prompt, config=QUIZ_CONFIG, purpose="quiz", deadline=deadline)
+        response, model = await generate_text(
+            prompt,
+            provider=credentials.provider,
+            api_key=credentials.api_key,
+            model=credentials.model,
+            effort=credentials.effort,
+            base_url=credentials.base_url,
+            response_schema=RESPONSE_SCHEMA,
+            purpose="quiz",
+        )
         try:
-            quiz = GeneratedQuiz(**json.loads(response.text))
+            quiz = GeneratedQuiz(**json.loads(response))
             if len(quiz.questions) != num_questions:
                 raise ValueError(f"expected exactly {num_questions} questions, got {len(quiz.questions)}")
             quiz.model = model
