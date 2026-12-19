@@ -18,7 +18,7 @@ if (!fs.existsSync(python)) {
 }
 
 const port = process.env.AI_ENGINE_PORT || '8000';
-const child = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--reload', '--port', port], { cwd: aiDir, stdio: 'inherit' });
+const child = spawn(python, ['-m', 'uvicorn', 'app.main:app', '--reload', '--reload-dir', 'app', '--port', port], { cwd: aiDir, stdio: 'inherit' });
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal));
 child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
