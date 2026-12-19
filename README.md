@@ -22,7 +22,9 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - Attendance check-in (with location when the class requires it).
 - View course assignments and submit or replace typed work or a text-based PDF.
 - Marketplace: buy textbooks, study guides and course access; download purchased files.
-- Study chatbot with file/image attachments, web search, optional read-only connected-app tools, and saved personal memories; during a quiz it explains concepts but disables attachments and tools and will not reveal answers.
+- Study chatbot with file/image attachments, web search, optional read-only connected-app tools, and saved personal memories; during a quiz it explains concepts but disables attachments, tools, and task skills, and will not reveal answers.
+- Chat task skill for creating and saving quizzes from a conversation; it asks for the topic or question count if either is missing and returns an open-quiz card.
+- Private chat threads are saved to your account and the most recent conversation reopens automatically; use **Chat history** to switch conversations or **New chat** to start a fresh one.
 - Bring Your Own Key (BYOK) for Gemini, OpenAI, Anthropic, OpenRouter, or a custom OpenAI-compatible provider. Keys are encrypted per user; users can select a model and reasoning effort.
 
 ## Architecture
@@ -44,7 +46,8 @@ flowchart LR
   C -- "/api/ai/* (JWT)" --> S
   S -- "/chat (SSE; selected provider)" --> A
   S -- "/generate/* (JWT)" --> A
-  S -- "Mongoose (profiles, encrypted keys)" --> M
+  A -- "Skill actions (JWT)" --> S
+  S -- "Mongoose (profiles, chat threads, quizzes)" --> M
   A -- "Mem0 (user-scoped vector memories)" --> M
   A -- "google-genai" --> G
   S -- "Checkout + webhook" --> P
@@ -54,6 +57,8 @@ flowchart LR
 - The server forwards decrypted provider keys only to the AI engine for an authenticated request. Keep `AI_ENGINE_URL` on a private network or use HTTPS in production; never expose provider keys to the browser or logs.
 - Assignment review is teacher-triggered. Similarity checks compare only up to the 500 most recent submissions for the same assignment; they are not an internet plagiarism search. Gemini observations are advisory, require quoted evidence from the submission, and cannot establish authorship or misconduct.
 - Quiz generation, assignment reviews, and chat go through the authenticated server proxy, which applies each user's provider, model, effort, and encrypted provider key. Gemini, OpenAI-compatible APIs, and Anthropic use provider-specific adapters.
+- Chat skills live under `ai-engine/skills/<skill-name>/` with a `SKILL.md` instruction file and `skill.py` implementation. The create-quiz skill calls the authenticated server quiz endpoint, so generated quizzes use the signed-in user's provider and are persisted by the server.
+- Chat transcripts are stored in MongoDB as account-scoped threads. Attachment filenames are retained for context, but uploaded file contents are not saved and must be attached again after reopening a thread.
 - Chat file support: PDF, TXT, Markdown, CSV, JSON, DOCX, PPTX, and common images; up to 5 files, 10 MB per file, 20 MB total, and 30,000 extracted text characters. Scanned PDFs have no OCR. Active quizzes block uploads, web search, and connected-app tools.
 - Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete memories from the chat. Memory extraction uses the selected provider key; embeddings use a local FastEmbed model, so no separate memory API key is needed.
 - Gemini and OpenRouter support web search. Read-only connected-app tools work with all supported providers. Custom API endpoints must use public HTTPS URLs; private/local destinations are blocked.
@@ -146,6 +151,7 @@ macOS/Linux: `openssl rand -hex 32`
 | `COMPOSIO_API_KEY` | Optional Composio project key for per-user Gmail, Drive and Sheets connections | `PLACEHOLDER_REPLACE_WITH_COMPOSIO_PROJECT_KEY` |
 | `MONGODB_URI` | MongoDB connection used by Mem0 for chat memories. The launcher copies the server URI when set. | `mongodb://localhost:27017/edupulse` |
 | `MEM0_DB_NAME` | MongoDB database for user-scoped memories and embeddings; separate from LMS collections. | `edupulse_mem0` |
+| `EDUPULSE_API_URL` | Private server API base URL used by chat skills to perform authenticated EduPulse actions | `http://localhost:5000/api` |
 | `CLIENT_URL` | Client URL used as the OAuth callback after connecting an app | `http://localhost:5173` |
 | `GEMINI_MODELS` | Suggested Gemini model fallback chain used when a user selects the default model | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash` |
 | `GEMINI_MODEL` | Older single-model setting, only used when `GEMINI_MODELS` is empty | `gemini-3.5-flash-lite` |
