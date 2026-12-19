@@ -64,6 +64,37 @@ def test_custom_provider_generation_uses_the_user_key_model_and_base_url(monkeyp
     assert calls["response_format"] == {"type": "json_object"}
 
 
+@pytest.mark.parametrize("model, expected_models", [
+    ("default", ["gemini-primary", "gemini-fallback"]),
+    ("gemini-custom", ["gemini-custom"]),
+])
+def test_gemini_generation_uses_fallback_chain_for_default_model(monkeypatch, model, expected_models):
+    calls = {}
+
+    async def fake_generate(prompt, **kwargs):
+        calls.update(kwargs)
+        return type("Response", (), {"text": "generated"})(), "gemini-primary"
+
+    monkeypatch.setattr(
+        provider_ai.settings.__class__,
+        "model_chain",
+        lambda self: ["gemini-primary", "gemini-fallback"],
+    )
+    monkeypatch.setattr(provider_ai.ai, "generate", fake_generate)
+
+    text, used_model = asyncio.run(provider_ai.generate_text(
+        "generate quiz",
+        provider="gemini",
+        api_key="user-owned-key",
+        model=model,
+        purpose="quiz",
+    ))
+
+    assert text == "generated"
+    assert used_model == "gemini-primary"
+    assert calls["models"] == expected_models
+
+
 def test_local_fastembed_reuses_model_and_produces_vectors(monkeypatch):
     class FakeDenseModel:
         embedding_size = 384
