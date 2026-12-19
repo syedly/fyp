@@ -22,7 +22,8 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - Attendance check-in (with location when the class requires it).
 - View course assignments and submit or replace typed work or a text-based PDF.
 - Marketplace: buy textbooks, study guides and course access; download purchased files.
-- Study chatbot with conversation memory (last 10 messages); during a quiz it explains concepts but will not reveal answers.
+- Study chatbot with file/image attachments, web search, optional read-only connected-app tools, and saved personal memories; during a quiz it explains concepts but disables attachments and tools and will not reveal answers.
+- Choose Gemini or OpenRouter models and reasoning effort. OpenRouter is Bring Your Own Key (BYOK); each user's key is encrypted before it is stored.
 
 ## Architecture
 
@@ -39,16 +40,21 @@ flowchart LR
 
   C -- "REST /api (JWT)" --> S
   C <-- "Socket.io: live monitor,<br/>attendance, quiz-ended" --> S
-  C -- "/chat (SSE stream, JWT)" --> A
+  C -- "/api/ai/chat (SSE, JWT; files and profile)" --> S
+  C -- "/api/ai/* (JWT)" --> S
+  S -- "/chat (SSE; selected provider)" --> A
   S -- "/generate/* (JWT)" --> A
-  S -- "Mongoose" --> M
+  S -- "Mongoose (profiles, encrypted keys)" --> M
+  A -- "Mem0 (user-scoped vector memories)" --> M
   A -- "google-genai" --> G
   S -- "Checkout + webhook" --> P
 ```
 
-- The **server** owns all data (MongoDB). The **AI engine** is stateless: it never touches the database, it only turns text into quizzes and streams chatbot answers. Both verify the same JWT (shared `JWT_SECRET`).
+- The **server** owns LMS data and encrypted AI profiles in MongoDB. The **AI engine** uses MongoDB through Mem0 for user-scoped chatbot memories and turns learning content into quizzes and streamed chat answers. Both verify the same JWT (shared `JWT_SECRET`).
 - Assignment review is teacher-triggered. Similarity checks compare only up to the 500 most recent submissions for the same assignment; they are not an internet plagiarism search. Gemini observations are advisory, require quoted evidence from the submission, and cannot establish authorship or misconduct.
-- Quiz generation goes client → server → AI engine → Gemini; the server saves the result. The chatbot is called by the client directly.
+- Quiz generation goes client → server → AI engine → Gemini; the server saves the result. Chat goes through the authenticated server proxy so it can apply each user's provider, model, effort, files, and encrypted OpenRouter key.
+- Chat file support: PDF, TXT, Markdown, CSV, JSON, DOCX, PPTX, and common images; up to 5 files, 10 MB per file, 20 MB total, and 30,000 extracted text characters. Scanned PDFs have no OCR. Active quizzes block uploads, web search, and connected-app tools.
+- Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete memories from the chat. Memory extraction and embeddings use the configured Gemini key; chat uses the selected provider.
 - Design documents are in [`architecture/`](architecture/) (docs 00–11). Where the built system deliberately differs from them, see [`architecture/12-as-built-changes.md`](architecture/12-as-built-changes.md).
 
 ## Tech stack
@@ -57,7 +63,7 @@ flowchart LR
 |---|---|
 | Client | React 19, Vite, Tailwind CSS v4, React Router, socket.io-client, lucide-react icons |
 | Server | Node.js 22+, Express 5, Mongoose 9 (MongoDB), Socket.io, express-validator, helmet, JWT (jsonwebtoken), bcryptjs, multer, Stripe SDK, nodemailer |
-| AI engine | Python 3.12, FastAPI, uvicorn, google-genai (Gemini), pydantic, pdfplumber, BeautifulSoup, youtube-transcript-api, tiktoken |
+| AI engine | Python 3.12, FastAPI, uvicorn, google-genai (Gemini), Mem0, httpx (OpenRouter), pydantic, pdfplumber, BeautifulSoup, youtube-transcript-api, tiktoken |
 | Tests | `npm run verify` (end-to-end API suite), pytest (AI engine) |
 
 ## Prerequisites
@@ -123,6 +129,7 @@ macOS/Linux: `openssl rand -hex 32`
 | `CLIENT_URL` | Client origin (CORS, Socket.io, links in emails and checkout) | `http://localhost:5173` |
 | `AI_ENGINE_URL` | Where the server calls the AI engine | `http://localhost:8000` |
 | `AI_ENGINE_TIMEOUT_MS` | How long to wait for quiz generation; keep it above the AI engine's `GEMINI_TOTAL_TIMEOUT_SECONDS` | `300000` |
+| `OPENROUTER_ENCRYPTION_KEY` | Random 32-byte key (64 hex characters) used to encrypt user OpenRouter keys with AES-256-GCM. Keep stable and private; changing it makes existing keys unreadable. | generated locally |
 | `STRIPE_SECRET_KEY` | Stripe test key. Without a real key (and outside production) the marketplace uses demo payments | `sk_test_PLACEHOLDER` |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures | `whsec_PLACEHOLDER` |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM` | Optional: email quiz invites. Without `SMTP_HOST` sharing still works by link | `smtp.example.com`, `587`, … |
@@ -136,6 +143,8 @@ macOS/Linux: `openssl rand -hex 32`
 | `JWT_SECRET` | **Exactly the same value as in `server/.env`** | `replace_with_a_long_random_string_min_32_chars` |
 | `GEMINI_API_KEY` | Your Gemini API key | `PLACEHOLDER_REPLACE_WITH_REAL_KEY` |
 | `COMPOSIO_API_KEY` | Optional Composio project key for per-user Gmail, Drive and Sheets connections | `PLACEHOLDER_REPLACE_WITH_COMPOSIO_PROJECT_KEY` |
+| `MONGODB_URI` | MongoDB connection used by Mem0 for chat memories. The launcher copies the server URI when set. | `mongodb://localhost:27017/edupulse` |
+| `MEM0_DB_NAME` | MongoDB database for user-scoped memories and embeddings; separate from LMS collections. | `edupulse_mem0` |
 | `CLIENT_URL` | Client URL used as the OAuth callback after connecting an app | `http://localhost:5173` |
 | `GEMINI_MODELS` | Model fallback chain, tried in order. On the free tier each model has its own rate limit, so lighter models go first | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash` |
 | `GEMINI_MODEL` | Older single-model setting, only used when `GEMINI_MODELS` is empty | `gemini-3.5-flash-lite` |
@@ -144,8 +153,13 @@ macOS/Linux: `openssl rand -hex 32`
 | `GEMINI_OVERLOAD_COOLDOWN_SECONDS` | How long a busy model is skipped | `300` |
 | `GEMINI_MAX_CONCURRENCY` | Parallel requests when summarising a very long document | `3` |
 | `CHUNK_TOKEN_THRESHOLD` / `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | Only inputs longer than the threshold are split and summarised first | `100000` / `50000` / `500` |
-| `CORS_ORIGINS` | Browser origins allowed to call the AI engine (the chatbot), comma-separated | `http://localhost:5173` |
+| `CORS_ORIGINS` | Browser origins allowed to call AI-engine routes directly (for connected-app flows), comma-separated | `http://localhost:5173` |
 | `CHAT_RATE_LIMIT_PER_MINUTE` | Chatbot messages per user per minute | `20` |
+| `OPENROUTER_MODELS` | Suggested OpenRouter model IDs shown in chat settings; users may also enter another model ID supported by OpenRouter. | `openai/gpt-4o-mini,...` |
+
+Generate a 32-byte encryption key locally (for example, `openssl rand -hex 32`) and put the 64-character result in `server/.env`. Do not reuse the JWT secret or commit this value. OpenRouter keys are entered in **AI chat → Settings**; they are encrypted at rest and are never returned to the browser. The AI engine receives the key only for the authenticated chat request.
+
+To use memories, configure a valid `GEMINI_API_KEY` and `MONGODB_URI`. Mem0 extracts useful facts and uses an in-memory vector index during extraction; the durable facts and embeddings are stored in MongoDB, with per-user cosine search in the AI engine. No Atlas Search index is required. Mem0 telemetry is disabled. Chat messages and attachments are sent to the selected AI provider; memory extraction uses Gemini.
 
 ### Composio connected apps
 
@@ -209,7 +223,7 @@ cd server
 npm run verify
 ```
 
-`npm run verify` is an end-to-end check of the API (30 checks: auth and token types, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, and the main 400/403 security rules).
+`npm run verify` is an end-to-end check of the API (33 checks: auth and token types, encrypted AI profile storage and isolation, courses, catalogue and paid-course rule, lectures, attendance with and without geofence, the full quiz flow, sharing, AI generation, gradebook, leaderboard, demo checkout and downloads, and the main 400/403 security rules).
 
 - It uses a **separate database** on the same cluster (`edupulse_verify`) and starts its own server on port 5055, so your data is never touched. Everything it creates is deleted at the end.
 - Start the AI engine first (`npm run dev:ai`) for the AI checks; if it isn't running, or Gemini is busy, those checks show as SKIPPED instead of FAIL.
