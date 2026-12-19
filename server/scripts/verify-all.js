@@ -25,6 +25,8 @@ const QuizSubmission = require('../src/models/QuizSubmission');
 const Product = require('../src/models/Product');
 const PurchaseLedger = require('../src/models/PurchaseLedger');
 const Attendance = require('../src/models/Attendance');
+const AIProfile = require('../src/models/AIProfile');
+const { decryptSecret } = require('../src/services/secretEncryption');
 
 const VERIFY_DB = process.env.VERIFY_DB_NAME || 'edupulse_verify';
 const PORT = process.env.VERIFY_PORT || '5055';
@@ -134,6 +136,30 @@ async function runChecks() {
     const b = await call('POST', '/auth/refresh', null, undefined, { headers: { Cookie: `refreshToken=${login.data.accessToken}` } });
     ctx.s2 = login.data.accessToken;
     return pass(a.status === 401 && b.status === 401, `refresh-as-bearer ${a.status}, access-at-refresh ${b.status}`);
+  });
+  await check('AI profile: encrypted OpenRouter key, redacted response, and per-user isolation', async () => {
+    const secret = 'sk-or-v1-test-key-for-verification-123456';
+    const saved = await call('PUT', '/ai/profile/openrouter-key', ctx.s1, { apiKey: secret });
+    const user = await User.findOne({ email: email('s1') });
+    const stored = await AIProfile.findOne({ userId: user?._id })
+      .select('+openRouterKeyEncrypted.ciphertext +openRouterKeyEncrypted.iv +openRouterKeyEncrypted.authTag')
+      .lean();
+    const ownProfile = await call('GET', '/ai/profile', ctx.s1);
+    const otherProfile = await call('GET', '/ai/profile', ctx.s2);
+    const openrouter = await call('PATCH', '/ai/profile', ctx.s1, { provider: 'openrouter' });
+    const gemini = await call('PATCH', '/ai/profile', ctx.s1, { provider: 'gemini' });
+    const removed = await call('DELETE', '/ai/profile/openrouter-key', ctx.s1);
+    const responseText = JSON.stringify(saved.data) + JSON.stringify(ownProfile.data);
+    return pass(saved.status === 200 && saved.data.openRouterKeyConfigured
+      && stored?.openRouterKeyEncrypted?.ciphertext !== secret
+      && decryptSecret(stored.openRouterKeyEncrypted) === secret
+      && ownProfile.status === 200 && ownProfile.data.openRouterKeyConfigured
+      && otherProfile.status === 200 && !otherProfile.data.openRouterKeyConfigured
+      && openrouter.data.provider === 'openrouter' && openrouter.data.model !== 'default'
+      && gemini.data.provider === 'gemini' && gemini.data.model === 'default'
+      && !responseText.includes(secret)
+      && removed.status === 200 && !removed.data.openRouterKeyConfigured,
+      `save ${saved.status}, own/other configured ${ownProfile.data.openRouterKeyConfigured}/${otherProfile.data.openRouterKeyConfigured}, remove ${removed.status}`);
   });
   await check('auth: validation and injection ({"email":{"$gt":""}} -> 400, bad email -> 400)', async () => {
     const inj = await call('POST', '/auth/login', null, { email: { $gt: '' }, password: 'x' });
