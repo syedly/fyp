@@ -114,12 +114,13 @@ class ModelRouter:
         else:  # 400 and any other client error: bad request, a different model won't help
             raise AIError(422, "AI_BAD_INPUT", f"The AI service rejected the request: {e.message}")
 
-    async def _run(self, purpose: str, level: str, deadline, call):
+    async def _run(self, purpose: str, level: str, deadline, call, models=None):
         """Runs `call(model, level)` on each model until one succeeds."""
         level = level or settings.GEMINI_THINKING_LEVEL
         if deadline is None:
             deadline = self.new_deadline()
-        for model in self.chain():
+        chain = models or self.chain()
+        for model in chain:
             if self._skipped(model):
                 log.info("purpose=%s model=%s skipped (cooling down)", purpose, model)
                 continue
@@ -144,10 +145,10 @@ class ModelRouter:
                     break
                 log.info("purpose=%s model=%s answered in %.1fs", purpose, model, self._clock() - started)
                 return model, result
-        log.error("purpose=%s all models failed or are cooling down: %s", purpose, ", ".join(self.chain()))
+        log.error("purpose=%s all models failed or are cooling down: %s", purpose, ", ".join(chain))
         raise AIError(503, "AI_BUSY", BUSY_MESSAGE)
 
-    async def generate(self, contents, *, config=None, purpose="quiz", level=None, deadline=None):
+    async def generate(self, contents, *, config=None, purpose="quiz", level=None, deadline=None, models=None):
         """Returns (response, model_name)."""
         base = config or types.GenerateContentConfig()
 
@@ -155,10 +156,10 @@ class ModelRouter:
             cfg = self._with_thinking(base, model, lvl)
             return await self.client.models.generate_content(model=model, contents=contents, config=cfg)
 
-        model, response = await self._run(purpose, level, deadline, call)
+        model, response = await self._run(purpose, level, deadline, call, models=models)
         return response, model
 
-    async def stream(self, contents, *, config=None, purpose="chat", level=None, deadline=None):
+    async def stream(self, contents, *, config=None, purpose="chat", level=None, deadline=None, models=None):
         """Opens a stream and waits for its first chunk (fallback is only possible until then).
 
         Returns (model_name, first_chunk_or_None, async_iterator_of_remaining_chunks)."""
@@ -173,7 +174,7 @@ class ModelRouter:
                 first = None
             return first, stream
 
-        model, (first, stream) = await self._run(purpose, level, deadline, call)
+        model, (first, stream) = await self._run(purpose, level, deadline, call, models=models)
         return model, first, stream
 
 
