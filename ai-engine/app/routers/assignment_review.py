@@ -4,13 +4,13 @@ import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, UploadFile
-from google.genai import types
 from pydantic import BaseModel, Field
 
 from ..core.auth import verify_token
 from ..core.errors import AIError
-from ..services.gemini import ai
+from ..core.provider_credentials import AIProviderCredentials, get_ai_credentials
 from ..services.pdf_parser import extract_text_from_pdf
+from ..services.provider_ai import generate_text
 
 router = APIRouter(prefix="/assignments", tags=["assignments"])
 
@@ -37,12 +37,6 @@ REVIEW_SCHEMA = {
     "required": ["summary", "observations"],
 }
 
-REVIEW_CONFIG = types.GenerateContentConfig(
-    response_mime_type="application/json",
-    response_schema=REVIEW_SCHEMA,
-)
-
-
 class AssignmentReviewRequest(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     instructions: str = Field(default="", max_length=5000)
@@ -53,7 +47,10 @@ def _normalized_excerpt(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip().casefold()
 
 
-async def review_writing(request: AssignmentReviewRequest) -> dict[str, Any]:
+async def review_writing(
+    request: AssignmentReviewRequest,
+    credentials: AIProviderCredentials,
+) -> dict[str, Any]:
     prompt = (
         "Provide a cautious writing-style review for a teacher. You are not an AI detector and "
         "must not decide or claim whether a person used AI. Writing style alone cannot establish "
@@ -69,14 +66,21 @@ async def review_writing(request: AssignmentReviewRequest) -> dict[str, Any]:
             "assignment_instructions": request.instructions,
             "student_submission": request.content,
         }, ensure_ascii=False)
+        + "\n\nReturn only valid JSON with this shape:\n"
+        + json.dumps(REVIEW_SCHEMA)
     )
-    response, _ = await ai.generate(
+    response, _ = await generate_text(
         prompt,
-        config=REVIEW_CONFIG,
+        provider=credentials.provider,
+        api_key=credentials.api_key,
+        model=credentials.model,
+        effort=credentials.effort,
+        base_url=credentials.base_url,
+        response_schema=REVIEW_SCHEMA,
         purpose="assignment-review",
     )
     try:
-        result = json.loads(response.text or "")
+        result = json.loads(response)
     except (TypeError, ValueError):
         raise AIError(503, "AI_BAD_OUTPUT", "The AI returned an invalid assignment review. Please try again.")
 
@@ -124,5 +128,9 @@ async def extract_assignment_pdf(pdfFile: UploadFile = File(...), user=Depends(v
 
 
 @router.post("/review")
-async def review_assignment_submission(body: AssignmentReviewRequest, user=Depends(verify_token)):
-    return await review_writing(body)
+async def review_assignment_submission(
+    body: AssignmentReviewRequest,
+    user=Depends(verify_token),
+    credentials: AIProviderCredentials = Depends(get_ai_credentials),
+):
+    return await review_writing(body, credentials)
