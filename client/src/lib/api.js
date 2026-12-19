@@ -1,4 +1,5 @@
 const API_URL = import.meta.env.VITE_API_URL;
+const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
 
 let _accessToken = null;
 let _onUnauthorized = null;
@@ -63,6 +64,28 @@ export async function apiJSON(path, options = {}) {
   return data;
 }
 
+export async function aiJSON(path, options = {}) {
+  const headers = { 'Content-Type': 'application/json', ...options.headers };
+  if (_accessToken) headers.Authorization = `Bearer ${_accessToken}`;
+  let res = await fetch(`${AI_ENGINE_URL}${path}`, { ...options, headers });
+  if (res.status === 401) {
+    const token = await silentRefresh();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+      res = await fetch(`${AI_ENGINE_URL}${path}`, { ...options, headers });
+    }
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const detail = data.detail && typeof data.detail === 'object' ? data.detail : {};
+    const err = new Error(detail.error || data.detail || `Request failed (HTTP ${res.status})`);
+    err.code = detail.code;
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
 const FRIENDLY_MESSAGES = {
   AI_BUSY: 'The AI is busy right now. Please try again in a minute.',
   AI_ENGINE_DOWN: 'The AI service is offline.',
@@ -81,6 +104,10 @@ const FRIENDLY_MESSAGES = {
   PURCHASE_REQUIRED: 'This course is sold in the marketplace. Buy access to join it.',
   NOT_PURCHASED: 'Buy this product to download it.',
   PAYMENTS_NOT_CONFIGURED: 'Payments are not set up yet. Please try again later.',
+  COMPOSIO_NOT_CONFIGURED: 'Add COMPOSIO_API_KEY to ai-engine/.env, then restart the AI service.',
+  COMPOSIO_AUTH_FAILED: 'Composio rejected its API key. Check COMPOSIO_API_KEY in ai-engine/.env.',
+  COMPOSIO_UNAVAILABLE: 'Composio is temporarily unavailable. Please try again.',
+  INTEGRATION_ALREADY_CONNECTED: 'This account is already connected.',
   LOCATION_REQUIRED: 'This class checks your location. Allow location access and try again.',
 };
 
