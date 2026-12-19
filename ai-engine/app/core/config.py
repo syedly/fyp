@@ -7,6 +7,8 @@ DEFAULT_MODEL_CHAIN = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-fl
 class Settings(BaseSettings):
     JWT_SECRET: str = "change_me"
     GEMINI_API_KEY: str = "PLACEHOLDER"
+    COMPOSIO_API_KEY: str = ""
+    CLIENT_URL: str = "http://localhost:5173"
     # Comma-separated fallback chain, tried in order.
     GEMINI_MODELS: str = ""
     # Single-model setting kept for older .env files; used only when GEMINI_MODELS is not set.
