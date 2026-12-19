@@ -184,6 +184,7 @@ async function reviewSubmission(req, res, next) {
     try {
       const aiReview = await reviewAssignment({
         accessToken: req.headers.authorization.split(' ')[1],
+        userId: req.user.sub,
         title: assignment.title,
         instructions: assignment.instructions,
         content: submission.content,
