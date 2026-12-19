@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     COMPOSIO_API_KEY: str = ""
     MONGODB_URI: str = ""
     MEM0_DB_NAME: str = "edupulse_mem0"
+    EDUPULSE_API_URL: str = "http://localhost:5000/api"
     CLIENT_URL: str = "http://localhost:5173"
     # Comma-separated fallback chain, tried in order.
     GEMINI_MODELS: str = ""
