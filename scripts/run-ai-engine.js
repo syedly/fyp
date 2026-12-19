@@ -4,6 +4,9 @@ const fs = require('fs');
 const path = require('path');
 
 const aiDir = path.join(__dirname, '..', 'ai-engine');
+const serverDir = path.join(__dirname, '..', 'server');
+const serverEnvPath = path.join(serverDir, '.env');
+const dotenvModulePath = path.join(serverDir, 'node_modules', 'dotenv');
 const python = process.platform === 'win32'
   ? path.join(aiDir, 'venv', 'Scripts', 'python.exe')
   : path.join(aiDir, 'venv', 'bin', 'python');
@@ -15,6 +18,12 @@ if (!fs.existsSync(python)) {
     ? '  cd ai-engine; py -3.12 -m venv venv; .\\venv\\Scripts\\python -m pip install -r requirements.txt'
     : '  cd ai-engine && python3.12 -m venv venv && ./venv/bin/python -m pip install -r requirements.txt');
   process.exit(1);
+}
+
+if (!process.env.MONGODB_URI && fs.existsSync(serverEnvPath) && fs.existsSync(dotenvModulePath)) {
+  const { parse } = require(dotenvModulePath);
+  const serverEnv = parse(fs.readFileSync(serverEnvPath));
+  if (serverEnv.MONGODB_URI) process.env.MONGODB_URI = serverEnv.MONGODB_URI;
 }
 
 const port = process.env.AI_ENGINE_PORT || '8000';
