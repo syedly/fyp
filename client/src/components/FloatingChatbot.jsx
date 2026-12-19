@@ -222,7 +222,9 @@ function FloatingChatbot() {
         contextView,
         isActiveTest,
         history,
-        roleHint: user?.role || 'Student',
+        // The ai-engine only accepts Teacher or Student here (it reads the real role from the token),
+        // so admin and office roles leave the hint out.
+        ...(['Teacher', 'Student'].includes(user?.role) ? { roleHint: user.role } : {}),
       };
       // A chat token from the server (it checks the AI settings); fetched again once if it has expired.
       let res = await post(body, await chatToken());
