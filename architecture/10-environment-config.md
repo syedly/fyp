@@ -10,6 +10,7 @@ MONGODB_URI=mongodb://localhost:27017/edupulse
 JWT_SECRET=replace_with_a_long_random_string_min_32_chars
 CLIENT_URL=http://localhost:5173
 AI_ENGINE_URL=http://localhost:8000
+AI_PROVIDER_ENCRYPTION_KEY=replace_with_64_hex_characters
 
 # Stripe — test mode keys, supplied later by project owner
 STRIPE_SECRET_KEY=sk_test_PLACEHOLDER
@@ -28,7 +29,6 @@ EMAIL_FROM=noreply@edupulse.app
 ```
 PORT=8000
 JWT_SECRET=replace_with_a_long_random_string_min_32_chars   # MUST match server's JWT_SECRET exactly
-GEMINI_API_KEY=PLACEHOLDER_REPLACE_WITH_REAL_KEY
 GEMINI_MODEL=gemini-2.5-flash
 CHUNK_TOKEN_THRESHOLD=6000
 CHUNK_SIZE_TOKENS=4000
@@ -45,7 +45,7 @@ VITE_SOCKET_URL=http://localhost:5000
 
 ## Critical: `JWT_SECRET` must be identical across `server` and `ai-engine`
 
-This is the one value that has to be copy-pasted exactly between the two `.env` files — it's what lets `ai-engine` verify a token issued by `server` without a network call back to `server` (see doc 03). If these ever drift, every direct-to-`ai-engine` request (the chatbot) will start failing with 401s while everything routed through `server` keeps working — that mismatch is the first thing to check if the chatbot breaks but nothing else does.
+This is what lets `ai-engine` verify a token issued by `server` without a network call back to `server` (see doc 03). `AI_PROVIDER_ENCRYPTION_KEY` belongs only in the server environment and must remain stable; it encrypts each user's provider keys at rest. Users enter their own AI provider keys in the app; the AI engine does not require a global Gemini key.
 
 ## Running all three services locally
 
