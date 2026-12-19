@@ -4,9 +4,11 @@ import {
   Bot,
   Check,
   FileText,
+  History,
   Image,
   Loader2,
   Paperclip,
+  Plus,
   Send,
   Settings2,
   Trash2,
@@ -46,9 +48,26 @@ function getSources(sources) {
   return sources.filter((source) => source?.url && source?.title);
 }
 
+function displayThreadMessages(thread) {
+  return (thread.messages || []).map((message) => ({
+    role: message.role,
+    content: message.text,
+    attachmentNames: message.attachmentNames || [],
+    sources: message.sources || [],
+    warnings: message.warnings || [],
+    quizzes: message.quizCreated ? [message.quizCreated] : [],
+  }));
+}
+
 export default function FloatingChatbot() {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([]);
+  const [threadId, setThreadId] = useState(null);
+  const [threadTitle, setThreadTitle] = useState('');
+  const [threads, setThreads] = useState([]);
+  const [isLoadingThreads, setIsLoadingThreads] = useState(false);
+  const [isLoadingThread, setIsLoadingThread] = useState(false);
+  const [isNewChatSelected, setIsNewChatSelected] = useState(false);
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -95,11 +114,13 @@ export default function FloatingChatbot() {
 
   useEffect(() => {
     if (!isOpen) return;
+    setIsLoadingThread(false);
     let cancelled = false;
     (async () => {
-      const [profileResult, optionsResult] = await Promise.allSettled([
+      const [profileResult, optionsResult, threadsResult] = await Promise.allSettled([
         apiJSON('/ai/profile'),
         apiJSON('/ai/chat/options'),
+        apiJSON('/ai/threads'),
       ]);
       if (cancelled) return;
       if (profileResult.status === 'fulfilled') {
@@ -117,6 +138,26 @@ export default function FloatingChatbot() {
       } else {
         setError(friendlyError(optionsResult.reason));
       }
+      if (threadsResult.status === 'fulfilled') {
+        const savedThreads = threadsResult.value.threads || [];
+        setThreads(savedThreads);
+        if (!isNewChatSelected && !threadId && messages.length === 0 && savedThreads[0]) {
+          setIsLoadingThread(true);
+          try {
+            const result = await apiJSON(`/ai/threads/${encodeURIComponent(savedThreads[0]._id)}`);
+            if (cancelled) return;
+            setThreadId(result.thread._id);
+            setThreadTitle(result.thread.title);
+            setMessages(displayThreadMessages(result.thread));
+          } catch (requestError) {
+            if (!cancelled) setError(friendlyError(requestError));
+          } finally {
+            if (!cancelled) setIsLoadingThread(false);
+          }
+        }
+      } else {
+        setError(friendlyError(threadsResult.reason));
+      }
     })();
     return () => {
       cancelled = true;
@@ -131,6 +172,47 @@ export default function FloatingChatbot() {
       next[lastIndex] = { ...next[lastIndex], ...update(next[lastIndex]) };
       return next;
     });
+  };
+
+  const loadThreads = async () => {
+    setIsLoadingThreads(true);
+    setError('');
+    try {
+      const result = await apiJSON('/ai/threads');
+      setThreads(result.threads || []);
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    } finally {
+      setIsLoadingThreads(false);
+    }
+  };
+
+  const openThread = async (id) => {
+    setIsLoadingThread(true);
+    setError('');
+    try {
+      const result = await apiJSON(`/ai/threads/${encodeURIComponent(id)}`);
+      setThreadId(result.thread._id);
+      setThreadTitle(result.thread.title);
+      setMessages(displayThreadMessages(result.thread));
+      setIsNewChatSelected(false);
+      setPanel(null);
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    } finally {
+      setIsLoadingThread(false);
+    }
+  };
+
+  const startNewChat = () => {
+    setThreadId(null);
+    setThreadTitle('');
+    setMessages([]);
+    setAttachments([]);
+    setInput('');
+    setError('');
+    setPanel(null);
+    setIsNewChatSelected(true);
   };
 
   const addFiles = (selectedFiles) => {
@@ -196,7 +278,38 @@ export default function FloatingChatbot() {
     setError('');
     setIsStreaming(true);
 
+    let activeThreadId = threadId;
+    let userMessageSaved = false;
+    let assistantText = '';
+    let assistantSources = [];
+    let assistantWarnings = [];
+    let assistantQuiz = null;
     try {
+      if (activeThreadId) {
+        await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
+          method: 'POST',
+          body: JSON.stringify({
+            role: 'user',
+            text: messageText,
+            attachmentNames: userMessage.attachmentNames,
+          }),
+        });
+      } else {
+        const result = await apiJSON('/ai/threads', {
+          method: 'POST',
+          body: JSON.stringify({
+            message: messageText,
+            attachmentNames: userMessage.attachmentNames,
+          }),
+        });
+        activeThreadId = result.thread._id;
+        setThreadId(activeThreadId);
+        setThreadTitle(result.thread.title);
+        setIsNewChatSelected(false);
+      }
+      userMessageSaved = true;
+      void loadThreads();
+
       const payload = {
         message: messageText,
         contextView: {
@@ -255,21 +368,61 @@ export default function FloatingChatbot() {
             streamError.code = chunk.code;
             throw streamError;
           }
-          if (chunk.text) appendToLastAssistant((current) => ({ content: current.content + chunk.text }));
-          if (chunk.warning) appendToLastAssistant((current) => ({
-            warnings: [...(current.warnings || []), chunk.warning],
-          }));
+          if (chunk.text) {
+            assistantText += chunk.text;
+            appendToLastAssistant((current) => ({ content: current.content + chunk.text }));
+          }
+          if (chunk.warning) {
+            assistantWarnings.push(chunk.warning);
+            appendToLastAssistant((current) => ({
+              warnings: [...(current.warnings || []), chunk.warning],
+            }));
+          }
           if (chunk.sources) {
-            appendToLastAssistant((current) => ({ sources: getSources(chunk.sources) }));
+            assistantSources = getSources(chunk.sources);
+            appendToLastAssistant(() => ({ sources: assistantSources }));
+          }
+          if (chunk.quizCreated) {
+            assistantQuiz = chunk.quizCreated;
+            appendToLastAssistant((current) => ({
+              quizzes: [...(current.quizzes || []), chunk.quizCreated],
+            }));
           }
         }
       }
+      if (assistantText.trim()) {
+        try {
+          await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
+            method: 'POST',
+            body: JSON.stringify({
+              role: 'assistant',
+              text: assistantText,
+              sources: assistantSources,
+              warnings: assistantWarnings,
+              ...(assistantQuiz ? { quizCreated: assistantQuiz } : {}),
+            }),
+          });
+          void loadThreads();
+        } catch (saveError) {
+          setError(`The answer is shown, but it could not be saved to chat history. ${friendlyError(saveError)}`);
+        }
+      }
     } catch (requestError) {
-      appendToLastAssistant((current) => ({
-        content: current.content
-          ? `${current.content}\n\n${friendlyError(requestError)}`
-          : `Sorry, I couldn't complete that request. ${friendlyError(requestError)}`,
-      }));
+      const failureText = assistantText
+        ? `${assistantText}\n\n${friendlyError(requestError)}`
+        : `Sorry, I couldn't complete that request. ${friendlyError(requestError)}`;
+      appendToLastAssistant(() => ({ content: failureText }));
+      if (userMessageSaved && activeThreadId) {
+        try {
+          await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
+            method: 'POST',
+            body: JSON.stringify({ role: 'assistant', text: failureText }),
+          });
+          void loadThreads();
+        } catch (saveError) {
+          setError(`The reply failed and could not be saved to chat history. ${friendlyError(saveError)}`);
+        }
+      }
     } finally {
       setIsStreaming(false);
     }
@@ -378,13 +531,34 @@ export default function FloatingChatbot() {
         <section className="fixed bottom-24 right-6 z-50 flex h-[min(680px,calc(100vh-8rem))] w-[min(440px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
           <header className="flex items-center justify-between bg-indigo-600 px-4 py-3 text-white">
             <div>
-              <h2 className="font-semibold">AI Assistant</h2>
+              <h2 className="max-w-40 truncate font-semibold">{threadTitle || 'AI Assistant'}</h2>
               <p className="text-xs text-indigo-100">
                 {AI_PROVIDERS.find(({ id }) => id === profile?.provider)?.label || 'Choose a provider'}
                 {profile?.model && profile.model !== 'default' ? ` · ${profile.model}` : ''}
               </p>
             </div>
             <div className="flex items-center gap-1">
+              <button
+                onClick={() => {
+                  const opening = panel !== 'threads';
+                  setPanel(opening ? 'threads' : null);
+                  if (opening) void loadThreads();
+                }}
+                className="rounded-lg p-2 hover:bg-indigo-500"
+                aria-label="Chat history"
+                title="Chat history"
+              >
+                <History size={18} />
+              </button>
+              <button
+                onClick={startNewChat}
+                disabled={isStreaming || isLoadingThread}
+                className="rounded-lg p-2 hover:bg-indigo-500 disabled:opacity-50"
+                aria-label="New chat"
+                title="New chat"
+              >
+                <Plus size={18} />
+              </button>
               <button
                 onClick={openMemories}
                 className="rounded-lg p-2 hover:bg-indigo-500"
@@ -537,10 +711,10 @@ export default function FloatingChatbot() {
                     </form>
                   )}
                   <p className="text-xs text-slate-500">
-                    AI chat, quizzes, assignment reviews, and memory extraction use your selected provider key. Useful details may be saved as private memories; inspect or delete them anytime.
+                    AI chat, quizzes, assignment reviews, and memory extraction use your selected provider key. Chat messages are saved in private threads; useful details may also be saved as memories.
                   </p>
                 </div>
-              ) : (
+              ) : panel === 'memories' ? (
                 <div>
                   <div className="mb-3 flex items-center justify-between">
                     <div>
@@ -581,6 +755,47 @@ export default function FloatingChatbot() {
                     </p>
                   )}
                 </div>
+              ) : (
+                <div>
+                  <div className="mb-3 flex items-center justify-between">
+                    <div>
+                      <h3 className="font-semibold text-slate-900">Previous chats</h3>
+                      <p className="text-xs text-slate-500">Saved conversations from your account.</p>
+                    </div>
+                    <button onClick={() => setPanel(null)} aria-label="Close chat history">
+                      <X size={18} />
+                    </button>
+                  </div>
+                  {isLoadingThreads || isLoadingThread ? (
+                    <div className="flex justify-center py-4"><Loader2 className="animate-spin" size={20} /></div>
+                  ) : threads.length ? (
+                    <div className="space-y-2">
+                      {threads.map((thread) => (
+                        <button
+                          key={thread._id}
+                          onClick={() => void openThread(thread._id)}
+                          disabled={isStreaming || isLoadingThread}
+                          className={`block w-full rounded-lg p-3 text-left disabled:opacity-50 ${
+                            thread._id === threadId ? 'bg-indigo-100' : 'bg-white hover:bg-indigo-50'
+                          }`}
+                        >
+                          <span className="block truncate text-sm font-medium text-slate-800">{thread.title}</span>
+                          <span className="mt-1 block text-xs text-slate-500">
+                            {new Date(thread.updatedAt).toLocaleDateString()}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="rounded-lg bg-white p-3 text-sm text-slate-500">No previous chats yet.</p>
+                  )}
+                  <button
+                    onClick={startNewChat}
+                    className="mt-3 w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+                  >
+                    New chat
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -594,7 +809,7 @@ export default function FloatingChatbot() {
 
           {isQuizMode && (
             <div className="mx-3 mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              Attachments, web search, and connected-app tools are disabled during an active quiz.
+              Attachments, web search, connected-app tools, and task skills are disabled during an active quiz.
             </div>
           )}
 
@@ -603,7 +818,7 @@ export default function FloatingChatbot() {
               <div className="py-10 text-center text-slate-500">
                 <Bot className="mx-auto mb-2 text-indigo-500" size={32} />
                 <p>Hi! How can I help you today?</p>
-                <p className="mt-1 text-xs">Ask a question, attach a file, or type / for options.</p>
+                <p className="mt-1 text-xs">Chats are saved in history. Ask a question, attach a file, or type / for options.</p>
               </div>
             )}
             {messages.map((message, index) => (
@@ -616,6 +831,21 @@ export default function FloatingChatbot() {
                 }`}
               >
                 {message.content && <p className="whitespace-pre-wrap text-sm">{message.content}</p>}
+                {message.quizzes?.map((quiz) => (
+                  <div key={quiz.id} className="mt-3 rounded-xl border border-indigo-200 bg-white p-3">
+                    <p className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
+                      <Check size={14} /> Quiz created
+                    </p>
+                    <p className="mt-1 text-sm font-medium text-slate-800">{quiz.title}</p>
+                    <p className="text-xs text-slate-500">{quiz.questionCount} questions</p>
+                    {quiz.accessCode && (
+                      <p className="mt-1 text-xs text-slate-600">Teacher access code: <strong>{quiz.accessCode}</strong></p>
+                    )}
+                    <a href={quiz.path} className="mt-2 inline-block text-sm font-medium text-indigo-700 underline">
+                      Open quiz
+                    </a>
+                  </div>
+                ))}
                 {message.warnings?.map((warning) => (
                   <p key={warning} className="mt-2 text-xs text-amber-700">{warning}</p>
                 ))}
