@@ -9,7 +9,7 @@ load_dotenv()
 
 from .core.config import settings
 from .core.errors import AIError
-from .routers import quiz_generation, chatbot
+from .routers import quiz_generation, chatbot, integrations
 
 # Our own log lines (model failures, which model answered). Kept separate from uvicorn's loggers.
 _log = logging.getLogger("edupulse.ai")
@@ -27,7 +27,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins(),
     allow_credentials=False,  # auth is a Bearer header, not cookies
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -52,3 +52,4 @@ def health():
 
 app.include_router(quiz_generation.router)
 app.include_router(chatbot.router)
+app.include_router(integrations.router)
