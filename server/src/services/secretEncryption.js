@@ -1,9 +1,9 @@
 const crypto = require('crypto');
 
 function encryptionKey() {
-  const value = process.env.OPENROUTER_ENCRYPTION_KEY || '';
+  const value = process.env.OPENROUTER_ENCRYPTION_KEY || process.env.AI_PROVIDER_ENCRYPTION_KEY || '';
   if (!/^[a-f0-9]{64}$/i.test(value)) {
-    const err = new Error('OpenRouter key encryption is not configured on the API server.');
+    const err = new Error('AI provider key encryption is not configured on the API server.');
     err.status = 503;
     err.code = 'KEY_ENCRYPTION_NOT_CONFIGURED';
     throw err;
