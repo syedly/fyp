@@ -6,7 +6,6 @@ DEFAULT_MODEL_CHAIN = "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-fl
 
 class Settings(BaseSettings):
     JWT_SECRET: str = "change_me"
-    GEMINI_API_KEY: str = "PLACEHOLDER"
     COMPOSIO_API_KEY: str = ""
     MONGODB_URI: str = ""
     MEM0_DB_NAME: str = "edupulse_mem0"
@@ -34,6 +33,7 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        extra = "ignore"
 
     def model_chain(self) -> list[str]:
         if self.GEMINI_MODELS.strip():
