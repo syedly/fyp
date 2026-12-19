@@ -1,142 +1,723 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { friendlyError, getAccessToken, silentRefresh } from '../lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { apiFetch, apiJSON, friendlyError } from '../lib/api';
+import {
+  Bot,
+  Check,
+  FileText,
+  Image,
+  Loader2,
+  Paperclip,
+  Send,
+  Settings2,
+  Trash2,
+  X,
+} from 'lucide-react';
 
-const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
-const HISTORY_LIMIT = 10; // the AI engine accepts at most 10 earlier messages
-const MAX_CHARS = 4000;
+const ACCEPTED_EXTENSIONS = new Set([
+  'pdf', 'txt', 'md', 'csv', 'json', 'docx', 'pptx', 'png', 'jpg', 'jpeg', 'webp', 'gif',
+]);
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_TOTAL_SIZE = 20 * 1024 * 1024;
+const MAX_FILES = 5;
+
+const SLASH_ACTIONS = [
+  { command: '/web', label: 'Web search', description: 'Toggle live web search for this message' },
+  { command: '/tools', label: 'Connected app tools', description: 'Toggle connected-app tools for this message' },
+  { command: '/memory', label: 'Manage memories', description: 'View or delete saved memories' },
+];
+
+function isActiveQuiz() {
+  return Boolean(document.querySelector('[data-active-quiz="true"]'));
+}
+
+function fileExtension(file) {
+  return file.name.split('.').pop()?.toLowerCase() || '';
+}
+
+function getSources(sources) {
+  if (!Array.isArray(sources)) return [];
+  return sources.filter((source) => source?.url && source?.title);
+}
 
 export default function FloatingChatbot() {
-  const [open, setOpen] = useState(false);
-  // greeting: shown only, never sent as history. error: a failed reply, also not sent as history.
-  const [messages, setMessages] = useState([{ role: 'assistant', content: 'Hi! I\'m your EduPulse study companion. How can I help?', greeting: true }]);
+  const [isOpen, setIsOpen] = useState(false);
+  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
-  const [streaming, setStreaming] = useState(false);
-  const location = useLocation();
+  const [attachments, setAttachments] = useState([]);
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [isQuizMode, setIsQuizMode] = useState(false);
+  const [webSearch, setWebSearch] = useState(false);
+  const [appTools, setAppTools] = useState(false);
+  const [panel, setPanel] = useState(null);
+  const [profile, setProfile] = useState(null);
+  const [options, setOptions] = useState({ geminiModels: [], openRouterModels: [] });
+  const [modelDraft, setModelDraft] = useState('');
+  const [keyDraft, setKeyDraft] = useState('');
+  const [memories, setMemories] = useState([]);
+  const [isLoadingPanel, setIsLoadingPanel] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [error, setError] = useState('');
   const messagesEndRef = useRef(null);
+  const inputRef = useRef(null);
+  const fileInputRef = useRef(null);
 
-  // Only the quiz-taking page counts as an active test (not manage, results or the live monitor).
-  const isActiveTest = /^\/quiz\/[^/]+\/take\/?$/.test(location.pathname);
-  const contextView = { type: 'page', id: location.pathname };
+  const slashMenuOpen = input.startsWith('/') && !isStreaming;
+  const filteredActions = SLASH_ACTIONS.filter((action) =>
+    `${action.command} ${action.label}`.toLowerCase().includes(input.slice(1).toLowerCase()),
+  );
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  function updateLast(fn) {
-    setMessages(m => {
-      const updated = [...m];
-      updated[updated.length - 1] = fn(updated[updated.length - 1]);
-      return updated;
+  useEffect(() => {
+    const checkQuizMode = () => setIsQuizMode(isActiveQuiz());
+    checkQuizMode();
+    const observer = new MutationObserver(checkQuizMode);
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!isQuizMode) return;
+    setAttachments([]);
+    setWebSearch(false);
+    setAppTools(false);
+  }, [isQuizMode]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    (async () => {
+      const [profileResult, optionsResult] = await Promise.allSettled([
+        apiJSON('/ai/profile'),
+        apiJSON('/ai/chat/options'),
+      ]);
+      if (cancelled) return;
+      if (profileResult.status === 'fulfilled') {
+        setProfile(profileResult.value);
+        setModelDraft(profileResult.value.model || '');
+      } else {
+        setError(friendlyError(profileResult.reason));
+      }
+      if (optionsResult.status === 'fulfilled') {
+        setOptions({
+          geminiModels: optionsResult.value.geminiModels || [],
+          openRouterModels: optionsResult.value.openRouterModels || [],
+        });
+      } else {
+        setError(friendlyError(optionsResult.reason));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen]);
+
+  const appendToLastAssistant = (update) => {
+    setMessages((current) => {
+      const lastIndex = current.length - 1;
+      if (lastIndex < 0 || current[lastIndex].role !== 'assistant') return current;
+      const next = [...current];
+      next[lastIndex] = { ...next[lastIndex], ...update(next[lastIndex]) };
+      return next;
     });
-  }
+  };
 
-  async function post(body, token) {
-    return fetch(`${AI_ENGINE_URL}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(body),
-    });
-  }
+  const addFiles = (selectedFiles) => {
+    setError('');
+    const currentSize = attachments.reduce((total, file) => total + file.size, 0);
+    let totalSize = currentSize;
+    const next = [...attachments];
+    for (const file of selectedFiles) {
+      if (!ACCEPTED_EXTENSIONS.has(fileExtension(file))) {
+        setError(`${file.name}: this file type is not supported.`);
+        continue;
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        setError(`${file.name}: each file must be 10 MB or smaller.`);
+        continue;
+      }
+      if (next.length >= MAX_FILES) {
+        setError('You can attach up to 5 files per message.');
+        break;
+      }
+      if (totalSize + file.size > MAX_TOTAL_SIZE) {
+        setError('Attachments must total 20 MB or less.');
+        break;
+      }
+      next.push(file);
+      totalSize += file.size;
+    }
+    setAttachments(next);
+  };
 
-  async function sendMessage(e) {
-    e.preventDefault();
-    if (!input.trim() || streaming) return;
+  const removeAttachment = (index) => {
+    setAttachments((current) => current.filter((_, currentIndex) => currentIndex !== index));
+  };
 
-    const userMsg = input.trim().slice(0, MAX_CHARS);
-    const history = messages
-      .filter(m => !m.greeting && !m.error && m.content)
-      .slice(-HISTORY_LIMIT)
-      .map(m => ({ role: m.role, text: m.content.slice(0, MAX_CHARS) }));
+  const runSlashAction = (command) => {
+    setError('');
+    if (command === '/web') setWebSearch((enabled) => !enabled);
+    if (command === '/tools') setAppTools((enabled) => !enabled);
+    if (command === '/memory') {
+      setPanel('memories');
+      void loadMemories();
+    }
     setInput('');
-    setMessages(m => [...m, { role: 'user', content: userMsg }, { role: 'assistant', content: '' }]);
-    setStreaming(true);
+    inputRef.current?.focus();
+  };
 
-    const showError = (message) => updateLast(last => ({
-      role: 'assistant',
-      content: last.content ? `${last.content}\n\n(${message})` : message,
-      error: !last.content,
-    }));
+  const sendMessage = async (event) => {
+    event.preventDefault();
+    const prompt = input.trim();
+    if ((!prompt && attachments.length === 0) || isStreaming || prompt.startsWith('/')) return;
+
+    const sentAttachments = [...attachments];
+    const messageText = prompt || 'Please summarize and explain the attached file(s).';
+    const userMessage = {
+      role: 'user',
+      content: messageText,
+      attachmentNames: sentAttachments.map((file) => file.name),
+    };
+    const history = [...messages, userMessage];
+    setMessages([...history, { role: 'assistant', content: '', sources: [] }]);
+    setInput('');
+    setAttachments([]);
+    setError('');
+    setIsStreaming(true);
 
     try {
-      const body = { message: userMsg, contextView, isActiveTest, history };
-      let res = await post(body, getAccessToken());
-      if (res.status === 401) {
-        const token = await silentRefresh(); // access tokens last 15 minutes
-        if (token) res = await post(body, token);
-      }
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        const detail = typeof data.detail === 'object' && !Array.isArray(data.detail) ? data.detail : {};
-        const fallback = res.status === 401 ? 'Your session has expired. Please refresh the page.' : `The assistant is unavailable (HTTP ${res.status}).`;
-        showError(friendlyError({ code: detail.code, message: detail.error || fallback }));
-        return;
+      const payload = {
+        message: messageText,
+        contextView: {
+          type: document.querySelector('[data-ai-context-type]')?.getAttribute('data-ai-context-type') || 'general',
+          id: document.querySelector('[data-ai-context-id]')?.getAttribute('data-ai-context-id') || window.location.pathname,
+        },
+        isActiveTest: isQuizMode,
+        history: history.slice(-10)
+          .filter(({ content }) => content?.trim())
+          .map(({ role, content }) => ({ role, text: content })),
+        provider: profile?.provider || 'gemini',
+        model: profile?.model || 'default',
+        effort: profile?.effort || 'medium',
+        webSearch: webSearch && !isQuizMode,
+        useTools: appTools && !isQuizMode,
+      };
+      let body;
+      if (sentAttachments.length) {
+        body = new FormData();
+        body.append('payload', JSON.stringify(payload));
+        sentAttachments.forEach((file) => body.append('attachments', file));
+      } else {
+        body = JSON.stringify(payload);
       }
 
-      const reader = res.body.getReader();
+      const response = await apiFetch('/ai/chat', { method: 'POST', body });
+      if (!response.ok) {
+        const responseBody = await response.json().catch(() => ({}));
+        const requestError = new Error(responseBody.error || responseBody.message || responseBody.detail || `Chat failed (${response.status})`);
+        requestError.code = responseBody.code || responseBody.detail?.code;
+        throw requestError;
+      }
+
+      const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let finished = false;
-      while (!finished) {
-        const { value, done } = await reader.read();
+      while (true) {
+        const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const events = buffer.split('\n\n');
-        buffer = events.pop(); // keep a partial event for the next read
-        for (const event of events) {
-          if (!event.startsWith('data: ')) continue;
-          const data = event.slice(6);
-          if (data === '[DONE]') { finished = true; break; }
-          let parsed;
-          try { parsed = JSON.parse(data); } catch { continue; }
-          if (parsed.error) showError(friendlyError({ code: parsed.code, message: parsed.error }));
-          else if (parsed.warning) updateLast(last => ({ ...last, warning: parsed.warning }));
-          else if (parsed.text) updateLast(last => ({ ...last, content: last.content + parsed.text }));
+        buffer = events.pop() || '';
+        for (const eventText of events) {
+          const dataLine = eventText.split('\n').find((line) => line.startsWith('data:'));
+          if (!dataLine) continue;
+          const data = dataLine.slice(5).trim();
+          if (!data || data === '[DONE]') continue;
+          let chunk;
+          try {
+            chunk = JSON.parse(data);
+          } catch {
+            continue;
+          }
+          if (chunk.error) {
+            const streamError = new Error(chunk.error);
+            streamError.code = chunk.code;
+            throw streamError;
+          }
+          if (chunk.text) appendToLastAssistant((current) => ({ content: current.content + chunk.text }));
+          if (chunk.warning) appendToLastAssistant((current) => ({
+            warnings: [...(current.warnings || []), chunk.warning],
+          }));
+          if (chunk.sources) {
+            appendToLastAssistant((current) => ({ sources: getSources(chunk.sources) }));
+          }
         }
       }
-    } catch {
-      showError('Sorry, I could not reach the assistant. Please check your connection and try again.');
+    } catch (requestError) {
+      appendToLastAssistant((current) => ({
+        content: current.content
+          ? `${current.content}\n\n${friendlyError(requestError)}`
+          : `Sorry, I couldn't complete that request. ${friendlyError(requestError)}`,
+      }));
     } finally {
-      setStreaming(false);
+      setIsStreaming(false);
     }
-  }
+  };
+
+  const updateProfile = async (changes) => {
+    setIsSaving(true);
+    setError('');
+    try {
+      const updatedProfile = await apiJSON('/ai/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(changes),
+      });
+      setProfile(updatedProfile);
+      setModelDraft(updatedProfile.model || '');
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const loadMemories = async () => {
+    setIsLoadingPanel(true);
+    setError('');
+    try {
+      const result = await apiJSON('/ai/memories');
+      setMemories(result.memories || []);
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    } finally {
+      setIsLoadingPanel(false);
+    }
+  };
+
+  const deleteMemory = async (memoryId) => {
+    setError('');
+    try {
+      await apiJSON(`/ai/memories/${encodeURIComponent(memoryId)}`, { method: 'DELETE' });
+      setMemories((current) => current.filter((memory) => memory.id !== memoryId));
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    }
+  };
+
+  const deleteAllMemories = async () => {
+    if (!window.confirm('Delete all memories saved for your account?')) return;
+    setError('');
+    try {
+      await apiJSON('/ai/memories', { method: 'DELETE' });
+      setMemories([]);
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    }
+  };
+
+  const saveOpenRouterKey = async (event) => {
+    event.preventDefault();
+    if (!keyDraft.trim()) return;
+    setIsSaving(true);
+    setError('');
+    try {
+      const updatedProfile = await apiJSON('/ai/profile/openrouter-key', {
+        method: 'PUT',
+        body: JSON.stringify({ apiKey: keyDraft.trim() }),
+      });
+      setProfile(updatedProfile);
+      setKeyDraft('');
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const removeOpenRouterKey = async () => {
+    setIsSaving(true);
+    setError('');
+    try {
+      const updatedProfile = await apiJSON('/ai/profile/openrouter-key', { method: 'DELETE' });
+      setProfile(updatedProfile);
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const openMemories = () => {
+    setPanel('memories');
+    void loadMemories();
+  };
 
   return (
-    <div className="fixed bottom-6 right-6 z-40">
-      {open && (
-        <div className="bg-white rounded-xl shadow-2xl border w-80 h-96 flex flex-col mb-3">
-          <div className="bg-blue-600 text-white px-4 py-3 rounded-t-xl flex justify-between items-center gap-2">
-            <span className="font-semibold text-sm">EduPulse Assistant</span>
-            <div className="flex items-center gap-2">
-              <Link to="/integrations" className="text-xs underline hover:no-underline">Apps</Link>
-              {isActiveTest && <span className="text-xs bg-red-500 px-2 py-0.5 rounded">Quiz Mode</span>}
+    <>
+      <button
+        onClick={() => setIsOpen((open) => !open)}
+        className="fixed bottom-6 right-6 z-50 flex h-14 w-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg transition hover:bg-indigo-700"
+        aria-label={isOpen ? 'Close AI assistant' : 'Open AI assistant'}
+      >
+        {isOpen ? <X size={24} /> : <Bot size={24} />}
+      </button>
+
+      {isOpen && (
+        <section className="fixed bottom-24 right-6 z-50 flex h-[min(680px,calc(100vh-8rem))] w-[min(440px,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <header className="flex items-center justify-between bg-indigo-600 px-4 py-3 text-white">
+            <div>
+              <h2 className="font-semibold">AI Assistant</h2>
+              <p className="text-xs text-indigo-100">
+                {profile?.provider === 'openrouter' ? 'OpenRouter' : 'Gemini'}
+                {profile?.model && profile.model !== 'default' ? ` · ${profile.model}` : ''}
+              </p>
             </div>
-          </div>
-          <div className="flex-1 overflow-y-auto p-3 space-y-2" aria-live="polite">
-            {messages.map((m, i) => (
-              <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[85%] px-3 py-2 rounded-lg text-sm whitespace-pre-wrap ${m.role === 'user' ? 'bg-blue-600 text-white' : m.error ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-800'}`}>
-                  {m.content || (streaming && i === messages.length - 1 ? '...' : '')}
-                  {m.warning && <p className="mt-2 border-t border-amber-200 pt-2 text-xs text-amber-800">{m.warning}</p>}
+            <div className="flex items-center gap-1">
+              <button
+                onClick={openMemories}
+                className="rounded-lg p-2 hover:bg-indigo-500"
+                aria-label="Manage saved memories"
+                title="Manage memories"
+              >
+                <FileText size={18} />
+              </button>
+              <button
+                onClick={() => setPanel((current) => current === 'settings' ? null : 'settings')}
+                className="rounded-lg p-2 hover:bg-indigo-500"
+                aria-label="AI settings"
+                title="AI settings"
+              >
+                <Settings2 size={18} />
+              </button>
+              <button
+                onClick={() => setIsOpen(false)}
+                className="rounded-lg p-2 hover:bg-indigo-500"
+                aria-label="Close chat"
+              >
+                <X size={18} />
+              </button>
+            </div>
+          </header>
+
+          {panel && (
+            <div className="max-h-[55%] overflow-y-auto border-b border-slate-200 bg-slate-50 p-4">
+              {panel === 'settings' ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-semibold text-slate-900">Chat settings</h3>
+                    <button onClick={() => setPanel(null)} aria-label="Close settings">
+                      <X size={18} />
+                    </button>
+                  </div>
+                  <label className="block text-sm font-medium text-slate-700">
+                    AI provider
+                    <select
+                      value={profile?.provider || 'gemini'}
+                      onChange={(event) => void updateProfile({ provider: event.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
+                      disabled={isSaving}
+                    >
+                      <option value="gemini">Google Gemini</option>
+                      <option value="openrouter">OpenRouter (your API key)</option>
+                    </select>
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Model
+                    {profile?.provider === 'openrouter' ? (
+                      <>
+                        <input
+                          list="openrouter-models"
+                          value={modelDraft}
+                          onChange={(event) => setModelDraft(event.target.value)}
+                          placeholder="e.g. openai/gpt-4o-mini"
+                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
+                        />
+                        <datalist id="openrouter-models">
+                          {options.openRouterModels.map((model) => <option key={model} value={model} />)}
+                        </datalist>
+                      </>
+                    ) : (
+                      <select
+                        value={modelDraft || 'default'}
+                        onChange={(event) => setModelDraft(event.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
+                      >
+                        <option value="default">Recommended</option>
+                        {options.geminiModels.map((model) => <option key={model} value={model}>{model}</option>)}
+                      </select>
+                    )}
+                  </label>
+                  <label className="block text-sm font-medium text-slate-700">
+                    Reasoning effort
+                    <select
+                      value={profile?.effort || 'medium'}
+                      onChange={(event) => void updateProfile({ effort: event.target.value })}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
+                      disabled={isSaving}
+                    >
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </select>
+                  </label>
+                  <button
+                    onClick={() => void updateProfile({ model: modelDraft.trim() || 'default' })}
+                    disabled={isSaving || !modelDraft.trim()}
+                    className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {isSaving ? 'Saving…' : 'Save model'}
+                  </button>
+
+                  {profile?.provider === 'openrouter' && (
+                    <form onSubmit={saveOpenRouterKey} className="space-y-2 border-t border-slate-200 pt-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-slate-800">OpenRouter API key</h4>
+                        {profile.openRouterKeyConfigured && (
+                          <span className="flex items-center gap-1 text-xs text-emerald-700">
+                            <Check size={14} /> Saved
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        value={keyDraft}
+                        onChange={(event) => setKeyDraft(event.target.value)}
+                        autoComplete="new-password"
+                        placeholder={profile.openRouterKeyConfigured ? 'Enter a replacement key' : 'Paste your OpenRouter key'}
+                        className="w-full rounded-lg border border-slate-300 bg-white p-2 text-sm"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="submit"
+                          disabled={isSaving || !keyDraft.trim()}
+                          className="flex-1 rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white disabled:opacity-50"
+                        >
+                          Save key
+                        </button>
+                        {profile.openRouterKeyConfigured && (
+                          <button
+                            type="button"
+                            onClick={() => void removeOpenRouterKey()}
+                            disabled={isSaving}
+                            className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        The key is encrypted before it is stored and is never shown again.
+                      </p>
+                    </form>
+                  )}
+                  <p className="text-xs text-slate-500">
+                    Useful details you share may be saved as private memories. You can inspect and delete them anytime.
+                  </p>
                 </div>
+              ) : (
+                <div>
+                  <div className="mb-3 flex items-center justify-between">
+                    <div>
+                      <h3 className="font-semibold text-slate-900">Saved memories</h3>
+                      <p className="text-xs text-slate-500">Only used to personalize your conversations.</p>
+                    </div>
+                    <button onClick={() => setPanel(null)} aria-label="Close memories">
+                      <X size={18} />
+                    </button>
+                  </div>
+                  {isLoadingPanel ? (
+                    <div className="flex justify-center py-4"><Loader2 className="animate-spin" size={20} /></div>
+                  ) : memories.length ? (
+                    <div className="space-y-2">
+                      {memories.map((memory) => (
+                        <div key={memory.id} className="flex items-start gap-2 rounded-lg bg-white p-3 text-sm shadow-sm">
+                          <p className="flex-1 whitespace-pre-wrap text-slate-700">{memory.memory}</p>
+                          <button
+                            onClick={() => void deleteMemory(memory.id)}
+                            className="text-slate-400 hover:text-red-600"
+                            aria-label="Delete memory"
+                            title="Delete memory"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        onClick={() => void deleteAllMemories()}
+                        className="mt-2 text-sm font-medium text-red-600 hover:text-red-700"
+                      >
+                        Delete all memories
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="rounded-lg bg-white p-3 text-sm text-slate-500">
+                      No saved memories yet. The assistant may save useful details from your chats.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <div role="alert" className="mx-3 mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+              <button className="ml-2 font-semibold" onClick={() => setError('')} aria-label="Dismiss error">×</button>
+            </div>
+          )}
+
+          {isQuizMode && (
+            <div className="mx-3 mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              Attachments, web search, and connected-app tools are disabled during an active quiz.
+            </div>
+          )}
+
+          <div className="flex-1 space-y-3 overflow-y-auto p-4">
+            {messages.length === 0 && (
+              <div className="py-10 text-center text-slate-500">
+                <Bot className="mx-auto mb-2 text-indigo-500" size={32} />
+                <p>Hi! How can I help you today?</p>
+                <p className="mt-1 text-xs">Ask a question, attach a file, or type / for options.</p>
+              </div>
+            )}
+            {messages.map((message, index) => (
+              <div
+                key={`${index}-${message.role}`}
+                className={`max-w-[85%] rounded-2xl px-4 py-2 ${
+                  message.role === 'user'
+                    ? 'ml-auto bg-indigo-600 text-white'
+                    : 'bg-slate-100 text-slate-800'
+                }`}
+              >
+                {message.content && <p className="whitespace-pre-wrap text-sm">{message.content}</p>}
+                {message.warnings?.map((warning) => (
+                  <p key={warning} className="mt-2 text-xs text-amber-700">{warning}</p>
+                ))}
+                {message.attachmentNames?.length > 0 && (
+                  <div className="mt-2 space-y-1">
+                    {message.attachmentNames.map((name) => (
+                      <p key={name} className="flex items-center gap-1 text-xs opacity-80">
+                        <FileText size={13} /> {name}
+                      </p>
+                    ))}
+                  </div>
+                )}
+                {message.role === 'assistant' && message.content === '' && isStreaming && index === messages.length - 1 && (
+                  <span className="inline-block h-4 w-1 animate-pulse bg-indigo-600" />
+                )}
+                {message.sources?.length > 0 && (
+                  <div className="mt-3 border-t border-slate-300 pt-2">
+                    <p className="mb-1 text-xs font-semibold">Sources</p>
+                    {message.sources.map((source) => (
+                      <a
+                        key={source.url}
+                        href={source.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block truncate text-xs text-indigo-700 underline"
+                      >
+                        {source.title}
+                      </a>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
             <div ref={messagesEndRef} />
           </div>
-          <form onSubmit={sendMessage} className="border-t p-2 flex gap-2">
-            <input className="flex-1 border rounded px-2 py-1 text-sm" placeholder="Ask a question..." maxLength={MAX_CHARS}
-              value={input} onChange={e => setInput(e.target.value)} disabled={streaming} />
-            <button type="submit" disabled={streaming || !input.trim()}
-              className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700 disabled:opacity-50">
-              Send
-            </button>
+
+          <form onSubmit={sendMessage} className="border-t border-slate-200 p-3">
+            {attachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {attachments.map((file, index) => (
+                  <span key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1 rounded-lg bg-slate-100 px-2 py-1 text-xs text-slate-700">
+                    {file.type.startsWith('image/') ? <Image size={13} /> : <FileText size={13} />}
+                    <span className="max-w-40 truncate">{file.name}</span>
+                    <button type="button" onClick={() => removeAttachment(index)} aria-label={`Remove ${file.name}`}>
+                      <X size={13} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {(webSearch || appTools) && (
+              <div className="mb-2 flex gap-2">
+                {webSearch && <button type="button" onClick={() => setWebSearch(false)} className="rounded-full bg-blue-50 px-2 py-1 text-xs text-blue-700">Web search ×</button>}
+                {appTools && <button type="button" onClick={() => setAppTools(false)} className="rounded-full bg-emerald-50 px-2 py-1 text-xs text-emerald-700">Connected apps ×</button>}
+              </div>
+            )}
+            <div className="relative flex items-end gap-2">
+              {slashMenuOpen && filteredActions.length > 0 && (
+                <div className="absolute bottom-12 left-0 z-10 w-full overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                  {filteredActions.map((action) => (
+                    <button
+                      key={action.command}
+                      type="button"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => runSlashAction(action.command)}
+                      disabled={isQuizMode && action.command !== '/memory'}
+                      className="flex w-full items-start gap-3 px-3 py-2 text-left hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <span className="mt-0.5 rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono">{action.command}</span>
+                      <span>
+                        <span className="block text-sm font-medium text-slate-800">{action.label}</span>
+                        <span className="block text-xs text-slate-500">{action.description}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept=".pdf,.txt,.md,.csv,.json,.docx,.pptx,.png,.jpg,.jpeg,.webp,.gif"
+                className="hidden"
+                onChange={(event) => {
+                  addFiles(Array.from(event.target.files || []));
+                  event.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isQuizMode || isStreaming}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-40"
+                aria-label="Attach files"
+                title="Attach files"
+              >
+                <Paperclip size={19} />
+              </button>
+              <textarea
+                ref={inputRef}
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !slashMenuOpen) {
+                    event.preventDefault();
+                    void sendMessage(event);
+                  }
+                  if (event.key === 'Escape' && slashMenuOpen) setInput('');
+                }}
+                placeholder="Ask anything… (type / for options)"
+                rows={1}
+                className="max-h-28 min-h-10 flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                disabled={isStreaming}
+              />
+              <button
+                type="submit"
+                disabled={isStreaming || (!input.trim() && attachments.length === 0) || slashMenuOpen}
+                className="rounded-lg bg-indigo-600 p-2 text-white hover:bg-indigo-700 disabled:opacity-50"
+                aria-label="Send message"
+              >
+                {isStreaming ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
+              </button>
+            </div>
           </form>
-        </div>
+        </section>
       )}
-      <button onClick={() => setOpen(!open)} aria-label={open ? 'Close assistant' : 'Open assistant'}
-        className="bg-blue-600 text-white w-14 h-14 rounded-full shadow-lg flex items-center justify-center hover:bg-blue-700 text-2xl">
-        {open ? '✕' : '💬'}
-      </button>
-    </div>
+    </>
   );
 }
