@@ -20,6 +20,7 @@ const marketplaceRoutes = require('./routes/marketplace');
 const paymentRoutes = require('./routes/payments');
 const leaderboardRoutes = require('./routes/leaderboard');
 const assignmentRoutes = require('./routes/assignments');
+const aiRoutes = require('./routes/ai');
 
 const app = express();
 
@@ -50,6 +51,7 @@ app.use('/api/marketplace', marketplaceRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/leaderboard', leaderboardRoutes);
 app.use('/api', assignmentRoutes);
+app.use('/api/ai', aiRoutes);
 
 app.use(errorHandler);
 
