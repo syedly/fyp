@@ -54,4 +54,31 @@ async function generateQuiz({ sourceType, accessToken, body, file }) {
   }
 }
 
-module.exports = { generateQuiz };
+async function extractAssignmentPdf({ accessToken, file }) {
+  const payload = new FormData();
+  payload.append('pdfFile', new Blob([file.buffer], { type: file.mimetype || 'application/pdf' }), file.originalname);
+  try {
+    const res = await axios.post(`${AI_ENGINE_URL}/assignments/extract-pdf`, payload, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: AI_ENGINE_TIMEOUT_MS,
+      maxBodyLength: Infinity,
+    });
+    return res.data.text;
+  } catch (err) {
+    throw toAiError(err);
+  }
+}
+
+async function reviewAssignment({ accessToken, title, instructions, content }) {
+  try {
+    const res = await axios.post(`${AI_ENGINE_URL}/assignments/review`, { title, instructions, content }, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      timeout: AI_ENGINE_TIMEOUT_MS,
+    });
+    return res.data;
+  } catch (err) {
+    throw toAiError(err);
+  }
+}
+
+module.exports = { generateQuiz, extractAssignmentPdf, reviewAssignment };
