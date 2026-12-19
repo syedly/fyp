@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { friendlyError, getAccessToken, silentRefresh } from '../lib/api';
 
 const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
@@ -90,6 +90,7 @@ export default function FloatingChatbot() {
           let parsed;
           try { parsed = JSON.parse(data); } catch { continue; }
           if (parsed.error) showError(friendlyError({ code: parsed.code, message: parsed.error }));
+          else if (parsed.warning) updateLast(last => ({ ...last, warning: parsed.warning }));
           else if (parsed.text) updateLast(last => ({ ...last, content: last.content + parsed.text }));
         }
       }
@@ -104,22 +105,26 @@ export default function FloatingChatbot() {
     <div className="fixed bottom-6 right-6 z-40">
       {open && (
         <div className="bg-white rounded-xl shadow-2xl border w-80 h-96 flex flex-col mb-3">
-          <div className="bg-blue-600 text-white px-4 py-3 rounded-t-xl flex justify-between items-center">
+          <div className="bg-blue-600 text-white px-4 py-3 rounded-t-xl flex justify-between items-center gap-2">
             <span className="font-semibold text-sm">EduPulse Assistant</span>
-            {isActiveTest && <span className="text-xs bg-red-500 px-2 py-0.5 rounded">Quiz Mode</span>}
+            <div className="flex items-center gap-2">
+              <Link to="/integrations" className="text-xs underline hover:no-underline">Apps</Link>
+              {isActiveTest && <span className="text-xs bg-red-500 px-2 py-0.5 rounded">Quiz Mode</span>}
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto p-3 space-y-2" aria-live="polite">
             {messages.map((m, i) => (
               <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                <div className={`max-w-[80%] px-3 py-2 rounded-lg text-sm whitespace-pre-wrap ${m.role === 'user' ? 'bg-blue-600 text-white' : m.error ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-800'}`}>
+                <div className={`max-w-[85%] px-3 py-2 rounded-lg text-sm whitespace-pre-wrap ${m.role === 'user' ? 'bg-blue-600 text-white' : m.error ? 'bg-red-50 text-red-700' : 'bg-gray-100 text-gray-800'}`}>
                   {m.content || (streaming && i === messages.length - 1 ? '...' : '')}
+                  {m.warning && <p className="mt-2 border-t border-amber-200 pt-2 text-xs text-amber-800">{m.warning}</p>}
                 </div>
               </div>
             ))}
             <div ref={messagesEndRef} />
           </div>
           <form onSubmit={sendMessage} className="border-t p-2 flex gap-2">
-            <input className="flex-1 border rounded px-2 py-1 text-sm" placeholder="Ask anything..." maxLength={MAX_CHARS}
+            <input className="flex-1 border rounded px-2 py-1 text-sm" placeholder="Ask a question..." maxLength={MAX_CHARS}
               value={input} onChange={e => setInput(e.target.value)} disabled={streaming} />
             <button type="submit" disabled={streaming || !input.trim()}
               className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700 disabled:opacity-50">
