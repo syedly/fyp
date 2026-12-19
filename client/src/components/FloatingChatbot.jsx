@@ -19,6 +19,13 @@ const ACCEPTED_EXTENSIONS = new Set([
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 20 * 1024 * 1024;
 const MAX_FILES = 5;
+const AI_PROVIDERS = [
+  { id: 'gemini', label: 'Google Gemini', keyLabel: 'Gemini API key', modelPlaceholder: 'e.g. gemini-2.5-flash' },
+  { id: 'openai', label: 'OpenAI', keyLabel: 'OpenAI API key', modelPlaceholder: 'e.g. gpt-4o-mini' },
+  { id: 'anthropic', label: 'Anthropic Claude', keyLabel: 'Anthropic API key', modelPlaceholder: 'e.g. claude-3-5-haiku-latest' },
+  { id: 'openrouter', label: 'OpenRouter', keyLabel: 'OpenRouter API key', modelPlaceholder: 'e.g. openai/gpt-4o-mini' },
+  { id: 'custom', label: 'Custom OpenAI-compatible', keyLabel: 'Provider API key', modelPlaceholder: 'Enter the model ID required by your endpoint' },
+];
 
 const SLASH_ACTIONS = [
   { command: '/web', label: 'Web search', description: 'Toggle live web search for this message' },
@@ -53,6 +60,7 @@ export default function FloatingChatbot() {
   const [options, setOptions] = useState({ geminiModels: [], openRouterModels: [] });
   const [modelDraft, setModelDraft] = useState('');
   const [keyDraft, setKeyDraft] = useState('');
+  const [baseUrlDraft, setBaseUrlDraft] = useState('');
   const [memories, setMemories] = useState([]);
   const [isLoadingPanel, setIsLoadingPanel] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -97,6 +105,7 @@ export default function FloatingChatbot() {
       if (profileResult.status === 'fulfilled') {
         setProfile(profileResult.value);
         setModelDraft(profileResult.value.model || '');
+        setBaseUrlDraft(profileResult.value.customBaseUrl || '');
       } else {
         setError(friendlyError(profileResult.reason));
       }
@@ -276,6 +285,7 @@ export default function FloatingChatbot() {
       });
       setProfile(updatedProfile);
       setModelDraft(updatedProfile.model || '');
+      setBaseUrlDraft(updatedProfile.customBaseUrl || '');
     } catch (requestError) {
       setError(friendlyError(requestError));
     } finally {
@@ -317,13 +327,13 @@ export default function FloatingChatbot() {
     }
   };
 
-  const saveOpenRouterKey = async (event) => {
+  const saveProviderKey = async (event) => {
     event.preventDefault();
     if (!keyDraft.trim()) return;
     setIsSaving(true);
     setError('');
     try {
-      const updatedProfile = await apiJSON('/ai/profile/openrouter-key', {
+      const updatedProfile = await apiJSON(`/ai/profile/keys/${profile.provider}`, {
         method: 'PUT',
         body: JSON.stringify({ apiKey: keyDraft.trim() }),
       });
@@ -336,11 +346,11 @@ export default function FloatingChatbot() {
     }
   };
 
-  const removeOpenRouterKey = async () => {
+  const removeProviderKey = async () => {
     setIsSaving(true);
     setError('');
     try {
-      const updatedProfile = await apiJSON('/ai/profile/openrouter-key', { method: 'DELETE' });
+      const updatedProfile = await apiJSON(`/ai/profile/keys/${profile.provider}`, { method: 'DELETE' });
       setProfile(updatedProfile);
     } catch (requestError) {
       setError(friendlyError(requestError));
@@ -370,7 +380,7 @@ export default function FloatingChatbot() {
             <div>
               <h2 className="font-semibold">AI Assistant</h2>
               <p className="text-xs text-indigo-100">
-                {profile?.provider === 'openrouter' ? 'OpenRouter' : 'Gemini'}
+                {AI_PROVIDERS.find(({ id }) => id === profile?.provider)?.label || 'Choose a provider'}
                 {profile?.model && profile.model !== 'default' ? ` · ${profile.model}` : ''}
               </p>
             </div>
@@ -415,42 +425,51 @@ export default function FloatingChatbot() {
                     AI provider
                     <select
                       value={profile?.provider || 'gemini'}
-                      onChange={(event) => void updateProfile({ provider: event.target.value })}
+                      onChange={(event) => {
+                        setKeyDraft('');
+                        void updateProfile({ provider: event.target.value });
+                      }}
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
                       disabled={isSaving}
                     >
-                      <option value="gemini">Google Gemini</option>
-                      <option value="openrouter">OpenRouter (your API key)</option>
+                      {AI_PROVIDERS.map(({ id, label }) => (
+                        <option key={id} value={id}>
+                          {label}{profile?.configuredProviders?.includes(id) ? ' · key saved' : ''}
+                        </option>
+                      ))}
                     </select>
                   </label>
                   <label className="block text-sm font-medium text-slate-700">
                     Model
-                    {profile?.provider === 'openrouter' ? (
-                      <>
-                        <input
-                          list="openrouter-models"
-                          value={modelDraft}
-                          onChange={(event) => setModelDraft(event.target.value)}
-                          placeholder="e.g. openai/gpt-4o-mini"
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
-                        />
-                        <datalist id="openrouter-models">
-                          {options.openRouterModels.map((model) => <option key={model} value={model} />)}
-                        </datalist>
-                      </>
-                    ) : (
-                      <select
-                        value={modelDraft || 'default'}
-                        onChange={(event) => setModelDraft(event.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
-                      >
-                        <option value="default">Recommended</option>
-                        {options.geminiModels.map((model) => <option key={model} value={model}>{model}</option>)}
-                      </select>
-                    )}
+                    <input
+                      list="provider-models"
+                      value={modelDraft}
+                      onChange={(event) => setModelDraft(event.target.value)}
+                      placeholder={AI_PROVIDERS.find(({ id }) => id === profile?.provider)?.modelPlaceholder || 'Model ID'}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
+                    />
+                    <datalist id="provider-models">
+                      {(profile?.provider === 'gemini'
+                        ? options.geminiModels
+                        : profile?.provider === 'openrouter'
+                          ? options.openRouterModels
+                          : []).map((model) => <option key={model} value={model} />)}
+                    </datalist>
                   </label>
+                  {profile?.provider === 'custom' && (
+                    <label className="block text-sm font-medium text-slate-700">
+                      OpenAI-compatible API base URL
+                      <input
+                        type="url"
+                        value={baseUrlDraft}
+                        onChange={(event) => setBaseUrlDraft(event.target.value)}
+                        placeholder="https://api.example.com/v1"
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white p-2"
+                      />
+                    </label>
+                  )}
                   <label className="block text-sm font-medium text-slate-700">
-                    Reasoning effort
+                    Reasoning effort (where supported)
                     <select
                       value={profile?.effort || 'medium'}
                       onChange={(event) => void updateProfile({ effort: event.target.value })}
@@ -463,18 +482,23 @@ export default function FloatingChatbot() {
                     </select>
                   </label>
                   <button
-                    onClick={() => void updateProfile({ model: modelDraft.trim() || 'default' })}
-                    disabled={isSaving || !modelDraft.trim()}
+                    onClick={() => void updateProfile({
+                      model: modelDraft.trim(),
+                      ...(profile?.provider === 'custom' ? { customBaseUrl: baseUrlDraft.trim() } : {}),
+                    })}
+                    disabled={isSaving || !modelDraft.trim() || (profile?.provider === 'custom' && !baseUrlDraft.trim())}
                     className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                   >
-                    {isSaving ? 'Saving…' : 'Save model'}
+                    {isSaving ? 'Saving…' : 'Save provider settings'}
                   </button>
 
-                  {profile?.provider === 'openrouter' && (
-                    <form onSubmit={saveOpenRouterKey} className="space-y-2 border-t border-slate-200 pt-4">
+                  {profile?.provider && (
+                    <form onSubmit={saveProviderKey} className="space-y-2 border-t border-slate-200 pt-4">
                       <div className="flex items-center justify-between">
-                        <h4 className="text-sm font-semibold text-slate-800">OpenRouter API key</h4>
-                        {profile.openRouterKeyConfigured && (
+                        <h4 className="text-sm font-semibold text-slate-800">
+                          {AI_PROVIDERS.find(({ id }) => id === profile.provider)?.keyLabel || 'Provider API key'}
+                        </h4>
+                        {profile.configuredProviders?.includes(profile.provider) && (
                           <span className="flex items-center gap-1 text-xs text-emerald-700">
                             <Check size={14} /> Saved
                           </span>
@@ -485,7 +509,7 @@ export default function FloatingChatbot() {
                         value={keyDraft}
                         onChange={(event) => setKeyDraft(event.target.value)}
                         autoComplete="new-password"
-                        placeholder={profile.openRouterKeyConfigured ? 'Enter a replacement key' : 'Paste your OpenRouter key'}
+                        placeholder={profile.configuredProviders?.includes(profile.provider) ? 'Enter a replacement key' : 'Paste your API key'}
                         className="w-full rounded-lg border border-slate-300 bg-white p-2 text-sm"
                       />
                       <div className="flex gap-2">
@@ -496,10 +520,10 @@ export default function FloatingChatbot() {
                         >
                           Save key
                         </button>
-                        {profile.openRouterKeyConfigured && (
+                        {profile.configuredProviders?.includes(profile.provider) && (
                           <button
                             type="button"
-                            onClick={() => void removeOpenRouterKey()}
+                            onClick={() => void removeProviderKey()}
                             disabled={isSaving}
                             className="rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700"
                           >
@@ -508,12 +532,12 @@ export default function FloatingChatbot() {
                         )}
                       </div>
                       <p className="text-xs text-slate-500">
-                        The key is encrypted before it is stored and is never shown again.
+                        Your key is encrypted before storage, sent only to your selected provider, and never shown again.
                       </p>
                     </form>
                   )}
                   <p className="text-xs text-slate-500">
-                    Useful details you share may be saved as private memories. You can inspect and delete them anytime.
+                    AI chat, quizzes, assignment reviews, and memory extraction use your selected provider key. Useful details may be saved as private memories; inspect or delete them anytime.
                   </p>
                 </div>
               ) : (
