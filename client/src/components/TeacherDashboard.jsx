@@ -32,6 +32,7 @@ export default function TeacherDashboard() {
           <Link to="/quiz/create" className="bg-blue-600 text-white px-3 py-1 rounded text-sm hover:bg-blue-700">Create quiz</Link>
           <Link to="/quizzes" className="text-gray-600 hover:text-blue-600">My quizzes</Link>
           <Link to="/leaderboard" className="text-gray-600 hover:text-blue-600">Leaderboard</Link>
+          <Link to="/integrations" className="text-gray-600 hover:text-blue-600">Connected apps</Link>
           <span className="text-gray-600">{user?.name}</span>
           <button onClick={logout} className="text-red-500 hover:underline text-sm">Logout</button>
         </div>
