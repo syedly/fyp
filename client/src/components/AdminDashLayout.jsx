@@ -106,6 +106,7 @@ const NAV_SECTIONS = [
     title: 'Timetable & Classes',
     icon: CalendarDays,
     items: [
+      { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
       { to: '/admin/timetable', label: 'Timetable', icon: CalendarClock },
       { to: '/admin/classrooms', label: 'Classrooms', icon: DoorOpen },
       { to: '/admin/makeup', label: 'Makeup Classes', icon: CalendarPlus },

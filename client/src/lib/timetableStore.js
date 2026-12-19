@@ -23,6 +23,8 @@ export const grid = (offeringId, weekOf) => apiJSON(`/timetable/grid${qs({ offer
 export const createSchedule = (b) => apiJSON('/timetable/schedule', send('POST', b));
 export const updateSchedule = (id, b) => apiJSON(`/timetable/schedule/${id}`, send('PATCH', b));
 export const deleteSchedule = (id) => apiJSON(`/timetable/schedule/${id}`, { method: 'DELETE' });
+export const checkTime = (p) => apiJSON(`/timetable/check-time${qs(p)}`);
+export const publishSchedule = (b) => apiJSON('/timetable/publish', send('POST', b));
 
 // Syllabus
 export const courseSyllabus = (courseId) => apiJSON(`/academic/courses/${courseId}/syllabus`);

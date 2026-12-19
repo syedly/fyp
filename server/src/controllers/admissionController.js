@@ -15,13 +15,11 @@ const DegreeProgram = require('../models/DegreeProgram');
 const AcademicSession = require('../models/AcademicSession');
 const ClassSection = require('../models/ClassSection');
 const CourseOffering = require('../models/CourseOffering');
-const CourseEnrollment = require('../models/CourseEnrollment');
-const Course = require('../models/Course');
 const User = require('../models/User');
 const { hasPermission } = require('../constants/permissions');
 const { getSettings } = require('../services/settings');
 const { generateTempPassword } = require('../services/passwords');
-const { nextSimpleId } = require('../services/idGen');
+const autoEnroll = require('../services/autoEnroll');
 const { sendCsv } = require('../services/csv');
 const { logRecord, snapshotOf } = require('../services/studentRecords');
 const { sendEmail, isEmailConfigured } = require('../services/email');
@@ -236,21 +234,9 @@ async function approve(req, res, next) {
       sectionId: section._id, currentSemester: section.semesterNumber || 1,
     });
 
-    // Enroll in every open offering taught to the section (merged classes included), one at a time (ids are sequential).
-    const offerings = await CourseOffering.find({ $or: [{ sectionIds: section._id }, { sectionId: section._id }], status: t({ $in: ['Planned', 'Active'] }) }).lean();
-    let enrolled = 0;
-    for (const o of offerings) {
-      if (await CourseEnrollment.exists({ studentId: student._id, offeringId: o._id, status: 'Enrolled' })) continue;
-      await CourseEnrollment.create({
-        enrollmentId: await nextSimpleId(CourseEnrollment, 'enrollmentId', 'ENR'), studentId: student._id, offeringId: o._id,
-        sessionId: o.sessionId, semesterId: o.semesterId, programId: section.programId, sectionId: section._id, status: 'Enrolled', enrolledBy: req.user.sub,
-      });
-      if (o.lmsCourseId) {
-        await Course.updateOne({ _id: o.lmsCourseId }, { $addToSet: { enrolledStudents: student._id } });
-        await User.updateOne({ _id: student._id }, { $addToSet: { enrolledCourses: o.lmsCourseId } });
-      }
-      enrolled += 1;
-    }
+    // Every course of the section's semester (the curriculum is offered to the section first if needed).
+    await autoEnroll.offerSectionCurriculum(section);
+    const enrolled = (await autoEnroll.syncStudent(student._id, req.user.sub)).courses;
 
     await logRecord(student._id, 'Admitted', { to: snapshotOf(student), source: 'Admission', refId: app._id, by: req.user.sub, remarks: `Application ${app.applicationNo}; enrolled in ${enrolled} course(s)` });
     Object.assign(app, { status: 'Approved', remarks: req.body.remarks || app.remarks, reviewedBy: req.user.sub, reviewedAt: new Date(), studentUserId: student._id, sectionId: section._id, enrolledOfferings: enrolled });

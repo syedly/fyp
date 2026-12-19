@@ -8,6 +8,7 @@
  * - Electives, Final Year Projects, the Final Research Project and Internships are per program (their content differs).
  * - Codes: <owner department>-<first semester><2-digit number>, e.g. CS-101 Programming Fundamentals.
  */
+const mongoose = require('mongoose');
 const { runSeed } = require('./seedUtils');
 const AcademicFaculty = require('../models/AcademicFaculty');
 const Department = require('../models/Department');
@@ -63,7 +64,7 @@ function planCourses() {
 }
 
 /**
- * The 50 classrooms: floor F has rooms FC1..FC10 (1C1..5C10). Capacities are 15-25 seats, drawn from a fixed-seed
+ * The 50 classrooms: floor F has rooms FC1..FC10 (1C1..5C10). Capacities are 25-50 seats, drawn from a fixed-seed
  * generator so every run (and every machine) gets the same rooms.
  */
 function planClassrooms() {
@@ -72,10 +73,10 @@ function planClassrooms() {
   const rooms = [];
   for (let n = 1; n <= 10; n += 1) {
     for (let floor = 1; floor <= 5; floor += 1) {
-      const capacity = 15 + Math.floor(rand() * 11);
+      const capacity = 25 + Math.floor(rand() * 26);
       rooms.push({
         roomNumber: `${floor}C${n}`, building: 'Main Block', floor, capacity, status: 'Active',
-        facilities: ['Whiteboard', 'Multimedia projector', ...(capacity >= 22 ? ['Air conditioning'] : [])],
+        facilities: ['Whiteboard', 'Multimedia projector', ...(capacity >= 40 ? ['Air conditioning'] : [])],
       });
     }
   }
@@ -83,7 +84,7 @@ function planClassrooms() {
 }
 
 async function seedStructure() {
-  const counts = { faculties: 0, departments: 0, programs: 0, courses: 0, curriculum: 0, classrooms: 0 };
+  const counts = { faculties: 0, departments: 0, programs: 0, courses: 0, curriculum: 0, classrooms: 0, classroomsResized: 0 };
   const ids = { faculty: {}, department: {}, program: {} };
   const keep = async (Model, filter, doc, counter) => {
     const res = await Model.findOneAndUpdate(filter, { $setOnInsert: doc }, { upsert: true, returnDocument: 'after', includeResultMetadata: true, runValidators: true, setDefaultsOnInsert: true });
@@ -119,7 +120,18 @@ async function seedStructure() {
     }
   }
 
-  for (const room of planClassrooms()) await keep(Classroom, { roomNumber: room.roomNumber }, room, 'classrooms');
+  for (const room of planClassrooms()) {
+    const saved = await keep(Classroom, { roomNumber: room.roomNumber }, room, 'classrooms');
+    // Rooms seeded under the old 15-25 rule move to the planned 25-50 seats (other edits are kept).
+    if (saved && (saved.capacity < 25 || saved.capacity > 50)) {
+      await Classroom.updateOne({ _id: saved._id }, { $set: { capacity: room.capacity, facilities: room.facilities } });
+      counts.classroomsResized += 1;
+    }
+  }
+  // Any other room outside the range is clamped to it.
+  const low = await Classroom.updateMany({ capacity: mongoose.trusted({ $lt: 25 }) }, { $set: { capacity: 25 } });
+  const high = await Classroom.updateMany({ capacity: mongoose.trusted({ $gt: 50 }) }, { $set: { capacity: 50 } });
+  counts.classroomsResized += low.modifiedCount + high.modifiedCount;
 
   console.log('Created (existing records are kept):');
   console.table(counts);

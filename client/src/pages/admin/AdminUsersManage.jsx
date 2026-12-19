@@ -20,6 +20,13 @@ const ADMIN_TYPES = [
 const STAFF_GROUP_KEYS = ['academic', 'exams', 'finance', 'library', 'admission', 'student_affairs', 'hr', 'it', 'audit', 'announcements', 'messaging', 'department'];
 const EMPTY_CATALOG = { permissions: {}, presets: {}, moduleGroups: [], offices: [], officePresets: {} };
 
+/** " · section BSCS-1A · enrolled in 6 course(s)" after a student is created or moved (automatic enrollment). */
+function enrollmentNote(e) {
+  if (!e) return '';
+  if (!e.section) return e.dropped ? ` · removed from ${e.dropped} course(s)` : '';
+  return ` · section ${e.section.name}${e.sectionCreated ? ' (new)' : ''} · enrolled in ${e.courses} course(s)${e.courses === 0 ? ' (add courses to this semester on the Curriculum page)' : ''}`;
+}
+
 function presetFor(catalog, form) {
   if (form.role !== 'Admin') return catalog.presets?.[form.role] || [];
   if (form.adminType === 'SubAdmin') return catalog.officePresets?.[form.subAdminOffice] || [];
@@ -245,10 +252,10 @@ export function AdminUsersManagePage() {
         payload.mustChangePassword = form.mustChangePassword !== false;
         const res = await api.createUser(payload);
         if (res.temporaryPassword) setCreds({ email: res.user.email, password: res.temporaryPassword });
-        flash('User created');
+        flash(`User created${enrollmentNote(res.enrollment)}`);
       } else {
-        await api.updateUser(editing._id, payload);
-        flash('User updated');
+        const res = await api.updateUser(editing._id, payload);
+        flash(`User updated${enrollmentNote(res.enrollment)}`);
       }
       setEditing(null);
       load();
@@ -409,8 +416,16 @@ export function AdminUsersManagePage() {
               )}
               {form.role === 'Student' && (
                 <Field label="Degree program">
-                  <select className="feham-field" value={form.programId || ''} onChange={(e) => setForm({ ...form, programId: e.target.value })}>
-                    <option value="">Optional</option>
+                  <select
+                    className="feham-field"
+                    value={form.programId || ''}
+                    onChange={(e) => {
+                      const sec = (lookups.sections || []).find((x) => x._id === form.sectionId);
+                      const keep = sec && selectValue(sec.programId) === e.target.value;
+                      setForm({ ...form, programId: e.target.value, sectionId: keep ? form.sectionId : '' });
+                    }}
+                  >
+                    <option value="">Not enrolled in a program</option>
                     {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
                   </select>
                 </Field>
@@ -426,15 +441,30 @@ export function AdminUsersManagePage() {
                         setForm({ ...form, sectionId: e.target.value, ...(sec ? { programId: selectValue(sec.programId) || form.programId, currentSemester: sec.semesterNumber || form.currentSemester } : {}) });
                       }}
                     >
-                      <option value="">Not assigned</option>
-                      {(lookups.sections || []).filter((x) => !form.programId || selectValue(x.programId) === form.programId).map((x) => (
+                      <option value="">{form.programId ? 'Automatic (a section of this program semester with free seats)' : 'Not assigned'}</option>
+                      {(lookups.sections || []).filter((x) => (!form.programId || selectValue(x.programId) === form.programId) && (!form.programId || Number(x.semesterNumber || 1) === Number(form.currentSemester || 1))).map((x) => (
                         <option key={x._id} value={x._id}>{x.name} · Semester {x.semesterNumber || 1}</option>
                       ))}
                     </select>
                   </Field>
                   <Field label="Current semester">
-                    <input className="feham-field" type="number" min="1" max="20" value={form.currentSemester || 1} onChange={(e) => setForm({ ...form, currentSemester: e.target.value })} />
+                    <select
+                      className="feham-field"
+                      value={form.currentSemester || 1}
+                      onChange={(e) => {
+                        const sec = (lookups.sections || []).find((x) => x._id === form.sectionId);
+                        const keep = sec && Number(sec.semesterNumber || 1) === Number(e.target.value);
+                        setForm({ ...form, currentSemester: Number(e.target.value), sectionId: keep ? form.sectionId : '' });
+                      }}
+                    >
+                      {Array.from({ length: Math.max(8, Number(form.currentSemester) || 1) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Semester {n}</option>)}
+                    </select>
                   </Field>
+                  {form.programId && (
+                    <p className="sm:col-span-2 text-xs tdash-muted -mt-1">
+                      All courses of this program semester are assigned automatically (with their teachers, timetable and rooms). No manual enrollment needed.
+                    </p>
+                  )}
                   {editing !== 'new' && (
                     <>
                       <Field label="Registration no.">

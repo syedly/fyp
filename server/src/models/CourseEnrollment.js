@@ -11,6 +11,8 @@ const courseEnrollmentSchema = new Schema(
     sectionId: { type: Schema.Types.ObjectId, ref: 'ClassSection', default: null },
     status: { type: String, enum: ['Enrolled', 'Dropped', 'Completed', 'Withdrawn'], default: 'Enrolled', index: true },
     enrolledBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    // Auto = from the student's section (services/autoEnroll keeps these in step); Manual = added by the office.
+    source: { type: String, enum: ['Auto', 'Manual'], default: 'Manual', index: true },
   },
   { timestamps: true },
 );

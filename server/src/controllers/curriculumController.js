@@ -8,7 +8,7 @@ const CatalogCourse = require('../models/CatalogCourse');
 const ProgramCourse = require('../models/ProgramCourse');
 const ClassSection = require('../models/ClassSection');
 const CourseOffering = require('../models/CourseOffering');
-const { nextSimpleId } = require('../services/idGen');
+const autoEnroll = require('../services/autoEnroll');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json({ error, code });
@@ -47,7 +47,9 @@ async function add(req, res, next) {
     const sortOrder = await ProgramCourse.countDocuments({ programId, semesterNumber });
     const item = await ProgramCourse.create({ programId, semesterNumber, catalogCourseId, courseType: courseType || course.courseType || 'Core', sortOrder });
     await CatalogCourse.updateOne({ _id: catalogCourseId }, { $addToSet: { programIds: programId } });
-    res.status(201).json({ item });
+    // Running sections of that program semester get the course, and their students are enrolled.
+    const synced = await autoEnroll.syncProgramSemester(programId, semesterNumber, req.user.sub);
+    res.status(201).json({ item, synced });
   } catch (err) {
     if (err.code === 11000) return fail(res, 409, 'This course is already in the program', 'ALREADY_IN_PROGRAM');
     next(err);
@@ -66,8 +68,10 @@ async function update(req, res, next) {
     }
     if (courseType) item.courseType = courseType;
     if (status) item.status = status;
+    const grows = item.status === 'Active' && (item.isModified('semesterNumber') || item.isModified('status'));
     await item.save();
-    res.json({ item });
+    const synced = grows ? await autoEnroll.syncProgramSemester(item.programId, item.semesterNumber, req.user.sub) : null;
+    res.json({ item, synced });
   } catch (err) { next(err); }
 }
 
@@ -86,23 +90,15 @@ async function offerSemester(req, res, next) {
     const section = await ClassSection.findById(req.body.sectionId).lean();
     if (!section) return fail(res, 400, 'Section not found', 'VALIDATION_ERROR');
     const semesterId = req.body.semesterId || section.semesterId;
-    const rows = await ProgramCourse.find({ programId: section.programId, semesterNumber: section.semesterNumber || 1, status: 'Active' }).sort({ sortOrder: 1 }).lean();
-    if (!rows.length) return fail(res, 400, `No curriculum courses for semester ${section.semesterNumber || 1} of this program`, 'EMPTY_CURRICULUM');
-    const existing = await CourseOffering.find({
-      semesterId, catalogCourseId: t({ $in: rows.map((r) => r.catalogCourseId) }),
-      $or: [{ sectionId: section._id }, { sectionIds: section._id }], status: t({ $nin: ['Cancelled', 'Archived'] }),
-    }).select('catalogCourseId').lean();
-    const have = new Set(existing.map((o) => String(o.catalogCourseId)));
-    let created = 0;
-    for (const r of rows) {
-      if (have.has(String(r.catalogCourseId))) continue;
-      await CourseOffering.create({
-        offeringId: await nextSimpleId(CourseOffering, 'offeringId', 'OFF'), catalogCourseId: r.catalogCourseId, sessionId: section.sessionId, semesterId,
-        programId: section.programId, sectionId: section._id, sectionIds: [section._id], status: 'Planned', teachingType: 'Theory',
-      });
-      created += 1;
+    if (!(await ProgramCourse.exists({ programId: section.programId, semesterNumber: section.semesterNumber || 1, status: 'Active' }))) {
+      return fail(res, 400, `No curriculum courses for semester ${section.semesterNumber || 1} of this program`, 'EMPTY_CURRICULUM');
     }
-    res.status(created ? 201 : 200).json({ created, skipped: rows.length - created, semesterNumber: section.semesterNumber || 1 });
+    const { created, total } = await autoEnroll.offerSectionCurriculum({ ...section, status: 'Active' }, semesterId);
+    // Students already in the section are enrolled in the new offerings.
+    const offerings = await CourseOffering.find({ semesterId, $or: [{ sectionId: section._id }, { sectionIds: section._id }], status: t({ $in: autoEnroll.LIVE }) }).lean();
+    let enrolled = 0;
+    for (const o of offerings) enrolled += (await autoEnroll.syncOffering(o, req.user.sub)).added;
+    res.status(created ? 201 : 200).json({ created, skipped: total - created, semesterNumber: section.semesterNumber || 1, enrolled });
   } catch (err) { next(err); }
 }
 

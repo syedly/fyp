@@ -94,6 +94,7 @@ app.use('/api/it', itRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/timetable', timetableRoutes);
+app.use('/api/calendar', require('./routes/calendar'));
 app.use('/api/makeup', makeupRoutes);
 app.use('/api/syllabus', syllabusRoutes);
 app.use('/api/class-attendance', classAttendanceRoutes);

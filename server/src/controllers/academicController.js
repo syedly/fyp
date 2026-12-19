@@ -12,6 +12,8 @@ const CourseEnrollment = require('../models/CourseEnrollment');
 const Course = require('../models/Course');
 const User = require('../models/User');
 const { nextCodedId, nextSimpleId } = require('../services/idGen');
+const autoEnroll = require('../services/autoEnroll');
+const { calendarChanged } = require('../services/calendarBus');
 
 function escapeRegex(s = '') {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -548,6 +550,7 @@ async function createSemester(req, res, next) {
       ...calendarFields(req.body || {}),
     });
     const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
+    calendarChanged(req);
     res.status(201).json({ item: populated });
   } catch (err) { next(err); }
 }
@@ -574,6 +577,7 @@ async function updateSemester(req, res, next) {
     if (item.endDate < item.startDate) return res.status(400).json({ error: 'The semester must end after it starts', code: 'VALIDATION_ERROR' });
     await item.save();
     const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
+    calendarChanged(req);
     res.json({ item: populated });
   } catch (err) { next(err); }
 }
@@ -587,9 +591,11 @@ async function deleteSemester(req, res, next) {
     if (used > 0) {
       item.status = 'Archived';
       await item.save();
+      calendarChanged(req);
       return res.json({ item, archived: true, message: 'Semester in use — archived' });
     }
     await item.deleteOne();
+    calendarChanged(req);
     res.json({ success: true });
   } catch (err) { next(err); }
 }
@@ -629,12 +635,14 @@ async function createSection(req, res, next) {
       shift: shift || 'Regular',
       status: status || 'Active',
     });
+    // The new section gets its semester's curriculum courses straight away.
+    const synced = await autoEnroll.syncSection(item.toObject(), req.user.sub);
     const populated = await ClassSection.findById(item._id)
       .populate('programId', 'name code')
       .populate('sessionId', 'name')
       .populate('semesterId', 'name')
       .lean();
-    res.status(201).json({ item: populated });
+    res.status(201).json({ item: populated, offeringsCreated: synced.created });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Section already exists for this program/semester' });
     next(err);
@@ -654,7 +662,9 @@ async function updateSection(req, res, next) {
     if (body.semesterNumber != null) item.semesterNumber = Number(body.semesterNumber) || 1;
     if (body.shift) item.shift = body.shift;
     if (body.status) item.status = body.status;
+    const structural = item.isModified('programId') || item.isModified('semesterNumber') || item.isModified('semesterId') || item.isModified('status');
     await item.save();
+    if (structural) await autoEnroll.syncSection(item.toObject(), req.user.sub);
     const populated = await ClassSection.findById(item._id)
       .populate('programId', 'name code')
       .populate('sessionId', 'name')
@@ -790,6 +800,7 @@ async function createOffering(req, res, next) {
       item.status = status || 'Active';
     }
     await item.save();
+    const synced = await autoEnroll.syncOffering(item.toObject(), req.user.sub);
     const populated = await CourseOffering.findById(item._id)
       .populate('catalogCourseId', 'code title courseId creditHours')
       .populate('sessionId', 'name')
@@ -799,7 +810,7 @@ async function createOffering(req, res, next) {
       .populate('sectionIds', 'name')
       .populate('teacherId', 'name email')
       .lean();
-    res.status(201).json({ item: populated });
+    res.status(201).json({ item: populated, enrolled: synced.added });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester', code: 'SECTION_CONFLICT' });
     next(err);
@@ -825,6 +836,7 @@ async function updateOffering(req, res, next) {
       item.lmsCourseId = await ensureLmsCourse(item, catalog, item.teacherId);
     }
     await item.save();
+    const synced = await autoEnroll.syncOffering(item.toObject(), req.user.sub);
     const populated = await CourseOffering.findById(item._id)
       .populate('catalogCourseId', 'code title courseId creditHours')
       .populate('sessionId', 'name')
@@ -834,7 +846,7 @@ async function updateOffering(req, res, next) {
       .populate('sectionIds', 'name')
       .populate('teacherId', 'name email')
       .lean();
-    res.json({ item: populated });
+    res.json({ item: populated, enrolled: synced.added, dropped: synced.dropped });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester', code: 'SECTION_CONFLICT' });
     next(err);
@@ -920,6 +932,8 @@ async function createAllocation(req, res, next) {
     if (previousTeacher && String(previousTeacher) !== String(teacherId) && offering.lmsCourseId) {
       await User.findByIdAndUpdate(previousTeacher, { $pull: { teachingCourses: offering.lmsCourseId } });
     }
+    // Students of the section (enrolled before a teacher existed) join the teacher's LMS course too.
+    await autoEnroll.syncOffering(offering.toObject(), req.user.sub);
 
     const populated = await CourseAllocation.findById(allocation._id)
       .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })

@@ -76,7 +76,7 @@ export function AdminClassroomsPage() {
 
   return (
     <AcademicShell>
-      <PageHead title="Classrooms" subtitle="Room numbers run floor by floor: 1C1–1C10 on floor 1 up to 5C1–5C10 on floor 5. A class only gets a room that seats all its students." actions={canManage && <PrimaryAdd label="Add classroom" onClick={() => open()} />} />
+      <PageHead title="Classrooms" subtitle="Room numbers run floor by floor: 1C1–1C10 on floor 1 up to 5C1–5C10 on floor 5. Each room seats 25–50 students, and a class only gets a room that seats all its students." actions={canManage && <PrimaryAdd label="Add classroom" onClick={() => open()} />} />
       <Toast message={toast} />
       <div className="flex flex-wrap gap-2 mb-3 items-end">
         <label className="text-xs">Floor
@@ -123,7 +123,7 @@ export function AdminClassroomsPage() {
               <Field label="Room number" required><input className="feham-field" value={form.roomNumber} onChange={(e) => setForm({ ...form, roomNumber: e.target.value })} required maxLength={20} /></Field>
               <Field label="Building"><input className="feham-field" value={form.building} onChange={(e) => setForm({ ...form, building: e.target.value })} /></Field>
               <Field label="Floor"><input className="feham-field" type="number" min="0" max="50" value={form.floor} onChange={(e) => setForm({ ...form, floor: e.target.value })} /></Field>
-              <Field label="Seating capacity (max 25)" required><input className="feham-field" type="number" min="1" max="25" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} required /></Field>
+              <Field label="Seating capacity (25–50)" required><input className="feham-field" type="number" min="25" max="50" value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} required /></Field>
               <Field label="Facilities (comma separated)" className="sm:col-span-2"><input className="feham-field" value={form.facilities} onChange={(e) => setForm({ ...form, facilities: e.target.value })} /></Field>
               <Field label="Status"><select className="feham-field" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}><option>Active</option><option>Inactive</option></select></Field>
             </FormGrid>
@@ -167,26 +167,54 @@ function RoomScheduleModal({ room, onClose }) {
 
 /* ───────── Weekly timetable ───────── */
 
-/** Availability grid for one offering: pick a free day/slot (green), then a room that seats the class. */
+const DURATIONS = [60, 90, 120, 150, 180];
+const DAY_LABEL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const pad2 = (n) => String(n).padStart(2, '0');
+const toHHMM = (m) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+
+/**
+ * Places one offering in the weekly timetable: a standard slot from the availability grid (green = teacher, section,
+ * students and a big-enough room are all free) or a custom day, start time and duration checked by the server.
+ * New classes are drafts until the timetable is published.
+ */
 export function SlotPicker({ offeringId, current, onDone, onCancel }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
+  const [mode, setMode] = useState(current?.slotKey === 'CUSTOM' ? 'custom' : 'slot');
   const [pick, setPick] = useState(null);
   const [roomId, setRoomId] = useState('');
   const [saving, setSaving] = useState(false);
   const [clash, setClash] = useState(null);
+  const [custom, setCustom] = useState(() => ({
+    day: current?.day ?? '', startTime: current ? toHHMM(current.startMin) : '09:00', duration: current ? current.endMin - current.startMin : 90,
+  }));
+  const [checked, setChecked] = useState(null);
+  const [checking, setChecking] = useState(false);
 
   useEffect(() => { tt.grid(offeringId).then(setData).catch((e) => setErr(e.message)); }, [offeringId]);
+  useEffect(() => { if (data && custom.day === '') setCustom((c) => ({ ...c, day: data.days[0]?.day ?? 1 })); }, [data, custom.day]);
 
-  async function confirm() {
+  async function save(body) {
     setSaving(true);
     setClash(null);
     try {
-      const body = { day: pick.day, slotKey: pick.key, roomId };
       if (current) await tt.updateSchedule(current._id, body);
       else await tt.createSchedule({ offeringId, ...body });
-      onDone(current ? 'Class moved; the teacher and students were notified' : 'Class added to the timetable; the teacher and students were notified');
+      onDone(current
+        ? (current.published === false ? 'Draft class moved' : 'Class moved; the teacher and students were notified')
+        : 'Class added as a draft. Publish the timetable to send it to the teacher and students.');
     } catch (e) { setClash(e); } finally { setSaving(false); }
+  }
+
+  async function check() {
+    setChecking(true);
+    setChecked(null);
+    setClash(null);
+    try {
+      const r = await tt.checkTime({ offeringId, day: custom.day, startTime: custom.startTime, duration: custom.duration });
+      setChecked(r);
+      setRoomId(String(r.rooms[0]?._id || ''));
+    } catch (e) { setClash(e); } finally { setChecking(false); }
   }
 
   if (err) return <ErrorState message={err} />;
@@ -195,44 +223,94 @@ export function SlotPicker({ offeringId, current, onDone, onCancel }) {
   return (
     <div>
       <p className="text-sm mb-2"><strong>{data.offering.label}</strong> · {data.offering.teacher || 'no teacher'} · {data.offering.sections.join(' + ')} · {data.shift} shift · {data.size} students</p>
-      {current && <p className="text-xs tdash-muted mb-2">Now: {current.dayName} {current.time}, room {current.room?.roomNumber}</p>}
-      <div className="overflow-x-auto">
-        <table className="tt-avail">
-          <thead><tr><th>Day</th>{slotKeys.map((s) => <th key={s.key}>{s.label}<div className="font-normal">{s.time}</div></th>)}</tr></thead>
-          <tbody>
-            {data.days.map((d) => (
-              <tr key={d.day}>
-                <th>{d.name}</th>
-                {d.slots.map((s) => {
-                  const picked = pick && pick.day === d.day && pick.key === s.key;
-                  return (
-                    <td
-                      key={s.key}
-                      className={`tt-cell ${s.available ? 'is-free' : 'is-busy'} ${picked ? 'is-picked' : ''}`}
-                      onClick={s.available ? () => { setPick({ day: d.day, key: s.key, label: `${d.name} ${s.time}`, rooms: s.rooms }); setRoomId(String(s.rooms[0]?._id || '')); } : undefined}
-                    >
-                      {s.available ? <span>Free · {s.rooms.length} room(s)</span> : (
-                        <>{!s.rooms.length && !s.conflicts.length ? 'No room seats this class' : 'Busy'}<ul>{s.conflicts.slice(0, 3).map((c, i) => <li key={i}>{c.message}</li>)}</ul></>
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {current && <p className="text-xs tdash-muted mb-2">Now: {current.dayName} {current.time}, room {current.room?.roomNumber}{current.published === false ? ' (draft)' : ''}</p>}
+      <div className="tt-chip-row mb-3" role="tablist" aria-label="How to choose the time">
+        <button type="button" role="tab" aria-selected={mode === 'slot'} className={`tt-chip ${mode === 'slot' ? 'is-on' : ''}`} onClick={() => { setMode('slot'); setClash(null); }}>Standard slots</button>
+        <button type="button" role="tab" aria-selected={mode === 'custom'} className={`tt-chip ${mode === 'custom' ? 'is-on' : ''}`} onClick={() => { setMode('custom'); setClash(null); }}>Custom time &amp; duration</button>
       </div>
-      {pick && (
-        <div className="mt-3 flex flex-wrap items-end gap-2">
-          <label className="text-xs">Room for {pick.label}
-            <select className="feham-field" value={roomId} onChange={(e) => setRoomId(e.target.value)}>
-              {pick.rooms.map((r) => <option key={r._id} value={r._id}>{r.roomNumber} · {r.capacity} seats · floor {r.floor}</option>)}
-            </select>
-          </label>
-          <button type="button" className="tdash-btn-primary" disabled={saving || !roomId} onClick={confirm}>{saving ? 'Saving…' : current ? 'Move class' : 'Add to timetable'}</button>
+
+      {mode === 'slot' && (
+        <>
+          <div className="overflow-x-auto">
+            <table className="tt-avail">
+              <thead><tr><th>Day</th>{slotKeys.map((s) => <th key={s.key}>{s.label}<div className="font-normal">{s.time}</div></th>)}</tr></thead>
+              <tbody>
+                {data.days.map((d) => (
+                  <tr key={d.day}>
+                    <th>{d.name}</th>
+                    {d.slots.map((s) => {
+                      const picked = pick && pick.day === d.day && pick.key === s.key;
+                      return (
+                        <td
+                          key={s.key}
+                          className={`tt-cell ${s.available ? 'is-free' : 'is-busy'} ${picked ? 'is-picked' : ''}`}
+                          onClick={s.available ? () => { setPick({ day: d.day, key: s.key, label: `${d.name} ${s.time}`, rooms: s.rooms }); setRoomId(String(s.rooms[0]?._id || '')); } : undefined}
+                        >
+                          {s.available ? <span>Free · {s.rooms.length} room(s)</span> : (
+                            <>{!s.rooms.length && !s.conflicts.length ? 'No room seats this class' : 'Busy'}<ul>{s.conflicts.slice(0, 3).map((c, i) => <li key={i}>{c.message}</li>)}</ul></>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {pick && (
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="text-xs">Room for {pick.label}
+                <select className="feham-field" value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+                  {pick.rooms.map((r) => <option key={r._id} value={r._id}>{r.roomNumber} · {r.capacity} seats · floor {r.floor}</option>)}
+                </select>
+              </label>
+              <button type="button" className="tdash-btn-primary" disabled={saving || !roomId} onClick={() => save({ day: pick.day, slotKey: pick.key, roomId })}>{saving ? 'Saving…' : current ? 'Move class' : 'Add to timetable'}</button>
+            </div>
+          )}
+        </>
+      )}
+
+      {mode === 'custom' && (
+        <div>
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs">Day
+              <select className="feham-field" value={custom.day} onChange={(e) => { setCustom({ ...custom, day: Number(e.target.value) }); setChecked(null); }}>
+                {data.days.map((d) => <option key={d.day} value={d.day}>{d.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs">Start time
+              <input className="feham-field" type="time" min="08:00" max="20:30" step="300" value={custom.startTime} onChange={(e) => { setCustom({ ...custom, startTime: e.target.value }); setChecked(null); }} />
+            </label>
+            <label className="text-xs">Duration
+              <select className="feham-field" value={custom.duration} onChange={(e) => { setCustom({ ...custom, duration: Number(e.target.value) }); setChecked(null); }}>
+                {[...new Set([...DURATIONS, custom.duration])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`}</option>)}
+              </select>
+            </label>
+            <button type="button" className="tdash-btn-ghost" onClick={check} disabled={checking || !custom.startTime}>{checking ? 'Checking…' : 'Check availability'}</button>
+          </div>
+          <p className="text-xs tdash-muted mt-1">Classes run between 8:00 AM and 9:00 PM. The server checks the teacher, the section, every enrolled student and the room.</p>
+          {checked && (
+            <div className={`mt-3 p-3 rounded-lg border ${checked.available ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}>
+              <p className="text-sm font-semibold">{DAY_LABEL[checked.day]} {checked.time} · {checked.size} students — {checked.available ? 'free' : 'not available'}</p>
+              <Conflicts list={checked.conflicts} />
+              {!checked.conflicts.length && !checked.rooms.length && <p className="text-sm text-red-700">No free room seats {checked.size} students at this time.</p>}
+              {checked.available && (
+                <div className="mt-2 flex flex-wrap items-end gap-2">
+                  <label className="text-xs">Room
+                    <select className="feham-field" value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+                      {checked.rooms.map((r) => <option key={r._id} value={r._id}>{r.roomNumber} · {r.capacity} seats · floor {r.floor}</option>)}
+                    </select>
+                  </label>
+                  <button type="button" className="tdash-btn-primary" disabled={saving || !roomId} onClick={() => save({ day: checked.day, slotKey: 'CUSTOM', startTime: custom.startTime, duration: custom.duration, roomId })}>
+                    {saving ? 'Saving…' : current ? 'Move class' : 'Add to timetable'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
-      {clash && <div className="mt-2 text-sm text-red-700">{clash.message}<Conflicts list={clash.data?.conflicts} /></div>}
+      {clash && <div className="mt-2 text-sm text-red-700" role="alert">{clash.message}<Conflicts list={clash.data?.conflicts} /></div>}
       <div className="mt-4 text-right"><button type="button" className="tdash-btn-ghost" onClick={onCancel}>Close</button></div>
     </div>
   );
@@ -241,26 +319,36 @@ export function SlotPicker({ offeringId, current, onDone, onCancel }) {
 export function AdminTimetablePage() {
   const { can } = useAuth();
   const canManage = can('admin.timetable.manage');
+  const canAllocate = can('admin.allocation.manage');
+  const canMakeSection = can('admin.sections.create');
   const { toast, flash } = useFlash();
-  const [lookups, setLookups] = useState({ semesters: [], sections: [], teachers: [] });
+  const [lookups, setLookups] = useState({ semesters: [], sections: [], teachers: [], programs: [] });
   const [rooms, setRooms] = useState([]);
-  const [view, setView] = useState({ mode: 'section', semesterId: '', sectionId: '', teacherId: '', roomId: '' });
+  const [view, setView] = useState({ mode: 'section', semesterId: '', programId: '', semesterNumber: '', sectionId: '', teacherId: '', roomId: '' });
   const [entries, setEntries] = useState([]);
   const [offerings, setOfferings] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [picking, setPicking] = useState(null); // { offeringId, current }
+  const [busy, setBusy] = useState(false);
 
+  const loadLookups = useCallback(() => api.fetchLookups().then((l) => {
+    setLookups(l);
+    setView((v) => ({ ...v, semesterId: v.semesterId || l.semesters?.[0]?._id || '' }));
+  }).catch((e) => setError(e.message)), []);
   useEffect(() => {
-    api.fetchLookups().then((l) => {
-      setLookups(l);
-      setView((v) => ({ ...v, semesterId: v.semesterId || l.semesters?.[0]?._id || '' }));
-    }).catch((e) => setError(e.message));
+    loadLookups();
     tt.listClassrooms({ status: 'Active' }).then((d) => setRooms(d.items || [])).catch(() => {});
-  }, []);
+  }, [loadLookups]);
 
-  const sections = (lookups.sections || []).filter((s) => !view.semesterId || String(s.semesterId) === String(view.semesterId));
-  const section = sections.find((s) => s._id === view.sectionId);
+  const termSections = (lookups.sections || []).filter((s) => !view.semesterId || String(s.semesterId) === String(view.semesterId));
+  const programs = (lookups.programs || []).filter((p) => termSections.some((s) => String(s.programId) === String(p._id)) || String(p._id) === view.programId);
+  const allPrograms = lookups.programs || [];
+  const sections = termSections
+    .filter((s) => !view.programId || String(s.programId) === String(view.programId))
+    .filter((s) => !view.semesterNumber || Number(s.semesterNumber || 1) === Number(view.semesterNumber));
+  const section = sections.find((s) => s._id === view.sectionId) || termSections.find((s) => s._id === view.sectionId);
+  const program = allPrograms.find((p) => p._id === view.programId);
 
   const load = useCallback(() => {
     if (!view.semesterId) return undefined;
@@ -280,17 +368,62 @@ export function AdminTimetablePage() {
   useEffect(() => load(), [load]);
 
   async function remove(o) {
-    if (!window.confirm(`Remove ${o.course.code} from the timetable? The teacher and students are notified.`)) return;
+    const draft = o.schedule?.published === false;
+    if (!window.confirm(`Remove ${o.course.code} from the timetable?${draft ? '' : ' The teacher and students are notified.'}`)) return;
     try { await tt.deleteSchedule(o.schedule._id); flash('Removed from the timetable'); load(); } catch (e) { flash(e.message); }
   }
 
+  async function assignTeacher(o, teacherId) {
+    if (!teacherId) return;
+    setBusy(true);
+    try {
+      await api.createAllocation({ offeringId: o._id, teacherId });
+      flash(`Teacher assigned to ${o.course.code}; the section's students joined the course`);
+      load();
+    } catch (e) { flash(e.message); } finally { setBusy(false); }
+  }
+
+  async function publish() {
+    setBusy(true);
+    try {
+      const r = await tt.publishSchedule({ semesterId: view.semesterId, ...(view.mode === 'section' && view.sectionId ? { sectionId: view.sectionId } : {}) });
+      flash(r.published ? `Published ${r.published} class(es); ${r.notified} teacher(s) and student(s) notified` : r.message);
+      load();
+    } catch (e) { flash(e.message); } finally { setBusy(false); }
+  }
+
+  /** Opens a section for the chosen program semester; its curriculum courses are offered automatically. */
+  async function createSection() {
+    const term = (lookups.semesters || []).find((s) => s._id === view.semesterId);
+    if (!term || !program || !view.semesterNumber) return;
+    const taken = new Set(termSections.filter((s) => String(s.programId) === String(program._id)).map((s) => s.name));
+    const letter = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').find((l) => !taken.has(`${program.code}-${view.semesterNumber}${l}`)) || 'Z';
+    setBusy(true);
+    try {
+      const r = await api.createSection({ name: `${program.code}-${view.semesterNumber}${letter}`, programId: program._id, sessionId: term.sessionId, semesterId: term._id, semesterNumber: Number(view.semesterNumber), shift: 'Regular' });
+      flash(`Section ${r.item.name} created with ${r.offeringsCreated || 0} curriculum course(s)`);
+      await loadLookups();
+      setView((v) => ({ ...v, sectionId: r.item._id }));
+    } catch (e) { flash(e.message); } finally { setBusy(false); }
+  }
+
+  const drafts = entries.filter((x) => x.published === false).length;
   const days = view.mode === 'section' ? SHIFT_DAYS[section?.shift || 'Regular'] : ALL_DAYS;
+  const maxSem = Math.max(8, ...(lookups.sections || []).map((s) => s.semesterNumber || 1));
   return (
     <AcademicShell>
-      <PageHead title="Timetable" subtitle="Regular classes: Monday–Saturday, Slot 1 9:00–12:00 (break 10:30–11:00) and Slot 2 12:30–3:30 (break 1:30–2:00). Weekend classes: Saturday–Sunday, 9:00–2:00 and 3:00–8:00. One regular class per subject per week." />
+      <PageHead
+        title="Timetable"
+        subtitle="Pick the program, semester and section, then place each course: a standard slot (Regular: Mon–Sat 9:00–12:00 and 12:30–3:30; Weekend: Sat–Sun 9:00–2:00 and 3:00–8:00) or a custom start time and duration. Teacher, section, student and room clashes and room capacity are checked. New classes stay drafts until you publish."
+        actions={canManage && view.semesterId && (
+          <button type="button" className="tdash-btn-primary" onClick={publish} disabled={busy || (view.mode === 'section' && !view.sectionId)} title="Send the draft classes to the teachers' and students' timetables">
+            {drafts ? `Publish timetable (${drafts} draft${drafts === 1 ? '' : 's'})` : 'Publish timetable'}
+          </button>
+        )}
+      />
       <Toast message={toast} />
       <div className="tdash-card mb-3 flex flex-wrap gap-2 items-end">
-        <label className="text-xs">Semester
+        <label className="text-xs">Term
           <select className="feham-field" value={view.semesterId} onChange={(e) => setView({ ...view, semesterId: e.target.value, sectionId: '' })}>
             {(lookups.semesters || []).length === 0 && <option value="">No upcoming or active semester</option>}
             {(lookups.semesters || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
@@ -302,12 +435,29 @@ export function AdminTimetablePage() {
           ))}
         </div>
         {view.mode === 'section' && (
-          <label className="text-xs">Section
-            <select className="feham-field" value={view.sectionId} onChange={(e) => setView({ ...view, sectionId: e.target.value })}>
-              <option value="">Choose a section</option>
-              {sections.map((s) => <option key={s._id} value={s._id}>{s.name} · semester {s.semesterNumber || 1} · {s.shift || 'Regular'}</option>)}
-            </select>
-          </label>
+          <>
+            <label className="text-xs">Program
+              <select className="feham-field" value={view.programId} onChange={(e) => setView({ ...view, programId: e.target.value, sectionId: '' })}>
+                <option value="">All programs</option>
+                {(canMakeSection ? allPrograms : programs).map((p) => <option key={p._id} value={p._id}>{p.code} · {p.name}</option>)}
+              </select>
+            </label>
+            <label className="text-xs">Semester
+              <select className="feham-field" value={view.semesterNumber} onChange={(e) => setView({ ...view, semesterNumber: e.target.value, sectionId: '' })}>
+                <option value="">All</option>
+                {Array.from({ length: maxSem }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Semester {n}</option>)}
+              </select>
+            </label>
+            <label className="text-xs">Section
+              <select className="feham-field" value={view.sectionId} onChange={(e) => setView({ ...view, sectionId: e.target.value })}>
+                <option value="">{sections.length ? 'Choose a section' : 'No section yet'}</option>
+                {sections.map((s) => <option key={s._id} value={s._id}>{s.name} · semester {s.semesterNumber || 1} · {s.shift || 'Regular'}</option>)}
+              </select>
+            </label>
+            {canMakeSection && program && view.semesterNumber && !sections.length && (
+              <button type="button" className="tdash-btn-ghost" onClick={createSection} disabled={busy}>Create section {program.code}-{view.semesterNumber}A</button>
+            )}
+          </>
         )}
         {view.mode === 'teacher' && (
           <label className="text-xs">Teacher
@@ -325,21 +475,33 @@ export function AdminTimetablePage() {
         )}
       </div>
       {error && <ErrorState message={error} onRetry={load} />}
-      {loading ? <LoadingState /> : (
+      {loading && !entries.length && !offerings.length ? <LoadingState /> : (
         <>
+          {drafts > 0 && <p className="tt-draft-note mb-3" role="status">{drafts} class(es) here are drafts: teachers and students will see them after you press <strong>Publish timetable</strong>.</p>}
           <div className="tdash-card mb-4"><WeekGrid items={entries} days={days} emptyText="Free" onItem={canManage ? (x) => setPicking({ offeringId: x.offeringId, current: x }) : undefined} /></div>
           {view.mode === 'section' && view.sectionId && (
             <DataTable
               rows={offerings}
-              empty={<p className="text-sm tdash-muted">No planned or active course offerings for this section. Use Class Sections → Offer courses first.</p>}
+              empty={<p className="text-sm tdash-muted">No courses for this section yet. Add courses to semester {section?.semesterNumber || 1} of the program on the Curriculum page: they are offered to the section automatically.</p>}
               columns={[
                 { key: 'course', label: 'Course', render: (o) => <><strong>{o.course.code}</strong> {o.course.title}</> },
-                { key: 'teacher', label: 'Teacher', render: (o) => o.teacher?.name || <span className="text-amber-700">Not allocated</span> },
-                { key: 'when', label: 'Regular class', render: (o) => (o.schedule ? `${o.schedule.dayName} ${o.schedule.time} · ${o.schedule.room}` : <span className="tdash-muted">Not timetabled</span>) },
+                {
+                  key: 'teacher', label: 'Teacher', render: (o) => (o.teacher?.name ? o.teacher.name : canAllocate ? (
+                    <select className="feham-field" aria-label={`Teacher for ${o.course.code}`} defaultValue="" disabled={busy} onChange={(e) => assignTeacher(o, e.target.value)}>
+                      <option value="">Assign a teacher…</option>
+                      {(lookups.teachers || []).map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
+                    </select>
+                  ) : <span className="text-amber-700">Not allocated</span>),
+                },
+                {
+                  key: 'when', label: 'Regular class', render: (o) => (o.schedule ? (
+                    <>{o.schedule.dayName} {o.schedule.time} · {o.schedule.room}{o.schedule.published === false && <span className="tt-tag tt-draft ml-1">Draft</span>}</>
+                  ) : <span className="tdash-muted">Not timetabled</span>),
+                },
                 {
                   key: 'a', label: 'Actions', render: (o) => (canManage ? (
                     <RowActions>
-                      <button type="button" className="afac-view" disabled={!o.teacher} title={o.teacher ? '' : 'Allocate a teacher first'} onClick={() => setPicking({ offeringId: o._id, current: o.schedule ? entries.find((x) => x._id === o.schedule._id) : null })}>
+                      <button type="button" className="afac-view" disabled={!o.teacher} title={o.teacher ? '' : 'Assign a teacher first'} onClick={() => setPicking({ offeringId: o._id, current: o.schedule ? entries.find((x) => x._id === o.schedule._id) : null })}>
                         {o.schedule ? 'Move' : 'Schedule'}
                       </button>
                       {o.schedule && <button type="button" className="tdash-btn-ghost" onClick={() => remove(o)}>Remove</button>}
@@ -352,7 +514,7 @@ export function AdminTimetablePage() {
         </>
       )}
       {picking && (
-        <Modal title={picking.current ? 'Move regular class' : 'Schedule regular class'} subtitle="Green = teacher, section, students and a big-enough room are all free" onClose={() => setPicking(null)} wide>
+        <Modal title={picking.current ? 'Move regular class' : 'Schedule regular class'} subtitle="Standard slots: green = teacher, section, students and a big-enough room are free. Or choose your own time and duration." onClose={() => setPicking(null)} wide>
           <SlotPicker offeringId={picking.offeringId} current={picking.current} onCancel={() => setPicking(null)} onDone={(m) => { flash(m); setPicking(null); load(); }} />
         </Modal>
       )}

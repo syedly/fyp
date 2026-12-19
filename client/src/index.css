@@ -5851,3 +5851,92 @@
 @media (prefers-reduced-motion: reduce) {
   .adash-nav-items, .adash-nav-chevron { transition: none; }
 }
+
+/* ── University calendar: dots + tooltip on the dashboard calendar, full calendar page ───────────── */
+.tdash-calendar { position: relative; }
+.tdash-cal-day { position: relative; min-height: 2.05rem; display: flex; align-items: flex-start; justify-content: center; }
+.tdash-cal-day.has-events { padding: 0; }
+.tdash-cal-daybtn { width: 100%; padding: 0.35rem 0 0.15rem; display: flex; flex-direction: column; align-items: center; gap: 0.15rem; border-radius: 0.45rem; font: inherit; color: inherit; background: transparent; cursor: pointer; transition: background-color .15s; }
+.tdash-cal-daybtn:hover, .tdash-cal-day.is-open .tdash-cal-daybtn { background: #eefbf9; }
+.tdash-cal-day.is-today .tdash-cal-daybtn:hover, .tdash-cal-day.is-today.is-open .tdash-cal-daybtn { background: rgba(255, 255, 255, .16); }
+.tdash-cal-daybtn:focus-visible { outline: 2px solid #0d8f84; outline-offset: 1px; }
+.tdash-cal-dots { display: flex; gap: 2px; height: 5px; }
+.tdash-cal-dots i { width: 5px; height: 5px; border-radius: 999px; background: currentColor; }
+.tdash-cal-day.is-today .tdash-cal-dots i { box-shadow: 0 0 0 1px #fff; }
+
+/* Event colours (dots, type labels, chips, legend). */
+.is-exam { --ev: #dc2626; --ev-bg: #fef2f2; }
+.is-semester { --ev: #0d8f84; --ev-bg: #ecfdf9; }
+.is-holiday { --ev: #d97706; --ev-bg: #fffbeb; }
+.is-announce { --ev: #2563eb; --ev-bg: #eff6ff; }
+.is-deadline { --ev: #7c3aed; --ev-bg: #f5f3ff; }
+.is-event { --ev: #0f766e; --ev-bg: #f0fdfa; }
+.tdash-cal-dots i[class*="is-"] { background: var(--ev); }
+
+.tdash-cal-tip { position: absolute; z-index: 30; top: calc(100% + 6px); left: 50%; transform: translateX(-50%); width: min(17rem, 78vw); display: grid; gap: .55rem; padding: .75rem .8rem; text-align: left; border-radius: .8rem; background: #fff; color: #1f2f3f; border: 1px solid #dbe7ef; box-shadow: 0 18px 40px -16px rgba(15, 47, 43, .45); animation: tdash-tip-in .14s ease-out both; }
+.tdash-cal-tip.is-left { left: 0; transform: none; }
+.tdash-cal-tip.is-right { left: auto; right: 0; transform: none; }
+.tdash-cal-tip.is-up { top: auto; bottom: calc(100% + 6px); }
+.tdash-cal-tip-x { position: absolute; top: .3rem; right: .45rem; width: 1.4rem; height: 1.4rem; border-radius: 999px; font-size: 1rem; line-height: 1; color: #6b7c8f; }
+.tdash-cal-tip-x:hover { background: #f1f5f9; color: #1f2f3f; }
+.tdash-cal-tip-item { display: grid; gap: .15rem; font-weight: 500; }
+.tdash-cal-tip-item + .tdash-cal-tip-item { padding-top: .55rem; border-top: 1px solid #eef2f6; }
+.tdash-cal-tip-item strong { font-size: .82rem; font-weight: 800; color: #0f2f2b; padding-right: 1rem; }
+.tdash-cal-tip-type { justify-self: start; padding: .05rem .45rem; border-radius: 999px; font-size: .62rem; font-weight: 800; letter-spacing: .02em; text-transform: uppercase; color: var(--ev); background: var(--ev-bg); }
+.tdash-cal-tip-meta { font-size: .7rem; color: #5b6b7d; }
+.tdash-cal-tip-desc { font-size: .72rem; color: #3f4f61; line-height: 1.4; }
+.tdash-cal-foot { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .6rem; padding-top: .55rem; border-top: 1px dashed #e2e8f0; }
+.tdash-cal-link { font-size: .75rem; font-weight: 800; color: #0d8f84; }
+.tdash-cal-link:hover { text-decoration: underline; }
+@keyframes tdash-tip-in { from { opacity: 0; transform: translate(-50%, -3px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.tdash-cal-tip.is-left, .tdash-cal-tip.is-right { animation-name: tdash-tip-in-side; }
+@keyframes tdash-tip-in-side { from { opacity: 0; } to { opacity: 1; } }
+
+/* Full calendar page */
+.ucal { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1100px) { .ucal { grid-template-columns: minmax(0, 1fr) 20rem; } }
+.ucal-card { background: #fff; border: 1px solid #e3ecf2; border-radius: 1rem; padding: 1rem; box-shadow: 0 10px 30px -24px rgba(15, 47, 43, .4); min-width: 0; }
+.ucal-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .8rem; }
+.ucal-head h2 { font-family: var(--font-display); font-weight: 800; font-size: 1.15rem; color: #0f2f2b; margin: 0; }
+.ucal-nav { display: inline-flex; align-items: center; gap: .35rem; }
+.ucal-legend { display: flex; flex-wrap: wrap; gap: .35rem .8rem; margin-bottom: .75rem; font-size: .72rem; color: #5b6b7d; }
+.ucal-legend span { display: inline-flex; align-items: center; gap: .3rem; }
+.ucal-legend i { width: .55rem; height: .55rem; border-radius: 999px; background: var(--ev); }
+.ucal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); border-top: 1px solid #eef2f6; border-left: 1px solid #eef2f6; }
+.ucal-dow { padding: .45rem .3rem; font-size: .68rem; font-weight: 800; text-transform: uppercase; color: #8a9aab; text-align: center; border-right: 1px solid #eef2f6; border-bottom: 1px solid #eef2f6; background: #f8fafc; }
+.ucal-cell { min-height: 6.25rem; padding: .3rem; border-right: 1px solid #eef2f6; border-bottom: 1px solid #eef2f6; display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.ucal-cell.is-out { background: #fafbfc; }
+.ucal-cell.is-out .ucal-num { color: #b8c4d0; }
+.ucal-num { align-self: flex-start; min-width: 1.6rem; height: 1.6rem; display: grid; place-items: center; border-radius: 999px; font-size: .78rem; font-weight: 700; color: #3f4f61; }
+.ucal-cell.is-today .ucal-num { background: #0d8f84; color: #fff; }
+.ucal-cell.can-add { cursor: pointer; }
+.ucal-cell.can-add:hover { background: #f6fdfc; }
+.ucal-chip { display: block; width: 100%; padding: .15rem .4rem; border-radius: .4rem; font-size: .7rem; font-weight: 700; text-align: left; color: var(--ev); background: var(--ev-bg); border-left: 3px solid var(--ev); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ucal-chip:hover { filter: brightness(.97); }
+.ucal-more { font-size: .68rem; font-weight: 700; color: #5b6b7d; text-align: left; }
+.ucal-list { display: grid; gap: .55rem; }
+.ucal-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .65rem; padding: .65rem; border-radius: .75rem; border: 1px solid #eef2f6; text-align: left; width: 100%; background: #fff; }
+.ucal-item:hover { border-color: #b7e4de; }
+.ucal-date { width: 3rem; padding: .3rem 0; border-radius: .6rem; text-align: center; color: var(--ev); background: var(--ev-bg); line-height: 1.1; }
+.ucal-date b { display: block; font-size: 1.1rem; font-weight: 800; }
+.ucal-date small { font-size: .62rem; font-weight: 800; text-transform: uppercase; }
+.ucal-item h4 { margin: 0; font-size: .85rem; font-weight: 800; color: #0f2f2b; }
+.ucal-item p { margin: .1rem 0 0; font-size: .74rem; color: #5b6b7d; }
+.ucal-badge { display: inline-block; margin-top: .25rem; padding: .05rem .45rem; border-radius: 999px; font-size: .62rem; font-weight: 800; text-transform: uppercase; color: var(--ev); background: var(--ev-bg); }
+.ucal-detail dl { display: grid; grid-template-columns: auto 1fr; gap: .35rem .9rem; font-size: .88rem; margin: 0; }
+.ucal-detail dt { font-weight: 700; color: #5b6b7d; }
+.ucal-detail dd { margin: 0; color: #1f2f3f; white-space: pre-wrap; }
+.ucal-note { font-size: .75rem; color: #5b6b7d; margin-top: .75rem; }
+@media (max-width: 720px) {
+  .ucal-cell { min-height: 3.4rem; padding: .2rem; align-items: center; }
+  .ucal-chip { width: .5rem; height: .5rem; padding: 0; border: 0; border-radius: 999px; background: var(--ev); font-size: 0; display: inline-block; }
+  .ucal-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+  .ucal-more { display: none; }
+  .ucal-dow { font-size: .6rem; padding: .35rem 0; }
+}
+@media (prefers-reduced-motion: reduce) { .tdash-cal-tip { animation: none; } }
+
+/* Timetable drafts (placed but not yet published to teachers and students) */
+.tt-draft { background: #fef3c7; color: #92400e; }
+.tt-class.is-draft { border-style: dashed; border-left-style: solid; border-left-color: #d97706; background: #fffdf5; }
+.tt-draft-note { padding: .6rem .8rem; border-radius: .7rem; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: .85rem; }

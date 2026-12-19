@@ -34,6 +34,8 @@ import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
 import NotificationBell from './comm/NotificationBell';
 import { fetchDashboardExtras, fetchTeacherProfile } from '../lib/teacherStore';
+import useUniversityCalendar from './calendar/useUniversityCalendar';
+import { eventsOn, fmtRange, fmtTime, toneOf, ymd } from '../lib/calendarStore';
 
 function initials(name = '') {
   const parts = String(name).replace(/^Dr\.|^Engr\./i, '').trim().split(/\s+/).filter(Boolean);
@@ -69,13 +71,23 @@ const MONTHS = [
 
 const ACCENTS = ['blue', 'teal', 'amber', 'navy'];
 
+/**
+ * Dashboard calendar (admin, teacher and student). Days with university events (exams, semester dates, holidays,
+ * announcements …) get coloured dots; hovering, focusing or tapping a day shows the details. `markedDays` (the
+ * dashboard's own marks for the current month, e.g. classes) keep their old highlight.
+ */
 export function MiniCalendar({ markedDays = [], viewMonth }) {
   const [cursor, setCursor] = useState(() => {
     const n = viewMonth || new Date();
     return new Date(n.getFullYear(), n.getMonth(), 1);
   });
+  const [active, setActive] = useState(null); // day number whose details are open
+  const [pinned, setPinned] = useState(false); // opened by a tap/click: stays until closed
   const year = cursor.getFullYear();
   const month = cursor.getMonth();
+  const from = ymd(new Date(year, month, 1));
+  const to = ymd(new Date(year, month + 1, 0));
+  const { items: events } = useUniversityCalendar(from, to);
   const today = new Date();
   const first = new Date(year, month, 1).getDay();
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -84,17 +96,29 @@ export function MiniCalendar({ markedDays = [], viewMonth }) {
   for (let d = 1; d <= daysInMonth; d += 1) cells.push(d);
   const marked = new Set(markedDays);
   const isCurrentMonth = month === today.getMonth() && year === today.getFullYear();
+  const byDay = useMemo(() => {
+    const map = new Map();
+    for (let d = 1; d <= daysInMonth; d += 1) {
+      const list = eventsOn(events, ymd(new Date(year, month, d)));
+      if (list.length) map.set(d, list);
+    }
+    return map;
+  }, [events, year, month, daysInMonth]);
+  const monthCount = useMemo(() => new Set([...byDay.values()].flat().map((e) => e._id)).size, [byDay]);
+
+  const go = (delta) => { setCursor(new Date(year, month + delta, 1)); setActive(null); setPinned(false); };
+  const close = () => { setActive(null); setPinned(false); };
 
   return (
-    <div className="tdash-card tdash-calendar">
+    <div className="tdash-card tdash-calendar" onKeyDown={(e) => { if (e.key === 'Escape') close(); }}>
       <div className="tdash-card-head">
         <h3>Calendar</h3>
         <div className="tdash-cal-nav">
-          <button type="button" className="tdash-icon-btn sm" aria-label="Previous month" onClick={() => setCursor(new Date(year, month - 1, 1))}>
+          <button type="button" className="tdash-icon-btn sm" aria-label="Previous month" onClick={() => go(-1)}>
             <ChevronLeft className="w-4 h-4" />
           </button>
           <span className="tdash-muted text-xs font-bold">{MONTHS[month]} {year}</span>
-          <button type="button" className="tdash-icon-btn sm" aria-label="Next month" onClick={() => setCursor(new Date(year, month + 1, 1))}>
+          <button type="button" className="tdash-icon-btn sm" aria-label="Next month" onClick={() => go(1)}>
             <ChevronRight className="w-4 h-4" />
           </button>
         </div>
@@ -104,17 +128,57 @@ export function MiniCalendar({ markedDays = [], viewMonth }) {
           <span key={w} className="tdash-cal-dow">{w}</span>
         ))}
         {cells.map((d, i) => {
-          const isToday = d && isCurrentMonth && d === today.getDate();
-          const isMarked = d && isCurrentMonth && marked.has(d);
+          if (!d) return <span key={i} className="tdash-cal-day is-empty" />;
+          const isToday = isCurrentMonth && d === today.getDate();
+          const isMarked = isCurrentMonth && marked.has(d);
+          const list = byDay.get(d) || [];
+          const col = i % 7;
+          const open = active === d && list.length > 0;
+          const label = `${d} ${MONTHS[month]}${list.length ? `: ${list.map((e) => e.title).join(', ')}` : ''}`;
           return (
             <span
               key={i}
-              className={`tdash-cal-day ${isToday ? 'is-today' : ''} ${isMarked ? 'is-marked' : ''} ${d ? '' : 'is-empty'}`}
+              className={`tdash-cal-day ${isToday ? 'is-today' : ''} ${isMarked ? 'is-marked' : ''} ${list.length ? 'has-events' : ''} ${open ? 'is-open' : ''}`}
+              onMouseEnter={() => { if (!pinned && list.length) setActive(d); }}
+              onMouseLeave={() => { if (!pinned) setActive(null); }}
             >
-              {d || ''}
+              {list.length ? (
+                <button
+                  type="button"
+                  className="tdash-cal-daybtn"
+                  aria-label={label}
+                  aria-expanded={open}
+                  onFocus={() => { if (!pinned) setActive(d); }}
+                  onBlur={() => { if (!pinned) setActive(null); }}
+                  onClick={() => { if (active === d && pinned) close(); else { setActive(d); setPinned(true); } }}
+                >
+                  {d}
+                  <span className="tdash-cal-dots" aria-hidden="true">
+                    {[...new Set(list.map((e) => toneOf(e.type)))].slice(0, 3).map((tone) => <i key={tone} className={`is-${tone}`} />)}
+                  </span>
+                </button>
+              ) : d}
+              {open && (
+                <span className={`tdash-cal-tip ${col <= 1 ? 'is-left' : col >= 5 ? 'is-right' : ''} ${Math.floor(i / 7) >= 3 ? 'is-up' : ''}`} role="tooltip">
+                  {pinned && <button type="button" className="tdash-cal-tip-x" aria-label="Close" onClick={(e) => { e.stopPropagation(); close(); }}>×</button>}
+                  {list.slice(0, 4).map((e) => (
+                    <span key={e._id} className="tdash-cal-tip-item">
+                      <span className={`tdash-cal-tip-type is-${toneOf(e.type)}`}>{e.type}</span>
+                      <strong>{e.title}</strong>
+                      <span className="tdash-cal-tip-meta">{fmtRange(e)}{fmtTime(e) ? ` · ${fmtTime(e)}` : ''}{e.location ? ` · ${e.location}` : ''}</span>
+                      {e.description && <span className="tdash-cal-tip-desc">{e.description}</span>}
+                    </span>
+                  ))}
+                  {list.length > 4 && <span className="tdash-cal-tip-meta">+{list.length - 4} more on the calendar page</span>}
+                </span>
+              )}
             </span>
           );
         })}
+      </div>
+      <div className="tdash-cal-foot">
+        <span className="tdash-muted text-xs">{monthCount ? `${monthCount} event${monthCount === 1 ? '' : 's'} this month` : 'No events this month'}</span>
+        <Link to="/calendar" className="tdash-cal-link">Open calendar</Link>
       </div>
     </div>
   );
@@ -289,6 +353,7 @@ export default function TeacherDashLayout({
     { to: '/teacher/class-reports', label: 'Class Reports', icon: FileSpreadsheet },
     { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
     { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
+    { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
     { to: '/teacher/syllabus', label: 'Course Syllabus', icon: ListChecks },
     { to: '/teacher/makeup', label: 'Makeup Class Requests', icon: CalendarPlus },
     { to: '/teacher/leave', label: 'Leave Management', icon: Plane },

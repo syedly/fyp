@@ -94,6 +94,7 @@ import StudentFeesPage from './pages/StudentFees';
 import AdminAnnouncementsPage from './pages/admin/AdminAnnouncements';
 import AdminApplicationsPage from './pages/admin/AdminApplications';
 import AnnouncementsPage from './pages/comm/AnnouncementsPage';
+import CalendarPage from './pages/CalendarPage';
 import MessagesPage from './pages/comm/MessagesPage';
 import StudentApplicationsPage from './pages/StudentApplications';
 import ChangePassword from './pages/ChangePassword';
@@ -140,6 +141,7 @@ const PAGE_TITLES = [
   [/^\/student\/fees$/, 'Fee Records'],
   [/^\/student\/applications$/, 'Applications'],
   [/^\/announcements$/, 'Announcements'],
+  [/^\/calendar$/, 'University Calendar'],
   [/^\/messages$/, 'Messages'],
   [/^\/apply$/, 'Apply for admission'],
   [/^\/library$/, 'Library'],
@@ -268,6 +270,7 @@ function AppRoutes() {
         <Route path="/student/fees" element={<ProtectedRoute roles={['Student']}><StudentFeesPage /></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
+        <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
         <Route path="/messages" element={<ProtectedRoute><MessagesPage /></ProtectedRoute>} />
         <Route path="/library" element={<ProtectedRoute roles={['Student', 'Teacher']}><LibraryPage /></ProtectedRoute>} />
         <Route path="/support" element={<ProtectedRoute><SupportPage /></ProtectedRoute>} />

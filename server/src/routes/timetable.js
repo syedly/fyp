@@ -19,9 +19,9 @@ router.get('/calendar', validate(optId('semesterId')), c.calendar);
 router.get('/my', requireRole('Teacher', 'Student'), c.my);
 
 // Classrooms
-const roomRules = [str('roomNumber', 20), str('building', 80), num('floor', 0, 50), num('capacity', 1, 25), ...strs('facilities', 60, 20), oneOf('status', ['Active', 'Inactive'], { optional: true })];
-router.get('/classrooms', requirePermission(...ROOMS_VIEW), validate(oneOf('status', ['Active', 'Inactive'], { optional: true, location: query }), query('floor').optional({ values: 'falsy' }).isInt({ min: 0, max: 50 }), query('minCapacity').optional({ values: 'falsy' }).isInt({ min: 1, max: 25 }), query('search').optional().isString().isLength({ max: 20 })), c.listClassrooms);
-router.post('/classrooms', requirePermission('admin.classrooms.manage'), validate(body('roomNumber').isString().trim().notEmpty().isLength({ max: 20 }).withMessage('is required'), body('capacity').isInt({ min: 1, max: 25 }).withMessage('must be 1 to 25'), ...roomRules), c.createClassroom);
+const roomRules = [str('roomNumber', 20), str('building', 80), num('floor', 0, 50), num('capacity', 25, 50), ...strs('facilities', 60, 20), oneOf('status', ['Active', 'Inactive'], { optional: true })];
+router.get('/classrooms', requirePermission(...ROOMS_VIEW), validate(oneOf('status', ['Active', 'Inactive'], { optional: true, location: query }), query('floor').optional({ values: 'falsy' }).isInt({ min: 0, max: 50 }), query('minCapacity').optional({ values: 'falsy' }).isInt({ min: 1, max: 50 }), query('search').optional().isString().isLength({ max: 20 })), c.listClassrooms);
+router.post('/classrooms', requirePermission('admin.classrooms.manage'), validate(body('roomNumber').isString().trim().notEmpty().isLength({ max: 20 }).withMessage('is required'), body('capacity').isInt({ min: 25, max: 50 }).withMessage('must be 25 to 50 seats'), ...roomRules), c.createClassroom);
 router.patch('/classrooms/:id', requirePermission('admin.classrooms.manage'), validate(idParam(), ...roomRules), c.updateClassroom);
 router.get('/classrooms/:id/schedule', requirePermission(...ROOMS_VIEW), validate(idParam()), c.classroomSchedule);
 
@@ -29,7 +29,17 @@ router.get('/classrooms/:id/schedule', requirePermission(...ROOMS_VIEW), validat
 router.get('/schedule', requirePermission(...VIEW), validate(optId('semesterId'), optId('sectionId'), optId('teacherId'), optId('roomId')), c.listSchedule);
 router.get('/offerings', requirePermission(...VIEW), validate(optId('semesterId'), optId('sectionId')), c.schedulableOfferings);
 router.get('/grid', requirePermission(...VIEW, 'admin.makeup.schedule', 'dept.makeup.review'), validate(query('offeringId').isMongoId().withMessage('must be a valid id'), query('weekOf').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date')), c.grid);
-const scheduleRules = [intIn('day', 0, 6, { optional: true }), str('slotKey', 4), id('roomId')];
+const timeRules = [
+  body('startTime').optional({ values: 'falsy' }).matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'),
+  body('duration').optional({ values: 'falsy' }).isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
+  body('publish').optional().isBoolean().withMessage('must be true or false'),
+];
+const scheduleRules = [intIn('day', 0, 6, { optional: true }), str('slotKey', 8), id('roomId'), ...timeRules];
+router.get('/check-time', requirePermission(...VIEW), validate(
+  query('offeringId').isMongoId().withMessage('must be a valid id'), query('day').isInt({ min: 0, max: 6 }).withMessage('must be 0-6'),
+  query('startTime').matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'), query('duration').isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
+), c.checkTime);
+router.post('/publish', requirePermission('admin.timetable.manage'), validate(id('semesterId'), id('sectionId')), c.publishSchedule);
 router.post('/schedule', requirePermission('admin.timetable.manage'), validate(
   body('offeringId').isMongoId().withMessage('must be a valid id'), intIn('day', 0, 6), body('slotKey').isString().notEmpty().withMessage('is required'),
   body('roomId').isMongoId().withMessage('must be a valid id'), ...scheduleRules,

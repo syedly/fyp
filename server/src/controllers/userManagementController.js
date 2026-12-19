@@ -9,6 +9,9 @@ const {
 const { passwordProblem, currentPolicy, generateTempPassword } = require('../services/passwords');
 const { disconnectUser } = require('../sockets');
 const { logRecord, recordChanges, snapshotOf } = require('../services/studentRecords');
+const ClassSection = require('../models/ClassSection');
+const DegreeProgram = require('../models/DegreeProgram');
+const autoEnroll = require('../services/autoEnroll');
 
 const ADMIN_TYPES = ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator'];
 
@@ -53,6 +56,30 @@ function guardTarget(actor, target) {
   if (isSuperAdmin(actor)) return null;
   if (target.role === 'Admin') return 'Only the Super Admin can manage admin accounts';
   return null;
+}
+
+/**
+ * Student placement: the chosen section (it must belong to the program) or, when none is chosen, a section of the
+ * program semester with free seats (a new one is opened if all are full). Returns { error } or { section, created }.
+ */
+async function resolveStudentSection({ programId, sectionId, semester, studentId = null }) {
+  if (!programId) return sectionId ? { error: 'Choose the program before the section' } : { section: null };
+  if (sectionId) {
+    const section = await ClassSection.findById(sectionId).lean();
+    if (!section) return { error: 'Section not found' };
+    if (String(section.programId) !== String(programId)) return { error: 'That section belongs to another program' };
+    if (section.status !== 'Active') return { error: `Section ${section.name} is not active` };
+    return { section, created: false };
+  }
+  return autoEnroll.placeStudent(programId, semester, { ignoreStudentId: studentId });
+}
+
+/** Enrolls a student in every course of their section (offering the curriculum to the section first). */
+async function enrollFromSection(student, section, by) {
+  if (!section) return null;
+  const offered = await autoEnroll.offerSectionCurriculum(section);
+  const synced = await autoEnroll.syncStudent(student._id, by);
+  return { section: { _id: section._id, name: section.name }, curriculumCourses: offered.total, courses: synced.courses, added: synced.added, dropped: synced.dropped };
 }
 
 /** Validates and normalises admin-type fields. Returns { error } or { fields }. */
@@ -164,9 +191,26 @@ async function createUser(req, res, next) {
       doc.permissions = ROLE_PRESETS[role];
     }
 
+    // Students: program + semester decide the section, and the section decides every course (no manual enrollment).
+    let placement = null;
+    if (role === 'Student') {
+      placement = await resolveStudentSection({ programId: doc.programId, sectionId: doc.sectionId, semester: doc.currentSemester });
+      if (placement.error) return res.status(400).json({ error: placement.error, code: 'VALIDATION_ERROR' });
+      if (placement.section) {
+        doc.sectionId = placement.section._id;
+        doc.currentSemester = placement.section.semesterNumber || doc.currentSemester;
+        if (!doc.departmentId) doc.departmentId = (await DegreeProgram.findById(doc.programId).select('departmentId').lean())?.departmentId || null;
+      }
+    }
+
     const user = await User.create(doc);
-    if (role === 'Student') await logRecord(user._id, 'Admitted', { to: snapshotOf(user), source: 'Account created by the office', by: req.user.sub });
-    res.status(201).json({ user: publicUser(user), temporaryPassword });
+    let enrollment = null;
+    if (role === 'Student') {
+      enrollment = await enrollFromSection(user, placement?.section, req.user.sub);
+      if (enrollment) enrollment.sectionCreated = !!placement.created;
+      await logRecord(user._id, 'Admitted', { to: snapshotOf(user), source: 'Account created by the office', by: req.user.sub, remarks: enrollment ? `Section ${enrollment.section.name}; enrolled in ${enrollment.courses} course(s)` : undefined });
+    }
+    res.status(201).json({ user: publicUser(user), temporaryPassword, enrollment });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Email already registered' });
     next(err);
@@ -212,6 +256,23 @@ async function updateUser(req, res, next) {
     if (user.role === 'Student') {
       if (body.sectionId !== undefined) user.sectionId = body.sectionId || null;
       if (body.currentSemester !== undefined) user.currentSemester = Number(body.currentSemester) || 1;
+      // A new program or semester without a matching section: place the student in one (courses follow the section).
+      const placementChanged = String(recordBefore.programId || '') !== String(user.programId || '')
+        || String(recordBefore.sectionId || '') !== String(user.sectionId || '')
+        || Number(recordBefore.semester || 0) !== Number(user.currentSemester || 0);
+      if (placementChanged && user.programId) {
+        let keep = null;
+        if (user.sectionId) keep = await ClassSection.findById(user.sectionId).lean();
+        const explicit = body.sectionId !== undefined && body.sectionId;
+        const fits = keep && String(keep.programId) === String(user.programId) && (explicit || (keep.semesterNumber || 1) === (user.currentSemester || 1));
+        const placement = await resolveStudentSection({ programId: user.programId, sectionId: fits ? keep._id : null, semester: user.currentSemester, studentId: user._id });
+        if (placement.error) return res.status(400).json({ error: placement.error, code: 'VALIDATION_ERROR' });
+        user.sectionId = placement.section?._id || null;
+        if (placement.section) user.currentSemester = placement.section.semesterNumber || user.currentSemester;
+        req.placement = placement;
+      } else if (placementChanged && !user.programId) {
+        user.sectionId = null;
+      }
       if (body.academicStatus) {
         if (body.academicStatus === 'Graduated' && user.academicStatus !== 'Graduated') user.graduatedAt = new Date();
         if (body.academicStatus !== 'Graduated') user.graduatedAt = undefined;
@@ -243,10 +304,17 @@ async function updateUser(req, res, next) {
       endSessions(req, user);
     }
     await user.save();
+    let enrollment;
     if (recordBefore && user.role === 'Student') {
       await recordChanges(user._id, { currentSemester: recordBefore.semester, sectionId: recordBefore.sectionId, programId: recordBefore.programId, academicStatus: recordBefore.status }, user, { source: 'User edit', by: req.user.sub });
+      if (String(recordBefore.sectionId || '') !== String(user.sectionId || '')) {
+        enrollment = user.sectionId
+          ? await enrollFromSection(user, req.placement?.section || await ClassSection.findById(user.sectionId).lean(), req.user.sub)
+          : { section: null, ...(await autoEnroll.syncStudent(user._id, req.user.sub)) };
+        if (enrollment && req.placement) enrollment.sectionCreated = !!req.placement.created;
+      }
     }
-    res.json({ user: publicUser(user) });
+    res.json({ user: publicUser(user), enrollment });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Email already registered' });
     next(err);

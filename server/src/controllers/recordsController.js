@@ -18,6 +18,7 @@ const { hasPermission } = require('../constants/permissions');
 const { logRecord, snapshotOf } = require('../services/studentRecords');
 const { classPerformance } = require('../services/studentRecord');
 const { notify } = require('../services/notify');
+const autoEnroll = require('../services/autoEnroll');
 const { getSettings } = require('../services/settings');
 const { sendCsv } = require('../services/csv');
 const { sendXlsx } = require('../services/xlsx');
@@ -207,13 +208,23 @@ async function promote(req, res, next) {
       if (!e.canPromote) { skipped.push({ _id: s._id, name: s.name, reason: e.reason }); continue; }
       if (section && String(section.programId) !== String(s.programId?._id)) { skipped.push({ _id: s._id, name: s.name, reason: 'The new section belongs to another program' }); continue; }
       const before = snapshotOf({ ...s.toObject(), programId: s.programId?._id });
+      // No section chosen: a section of the next semester with free seats (opened if needed), so the courses follow.
+      let target = section;
+      if (!target && s.programId?._id) {
+        const placed = await autoEnroll.placeStudent(s.programId._id, (s.currentSemester || 1) + 1, { ignoreStudentId: s._id });
+        if (!placed.error) target = placed.section;
+      }
       // Conditional update: a student promoted twice at the same moment moves up only once.
       const updated = await User.findOneAndUpdate(
         { _id: s._id, currentSemester: s.currentSemester ?? null },
-        { $set: { currentSemester: (s.currentSemester || 1) + 1, ...(section ? { sectionId: section._id } : {}) } },
-        { new: true },
+        { $set: { currentSemester: (s.currentSemester || 1) + 1, ...(target ? { sectionId: target._id } : {}) } },
+        { returnDocument: 'after' },
       );
       if (!updated) { skipped.push({ _id: s._id, name: s.name, reason: 'Changed by someone else just now' }); continue; }
+      if (target) {
+        await autoEnroll.offerSectionCurriculum(target._id);
+        await autoEnroll.syncStudent(s._id, req.user.sub);
+      }
       await logRecord(s._id, 'Promoted', { from: before, to: snapshotOf(updated), remarks, source: 'Promotion', by: req.user.sub });
       promoted.push({ _id: s._id, name: s.name, semester: updated.currentSemester });
     }

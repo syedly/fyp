@@ -108,7 +108,7 @@ async function rosterOf(offeringId) {
 
 /** Is `date` a meeting of the offering's regular class? { schedule, semester } or { code, error }. */
 async function meetingOn(offering, date) {
-  const schedule = await ClassSchedule.findOne({ offeringId: offering._id }).populate('roomId', 'roomNumber').lean();
+  const schedule = await ClassSchedule.findOne({ offeringId: offering._id, ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean();
   if (!schedule) return { code: 'NOT_SCHEDULED', error: 'This course has no regular class on the timetable yet' };
   const semester = offering.semesterId?.startDate ? offering.semesterId : await Semester.findById(offering.semesterId).lean();
   if (date.getUTCDay() !== schedule.day) return { code: 'NOT_A_CLASS_DAY', error: `This class meets on ${DAY_NAMES[schedule.day]}s`, schedule };
@@ -234,7 +234,7 @@ async function applyApprovedLeave(app) {
   if (!offeringIds.length) return { classes: 0, makeups: 0, teacherIds: [], courses: [] };
   const offerings = await CourseOffering.find({ _id: t({ $in: offeringIds }), status: t({ $in: LIVE_OFFERING }) })
     .select('teacherId semesterId catalogCourseId').populate('semesterId').populate('catalogCourseId', 'code title').lean();
-  const schedules = await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }) }).lean();
+  const schedules = await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }), ...ClassSchedule.visible() }).lean();
   const scheduleOf = new Map(schedules.map((s) => [String(s.offeringId), s]));
   const teachers = new Set();
   const courses = new Set();

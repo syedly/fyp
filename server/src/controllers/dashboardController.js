@@ -109,7 +109,7 @@ async function student(req, res, next) {
       TimetableSlot.find({ courseId: t({ $in: courseIds }) }).populate('teacherId', 'name').sort({ day: 1, time: 1 }).lean(),
       Exam.find({ offeringId: t({ $in: current.map((e) => e.offeringId) }), endsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
       Assignment.find({ courseId: t({ $in: courseIds }), dueAt: t({ $gte: now }) }).select('title dueAt courseId').sort({ dueAt: 1 }).limit(20).lean(),
-      ClassSchedule.find({ offeringId: t({ $in: currentIds }) }).populate('roomId', 'roomNumber').lean(),
+      ClassSchedule.find({ offeringId: t({ $in: currentIds }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean(),
       MakeupSession.find({ offeringId: t({ $in: currentIds }), status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
     ]);
     const dept = department || (program?.departmentId ? await Department.findById(program.departmentId).select('name code').lean() : null);
@@ -189,7 +189,7 @@ async function officialToday(offeringIds, offeringsById, now) {
   const { closedDay, todayUTC } = require('../services/timetable');
   const today = todayUTC();
   const [regular, makeups] = await Promise.all([
-    ClassSchedule.find({ offeringId: t({ $in: offeringIds }), day: today.getUTCDay() }).populate('roomId', 'roomNumber').populate('semesterId', 'holidays prepDays').lean(),
+    ClassSchedule.find({ offeringId: t({ $in: offeringIds }), day: today.getUTCDay(), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').populate('semesterId', 'holidays prepDays').lean(),
     MakeupSession.find({ offeringId: t({ $in: offeringIds }), status: 'Scheduled', date: today }).populate('roomId', 'roomNumber').lean(),
   ]);
   const name = (id) => courseName(offeringsById[String(id)] || {});

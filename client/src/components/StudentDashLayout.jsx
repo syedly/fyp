@@ -38,6 +38,7 @@ const SECTIONS = [
     title: 'Academics',
     items: [
       { to: '/student/timetable', label: 'Timetable', icon: Clock },
+      { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
       { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
       { to: '/student/leave', label: 'Leave Application', icon: FileSignature },
       { to: '/student/reports', label: 'My Reports', icon: BarChart3 },

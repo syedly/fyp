@@ -41,7 +41,7 @@ export default function WeekGrid({ items = [], days = [1, 2, 3, 4, 5, 6], onItem
               <button
                 key={`${x.kind || 'regular'}-${x._id}-${x.date || ''}`}
                 type="button"
-                className={`tt-class ${x.kind === 'makeup' ? 'is-makeup' : ''} ${x.status === 'Cancelled' ? 'is-cancelled' : ''}`}
+                className={`tt-class ${x.kind === 'makeup' ? 'is-makeup' : ''} ${x.status === 'Cancelled' ? 'is-cancelled' : ''} ${x.published === false ? 'is-draft' : ''}`}
                 onClick={onItem ? () => onItem(x) : undefined}
                 disabled={!onItem}
               >
@@ -52,6 +52,7 @@ export default function WeekGrid({ items = [], days = [1, 2, 3, 4, 5, 6], onItem
                 </span>
                 {x.kind === 'makeup' && <MakeupBadge>{x.date ? `MAKEUP · ${x.date}` : 'MAKEUP CLASS'}</MakeupBadge>}
                 {x.room?.status === 'Inactive' && <span className="tt-tag tt-red">Room inactive — reassign</span>}
+                {x.published === false && <span className="tt-tag tt-draft">Draft · not published yet</span>}
               </button>
             ))}
           </div>

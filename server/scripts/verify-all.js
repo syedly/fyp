@@ -407,6 +407,116 @@ async function runChecks() {
   await phase12Checks(ctx, { stamp });
   await phase13Checks(ctx, { stamp });
   await phase14Checks(ctx, { stamp });
+  await umsAutomationChecks(ctx, { email, login, stamp });
+}
+
+// ---------------------------------------------------------------------------- Automatic enrollment, timetable publishing, university calendar
+
+async function umsAutomationChecks(ctx, { email, login, stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const tt = (m, p, tok, b) => call(m, `/timetable${p}`, tok, b);
+  const cal = (m, p, tok, b) => call(m, `/calendar${p}`, tok, b);
+  const tag = String(stamp).slice(-5);
+  const DAY = 86400000;
+  const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const mkStudent = (who, body) => call('POST', '/academic/users', ctx.super, { name: `Verify ${who}`, email: email(who), password: PASSWORD, role: 'Student', mustChangePassword: false, ...body });
+  const a = {};
+
+  await check('auto-enrollment: program semester 5 curriculum (2 courses); a student created with program + semester only gets a section (opened automatically) and both courses; a second student joins the same section', async () => {
+    const course = (n) => su('POST', '/courses', { code: `VA${tag}${n}`, title: `Verify Auto ${n}`, facultyId: ctx.facId, departmentId: ctx.depId });
+    const [c1, c2, c3, cx] = [await course(1), await course(2), await course(3), await course('X')];
+    Object.assign(a, { c1: c1.data.item?._id, c2: c2.data.item?._id, c3: c3.data.item?._id, cx: cx.data.item?._id });
+    const cur = await Promise.all([a.c1, a.c2].map((id) => su('POST', '/curriculum', { programId: ctx.progId, catalogCourseId: id, semesterNumber: 5 })));
+    const s1 = await mkStudent('auto1', { programId: ctx.progId, currentSemester: 5 });
+    const s2 = await mkStudent('auto2', { programId: ctx.progId, currentSemester: 5 });
+    Object.assign(a, { u1: s1.data.user?._id, u2: s2.data.user?._id, sec: s1.data.enrollment?.section?._id });
+    a.tok1 = (await login('auto1')).data.accessToken;
+    a.tok2 = (await login('auto2')).data.accessToken;
+    const offs = await su('GET', `/offerings?sectionId=${a.sec}`);
+    a.offerings = offs.data.items || [];
+    const e1 = s1.data.enrollment || {};
+    const e2 = s2.data.enrollment || {};
+    return pass(cur.every((r) => r.status === 201) && s1.status === 201 && e1.sectionCreated === true && e1.courses === 2 && e1.added === 2 && String(s1.data.user?.sectionId) === String(a.sec)
+      && s2.status === 201 && e2.sectionCreated === false && String(e2.section?._id) === String(a.sec) && e2.courses === 2 && a.offerings.length === 2 && a.offerings.every((o) => o.status === 'Planned'),
+      `curriculum ${cur.map((r) => r.status)}, auto1 ${s1.status} section ${e1.section?.name} new ${e1.sectionCreated} courses ${e1.courses}, auto2 ${s2.status} same ${String(e2.section?._id) === String(a.sec)} courses ${e2.courses}, offerings ${a.offerings.length}`);
+  });
+
+  await check('auto-enrollment: a course added to the curriculum reaches the running section and its students; a teacher allocated later gets the students on the LMS course; students see course, code and teacher', async () => {
+    const add = await su('POST', '/curriculum', { programId: ctx.progId, catalogCourseId: a.c3, semesterNumber: 5 });
+    const offs = await su('GET', `/offerings?sectionId=${a.sec}`);
+    a.offerings = offs.data.items || [];
+    a.o1 = a.offerings.find((o) => String(o.catalogCourseId?._id) === String(a.c1))?._id;
+    const alloc = await su('POST', '/allocations', { offeringId: a.o1, teacherId: ctx.ids.teacher });
+    const off = (await su('GET', `/offerings?sectionId=${a.sec}`)).data.items?.find((o) => String(o._id) === String(a.o1));
+    const lms = off?.lmsCourseId ? await mongoose.connection.db.collection('courses').findOne({ _id: new mongoose.Types.ObjectId(String(off.lmsCourseId)) }) : null;
+    const members = (lms?.enrolledStudents || []).map(String);
+    const dash = await call('GET', '/dashboard/student', a.tok1);
+    const mine = (dash.data.courses || []).find((c) => String(c.offeringId) === String(a.o1));
+    return pass(add.status === 201 && add.data.synced?.added === 2 && a.offerings.length === 3 && alloc.status === 201 && members.includes(String(a.u1)) && members.includes(String(a.u2))
+      && dash.status === 200 && (dash.data.courses || []).length >= 3 && mine?.teacher?.name === 'Verify teacher' && !!(mine.code || mine.course?.code),
+      `curriculum add ${add.status} synced ${short(add.data.synced)}, offerings ${a.offerings.length}, allocate ${alloc.status}, LMS members ${members.length}, dashboard ${dash.status} courses ${(dash.data.courses || []).length} teacher "${mine?.teacher?.name}"`);
+  });
+
+  await check('auto-enrollment: moving a student to another semester drops the old automatic enrollments and enrols the new section; re-running changes nothing (no duplicates)', async () => {
+    const mv = await call('PATCH', `/academic/users/${a.u2}`, ctx.super, { currentSemester: 6 });
+    const rows = await mongoose.connection.db.collection('courseenrollments').find({ studentId: new mongoose.Types.ObjectId(String(a.u2)) }).toArray();
+    const inOld = rows.filter((r) => a.offerings.some((o) => String(o._id) === String(r.offeringId)));
+    const again = await call('PATCH', `/academic/users/${a.u1}`, ctx.super, { name: 'Verify auto1' });
+    const dup = await mongoose.connection.db.collection('courseenrollments').countDocuments({ studentId: new mongoose.Types.ObjectId(String(a.u1)), status: 'Enrolled' });
+    return pass(mv.status === 200 && mv.data.enrollment?.dropped === 3 && String(mv.data.enrollment?.section?._id) !== String(a.sec) && inOld.length === 3 && inOld.every((r) => r.status === 'Dropped' && r.source === 'Auto')
+      && again.status === 200 && dup === 3,
+      `move ${mv.status} ${short(mv.data.enrollment)}, old rows ${inOld.map((r) => r.status)}, auto1 enrolled ${dup}`);
+  });
+
+  await check('timetable: custom start time + duration; new classes are drafts (hidden from teacher and students) until published; publish notifies; bad duration / late start 400; course outside the curriculum 400 NOT_IN_CURRICULUM', async () => {
+    const room = await tt('POST', '/classrooms', ctx.super, { roomNumber: `VA${tag}R`, floor: 9, capacity: 30 });
+    a.room = room.data.item?._id;
+    const free = await tt('GET', `/check-time?offeringId=${a.o1}&day=3&startTime=16:00&duration=90`, ctx.super);
+    const draft = await tt('POST', '/schedule', ctx.super, { offeringId: a.o1, day: 3, slotKey: 'CUSTOM', startTime: '16:00', duration: 90, roomId: a.room });
+    const [tBefore, sBefore] = await Promise.all([tt('GET', '/my', ctx.teacher), tt('GET', '/my', a.tok1)]);
+    const short20 = await tt('POST', '/schedule', ctx.super, { offeringId: a.o1, day: 4, slotKey: 'CUSTOM', startTime: '10:00', duration: 20, roomId: a.room });
+    const late = await tt('PATCH', `/schedule/${draft.data.item?._id}`, ctx.super, { slotKey: 'CUSTOM', startTime: '20:30', duration: 90 });
+    // A course that is not in semester 5 of the curriculum, offered to the section by hand.
+    const extra = await su('POST', '/offerings', { catalogCourseId: a.cx, sessionId: ctx.sesId, semesterId: a.offerings[0]?.semesterId?._id || a.offerings[0]?.semesterId, sectionId: a.sec, teacherId: ctx.ids.teacher2 });
+    const outside = await tt('POST', '/schedule', ctx.super, { offeringId: extra.data.item?._id, day: 2, slotKey: 'R1', roomId: a.room });
+    const pub = await tt('POST', '/publish', ctx.super, { sectionId: a.sec });
+    const [tAfter, sAfter, notes] = await Promise.all([tt('GET', '/my', ctx.teacher), tt('GET', '/my', a.tok1), call('GET', '/notifications', a.tok1)]);
+    const has = (r) => (r.data.regular || []).some((x) => String(x.offeringId) === String(a.o1));
+    const mineAfter = (sAfter.data.regular || []).find((x) => String(x.offeringId) === String(a.o1));
+    const told = (notes.data.notifications || []).some((n) => n.type === 'timetable' && /published/i.test(n.title));
+    return pass(room.status === 201 && free.status === 200 && free.data.available === true && draft.status === 201 && draft.data.item?.published === false && draft.data.item?.duration === 90
+      && !has(tBefore) && !has(sBefore) && short20.status === 400 && late.status === 400 && late.data.code === 'INVALID_TIME' && extra.status === 201 && outside.status === 400 && outside.data.code === 'NOT_IN_CURRICULUM'
+      && pub.status === 200 && pub.data.published >= 1 && has(tAfter) && mineAfter?.time === '4:00 PM–5:30 PM' && mineAfter?.room?.roomNumber === `VA${tag}R` && told,
+      `room ${room.status}, check ${free.status} ${free.data.available}, draft ${draft.status} published ${draft.data.item?.published} ${draft.data.item?.time}, before t ${has(tBefore)} s ${has(sBefore)}, 20 min ${short20.status}, 20:30 ${late.status} ${late.data.code}, outside ${extra.status}/${outside.status} ${outside.data.code}, publish ${pub.status} ${short(pub.data)}, after ${mineAfter?.time} ${mineAfter?.room?.roomNumber}, notified ${told}`);
+  });
+
+  await check('calendar: Super Admin adds events (everyone / teachers only); students see only theirs with semester dates; Examination office may add (preset), Accounts 403, student 403; edit and delete reach everyone; end before start 400', async () => {
+    const start = iso(new Date(today.getTime() + 3 * DAY));
+    const end = iso(new Date(today.getTime() + 5 * DAY));
+    const all = await cal('POST', '/events', ctx.super, { title: `Midterms ${tag}`, type: 'Midterm Exam', startDate: start, endDate: end, location: 'Main Block', description: 'Check your exam slip', audience: 'All' });
+    const staff = await cal('POST', '/events', ctx.super, { title: `Faculty meeting ${tag}`, type: 'Event', startDate: start, startTime: '10:00', endTime: '11:00', audience: 'Teachers' });
+    const exam = await cal('POST', '/events', ctx.exam, { title: `Result day ${tag}`, type: 'Announcement', startDate: end });
+    const [accounts, student, bad, badType] = await Promise.all([
+      cal('POST', '/events', ctx.acc, { title: 'x', startDate: start }),
+      cal('POST', '/events', ctx.s1, { title: 'x', startDate: start }),
+      cal('POST', '/events', ctx.super, { title: 'Backwards', startDate: end, endDate: start }),
+      cal('POST', '/events', ctx.super, { title: 'Odd', startDate: start, type: 'Party' }),
+    ]);
+    const [sList, tList] = await Promise.all([cal('GET', '/events', ctx.s1), cal('GET', '/events', ctx.teacher)]);
+    const titles = (r) => (r.data.items || []).map((e) => e.title);
+    const semesterDates = (sList.data.items || []).some((e) => e.source === 'semester' && e.type === 'Semester Start');
+    const edit = await cal('PATCH', `/events/${all.data.item?._id}`, ctx.super, { title: `Midterm exams ${tag}`, endDate: iso(new Date(today.getTime() + 6 * DAY)) });
+    const sEdited = await cal('GET', '/events', ctx.s1);
+    const editedOk = (sEdited.data.items || []).some((e) => e.title === `Midterm exams ${tag}` && e.end === iso(new Date(today.getTime() + 6 * DAY)) && e.editable === false);
+    const del = await cal('DELETE', `/events/${staff.data.item?._id}`, ctx.super);
+    const sDel = await cal('DELETE', `/events/${exam.data.item?._id}`, ctx.s1);
+    const tAfter = await cal('GET', '/events', ctx.teacher);
+    return pass(all.status === 201 && staff.status === 201 && exam.status === 201 && accounts.status === 403 && student.status === 403 && bad.status === 400 && badType.status === 400
+      && titles(sList).includes(`Midterms ${tag}`) && !titles(sList).includes(`Faculty meeting ${tag}`) && sList.data.canEdit === false && semesterDates
+      && titles(tList).includes(`Faculty meeting ${tag}`) && edit.status === 200 && editedOk && del.status === 200 && sDel.status === 403 && !titles(tAfter).includes(`Faculty meeting ${tag}`),
+      `add ${all.status}/${staff.status}/exam ${exam.status}, accounts ${accounts.status}, student ${student.status}, backwards ${bad.status}, bad type ${badType.status}, student sees ${titles(sList).filter((x) => x.includes(tag))} semester ${semesterDates}, teacher sees ${titles(tList).filter((x) => x.includes(tag))}, edit ${edit.status} ${editedOk}, delete ${del.status}, student delete ${sDel.status}`);
+  });
 }
 
 // ---------------------------------------------------------------------------- Spec v2 Phase 14: Excel exports, student records, class reports
@@ -815,7 +925,7 @@ async function phase8Checks(ctx, { email, stamp }) {
       `add ${add.status}, move ${mv.status}, in S2 ${inS2}, delete ${del.status}, programIds ${progs.length}`);
   });
 
-  await check('offer semester: section at program semester 1 gets planned offerings from the curriculum; repeat skips; empty semester -> 400 EMPTY_CURRICULUM', async () => {
+  await check('offer semester: a new section at program semester 1 gets its curriculum offering automatically; offering again skips it; empty semester -> 400 EMPTY_CURRICULUM', async () => {
     const d = await su('POST', '/sections', { name: `D-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: ctx.semId, semesterNumber: 1 });
     const e = await su('POST', '/sections', { name: `E-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: ctx.semId, semesterNumber: 7 });
     ctx.secD = d.data.item?._id;
@@ -823,9 +933,9 @@ async function phase8Checks(ctx, { email, stamp }) {
     const again = await su('POST', '/curriculum/offer', { sectionId: ctx.secD });
     const empty = await su('POST', '/curriculum/offer', { sectionId: e.data.item?._id });
     const offs = await su('GET', `/offerings?sectionId=${ctx.secD}`);
-    return pass(d.data.item?.semesterNumber === 1 && first.status === 201 && first.data.created === 1 && again.data.created === 0 && again.data.skipped === 1
+    return pass(d.data.item?.semesterNumber === 1 && d.data.offeringsCreated === 1 && first.status === 200 && first.data.created === 0 && first.data.skipped === 1 && again.data.created === 0 && again.data.skipped === 1
       && empty.status === 400 && empty.data.code === 'EMPTY_CURRICULUM' && offs.data.items?.some((o) => o.status === 'Planned'),
-      `section ${d.status} sem ${d.data.item?.semesterNumber}, first ${first.status} ${short(first.data)}, again ${short(again.data)}, empty ${empty.status} ${empty.data.code}, offerings ${offs.data.items?.length}`);
+      `section ${d.status} sem ${d.data.item?.semesterNumber} auto ${d.data.offeringsCreated}, first ${first.status} ${short(first.data)}, again ${short(again.data)}, empty ${empty.status} ${empty.data.code}, offerings ${offs.data.items?.length}`);
   });
 
   await check('registration numbers: new students get unique FU-<year>-<program code>-NNNN numbers; section + current semester saved; admin can mark Graduated', async () => {
@@ -855,7 +965,7 @@ async function phase9Checks(ctx, { stamp }) {
   const next = (dow, after = 2) => { let d = new Date(today.getTime() + after * DAY); while (d.getUTCDay() !== dow) d = new Date(d.getTime() + DAY); return d; };
   const p = {};
 
-  await check('timetable setup: semester calendar (14 weeks, midterm ends week 7, holiday); midterm week >= total weeks -> 400; classrooms: create, duplicate 409, capacity 30 -> 400, teacher 403', async () => {
+  await check('timetable setup: semester calendar (14 weeks, midterm ends week 7, holiday); midterm week >= total weeks -> 400; classrooms: create, duplicate 409, capacity 24 / 51 -> 400 (25-50 seats), teacher 403', async () => {
     p.holiday = next(4, 9); // a Thursday at least 9 days ahead
     const bad = await su('POST', '/semesters', { name: `Bad ${tag}`, sessionId: ctx.sesId, startDate: iso(today), endDate: iso(new Date(today.getTime() + 98 * DAY)), totalWeeks: 14, midtermEndWeek: 14 });
     const sem = await su('POST', '/semesters', {
@@ -866,17 +976,21 @@ async function phase9Checks(ctx, { stamp }) {
     const room = (n, capacity) => tt('POST', '/classrooms', ctx.super, { roomNumber: `V${tag}${n}`, floor: 9, capacity });
     const r1 = await room('A', 25);
     const r2 = await room('B', 25);
-    const r3 = await room('S', 1);
-    const dup = await room('A', 20);
-    const big = await room('X', 30);
-    const tch = await tt('POST', '/classrooms', ctx.teacher, { roomNumber: `V${tag}T`, capacity: 20 });
+    const r3 = await room('S', 25);
+    // A room too small for any class can no longer be created (25-50 seats); make one directly in the database.
+    if (r3.data.item?._id) await mongoose.connection.db.collection('classrooms').updateOne({ _id: new mongoose.Types.ObjectId(r3.data.item._id) }, { $set: { capacity: 1 } });
+    const dup = await room('A', 30);
+    const big = await room('X', 51);
+    const low = await room('Y', 24);
+    const tch = await tt('POST', '/classrooms', ctx.teacher, { roomNumber: `V${tag}T`, capacity: 30 });
     Object.assign(p, { r1: r1.data.item?._id, r2: r2.data.item?._id, small: r3.data.item?._id });
-    return pass(bad.status === 400 && sem.status === 201 && sem.data.item?.totalWeeks === 14 && r1.status === 201 && r3.status === 201 && dup.status === 409 && big.status === 400 && tch.status === 403,
-      `bad ${bad.status}, semester ${sem.status} weeks ${sem.data.item?.totalWeeks}, rooms ${r1.status}/${r2.status}/${r3.status}, dup ${dup.status}, 30 seats ${big.status}, teacher ${tch.status}`);
+    return pass(bad.status === 400 && sem.status === 201 && sem.data.item?.totalWeeks === 14 && r1.status === 201 && r3.status === 201 && dup.status === 409 && big.status === 400 && low.status === 400 && tch.status === 403,
+      `bad ${bad.status}, semester ${sem.status} weeks ${sem.data.item?.totalWeeks}, rooms ${r1.status}/${r2.status}/${r3.status}, dup ${dup.status}, 51 seats ${big.status}, 24 seats ${low.status}, teacher ${tch.status}`);
   });
 
   await check('timetable setup: sections P and Q (regular shift), three offerings (teacher on o1 + o3, teacher2 on o2), enrolments (s2 in o1 and o3)', async () => {
-    const sec = (n) => su('POST', '/sections', { name: `${n}-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: p.sem, semesterNumber: 1, shift: 'Regular' });
+    // Semester 4 of the program has no curriculum, so these hand-made offerings may be timetabled.
+    const sec = (n) => su('POST', '/sections', { name: `${n}-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: p.sem, semesterNumber: 4, shift: 'Regular' });
     const P = await sec('P');
     const Q = await sec('Q');
     const course = (n) => su('POST', '/courses', { code: `VT${tag}${n}`, title: `Verify Timetable ${n}`, facultyId: ctx.facId, departmentId: ctx.depId });
@@ -899,7 +1013,7 @@ async function phase9Checks(ctx, { stamp }) {
   });
 
   await check('regular class: o1 Monday slot 1 (201); second regular class of o1 -> 409 ALREADY_SCHEDULED; Sunday for a regular section 400; weekend slot 400; 1-seat room 400; teacher 403', async () => {
-    const add = (body, tok = ctx.super) => tt('POST', '/schedule', tok, body);
+    const add = (body, tok = ctx.super) => tt('POST', '/schedule', tok, { publish: true, ...body });
     const ok = await add({ offeringId: p.o1, day: 1, slotKey: 'R1', roomId: p.r1 });
     p.s1 = ok.data.item?._id;
     const again = await add({ offeringId: p.o1, day: 3, slotKey: 'R2', roomId: p.r2 });
@@ -913,7 +1027,7 @@ async function phase9Checks(ctx, { stamp }) {
   });
 
   await check('clash detection: same section at the same time 409 (section); same teacher + shared student 409 (teacher, students); same room 409 (room); free slot ok', async () => {
-    const add = (body) => tt('POST', '/schedule', ctx.super, body);
+    const add = (body) => tt('POST', '/schedule', ctx.super, { publish: true, ...body });
     const section = await add({ offeringId: p.o2, day: 1, slotKey: 'R1', roomId: p.r2 });
     const teacher = await add({ offeringId: p.o3, day: 1, slotKey: 'R1', roomId: p.r2 });
     const free = await add({ offeringId: p.o2, day: 1, slotKey: 'R2', roomId: p.r1 });

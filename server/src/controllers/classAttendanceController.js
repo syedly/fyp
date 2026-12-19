@@ -99,7 +99,7 @@ async function myClasses(req, res, next) {
     const offerings = await CourseOffering.find({ teacherId: me._id, status: t({ $in: LIVE }) }).populate(OFFERING_POP).lean();
     const ids = offerings.map((o) => o._id);
     const [schedules, sheets, makeups, rosterCounts] = await Promise.all([
-      ClassSchedule.find({ offeringId: t({ $in: ids }) }).populate('roomId', 'roomNumber').lean(),
+      ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean(),
       ClassAttendance.find({ offeringId: t({ $in: ids }), date: t({ $gte: new Date(today.getTime() - 13 * DAY_MS), $lte: date > today ? date : today }) }).select('offeringId date status records.status').lean(),
       MakeupSession.find({ offeringId: t({ $in: ids }), date, status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
       CourseEnrollment.aggregate([{ $match: { offeringId: { $in: ids }, status: { $in: ['Enrolled', 'Completed'] } } }, { $group: { _id: '$offeringId', n: { $sum: 1 } } }]),
@@ -401,7 +401,7 @@ async function report(req, res, next) {
       const offerings = await scopedOfferings(me, req.query, LIVE);
       const ids = offerings.map((o) => o._id);
       const [schedules, sheets, makeups, enrolledAgg] = await Promise.all([
-        ClassSchedule.find({ offeringId: t({ $in: ids }) }).populate('roomId', 'roomNumber').lean(),
+        ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean(),
         ClassAttendance.find({ offeringId: t({ $in: ids }), date }).select('offeringId status records.status').lean(),
         MakeupSession.find({ offeringId: t({ $in: ids }), date, status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
         CourseEnrollment.aggregate([{ $match: { offeringId: { $in: ids }, status: { $in: ['Enrolled', 'Completed'] } } }, { $group: { _id: '$offeringId', n: { $sum: 1 } } }]),
@@ -487,7 +487,7 @@ async function report(req, res, next) {
       const offerings = await scopedOfferings(me, req.query, ['Planned', 'Active', 'Completed']);
       const ids = offerings.map((o) => o._id);
       const [schedules, sheets, makeups] = await Promise.all([
-        ClassSchedule.find({ offeringId: t({ $in: ids }) }).lean(),
+        ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).lean(),
         ClassAttendance.find({ offeringId: t({ $in: ids }), status: 'Submitted', date: t({ $gte: m.from, $lte: end }) }).select('offeringId date').lean(),
         MakeupSession.find({ offeringId: t({ $in: ids }), status: t({ $ne: 'Cancelled' }), date: t({ $gte: m.from, $lte: end }) }).select('offeringId attendanceTakenAt').lean(),
       ]);

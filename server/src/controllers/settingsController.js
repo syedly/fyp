@@ -1,3 +1,4 @@
+const { calendarChanged } = require('../services/calendarBus');
 const SystemSetting = require('../models/SystemSetting');
 const { getSettings } = require('../services/settings');
 
@@ -40,6 +41,7 @@ async function updateSettings(req, res, next) {
       }
     }
     const settings = await SystemSetting.findOneAndUpdate({ key: 'global' }, { $set: { ...changes, updatedBy: req.user.sub } }, { returnDocument: 'after', runValidators: true }).lean();
+    if (changes.academicCalendar) calendarChanged(req);
     res.json({ settings });
   } catch (err) { next(err); }
 }
