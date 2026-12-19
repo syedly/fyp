@@ -1,6 +1,7 @@
 import json
 import logging
 import base64
+import re
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -21,7 +22,7 @@ from ..services.chat_attachments import (
 )
 from ..services.composio import TOOLKITS, composio, integrations_status
 from ..services.gemini import ai
-from ..services import anthropic_provider, openai_compatible
+from ..services import anthropic_provider, openai_compatible, skill_harness
 from ..services.memories import delete_all_memories, delete_memory, get_memories, remember_conversation, search_memories
 
 router = APIRouter(tags=["chatbot"])
@@ -113,7 +114,18 @@ def _bounded_result(value):
     }
 
 
-async def _execute_tool(session_id, name, args):
+def _quiz_created_reply(action):
+    return f"Done — I created {action['title']} with {action['questionCount']} questions. Use the quiz card below to open it."
+
+
+async def _execute_tool(session_id, name, args, authorization):
+    if skill_harness.has_tool(name):
+        try:
+            return _bounded_result(await skill_harness.execute(name, args, authorization))
+        except AIError as exc:
+            return {"error": exc.message, "code": exc.code}
+    if not session_id:
+        return {"error": "This connected-app tool is not available for this request."}
     try:
         tool_result = await composio.execute_tool(session_id, name, args)
         if tool_result.get("result_type") != "completed":
@@ -125,7 +137,14 @@ async def _execute_tool(session_id, name, args):
         return {"error": exc.message}
 
 
-async def _answer_with_tools(contents, system, session_id, tools, effort, selected_model, web_search, api_key):
+async def _dispatch_tool(session_id, name, args, authorization, skill_executed):
+    if skill_harness.has_tool(name) and skill_executed:
+        return {"error": "A task skill has already run for this message."}, True
+    result = await _execute_tool(session_id, name, args, authorization)
+    return result, skill_executed or skill_harness.has_tool(name)
+
+
+async def _answer_with_tools(contents, system, session_id, tools, effort, selected_model, web_search, api_key, authorization):
     declarations = _function_declarations(tools)
     declared_tools = [types.Tool(function_declarations=declarations)]
     if web_search:
@@ -136,6 +155,8 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
     )
     allowed_tools = {tool["name"] for tool in tools}
     executed = 0
+    skill_executed = False
+    quiz_actions = []
 
     for _ in range(MAX_TOOL_ROUNDS):
         response, _ = await ai.generate(
@@ -148,7 +169,7 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
         )
         model_content, calls = _function_calls(response)
         if not calls:
-            return response.text or "I couldn't produce a response. Please try again.", False
+            return response.text or "I couldn't produce a response. Please try again.", executed > 0, quiz_actions
 
         if model_content:
             contents.append(model_content)
@@ -157,12 +178,16 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
             if call.name not in allowed_tools:
                 result = {"error": "This tool is not available for this request."}
             elif executed >= MAX_TOOL_CALLS:
-                result = {"error": "The read-only tool-call limit for this message was reached."}
+                result = {"error": "The tool-call limit for this message was reached."}
             elif not isinstance(call.args, dict):
                 result = {"error": "The tool arguments were invalid."}
             else:
                 executed += 1
-                result = await _execute_tool(session_id, call.name, call.args)
+                result, skill_executed = await _dispatch_tool(
+                    session_id, call.name, call.args, authorization, skill_executed,
+                )
+                if result.get("type") == "quiz_created":
+                    quiz_actions.append(result)
             function_responses.append(
                 types.Part.from_function_response(
                     id=call.id,
@@ -171,8 +196,10 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
                 )
             )
         contents.append(types.Content(role="user", parts=function_responses))
+        if quiz_actions:
+            return _quiz_created_reply(quiz_actions[0]), True, quiz_actions
 
-    raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its read-only tool limit. Please narrow your question and try again.")
+    raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its tool-call limit. Please narrow your request and try again.")
 
 
 def _openai_tool_declarations(tools):
@@ -187,12 +214,14 @@ def _openai_tool_declarations(tools):
 
 
 async def _answer_with_openai_tools(
-    messages, session_id, tools, credentials: AIProviderCredentials, web_search,
+    messages, session_id, tools, credentials: AIProviderCredentials, web_search, authorization,
 ):
     allowed_tools = {tool["name"] for tool in tools}
     declarations = _openai_tool_declarations(tools)
     executed = 0
     sources = []
+    skill_executed = False
+    quiz_actions = []
     for _ in range(MAX_TOOL_ROUNDS):
         response_message, found_sources = await openai_compatible.complete_chat(
             credentials.provider,
@@ -208,7 +237,7 @@ async def _answer_with_openai_tools(
         calls = response_message.get("tool_calls") or []
         if not calls:
             answer = response_message.get("content") or "I couldn't produce a response. Please try again."
-            return answer, sources, executed > 0
+            return answer, sources, executed > 0, quiz_actions
 
         messages.append({
             "role": "assistant",
@@ -225,18 +254,24 @@ async def _answer_with_openai_tools(
             if name not in allowed_tools:
                 result = {"error": "This tool is not available for this request."}
             elif executed >= MAX_TOOL_CALLS:
-                result = {"error": "The read-only tool-call limit for this message was reached."}
+                result = {"error": "The tool-call limit for this message was reached."}
             elif not isinstance(args, dict):
                 result = {"error": "The tool arguments were invalid."}
             else:
                 executed += 1
-                result = await _execute_tool(session_id, name, args)
+                result, skill_executed = await _dispatch_tool(
+                    session_id, name, args, authorization, skill_executed,
+                )
+                if result.get("type") == "quiz_created":
+                    quiz_actions.append(result)
             messages.append({
                 "role": "tool",
                 "tool_call_id": call.get("id", ""),
                 "content": json.dumps({"result": result}, ensure_ascii=True, default=str),
             })
-    raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its read-only tool limit. Please narrow your question and try again.")
+        if quiz_actions:
+            return _quiz_created_reply(quiz_actions[0]), sources, True, quiz_actions
+    raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its tool-call limit. Please narrow your request and try again.")
 
 
 def _anthropic_tool_declarations(tools):
@@ -247,10 +282,12 @@ def _anthropic_tool_declarations(tools):
     } for tool in tools]
 
 
-async def _answer_with_anthropic_tools(messages, system, session_id, tools, credentials):
+async def _answer_with_anthropic_tools(messages, system, session_id, tools, credentials, authorization):
     allowed_tools = {tool["name"] for tool in tools}
     declarations = _anthropic_tool_declarations(tools)
     executed = 0
+    skill_executed = False
+    quiz_actions = []
     for _ in range(MAX_TOOL_ROUNDS):
         response = await anthropic_provider.complete_chat(
             credentials.api_key,
@@ -261,7 +298,7 @@ async def _answer_with_anthropic_tools(messages, system, session_id, tools, cred
         )
         calls = response["tool_calls"]
         if not calls:
-            return response["text"] or "I couldn't produce a response. Please try again.", executed > 0
+            return response["text"] or "I couldn't produce a response. Please try again.", executed > 0, quiz_actions
 
         messages.append({"role": "assistant", "content": response["blocks"]})
         results = []
@@ -271,19 +308,25 @@ async def _answer_with_anthropic_tools(messages, system, session_id, tools, cred
             if name not in allowed_tools:
                 result = {"error": "This tool is not available for this request."}
             elif executed >= MAX_TOOL_CALLS:
-                result = {"error": "The read-only tool-call limit for this message was reached."}
+                result = {"error": "The tool-call limit for this message was reached."}
             elif not isinstance(args, dict):
                 result = {"error": "The tool arguments were invalid."}
             else:
                 executed += 1
-                result = await _execute_tool(session_id, name, args)
+                result, skill_executed = await _dispatch_tool(
+                    session_id, name, args, authorization, skill_executed,
+                )
+                if result.get("type") == "quiz_created":
+                    quiz_actions.append(result)
             results.append({
                 "type": "tool_result",
                 "tool_use_id": call.get("id", ""),
                 "content": json.dumps({"result": result}, ensure_ascii=True, default=str),
             })
         messages.append({"role": "user", "content": results})
-    raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its read-only tool limit. Please narrow your question and try again.")
+        if quiz_actions:
+            return _quiz_created_reply(quiz_actions[0]), True, quiz_actions
+    raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its tool-call limit. Please narrow your request and try again.")
 
 
 def _anthropic_messages(body, attachments):
@@ -307,7 +350,7 @@ def _anthropic_messages(body, attachments):
     return messages
 
 
-def _text_stream(text, warning=None, sources=None, memory_to_save=None, credentials=None):
+def _text_stream(text, warning=None, sources=None, memory_to_save=None, credentials=None, quiz_actions=None):
     async def events():
         if warning:
             yield _event({"warning": warning})
@@ -315,6 +358,8 @@ def _text_stream(text, warning=None, sources=None, memory_to_save=None, credenti
             yield _event({"text": text})
         if sources:
             yield _event({"sources": sources})
+        for action in quiz_actions or []:
+            yield _event({"quizCreated": action})
         if memory_to_save and text:
             try:
                 await remember_conversation(memory_to_save[0], memory_to_save[1], text, credentials)
@@ -437,6 +482,12 @@ async def chat(
         context_type=body.contextView.type,
         context_id=body.contextView.id,
     )
+    quiz_skill_available = not body.isActiveTest and any(
+        re.search(r"\b(?:quiz|quizzes|mcq)\b", turn, re.IGNORECASE)
+        for turn in [body.message, *(item.text for item in body.history)]
+    )
+    if quiz_skill_available:
+        system += "\n\n" + skill_harness.instructions()
     if body.isActiveTest:
         system += "\n\nIMPORTANT: isActiveTest is TRUE. Do NOT reveal quiz answers under any circumstances."
     if body.webSearch and not body.isActiveTest and body.provider in ("gemini", "openrouter"):
@@ -459,7 +510,7 @@ async def chat(
         memory_warning = "Web search is currently available with Gemini and OpenRouter only."
     integration_warning = None
     session_id = None
-    tools = []
+    tools = skill_harness.tools() if quiz_skill_available else []
     if composio.configured and use_tools and user_id:
         try:
             accounts = await composio.list_accounts(user_id)
@@ -468,12 +519,13 @@ async def chat(
             if connected_toolkits:
                 session_id = await composio.create_session(user_id, connected_toolkits)
                 app_names = ", ".join(TOOLKITS[slug] for slug in connected_toolkits)
-                tools = await composio.search_tools(
+                connected_tools = await composio.search_tools(
                     session_id,
                     f"Find read-only tools in the user's connected {app_names} accounts to answer: {body.message}",
                 )
-                if not tools:
+                if not connected_tools:
                     integration_warning = "I couldn't find a suitable read-only tool for your connected apps."
+                tools.extend(connected_tools)
         except AIError as exc:
             if not exc.code.startswith("COMPOSIO_"):
                 if session_id:
@@ -490,29 +542,34 @@ async def chat(
 
     if body.provider in ("openai", "openrouter", "custom"):
         messages = _openai_compatible_messages(body, system, attachments)
-        if tools and session_id:
+        if tools:
             try:
-                answer, sources, used_tools = await _answer_with_openai_tools(
-                    messages, session_id, tools, credentials, use_web_search,
+                answer, sources, used_tools, quiz_actions = await _answer_with_openai_tools(
+                    messages, session_id, tools, credentials, use_web_search, request.headers.get("authorization"),
                 )
             finally:
-                await composio.delete_session(session_id)
+                if session_id:
+                    await composio.delete_session(session_id)
             if used_tools:
                 memory_to_save = None
-            return _text_stream(answer, warning, sources, memory_to_save, credentials)
+            return _text_stream(answer, warning, sources, memory_to_save, credentials, quiz_actions)
 
     elif body.provider == "anthropic":
         messages = _anthropic_messages(body, attachments)
-        if tools and session_id:
+        if tools:
             try:
-                answer, used_tools = await _answer_with_anthropic_tools(
-                    messages, system, session_id, tools, credentials,
+                answer, used_tools, quiz_actions = await _answer_with_anthropic_tools(
+                    messages, system, session_id, tools, credentials, request.headers.get("authorization"),
                 )
             finally:
-                await composio.delete_session(session_id)
+                if session_id:
+                    await composio.delete_session(session_id)
             if used_tools:
                 memory_to_save = None
-            return _text_stream(answer, warning, memory_to_save=memory_to_save, credentials=credentials)
+            return _text_stream(
+                answer, warning, memory_to_save=memory_to_save, credentials=credentials,
+                quiz_actions=quiz_actions,
+            )
 
     if body.provider in ("openai", "openrouter", "custom", "anthropic"):
         if body.provider == "anthropic":
@@ -558,17 +615,21 @@ async def chat(
 
         return StreamingResponse(provider_events(), media_type="text/event-stream")
 
-    if tools and session_id:
+    if tools:
         try:
-            answer, used_tools = await _answer_with_tools(
+            answer, used_tools, quiz_actions = await _answer_with_tools(
                 contents, system, session_id, tools, body.effort, body.model, use_web_search,
-                credentials.api_key,
+                credentials.api_key, request.headers.get("authorization"),
             )
         finally:
-            await composio.delete_session(session_id)
+            if session_id:
+                await composio.delete_session(session_id)
         if used_tools:
             memory_to_save = None
-        return _text_stream(answer, warning, memory_to_save=memory_to_save, credentials=credentials)
+        return _text_stream(
+            answer, warning, memory_to_save=memory_to_save, credentials=credentials,
+            quiz_actions=quiz_actions,
+        )
 
     # Waits for the first chunk, so model fallback and a proper HTTP error are still possible here.
     config = types.GenerateContentConfig(system_instruction=system)
