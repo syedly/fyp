@@ -1,6 +1,7 @@
 """Mem0 extraction and Mongo memory operations stay scoped to the authenticated user."""
 import asyncio
 import hashlib
+from types import SimpleNamespace
 
 from app.services import memories
 
@@ -84,10 +85,17 @@ def install_fakes(monkeypatch, rows=None):
     collection = FakeCollection(rows)
     memory = FakeMemory()
     monkeypatch.setattr(memories, "_get_collection", lambda: collection)
-    monkeypatch.setattr(memories, "_get_memory", lambda: memory)
-    monkeypatch.setattr(memories, "_memory", memory)
-    monkeypatch.setattr(memories, "_hydrated_users", set())
+    monkeypatch.setattr(memories, "_get_memory", lambda *_args: memory)
     return collection, memory
+
+
+def credentials():
+    return SimpleNamespace(
+        provider="gemini",
+        api_key="test-key",
+        model="test-model",
+        base_url=None,
+    )
 
 
 def test_search_uses_user_scoped_mongo_vectors(monkeypatch):
@@ -97,10 +105,21 @@ def test_search_uses_user_scoped_mongo_vectors(monkeypatch):
         {"_id": "unrelated", "user_id": "student-1", "memory": "Unrelated", "embedding": [0.0, 1.0]},
     ])
 
-    result = asyncio.run(memories.search_memories("student-1", "study preference"))
+    result = asyncio.run(memories.search_memories("student-1", "study preference", credentials()))
 
     assert [row["id"] for row in result] == ["own"]
     assert collection.calls[0] == ("find", {"user_id": "student-1"})
+
+
+def test_search_reembeds_legacy_vectors_to_the_local_dimension(monkeypatch):
+    collection, _ = install_fakes(monkeypatch, [
+        {"_id": "legacy", "user_id": "student-1", "memory": "Own memory", "embedding": [1.0, 0.0, 0.0]},
+    ])
+
+    result = asyncio.run(memories.search_memories("student-1", "study preference", credentials()))
+
+    assert [row["id"] for row in result] == ["legacy"]
+    assert collection.rows[0]["embedding"] == [1.0, 0.0]
 
 
 def test_list_and_delete_are_scoped_by_user(monkeypatch):
@@ -122,7 +141,9 @@ def test_list_and_delete_are_scoped_by_user(monkeypatch):
 def test_mem0_extraction_persists_memory_and_embedding_to_mongodb(monkeypatch):
     collection, memory = install_fakes(monkeypatch)
 
-    asyncio.run(memories.remember_conversation("student-1", "I like diagrams.", "I'll use diagrams."))
+    asyncio.run(memories.remember_conversation(
+        "student-1", "I like diagrams.", "I'll use diagrams.", credentials(),
+    ))
 
     assert memory.add_calls[0][1:] == ("student-1", {"source": "edupulse-chat"})
     assert len(collection.rows) == 1
