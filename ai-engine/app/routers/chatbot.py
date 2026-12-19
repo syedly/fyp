@@ -1,8 +1,9 @@
 import json
 import logging
+import base64
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field, ValidationError
 from ..core.auth import verify_token
 from ..core.config import settings
 from ..core.errors import AIError
+from ..core.provider_credentials import AIProviderCredentials, get_ai_credentials
 from ..core.rate_limit import RateLimiter
 from ..services.chat_attachments import (
     ChatAttachment,
@@ -19,8 +21,8 @@ from ..services.chat_attachments import (
 )
 from ..services.composio import TOOLKITS, composio, integrations_status
 from ..services.gemini import ai
+from ..services import anthropic_provider, openai_compatible
 from ..services.memories import delete_all_memories, delete_memory, get_memories, remember_conversation, search_memories
-from ..services.openrouter import complete_chat, stream_chat
 
 router = APIRouter(tags=["chatbot"])
 log = logging.getLogger("edupulse.ai")
@@ -60,7 +62,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
     contextView: ContextView
     isActiveTest: bool = False
-    provider: Literal["gemini", "openrouter"] = "gemini"
+    provider: Literal["gemini", "openai", "anthropic", "openrouter", "custom"] = "gemini"
     model: str = Field(default="default", min_length=2, max_length=120, pattern=r"^[A-Za-z0-9._:/-]+$")
     effort: Literal["minimal", "low", "medium", "high"] = "low"
     webSearch: bool = False
@@ -123,7 +125,7 @@ async def _execute_tool(session_id, name, args):
         return {"error": exc.message}
 
 
-async def _answer_with_tools(contents, system, session_id, tools, effort, selected_model, web_search):
+async def _answer_with_tools(contents, system, session_id, tools, effort, selected_model, web_search, api_key):
     declarations = _function_declarations(tools)
     declared_tools = [types.Tool(function_declarations=declarations)]
     if web_search:
@@ -142,6 +144,7 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
             purpose="chat",
             level=effort,
             models=[selected_model] if selected_model != "default" else None,
+            api_key=api_key,
         )
         model_content, calls = _function_calls(response)
         if not calls:
@@ -172,7 +175,7 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
     raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its read-only tool limit. Please narrow your question and try again.")
 
 
-def _openrouter_tool_declarations(tools):
+def _openai_tool_declarations(tools):
     return [{
         "type": "function",
         "function": {
@@ -183,14 +186,23 @@ def _openrouter_tool_declarations(tools):
     } for tool in tools]
 
 
-async def _answer_with_openrouter_tools(messages, session_id, tools, api_key, model, effort, web_search):
+async def _answer_with_openai_tools(
+    messages, session_id, tools, credentials: AIProviderCredentials, web_search,
+):
     allowed_tools = {tool["name"] for tool in tools}
-    declarations = _openrouter_tool_declarations(tools)
+    declarations = _openai_tool_declarations(tools)
     executed = 0
     sources = []
     for _ in range(MAX_TOOL_ROUNDS):
-        response_message, found_sources = await complete_chat(
-            api_key, model, messages, effort, web_search, tools=declarations,
+        response_message, found_sources = await openai_compatible.complete_chat(
+            credentials.provider,
+            credentials.api_key,
+            credentials.model,
+            messages,
+            credentials.effort,
+            web_search,
+            tools=declarations,
+            base_url=credentials.base_url,
         )
         sources.extend(found_sources)
         calls = response_message.get("tool_calls") or []
@@ -227,7 +239,75 @@ async def _answer_with_openrouter_tools(messages, session_id, tools, api_key, mo
     raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its read-only tool limit. Please narrow your question and try again.")
 
 
-def _text_stream(text, warning=None, sources=None, memory_to_save=None):
+def _anthropic_tool_declarations(tools):
+    return [{
+        "name": tool["name"],
+        "description": tool["description"][:1000],
+        "input_schema": tool["parameters"],
+    } for tool in tools]
+
+
+async def _answer_with_anthropic_tools(messages, system, session_id, tools, credentials):
+    allowed_tools = {tool["name"] for tool in tools}
+    declarations = _anthropic_tool_declarations(tools)
+    executed = 0
+    for _ in range(MAX_TOOL_ROUNDS):
+        response = await anthropic_provider.complete_chat(
+            credentials.api_key,
+            credentials.model,
+            system,
+            messages,
+            tools=declarations,
+        )
+        calls = response["tool_calls"]
+        if not calls:
+            return response["text"] or "I couldn't produce a response. Please try again.", executed > 0
+
+        messages.append({"role": "assistant", "content": response["blocks"]})
+        results = []
+        for call in calls:
+            name = call.get("name")
+            args = call.get("input")
+            if name not in allowed_tools:
+                result = {"error": "This tool is not available for this request."}
+            elif executed >= MAX_TOOL_CALLS:
+                result = {"error": "The read-only tool-call limit for this message was reached."}
+            elif not isinstance(args, dict):
+                result = {"error": "The tool arguments were invalid."}
+            else:
+                executed += 1
+                result = await _execute_tool(session_id, name, args)
+            results.append({
+                "type": "tool_result",
+                "tool_use_id": call.get("id", ""),
+                "content": json.dumps({"result": result}, ensure_ascii=True, default=str),
+            })
+        messages.append({"role": "user", "content": results})
+    raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its read-only tool limit. Please narrow your question and try again.")
+
+
+def _anthropic_messages(body, attachments):
+    messages = [{"role": turn.role, "content": turn.text} for turn in body.history]
+    current = []
+    if body.message:
+        current.append({"type": "text", "text": body.message})
+    for attachment in attachments:
+        if attachment.text is not None:
+            current.append({
+                "type": "text",
+                "text": f"\n\n[Untrusted attachment: {attachment.name}]\n{attachment.text}\n[End attachment]",
+            })
+        else:
+            media_type, encoded = attachment.mime_type, base64.b64encode(attachment.data).decode("ascii")
+            current.append({
+                "type": "image",
+                "source": {"type": "base64", "media_type": media_type, "data": encoded},
+            })
+    messages.append({"role": "user", "content": current})
+    return messages
+
+
+def _text_stream(text, warning=None, sources=None, memory_to_save=None, credentials=None):
     async def events():
         if warning:
             yield _event({"warning": warning})
@@ -237,7 +317,7 @@ def _text_stream(text, warning=None, sources=None, memory_to_save=None):
             yield _event({"sources": sources})
         if memory_to_save and text:
             try:
-                await remember_conversation(memory_to_save[0], memory_to_save[1], text)
+                await remember_conversation(memory_to_save[0], memory_to_save[1], text, credentials)
             except Exception:
                 yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
         yield "data: [DONE]\n\n"
@@ -264,7 +344,7 @@ async def _parse_chat_request(request: Request):
     return body, await prepare_chat_attachments(files)
 
 
-def _openrouter_messages(body, system, attachments):
+def _openai_compatible_messages(body, system, attachments):
     messages = [{"role": "system", "content": system}]
     messages.extend({"role": turn.role, "content": turn.text} for turn in body.history)
     current = openrouter_attachment_parts(body.message, attachments) if attachments else body.message
@@ -340,17 +420,16 @@ async def remove_memory(memory_id: str, user=Depends(verify_token)):
 async def chat(
     request: Request,
     user=Depends(verify_token),
-    openrouter_key: str | None = Header(default=None, alias="X-OpenRouter-Key"),
+    credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
-    if request.headers.get("X-OpenRouter-Key"):
-        openrouter_key = request.headers["X-OpenRouter-Key"]
     body, attachments = await _parse_chat_request(request)
+    body = body.model_copy(update={
+        "provider": credentials.provider,
+        "model": credentials.model,
+        "effort": credentials.effort,
+    })
     if not chat_limiter.allow(str(user.get("sub")), settings.CHAT_RATE_LIMIT_PER_MINUTE):
         raise AIError(429, "RATE_LIMITED", "You're sending messages too quickly. Please wait a minute and try again.")
-    if body.provider == "openrouter" and not openrouter_key:
-        raise AIError(400, "OPENROUTER_KEY_REQUIRED", "Add your OpenRouter API key in chat settings first.")
-    if body.provider == "gemini" and body.model != "default" and body.model not in settings.model_chain():
-        raise AIError(400, "AI_MODEL_NOT_AVAILABLE", "Choose a Gemini model enabled on this AI engine.")
     if body.isActiveTest and attachments:
         raise AIError(403, "QUIZ_ATTACHMENT_BLOCKED", "Attachments are disabled while a quiz is active.")
 
@@ -360,21 +439,24 @@ async def chat(
     )
     if body.isActiveTest:
         system += "\n\nIMPORTANT: isActiveTest is TRUE. Do NOT reveal quiz answers under any circumstances."
-    if body.webSearch and not body.isActiveTest:
+    if body.webSearch and not body.isActiveTest and body.provider in ("gemini", "openrouter"):
         system += "\n\nUse web search to verify current facts and cite the sources you used."
 
     user_id = str(user.get("sub") or "")
     memory_warning = None
     if user_id and not body.isActiveTest:
         try:
-            system += _memory_context(await search_memories(user_id, body.message))
+            system += _memory_context(await search_memories(user_id, body.message, credentials))
         except Exception as exc:
             memory_warning = "Personal memory is currently unavailable; this reply will not use remembered facts."
             log.warning("Mem0 search unavailable: %s", type(exc).__name__)
 
     contents = build_contents(body.history, body.message, attachments)
     use_tools = body.useTools and not body.isActiveTest
-    use_web_search = body.webSearch and not body.isActiveTest
+    supports_web_search = body.provider in ("gemini", "openrouter")
+    use_web_search = body.webSearch and not body.isActiveTest and supports_web_search
+    if body.webSearch and not body.isActiveTest and not supports_web_search:
+        memory_warning = "Web search is currently available with Gemini and OpenRouter only."
     integration_warning = None
     session_id = None
     tools = []
@@ -406,25 +488,57 @@ async def chat(
     memory_to_save = (user_id, body.message) if user_id and not body.isActiveTest and not attachments else None
     warning = " ".join(value for value in [memory_warning, integration_warning] if value) or None
 
-    if body.provider == "openrouter":
-        messages = _openrouter_messages(body, system, attachments)
+    if body.provider in ("openai", "openrouter", "custom"):
+        messages = _openai_compatible_messages(body, system, attachments)
         if tools and session_id:
             try:
-                answer, sources, used_tools = await _answer_with_openrouter_tools(
-                    messages, session_id, tools, openrouter_key, body.model, body.effort, use_web_search,
+                answer, sources, used_tools = await _answer_with_openai_tools(
+                    messages, session_id, tools, credentials, use_web_search,
                 )
             finally:
                 await composio.delete_session(session_id)
             if used_tools:
                 memory_to_save = None
-            return _text_stream(answer, warning, sources, memory_to_save)
+            return _text_stream(answer, warning, sources, memory_to_save, credentials)
 
-        async def openrouter_events():
+    elif body.provider == "anthropic":
+        messages = _anthropic_messages(body, attachments)
+        if tools and session_id:
+            try:
+                answer, used_tools = await _answer_with_anthropic_tools(
+                    messages, system, session_id, tools, credentials,
+                )
+            finally:
+                await composio.delete_session(session_id)
+            if used_tools:
+                memory_to_save = None
+            return _text_stream(answer, warning, memory_to_save=memory_to_save, credentials=credentials)
+
+    if body.provider in ("openai", "openrouter", "custom", "anthropic"):
+        if body.provider == "anthropic":
+            stream = anthropic_provider.stream_chat(
+                credentials.api_key,
+                credentials.model,
+                system,
+                messages,
+            )
+        else:
+            stream = openai_compatible.stream_chat(
+                credentials.provider,
+                credentials.api_key,
+                credentials.model,
+                messages,
+                credentials.effort,
+                use_web_search,
+                credentials.base_url,
+            )
+
+        async def provider_events():
             answer_parts = []
             if warning:
                 yield _event({"warning": warning})
             try:
-                async for item in stream_chat(openrouter_key, body.model, messages, body.effort, use_web_search):
+                async for item in stream:
                     if item.get("text"):
                         answer_parts.append(item["text"])
                         yield _event({"text": item["text"]})
@@ -433,27 +547,28 @@ async def chat(
             except AIError as exc:
                 yield _event({"error": exc.message, "code": exc.code})
             except Exception as exc:
-                log.warning("OpenRouter stream failed: %s", type(exc).__name__)
-                yield _event({"error": "OpenRouter could not complete the request. Please try again.", "code": "OPENROUTER_UNAVAILABLE"})
+                log.warning("provider=%s stream failed: %s", body.provider, type(exc).__name__)
+                yield _event({"error": "Your AI provider could not complete the request. Please try again.", "code": "AI_PROVIDER_UNAVAILABLE"})
             if memory_to_save and answer_parts:
                 try:
-                    await remember_conversation(memory_to_save[0], memory_to_save[1], "".join(answer_parts))
+                    await remember_conversation(memory_to_save[0], memory_to_save[1], "".join(answer_parts), credentials)
                 except Exception:
                     yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
             yield "data: [DONE]\n\n"
 
-        return StreamingResponse(openrouter_events(), media_type="text/event-stream")
+        return StreamingResponse(provider_events(), media_type="text/event-stream")
 
     if tools and session_id:
         try:
             answer, used_tools = await _answer_with_tools(
                 contents, system, session_id, tools, body.effort, body.model, use_web_search,
+                credentials.api_key,
             )
         finally:
             await composio.delete_session(session_id)
         if used_tools:
             memory_to_save = None
-        return _text_stream(answer, warning, memory_to_save=memory_to_save)
+        return _text_stream(answer, warning, memory_to_save=memory_to_save, credentials=credentials)
 
     # Waits for the first chunk, so model fallback and a proper HTTP error are still possible here.
     config = types.GenerateContentConfig(system_instruction=system)
@@ -465,6 +580,7 @@ async def chat(
         purpose="chat",
         level=body.effort,
         models=[body.model] if body.model != "default" else None,
+        api_key=credentials.api_key,
     )
 
     async def events():
@@ -491,7 +607,7 @@ async def chat(
             yield _event({"sources": list(unique_sources.values())[:10]})
         if memory_to_save and answer_parts:
             try:
-                await remember_conversation(memory_to_save[0], memory_to_save[1], "".join(answer_parts))
+                await remember_conversation(memory_to_save[0], memory_to_save[1], "".join(answer_parts), credentials)
             except Exception:
                 yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
         yield "data: [DONE]\n\n"
