@@ -1,28 +1,18 @@
 const axios = require('axios');
 const AIProfile = require('../models/AIProfile');
-const { encryptSecret, decryptSecret } = require('../services/secretEncryption');
+const { encryptSecret } = require('../services/secretEncryption');
 const { AI_ENGINE_URL, toAiError } = require('../services/aiEngineClient');
-
-const DEFAULT_PROFILE = { provider: 'gemini', model: 'default', effort: 'low' };
-const DEFAULT_OPENROUTER_MODEL = 'openai/gpt-4o-mini';
-const ENCRYPTED_KEY_FIELDS = '+openRouterKeyEncrypted.ciphertext +openRouterKeyEncrypted.iv +openRouterKeyEncrypted.authTag';
-
-function profileDto(profile, keyConfigured) {
-  const provider = profile?.provider || DEFAULT_PROFILE.provider;
-  return {
-    provider,
-    model: profile?.model && profile.model !== 'default'
-      ? profile.model
-      : (provider === 'openrouter' ? DEFAULT_OPENROUTER_MODEL : DEFAULT_PROFILE.model),
-    effort: profile?.effort || DEFAULT_PROFILE.effort,
-    openRouterKeyConfigured: keyConfigured ?? !!profile?.openRouterKeyEncrypted?.ciphertext,
-  };
-}
+const {
+  DEFAULTS,
+  KEY_SELECT,
+  profileDto,
+  loadUserAISettings,
+} = require('../services/userAIProfile');
 
 async function getProfile(req, res, next) {
   try {
     const profile = await AIProfile.findOne({ userId: req.user.sub })
-      .select(ENCRYPTED_KEY_FIELDS);
+      .select(KEY_SELECT);
     res.json(profileDto(profile));
   } catch (err) { next(err); }
 }
@@ -30,18 +20,49 @@ async function getProfile(req, res, next) {
 async function updateProfile(req, res, next) {
   try {
     const updates = {};
-    for (const field of ['provider', 'model', 'effort']) {
+    for (const field of ['provider', 'model', 'effort', 'customBaseUrl']) {
       if (req.body[field] !== undefined) updates[field] = req.body[field];
     }
     if (updates.provider && !updates.model) {
-      updates.model = updates.provider === 'openrouter' ? DEFAULT_OPENROUTER_MODEL : DEFAULT_PROFILE.model;
+      updates.model = DEFAULTS[updates.provider] || 'default';
     }
     if (Object.keys(updates).length) updates.updatedAt = new Date();
     const profile = await AIProfile.findOneAndUpdate(
       { userId: req.user.sub },
       { $set: updates, $setOnInsert: { userId: req.user.sub } },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
-    ).select(ENCRYPTED_KEY_FIELDS);
+    ).select(KEY_SELECT);
+    res.json(profileDto(profile));
+  } catch (err) { next(err); }
+}
+
+async function saveProviderKey(req, res, next) {
+  try {
+    const { provider } = req.params;
+    const encrypted = encryptSecret(req.body.apiKey);
+    const updatePath = `providerKeys.${provider}`;
+    const profile = await AIProfile.findOneAndUpdate(
+      { userId: req.user.sub },
+      {
+        $set: { [updatePath]: encrypted, updatedAt: new Date() },
+        $setOnInsert: { userId: req.user.sub },
+      },
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+    ).select(KEY_SELECT);
+    res.json(profileDto(profile));
+  } catch (err) { next(err); }
+}
+
+async function removeProviderKey(req, res, next) {
+  try {
+    const { provider } = req.params;
+    const unset = { [`providerKeys.${provider}`]: 1 };
+    if (provider === 'openrouter') unset.openRouterKeyEncrypted = 1;
+    const profile = await AIProfile.findOneAndUpdate(
+      { userId: req.user.sub },
+      { $unset: unset, $set: { updatedAt: new Date() } },
+      { new: true },
+    ).select(KEY_SELECT);
     res.json(profileDto(profile));
   } catch (err) { next(err); }
 }
@@ -51,22 +72,19 @@ async function saveOpenRouterKey(req, res, next) {
     const encrypted = encryptSecret(req.body.apiKey);
     const profile = await AIProfile.findOneAndUpdate(
       { userId: req.user.sub },
-      { $set: { openRouterKeyEncrypted: encrypted, updatedAt: new Date() }, $setOnInsert: { userId: req.user.sub } },
+      {
+        $set: { openRouterKeyEncrypted: encrypted, updatedAt: new Date() },
+        $setOnInsert: { userId: req.user.sub },
+      },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
-    );
-    res.json(profileDto(profile, true));
+    ).select(KEY_SELECT);
+    res.json(profileDto(profile));
   } catch (err) { next(err); }
 }
 
-async function removeOpenRouterKey(req, res, next) {
-  try {
-    const profile = await AIProfile.findOneAndUpdate(
-      { userId: req.user.sub },
-      { $unset: { openRouterKeyEncrypted: 1 }, $set: { updatedAt: new Date() } },
-      { new: true },
-    );
-    res.json(profileDto(profile, false));
-  } catch (err) { next(err); }
+function removeOpenRouterKey(req, res, next) {
+  req.params.provider = 'openrouter';
+  return removeProviderKey(req, res, next);
 }
 
 function chatPayload(req) {
@@ -91,28 +109,22 @@ async function proxyChat(req, res, next) {
     if (fileBytes > 20 * 1024 * 1024) {
       return res.status(413).json({ error: 'All attachments together must be 20 MB or smaller.', code: 'ATTACHMENTS_TOO_LARGE' });
     }
-    const profile = await AIProfile.findOne({ userId: req.user.sub })
-      .select(ENCRYPTED_KEY_FIELDS);
-    const provider = profile?.provider || DEFAULT_PROFILE.provider;
-    let openRouterKey;
-    if (provider === 'openrouter') {
-      if (!profile?.openRouterKeyEncrypted?.ciphertext) {
-        return res.status(400).json({ error: 'Add your OpenRouter API key in chat settings first.', code: 'OPENROUTER_KEY_REQUIRED' });
-      }
-      openRouterKey = decryptSecret(profile.openRouterKeyEncrypted);
-    }
+    const aiSettings = await loadUserAISettings(req.user.sub);
+    const { provider, model, effort, apiKey, baseUrl } = aiSettings;
 
     const payload = {
       ...chatPayload(req),
       provider,
-      model: profile?.model && profile.model !== 'default'
-        ? profile.model
-        : (provider === 'openrouter' ? DEFAULT_OPENROUTER_MODEL : DEFAULT_PROFILE.model),
-      effort: profile?.effort || DEFAULT_PROFILE.effort,
+      model,
+      effort,
     };
     const headers = {
       Authorization: req.headers.authorization,
-      ...(openRouterKey ? { 'X-OpenRouter-Key': openRouterKey } : {}),
+      'X-AI-Provider': provider,
+      'X-AI-API-Key': apiKey,
+      'X-AI-Model': model,
+      'X-AI-Effort': effort,
+      ...(baseUrl ? { 'X-AI-Base-URL': baseUrl } : {}),
     };
     let upstreamBody = payload;
     if (req.files?.length) {
@@ -191,4 +203,16 @@ async function deleteAllMemories(req, res, next) {
   } catch (err) { next(toAiError(err)); }
 }
 
-module.exports = { getProfile, updateProfile, saveOpenRouterKey, removeOpenRouterKey, proxyChat, chatOptions, listMemories, deleteMemory, deleteAllMemories };
+module.exports = {
+  getProfile,
+  updateProfile,
+  saveProviderKey,
+  removeProviderKey,
+  saveOpenRouterKey,
+  removeOpenRouterKey,
+  proxyChat,
+  chatOptions,
+  listMemories,
+  deleteMemory,
+  deleteAllMemories,
+};
