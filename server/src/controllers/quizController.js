@@ -105,7 +105,7 @@ async function generateQuizFromAI(req, res, next) {
     if (sourceType === 'prompt') aiBody.prompt = input;
 
     const accessToken = req.headers.authorization?.split(' ')[1];
-    const aiResult = await generateQuiz({ sourceType, accessToken, body: aiBody, file: req.file });
+    const aiResult = await generateQuiz({ sourceType, accessToken, userId: req.user.sub, body: aiBody, file: req.file });
 
     const quiz = await Quiz.create({
       title: aiResult.quizTitle,
