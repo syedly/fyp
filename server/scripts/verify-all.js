@@ -177,6 +177,50 @@ async function runChecks() {
     return pass(s.status === 200 && s.data.course.enrolledStudents === undefined && o.status === 403 && t2.status === 403 && bad.status === 400 && unknown.status === 404,
       `enrolled ${s.status}, outsider ${o.status}, other teacher ${t2.status}, bad id ${bad.status}, unknown ${unknown.status}`);
   });
+  await check('assignments: teacher creates; only course members can list and open details', async () => {
+    const created = await call('POST', `/courses/${ctx.free}/assignments`, ctx.teacher, {
+      title: 'Verify assignment',
+      instructions: 'Submit a short written response for this test.',
+    });
+    ctx.assignment = created.data.assignment?._id;
+    const second = await call('POST', `/courses/${ctx.free}/assignments`, ctx.teacher2, {
+      title: 'Not allowed',
+      instructions: 'This must not be created.',
+    });
+    const list = await call('GET', `/courses/${ctx.free}/assignments`, ctx.s1);
+    const outsider = await call('GET', `/courses/${ctx.free}/assignments`, ctx.outsider);
+    const detail = await call('GET', `/assignments/${ctx.assignment}`, ctx.s1);
+    const privateDetail = await call('GET', `/assignments/${ctx.assignment}`, ctx.outsider);
+    return pass(created.status === 201 && second.status === 403 && list.status === 200
+      && list.data.assignments.some((item) => item._id === ctx.assignment) && outsider.status === 403
+      && detail.status === 200 && privateDetail.status === 403,
+      `create ${created.status}, other teacher ${second.status}, enrolled list/detail ${list.status}/${detail.status}, outsider ${outsider.status}/${privateDetail.status}`);
+  });
+  await check('assignments: student submits text; teacher sees submissions; review is teacher-only and assignment-scoped', async () => {
+    const text = 'The quick brown fox jumps over the lazy dog while students carefully review this paragraph and discuss each important detail in class today.';
+    const first = await call('POST', `/assignments/${ctx.assignment}/submissions`, ctx.s1, { content: text });
+    const second = await call('POST', `/assignments/${ctx.assignment}/submissions`, ctx.s2, { content: text });
+    const otherAssignment = await call('POST', `/courses/${ctx.free}/assignments`, ctx.teacher, {
+      title: 'Another verify assignment',
+      instructions: 'This is a separate assignment for scope testing.',
+    });
+    const outsideScope = await call('POST', `/assignments/${otherAssignment.data.assignment?._id}/submissions`, ctx.s2, { content: text });
+    const own = await call('GET', `/assignments/${ctx.assignment}`, ctx.s1);
+    const teacherView = await call('GET', `/assignments/${ctx.assignment}`, ctx.teacher);
+    const otherTeacher = await call('GET', `/assignments/${ctx.assignment}`, ctx.teacher2);
+    const studentReview = await call('POST', `/assignments/${ctx.assignment}/submissions/${first.data.submission?._id}/review`, ctx.s1);
+    const forbiddenReview = await call('POST', `/assignments/${ctx.assignment}/submissions/${first.data.submission?._id}/review`, ctx.teacher2);
+    const review = await call('POST', `/assignments/${ctx.assignment}/submissions/${first.data.submission?._id}/review`, ctx.teacher, undefined, { timeoutMs: 300000 });
+    const reviewed = review.data.submission;
+    const redacted = own.data.submission && !('aiReview' in own.data.submission) && !('similarityReview' in own.data.submission);
+    return pass(first.status === 201 && second.status === 201 && outsideScope.status === 201
+      && own.status === 200 && redacted && teacherView.status === 200 && teacherView.data.submissions.length === 2
+      && otherTeacher.status === 403 && studentReview.status === 403 && forbiddenReview.status === 403
+      && review.status === 200 && reviewed?.similarityReview?.comparedCount === 1
+      && reviewed.similarityReview.overlapPercent === 100
+      && ['complete', 'unavailable'].includes(reviewed.aiReview?.status),
+      `submit ${first.status}/${second.status}, other assignment ${outsideScope.status}, reports hidden ${redacted}, teacher submissions ${teacherView.data.submissions?.length}, non-owner ${otherTeacher.status}, student/other-teacher review ${studentReview.status}/${forbiddenReview.status}, review ${review.status} (compared ${reviewed?.similarityReview?.comparedCount}, overlap ${reviewed?.similarityReview?.overlapPercent}%, AI ${reviewed?.aiReview?.status})`);
+  });
   await check('mass assignment: PATCH course ignores teacherId / enrolledStudents', async () => {
     const r = await call('PATCH', `/courses/${ctx.free}`, ctx.teacher, { description: 'updated', teacherId: new mongoose.Types.ObjectId().toString(), enrolledStudents: [] });
     const owner = await call('GET', `/courses/${ctx.free}`, ctx.teacher);
