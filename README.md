@@ -132,6 +132,8 @@ macOS/Linux: `openssl rand -hex 32`
 |---|---|---|
 | `JWT_SECRET` | **Exactly the same value as in `server/.env`** | `replace_with_a_long_random_string_min_32_chars` |
 | `GEMINI_API_KEY` | Your Gemini API key | `PLACEHOLDER_REPLACE_WITH_REAL_KEY` |
+| `COMPOSIO_API_KEY` | Optional Composio project key for per-user Gmail, Drive and Sheets connections | `PLACEHOLDER_REPLACE_WITH_COMPOSIO_PROJECT_KEY` |
+| `CLIENT_URL` | Client URL used as the OAuth callback after connecting an app | `http://localhost:5173` |
 | `GEMINI_MODELS` | Model fallback chain, tried in order. On the free tier each model has its own rate limit, so lighter models go first | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash` |
 | `GEMINI_MODEL` | Older single-model setting, only used when `GEMINI_MODELS` is empty | `gemini-3.5-flash-lite` |
 | `GEMINI_THINKING_LEVEL` / `GEMINI_CHAT_THINKING_LEVEL` | Thinking level for quizzes / for the chatbot (lower is faster); unsupported levels are raised automatically | `minimal` / `low` |
@@ -141,6 +143,17 @@ macOS/Linux: `openssl rand -hex 32`
 | `CHUNK_TOKEN_THRESHOLD` / `CHUNK_SIZE_TOKENS` / `CHUNK_OVERLAP_TOKENS` | Only inputs longer than the threshold are split and summarised first | `100000` / `50000` / `500` |
 | `CORS_ORIGINS` | Browser origins allowed to call the AI engine (the chatbot), comma-separated | `http://localhost:5173` |
 | `CHAT_RATE_LIMIT_PER_MINUTE` | Chatbot messages per user per minute | `20` |
+
+### Composio connected apps
+
+To let the assistant search a user's Gmail, Google Drive, or Google Sheets:
+
+1. Create a Composio project and copy its project API key.
+2. Put the key in `ai-engine/.env` as `COMPOSIO_API_KEY=...`. Do not put it in `client/.env`, a `VITE_` variable, or a committed file.
+3. Restart the AI engine, sign in, and open **Connected apps** from the dashboard or the chat window. Each user connects their own Google account there.
+4. Ask the assistant about that connected account in chat.
+
+The app uses Composio-managed OAuth and keeps the Composio key and provider credentials on the AI backend. Chat sessions are scoped to the signed-in user and only enable read-only tools. When asked about connected data, matching results are sent to Gemini to answer; users see this disclosure on the Connected apps screen. No email sending or file editing actions are enabled.
 
 ### `client/.env`
 
