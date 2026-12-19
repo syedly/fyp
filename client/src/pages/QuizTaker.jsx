@@ -121,7 +121,7 @@ export default function QuizTaker() {
   const q = quiz.questions[current];
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="min-h-screen bg-gray-50" data-active-quiz={!submitted && !alreadySubmitted ? 'true' : undefined}>
       {toast && (
         <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-yellow-500 text-white px-6 py-3 rounded-lg shadow-lg z-50">
           {toast}
