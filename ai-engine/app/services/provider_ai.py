@@ -29,15 +29,13 @@ async def generate_text(
                 response_mime_type="application/json",
                 response_schema=response_schema,
             )
-        selected_model = model
-        if selected_model == "default":
-            selected_model = settings_default_gemini_model()
+        models = settings.model_chain() if model == "default" else [model]
         response, used_model = await ai.generate(
             prompt,
             config=config,
             purpose=purpose,
             level=effort,
-            models=[selected_model],
+            models=models,
             api_key=api_key,
         )
         return response.text or "", used_model
@@ -65,10 +63,6 @@ async def generate_text(
         return response["text"], model
 
     raise AIError(400, "AI_PROVIDER_UNSUPPORTED", "Choose a supported AI provider in AI settings.")
-
-
-def settings_default_gemini_model() -> str:
-    return settings.model_chain()[0]
 
 
 def _text_content(content):
