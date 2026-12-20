@@ -1,4 +1,5 @@
 import asyncio
+import json
 
 import numpy as np
 import pytest
@@ -27,6 +28,124 @@ def test_openai_compatible_request_only_sends_reasoning_effort_to_supported_mode
     assert ordinary["max_tokens"] == 2048
     assert reasoning["reasoning_effort"] == "high"
     assert reasoning["max_completion_tokens"] == 2048
+
+
+def test_openai_compatible_stream_yields_text_and_reassembles_tool_call_arguments(monkeypatch):
+    observed = {}
+
+    class FakeResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def aiter_lines(self):
+            for payload in [
+                {"choices": [{"delta": {"content": "Checking "}}]},
+                {"choices": [{"delta": {"tool_calls": [{
+                    "index": 0,
+                    "id": "call_1",
+                    "function": {"name": "get_my_learning_data", "arguments": '{"category":'},
+                }]}}]},
+                {"choices": [{"delta": {"tool_calls": [{
+                    "index": 0,
+                    "function": {"arguments": '"courses"}'},
+                }]}}]},
+                "[DONE]",
+            ]:
+                yield "data: " + (payload if isinstance(payload, str) else json.dumps(payload))
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        def stream(self, method, endpoint, headers, json):
+            observed.update(method=method, endpoint=endpoint, body=json)
+            return FakeResponse()
+
+    monkeypatch.setattr(openai_compatible.httpx, "AsyncClient", FakeClient)
+    tools = [{"type": "function", "function": {"name": "get_my_learning_data"}}]
+
+    async def collect():
+        return [item async for item in openai_compatible.stream_chat(
+            "openai", "key", "gpt-4o-mini", [], "low", tools=tools,
+        )]
+
+    events = asyncio.run(collect())
+    assert events[0] == {"text": "Checking "}
+    assert events[1]["tool_calls"][0]["id"] == "call_1"
+    assert events[1]["tool_calls"][0]["function"] == {
+        "name": "get_my_learning_data",
+        "arguments": '{"category":"courses"}',
+    }
+    assert observed["body"]["stream"] is True
+    assert observed["body"]["tools"] == tools
+
+
+def test_anthropic_stream_yields_tool_use_after_reassembling_json(monkeypatch):
+    from app.services import anthropic_provider
+
+    class FakeResponse:
+        status_code = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def aiter_lines(self):
+            events = [
+                {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Checking "}},
+                {"type": "content_block_start", "index": 1, "content_block": {
+                    "type": "tool_use", "id": "tool_1", "name": "get_my_learning_data", "input": {},
+                }},
+                {"type": "content_block_delta", "index": 1, "delta": {
+                    "type": "input_json_delta", "partial_json": '{"category":',
+                }},
+                {"type": "content_block_delta", "index": 1, "delta": {
+                    "type": "input_json_delta", "partial_json": '"courses"}',
+                }},
+            ]
+            for event in events:
+                yield "data: " + json.dumps(event)
+
+    class FakeClient:
+        def __init__(self, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        def stream(self, method, endpoint, headers, json):
+            return FakeResponse()
+
+    monkeypatch.setattr(anthropic_provider.httpx, "AsyncClient", FakeClient)
+
+    async def collect():
+        return [item async for item in anthropic_provider.stream_chat(
+            "key", "claude-model", "system", [], tools=[{"name": "get_my_learning_data"}],
+        )]
+
+    events = asyncio.run(collect())
+    assert events[0] == {"text": "Checking "}
+    assert events[1]["tool_calls"] == [{
+        "id": "tool_1",
+        "name": "get_my_learning_data",
+        "input": {"category": "courses"},
+    }]
 
 
 def test_custom_provider_generation_uses_the_user_key_model_and_base_url(monkeypatch):
