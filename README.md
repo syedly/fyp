@@ -27,6 +27,8 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - AI Skills page: enable built-in quiz, personal learning-data, study-plan, and lesson-plan skills; create private custom instructions in the page or ask the assistant to save a custom skill in chat.
 - Tool-assisted chat streams the answer and shows brief activity labels while using skills or connected apps. Gemini may also provide a collapsible provider-generated thought summary; availability depends on the selected model.
 - Private chat threads are saved to your account and the most recent conversation reopens automatically; use **Chat history** to switch conversations or **New chat** to start a fresh one.
+- Long chats keep a rolling 400,000-token context: older messages are compacted into a private summary without removing the original transcript. The composer context ring shows usage and offers manual compaction.
+- Durable learning preferences, goals, and topic strengths or weaknesses are saved privately from chat and quiz results, then used to personalize later replies.
 - Bring Your Own Key (BYOK) for Gemini, OpenAI, Anthropic, OpenRouter, or a custom OpenAI-compatible provider. Keys are encrypted per user; users can select a model and reasoning effort.
 
 ## Architecture
@@ -50,6 +52,8 @@ flowchart LR
   S -- "/generate/* (JWT)" --> A
   A -- "Skill actions (JWT)" --> S
   S -- "Mongoose (profiles, chat threads, quizzes)" --> M
+  S -- "Mongoose (categorized user learning profile)" --> M
+  A -- "UserMemory retrieval + background extraction" --> M
   A -- "Mem0 (user-scoped vector memories)" --> M
   A -- "google-genai" --> G
   S -- "Checkout + webhook" --> P
@@ -61,8 +65,10 @@ flowchart LR
 - Quiz generation, assignment reviews, and chat go through the authenticated server proxy, which applies each user's provider, model, effort, and encrypted provider key. Gemini, OpenAI-compatible APIs, and Anthropic use provider-specific adapters.
 - Chat skills live under `ai-engine/skills/<skill-name>/` with a `SKILL.md` instruction file and `skill.py` implementation. Built-in preferences and custom skill definitions are stored per user by the authenticated server; custom definitions are plain-language guidance and are never executed as code. Skill tools call authenticated server endpoints, so actions use the signed-in user's account.
 - Chat transcripts are stored in MongoDB as account-scoped threads. Attachment filenames are retained for context, but uploaded file contents are not saved and must be attached again after reopening a thread.
+- Thread summaries and token breakdowns are stored with each transcript; compaction keeps original messages intact and sends the summary plus the latest raw messages to the AI engine. The context estimate uses provider prompt-token metadata where available and a conservative character-based fallback.
+- Categorized `UserMemory` records are scoped to one account and updated by stable keys; quiz results update topic strengths/weaknesses. When a Gemini key is saved, the AI engine also runs a small background extraction after eligible text-only chat replies and silently injects matching memories on later turns. These memories share the server's `MONGODB_URI` database.
 - Chat file support: PDF, TXT, Markdown, CSV, JSON, DOCX, PPTX, and common images; up to 5 files, 10 MB per file, 20 MB total, and 30,000 extracted text characters. Scanned PDFs have no OCR. Active quizzes block uploads, web search, and connected-app tools.
-- Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete memories from the chat. Memory extraction uses the selected provider key; embeddings use a local FastEmbed model, so no separate memory API key is needed.
+- Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete these vector memories from the chat. Mem0 extraction uses the selected provider key; embeddings use a local FastEmbed model, so no separate memory API key is needed.
 - Users can add up to 100 PDFs to the private knowledge base from **Connected apps**. Extracted text is chunked and embedded locally, stored separately from Mem0, and retrieved only for that user's chat; each PDF is limited to 20 MB and 1,000,000 extracted characters. Scanned PDFs without selectable text are rejected.
 - Gemini and OpenRouter support web search. Read-only connected-app tools work with all supported providers. Custom API endpoints must use public HTTPS URLs; private/local destinations are blocked.
 - Design documents are in [`architecture/`](architecture/) (docs 00–11). Where the built system deliberately differs from them, see [`architecture/12-as-built-changes.md`](architecture/12-as-built-changes.md).
@@ -168,6 +174,8 @@ macOS/Linux: `openssl rand -hex 32`
 | `OPENROUTER_MODELS` | Suggested OpenRouter model IDs shown in chat settings; users may also enter another model ID supported by OpenRouter. | `openai/gpt-4o-mini,...` |
 
 Generate a 32-byte encryption key locally (for example, `openssl rand -hex 32`) and put the 64-character result in `server/.env` as `AI_PROVIDER_ENCRYPTION_KEY`. Do not reuse the JWT secret or commit this value. Users add provider keys in **AI chat → Settings**; they are encrypted at rest and never returned to the browser. The API forwards a key only to the AI engine for that user's authenticated request.
+
+Automatic categorized learning-memory extraction and chat compaction use the user's saved Gemini key. If a different provider is selected, keep a Gemini key saved as well; other chat providers continue to work if it is not configured, but those Gemini-backed background features will be unavailable.
 
 To use memories, configure `MONGODB_URI` in the AI engine and ensure the local FastEmbed model can be downloaded on first use. Mem0 extracts useful facts with the user's selected provider and creates embeddings locally; durable facts and embeddings are stored in MongoDB, with per-user cosine search in the AI engine. No Atlas Search index is required. Mem0 telemetry is disabled. Chat messages and attachments are sent to the selected AI provider; memory extraction uses the same provider key and may incur provider charges.
 
