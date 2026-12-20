@@ -1,3 +1,5 @@
+import asyncio
+
 import jwt
 from fastapi.testclient import TestClient
 
@@ -38,6 +40,56 @@ def test_composio_json_schema_is_accepted_by_gemini_tool_declarations():
 
     assert declarations[0].name == "GMAIL_SEARCH_EMAILS"
     assert declarations[0].parameters_json_schema["required"] == ["query"]
+
+
+def test_search_tools_resolves_referenced_schemas(monkeypatch):
+    calls = []
+
+    async def request(method, path, *, params=None, body=None):
+        calls.append((method, path, body))
+        if path.endswith("/search"):
+            return {
+                "success": True,
+                "results": [{
+                    "primary_tool_slugs": ["GMAIL_FETCH_EMAILS"],
+                    "related_tool_slugs": [],
+                }],
+                "tool_schemas": {
+                    "GMAIL_FETCH_EMAILS": {
+                        "hasFullSchema": False,
+                        "schemaRef": {
+                            "tool": "COMPOSIO_GET_TOOL_SCHEMAS",
+                            "args": {"tool_slugs": ["GMAIL_FETCH_EMAILS"]},
+                        },
+                    },
+                },
+            }
+        return {
+            "result_type": "completed",
+            "data": {
+                "tool_schemas": {
+                    "GMAIL_FETCH_EMAILS": {
+                        "hasFullSchema": True,
+                        "description": "Fetch emails from Gmail.",
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {"query": {"type": "string"}},
+                        },
+                    },
+                },
+            },
+        }
+
+    monkeypatch.setattr(composio, "request", request)
+    tools = asyncio.run(composio.search_tools("session-id", "Search Gmail for recent email"))
+
+    assert [tool["name"] for tool in tools] == ["GMAIL_FETCH_EMAILS"]
+    assert tools[0]["parameters"]["properties"]["query"]["type"] == "string"
+    assert calls[1][1].endswith("/execute")
+    assert calls[1][2] == {
+        "tool_slug": "COMPOSIO_GET_TOOL_SCHEMAS",
+        "arguments": {"tool_slugs": ["GMAIL_FETCH_EMAILS"]},
+    }
 
 
 def test_large_tool_results_are_bounded_before_going_to_gemini():
