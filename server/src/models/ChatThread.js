@@ -18,6 +18,8 @@ const messageSchema = new Schema({
   role: { type: String, enum: ['user', 'assistant'], required: true },
   text: { type: String, required: true, maxlength: 30000 },
   thinking: { type: String, maxlength: 30000 },
+  thinkingStatus: { type: String, enum: ['available', 'unavailable'] },
+  provider: { type: String, enum: ['gemini', 'openai', 'anthropic', 'openrouter', 'custom'] },
   attachmentNames: [{ type: String, maxlength: 255 }],
   sources: [sourceSchema],
   warnings: [{ type: String, maxlength: 1000 }],
