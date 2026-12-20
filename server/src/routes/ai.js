@@ -20,6 +20,7 @@ const {
   createThread,
   getThread,
   appendMessage,
+  compactThread,
 } = require('../controllers/chatThreadController');
 
 const chatUpload = multer({
@@ -63,6 +64,17 @@ const threadMessageRules = [
   body('warnings').optional().isArray({ max: 10 }).withMessage('must contain at most 10 warnings'),
   body('warnings.*').optional().isString().withMessage('must be text').bail()
     .isLength({ max: 1000 }).withMessage('must be at most 1000 characters'),
+  body('contextUsage').optional().isObject().withMessage('must be a context usage object'),
+  body('contextUsage.usedTokens').optional().isInt({ min: 0 }).withMessage('must be a non-negative token count').toInt(),
+  body('contextUsage.maxTokens').optional().isInt({ min: 1, max: 400000 }).withMessage('must be between 1 and 400000').toInt(),
+  body('contextUsage.percentage').optional().isFloat({ min: 0, max: 1000 }).withMessage('must be a valid percentage').toFloat(),
+  body('contextUsage.compacted').optional().isBoolean().withMessage('must be a boolean').toBoolean(),
+  body('contextUsage.compacting').optional().isBoolean().withMessage('must be a boolean').toBoolean(),
+  body('contextUsage.summaryTokens').optional().isInt({ min: 0 }).withMessage('must be a non-negative token count').toInt(),
+  body('contextUsage.recentMessagesTokens').optional().isInt({ min: 0 }).withMessage('must be a non-negative token count').toInt(),
+  body('contextUsage.systemAndMemoryTokens').optional().isInt({ min: 0 }).withMessage('must be a non-negative token count').toInt(),
+  body('contextUsage.recentMessageCount').optional().isInt({ min: 0, max: 11 }).withMessage('must be between 0 and 11').toInt(),
+  body('contextUsage.summarizedUpTo').optional().isInt({ min: -1 }).withMessage('must be an integer').toInt(),
   body('quizCreated').optional().isObject().withMessage('must be a quiz card'),
   body('quizCreated.id').optional().isMongoId().withMessage('must be a valid quiz id'),
   body('quizCreated.title').optional().isString().withMessage('must be text').bail()
@@ -82,6 +94,9 @@ router.post('/threads/:threadId/messages', requireAuth, validate(
   param('threadId').isMongoId(),
   ...threadMessageRules,
 ), appendMessage);
+router.post('/threads/:threadId/compact', requireAuth, validate(
+  param('threadId').isMongoId(),
+), compactThread);
 router.get('/profile', requireAuth, getProfile);
 router.patch('/profile', requireAuth, validate(
   oneOf('provider', ['gemini', 'openai', 'anthropic', 'openrouter', 'custom'], { optional: true }),
