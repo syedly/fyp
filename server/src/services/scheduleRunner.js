@@ -12,6 +12,7 @@ const User = require('../models/User');
 const aiEngineClient = require('./aiEngineClient');
 const userAIProfile = require('./userAIProfile');
 const chatCompaction = require('./chatCompaction');
+const { artifactRef, messageContextText } = require('./messageContext');
 
 const TASK_REFRESH_CRON = '* * * * *';
 const SCHEDULE_LOCK_MS = 10 * 60 * 1000;
@@ -100,6 +101,9 @@ async function readAIStream(stream) {
     sources: [],
     quizCreated: null,
     contextUsage: null,
+    imageUrl: '',
+    imageCaption: '',
+    artifacts: [],
   };
   const consume = (frame) => {
     const event = parseServerEvent(frame);
@@ -115,6 +119,13 @@ async function readAIStream(stream) {
     if (event.sources) result.sources = event.sources;
     if (event.quizCreated) result.quizCreated = event.quizCreated;
     if (event.contextUsage) result.contextUsage = event.contextUsage;
+    if (event.imageUrl) result.imageUrl = event.imageUrl;
+    if (event.imageCaption) result.imageCaption = event.imageCaption;
+    const ref = artifactRef(event.artifact);
+    if (ref) {
+      // One reference per Workspace item: a later update in the same run replaces the earlier entry.
+      result.artifacts = [...result.artifacts.filter((artifact) => artifact.id !== ref.id), ref].slice(-5);
+    }
   };
   for await (const chunk of stream) {
     buffer += decoder.write(chunk);
@@ -135,10 +146,11 @@ async function readAIStream(stream) {
 async function requestScheduledAnswer(schedule, thread, user, accessToken, aiSettings, triggerText) {
   const history = (thread.messages || []).slice(0, -1).slice(-10)
     .filter((message) => message.text?.trim())
-    .map((message) => ({ role: message.role, text: message.text }));
+    .map((message) => ({ role: message.role, text: messageContextText(message) }));
   const payload = {
     message: triggerText,
     contextView: { type: 'schedule', id: schedule._id.toString() },
+    threadId: thread._id.toString(),
     history,
     summary: thread.summary || '',
     summarizedUpTo: thread.summarizedUpTo ?? -1,
@@ -166,17 +178,26 @@ async function requestScheduledAnswer(schedule, thread, user, accessToken, aiSet
   return readAIStream(response.data);
 }
 
+// app.js enables Mongoose's sanitizeFilter, which checks mongoose.trusted() on each value, so
+// every operator object needs its own marker; marking only the outer filter does not stop
+// the sanitizer from rewriting the $or branches into literal $eq matches.
+function unlockedScheduleFilter(now) {
+  return {
+    $or: [
+      { lockUntil: mongoose.trusted({ $exists: false }) },
+      { lockUntil: null },
+      { lockUntil: mongoose.trusted({ $lte: now }) },
+    ],
+  };
+}
+
 function lockFilter(scheduleId, userId, manual, now) {
-  return mongoose.trusted({
+  return {
     _id: scheduleId,
     ...(userId ? { userId } : {}),
     ...(!manual ? { status: 'active' } : {}),
-    $or: [
-      { lockUntil: { $exists: false } },
-      { lockUntil: null },
-      { lockUntil: { $lte: now } },
-    ],
-  });
+    ...unlockedScheduleFilter(now),
+  };
 }
 
 async function claimSchedule(scheduleId, userId, manual) {
@@ -250,6 +271,9 @@ async function executeSchedule(scheduleId, { userId, manual = false } = {}) {
       warnings: answer.warnings.slice(0, 10),
       sources: answer.sources.slice(0, 10),
       quizCreated: answer.quizCreated || undefined,
+      imageUrl: answer.imageUrl || undefined,
+      imageCaption: answer.imageCaption || undefined,
+      artifacts: answer.artifacts.length ? answer.artifacts : undefined,
       createdAt: new Date(),
     });
     if (answer.contextUsage) thread.lastContextUsage = answer.contextUsage;
@@ -425,4 +449,5 @@ module.exports = {
   startScheduleRunner,
   stopScheduleRunner,
   readAIStream,
+  unlockedScheduleFilter,
 };
