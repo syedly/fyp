@@ -1,11 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { apiFetch, apiJSON, friendlyError } from '../lib/api';
+import { useWorkspaceSearch } from '../lib/useWorkspaceSearch';
 import {
+  MAX_PINNED,
+  SAVE_TYPES,
+  TYPE_LABELS,
+  artifactEventRef,
+  artifactRef,
+  createArtifact,
+  listArtifacts,
+  mentionAt,
+  messageContextText,
+  suggestedTitle,
+  suggestedType,
+  withRef,
+} from '../lib/workspace';
+import ArtifactPreview from './ArtifactPreview';
+import EducationalImageCard from './EducationalImageCard';
+import WorkspaceBrowser from './WorkspaceBrowser';
+import { MentionMenu, MessageArtifacts, PinnedChips } from './WorkspaceMentions';
+import {
+  AtSign,
+  BookmarkPlus,
   Bot,
   Check,
   ChevronDown,
   FileText,
+  FolderOpen,
   History,
   Image,
   Loader2,
@@ -52,7 +74,7 @@ function getSources(sources) {
 }
 
 function displayThreadMessages(thread) {
-  return (thread.messages || []).map((message) => ({
+  return (thread.messages || []).map((message, threadIndex) => ({
     role: message.role,
     content: message.text,
     thinking: message.thinking || '',
@@ -61,8 +83,21 @@ function displayThreadMessages(thread) {
     attachmentNames: message.attachmentNames || [],
     sources: message.sources || [],
     warnings: message.warnings || [],
+    imageUrl: message.imageUrl || '',
+    imageCaption: message.imageCaption || '',
     quizzes: message.quizCreated ? [message.quizCreated] : [],
+    artifacts: message.artifacts || [],
+    pinnedArtifacts: message.pinnedArtifacts || [],
+    // The message's position in the saved chat; "Save to Workspace" refers to it by this.
+    threadIndex,
   }));
+}
+
+// A reply's image as saved with the chat: an empty caption is left out, a long one shortened.
+function imageFields(imageUrl, imageCaption) {
+  if (!imageUrl) return {};
+  const caption = (imageCaption || '').trim().slice(0, 300);
+  return { imageUrl, ...(caption ? { imageCaption: caption } : {}) };
 }
 
 function threadContextUsage(thread) {
@@ -121,6 +156,13 @@ export default function FloatingChatbot() {
   const [isLoadingPanel, setIsLoadingPanel] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
+  // Workspace items pinned with "@" to the next message; kept with the chat until removed.
+  const [pinned, setPinned] = useState([]);
+  const [mention, setMention] = useState(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
+  const [previewId, setPreviewId] = useState(null);
+  const [saveDraft, setSaveDraft] = useState(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -129,6 +171,38 @@ export default function FloatingChatbot() {
   const filteredActions = SLASH_ACTIONS.filter((action) =>
     `${action.command} ${action.label}`.toLowerCase().includes(input.slice(1).toLowerCase()),
   );
+  const mentionOpen = Boolean(mention) && !isStreaming && !isQuizMode && !slashMenuOpen;
+  const mentionSearch = useWorkspaceSearch(mention?.query ?? '', mentionOpen);
+
+  // Pins saved with a chat may since have been renamed, updated, or deleted: show them as they are now.
+  const refreshPins = async (refs) => {
+    if (!refs.length) return;
+    try {
+      const current = await listArtifacts({ ids: refs.map(({ id }) => id) });
+      const found = new Map(current.map((artifact) => [String(artifact._id), artifactRef(artifact)]));
+      const requested = new Set(refs.map(({ id }) => id));
+      setPinned((shown) => shown.flatMap((pin) => {
+        if (!requested.has(pin.id)) return [pin];
+        return found.has(pin.id) ? [found.get(pin.id)] : [];
+      }));
+    } catch {
+      // Keep the pins as saved; the server checks them again when the next message is sent.
+    }
+  };
+
+  const showThread = (thread) => {
+    setThreadId(thread._id);
+    setThreadTitle(thread.title);
+    setThreadSummary(thread.summary || '');
+    setContextUsage(threadContextUsage(thread));
+    setMessages(displayThreadMessages(thread));
+    setExpandedThinkingIndex(null);
+    setSaveDraft(null);
+    setMention(null);
+    const pins = thread.pinnedArtifacts || [];
+    setPinned(pins);
+    void refreshPins(pins);
+  };
 
   useEffect(() => {
     if (!requestedThreadId) return;
@@ -189,12 +263,7 @@ export default function FloatingChatbot() {
           try {
             const result = await apiJSON(`/ai/threads/${encodeURIComponent(requestedThreadId)}`);
             if (cancelled) return;
-            setThreadId(result.thread._id);
-            setThreadTitle(result.thread.title);
-            setThreadSummary(result.thread.summary || '');
-            setContextUsage(threadContextUsage(result.thread));
-            setMessages(displayThreadMessages(result.thread));
-            setExpandedThinkingIndex(null);
+            showThread(result.thread);
             setPanel(null);
           } catch (requestError) {
             if (!cancelled) setError(friendlyError(requestError));
@@ -206,12 +275,7 @@ export default function FloatingChatbot() {
           try {
             const result = await apiJSON(`/ai/threads/${encodeURIComponent(savedThreads[0]._id)}`);
             if (cancelled) return;
-            setThreadId(result.thread._id);
-            setThreadTitle(result.thread.title);
-            setThreadSummary(result.thread.summary || '');
-            setContextUsage(threadContextUsage(result.thread));
-            setMessages(displayThreadMessages(result.thread));
-            setExpandedThinkingIndex(null);
+            showThread(result.thread);
           } catch (requestError) {
             if (!cancelled) setError(friendlyError(requestError));
           } finally {
@@ -255,12 +319,7 @@ export default function FloatingChatbot() {
     setError('');
     try {
       const result = await apiJSON(`/ai/threads/${encodeURIComponent(id)}`);
-      setThreadId(result.thread._id);
-      setThreadTitle(result.thread.title);
-      setThreadSummary(result.thread.summary || '');
-      setContextUsage(threadContextUsage(result.thread));
-      setMessages(displayThreadMessages(result.thread));
-      setExpandedThinkingIndex(null);
+      showThread(result.thread);
       setIsNewChatSelected(false);
       setPanel(null);
     } catch (requestError) {
@@ -280,6 +339,9 @@ export default function FloatingChatbot() {
     setMessages([]);
     setExpandedThinkingIndex(null);
     setAttachments([]);
+    setPinned([]);
+    setMention(null);
+    setSaveDraft(null);
     setInput('');
     setError('');
     setPanel(null);
@@ -356,6 +418,140 @@ export default function FloatingChatbot() {
     inputRef.current?.focus();
   };
 
+  const pinArtifact = (artifact) => {
+    const ref = artifactRef(artifact);
+    if (!pinned.some(({ id }) => id === ref.id)) {
+      if (pinned.length >= MAX_PINNED) {
+        setError(`You can pin up to ${MAX_PINNED} Workspace items to a message.`);
+        return;
+      }
+      setPinned((current) => [...current, ref]);
+    }
+    if (mention) {
+      // The "@word" typed to find the item is replaced by its chip.
+      const before = input.slice(0, mention.start);
+      let after = input.slice(mention.end);
+      if ((!before || /\s$/.test(before)) && /^\s/.test(after)) after = after.slice(1);
+      setInput(before + after);
+      window.requestAnimationFrame(() => inputRef.current?.setSelectionRange(before.length, before.length));
+    }
+    setMention(null);
+    setIsWorkspaceOpen(false);
+    inputRef.current?.focus();
+  };
+
+  const updateMention = (value, caret) => {
+    const next = mentionAt(value, caret);
+    setMention((current) => (
+      next && current && current.start === next.start && current.end === next.end && current.query === next.query
+        ? current
+        : next
+    ));
+    if (next?.query !== mention?.query) setMentionIndex(0);
+  };
+
+  // The @ button: types "@" at the caret, which opens the suggestions.
+  const startMention = () => {
+    const caret = inputRef.current?.selectionStart ?? input.length;
+    const before = input.slice(0, caret);
+    const typed = !before || /\s$/.test(before) ? '@' : ' @';
+    const next = before + typed + input.slice(caret);
+    const position = before.length + typed.length;
+    setInput(next);
+    updateMention(next, position);
+    window.requestAnimationFrame(() => {
+      inputRef.current?.focus();
+      inputRef.current?.setSelectionRange(position, position);
+    });
+  };
+
+  // Arrow keys move through the suggestions, Enter or Tab pins one, and Escape closes them.
+  const handleMentionKey = (event) => {
+    const count = mentionSearch.results.length;
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && count) {
+      event.preventDefault();
+      setMentionIndex((current) => (current + (event.key === 'ArrowDown' ? 1 : count - 1)) % count);
+      return true;
+    }
+    if ((event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey && count) {
+      event.preventDefault();
+      pinArtifact(mentionSearch.results[Math.min(mentionIndex, count - 1)]);
+      return true;
+    }
+    if (event.key === 'Enter' && mentionSearch.loading) {
+      event.preventDefault();
+      return true;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setMention(null);
+      return true;
+    }
+    return false;
+  };
+
+  const openSaveForm = (message, index) => {
+    setSaveDraft({
+      index,
+      title: suggestedTitle(message.content || message.imageCaption),
+      type: suggestedType(message),
+      saving: false,
+      error: '',
+    });
+  };
+
+  const saveToWorkspace = async (event, message, index) => {
+    event.preventDefault();
+    if (!saveDraft || saveDraft.saving || !threadId) return;
+    const title = saveDraft.title.trim();
+    if (!title) {
+      setSaveDraft((draft) => ({ ...draft, error: 'Add a title.' }));
+      return;
+    }
+    setSaveDraft((draft) => ({ ...draft, saving: true, error: '' }));
+    const diagram = saveDraft.type === 'diagram' && message.imageUrl;
+    try {
+      const result = await createArtifact({
+        type: saveDraft.type,
+        title,
+        content: (diagram ? message.imageCaption || message.content : message.content || message.imageCaption) || '',
+        ...(diagram ? { fileUrl: message.imageUrl } : {}),
+        threadId,
+        messageIndex: message.threadIndex,
+      });
+      const ref = { ...artifactRef(result.artifact), action: 'created' };
+      setMessages((current) => current.map((item, itemIndex) => (itemIndex === index ? {
+        ...item,
+        artifacts: withRef(item.artifacts, ref),
+        savedNote: result.created ? 'Saved to your Workspace.' : 'Already in your Workspace.',
+      } : item)));
+      setSaveDraft(null);
+    } catch (requestError) {
+      setSaveDraft((draft) => draft && { ...draft, saving: false, error: friendlyError(requestError) });
+    }
+  };
+
+  const workspaceItemChanged = (artifact) => {
+    const ref = artifactRef(artifact);
+    setPinned((current) => current.map((pin) => (pin.id === ref.id ? ref : pin)));
+  };
+
+  const workspaceItemDeleted = (id, warning) => {
+    setPinned((current) => current.filter((pin) => pin.id !== id));
+    setMessages((current) => current.map((message) => ({
+      ...message,
+      artifacts: (message.artifacts || []).filter((ref) => ref.id !== id),
+      pinnedArtifacts: (message.pinnedArtifacts || []).filter((ref) => ref.id !== id),
+    })));
+    if (warning) setError(warning);
+  };
+
+  const openSourceChat = (id) => {
+    setPreviewId(null);
+    setIsWorkspaceOpen(false);
+    if (id !== threadId) void openThread(id);
+  };
+
   const compactNow = async () => {
     if (!threadId || isManualCompacting || contextUsage.compacting) return;
     setIsManualCompacting(true);
@@ -381,14 +577,20 @@ export default function FloatingChatbot() {
   const sendMessage = async (event) => {
     event.preventDefault();
     const prompt = input.trim();
-    if ((!prompt && attachments.length === 0) || isStreaming || prompt.startsWith('/')) return;
+    // Pins stay with the chat but are not sent during an active quiz.
+    const sentPins = isQuizMode ? [] : pinned;
+    if ((!prompt && attachments.length === 0 && sentPins.length === 0) || isStreaming || prompt.startsWith('/')) return;
 
     const sentAttachments = [...attachments];
-    const messageText = prompt || 'Please summarize and explain the attached file(s).';
+    const messageText = prompt || (sentAttachments.length
+      ? 'Please summarize and explain the attached file(s).'
+      : 'Please summarize the pinned Workspace item(s).');
+    const pinFields = isQuizMode ? {} : { pinnedArtifactIds: sentPins.map(({ id }) => id) };
     const userMessage = {
       role: 'user',
       content: messageText,
       attachmentNames: sentAttachments.map((file) => file.name),
+      pinnedArtifacts: sentPins,
     };
     const history = [...messages, userMessage];
     const replyProvider = profile?.provider || 'gemini';
@@ -399,10 +601,13 @@ export default function FloatingChatbot() {
       activity: '',
       provider: replyProvider,
       sources: [],
+      imageStatus: '',
     }]);
     setExpandedThinkingIndex(history.length);
     setInput('');
     setAttachments([]);
+    setMention(null);
+    setSaveDraft(null);
     setError('');
     setIsStreaming(true);
 
@@ -413,32 +618,45 @@ export default function FloatingChatbot() {
     let assistantSources = [];
     let assistantWarnings = [];
     let assistantQuiz = null;
+    let assistantImageUrl = '';
+    let assistantImageCaption = '';
+    let assistantArtifacts = [];
     let assistantContextUsage = contextUsage;
     let responseStreamStarted = false;
     try {
+      let savedThread;
       if (activeThreadId) {
-        await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
+        savedThread = (await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
           method: 'POST',
           body: JSON.stringify({
             role: 'user',
             text: messageText,
             attachmentNames: userMessage.attachmentNames,
+            ...pinFields,
           }),
-        });
+        })).thread;
       } else {
-        const result = await apiJSON('/ai/threads', {
+        savedThread = (await apiJSON('/ai/threads', {
           method: 'POST',
           body: JSON.stringify({
             message: messageText,
             attachmentNames: userMessage.attachmentNames,
+            ...pinFields,
           }),
-        });
-        activeThreadId = result.thread._id;
+        })).thread;
+        activeThreadId = savedThread._id;
         setThreadId(activeThreadId);
-        setThreadTitle(result.thread.title);
+        setThreadTitle(savedThread.title);
         setIsNewChatSelected(false);
       }
       userMessageSaved = true;
+      // The server keeps only pins that are still the user's own: show what it stored.
+      const savedUserIndex = Math.max(0, (savedThread.messages?.length || 1) - 1);
+      const storedPins = savedThread.messages?.[savedUserIndex]?.pinnedArtifacts || [];
+      setMessages((current) => current.map((message, index) => (index === history.length - 1
+        ? { ...message, pinnedArtifacts: storedPins, threadIndex: savedUserIndex }
+        : message)));
+      if (!isQuizMode) setPinned(savedThread.pinnedArtifacts || []);
       void loadThreads();
 
       const payload = {
@@ -450,7 +668,7 @@ export default function FloatingChatbot() {
         isActiveTest: isQuizMode,
         history: messages.slice(-10)
           .filter(({ content }) => content?.trim())
-          .map(({ role, content }) => ({ role, text: content })),
+          .map((message) => ({ role: message.role, text: messageContextText(message) })),
         summary: threadSummary,
         summarizedUpTo: contextUsage.summarizedUpTo,
         provider: replyProvider,
@@ -458,6 +676,9 @@ export default function FloatingChatbot() {
         effort: profile?.effort || 'medium',
         webSearch: webSearch && !isQuizMode,
         useTools: appTools && !isQuizMode,
+        // Workspace items saved from this reply link back to this chat.
+        threadId: activeThreadId,
+        ...pinFields,
       };
       let body;
       if (sentAttachments.length) {
@@ -533,6 +754,31 @@ export default function FloatingChatbot() {
               quizzes: [...(current.quizzes || []), chunk.quizCreated],
             }));
           }
+          if (chunk.artifact) {
+            const ref = artifactEventRef(chunk.artifact);
+            if (ref) {
+              assistantArtifacts = withRef(assistantArtifacts, ref);
+              appendToLastAssistant((current) => ({ artifacts: withRef(current.artifacts, ref) }));
+              // A pinned item the AI just updated now shows its new version.
+              setPinned((current) => current.map((pin) => (pin.id === ref.id ? artifactRef(ref) : pin)));
+            }
+          }
+          if (chunk.imageStatus) {
+            appendToLastAssistant(() => ({
+              imageStatus: chunk.imageStatus,
+              ...(chunk.imageStatus === 'ready' ? { activity: '' } : {}),
+            }));
+          }
+          if (chunk.imageUrl) {
+            assistantImageUrl = chunk.imageUrl;
+            assistantImageCaption = chunk.imageCaption || '';
+            appendToLastAssistant(() => ({
+              imageUrl: assistantImageUrl,
+              imageCaption: assistantImageCaption,
+              imageStatus: 'ready',
+              activity: '',
+            }));
+          }
           if (chunk.contextUsage) {
             assistantContextUsage = {
               ...assistantContextUsage,
@@ -543,13 +789,13 @@ export default function FloatingChatbot() {
           }
         }
       }
-      if (assistantText.trim()) {
+      if (assistantText.trim() || assistantImageUrl) {
         try {
           const savedResult = await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
             method: 'POST',
             body: JSON.stringify({
               role: 'assistant',
-              text: assistantText,
+              text: assistantText || assistantImageCaption || 'Educational visual generated.',
               provider: replyProvider,
               thinkingStatus: assistantThinking.trim() ? 'available' : 'unavailable',
               ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
@@ -557,10 +803,13 @@ export default function FloatingChatbot() {
               warnings: assistantWarnings,
               contextUsage: assistantContextUsage,
               ...(assistantQuiz ? { quizCreated: assistantQuiz } : {}),
+              ...imageFields(assistantImageUrl, assistantImageCaption),
+              ...(assistantArtifacts.length ? { artifacts: assistantArtifacts } : {}),
             }),
           });
           setThreadSummary(savedResult.thread.summary || '');
           setContextUsage(threadContextUsage(savedResult.thread));
+          appendToLastAssistant(() => ({ threadIndex: savedResult.thread.messages.length - 1 }));
           void loadThreads();
         } catch (saveError) {
           setError(`The answer is shown, but it could not be saved to chat history. ${friendlyError(saveError)}`);
@@ -573,7 +822,7 @@ export default function FloatingChatbot() {
       appendToLastAssistant(() => ({ content: failureText }));
       if (userMessageSaved && activeThreadId) {
         try {
-          await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
+          const failedResult = await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
             method: 'POST',
             body: JSON.stringify({
               role: 'assistant',
@@ -581,8 +830,11 @@ export default function FloatingChatbot() {
               provider: replyProvider,
               thinkingStatus: assistantThinking.trim() ? 'available' : 'unavailable',
               ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
+              ...imageFields(assistantImageUrl, assistantImageCaption),
+              ...(assistantArtifacts.length ? { artifacts: assistantArtifacts } : {}),
             }),
           });
+          appendToLastAssistant(() => ({ threadIndex: failedResult.thread.messages.length - 1 }));
           void loadThreads();
         } catch (saveError) {
           setError(`The reply failed and could not be saved to chat history. ${friendlyError(saveError)}`);
@@ -742,6 +994,18 @@ export default function FloatingChatbot() {
                 <Plus size={18} />
               </button>
               <button
+                onClick={() => {
+                  setIsWorkspaceOpen((open) => !open);
+                  setPanel(null);
+                }}
+                className="rounded-lg p-2 hover:bg-indigo-500"
+                aria-label="Workspace"
+                aria-expanded={isWorkspaceOpen}
+                title="Workspace"
+              >
+                <FolderOpen size={18} />
+              </button>
+              <button
                 onClick={openMemories}
                 className="rounded-lg p-2 hover:bg-indigo-500"
                 aria-label="Manage saved memories"
@@ -766,6 +1030,46 @@ export default function FloatingChatbot() {
               </button>
             </div>
           </header>
+
+          {isWorkspaceOpen && (
+            <div className="absolute inset-0 z-30 flex flex-col bg-white">
+              <div className="flex items-center justify-between bg-indigo-600 px-4 py-3 text-white">
+                <div>
+                  <h2 className="font-semibold">Workspace</h2>
+                  <p className="text-xs text-indigo-100">Open an item to preview it, or pin it to your next message.</p>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Link
+                    to="/workspace"
+                    onClick={() => setIsWorkspaceOpen(false)}
+                    className="rounded-lg px-2 py-1 text-xs font-medium hover:bg-indigo-500"
+                  >
+                    Full page
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setIsWorkspaceOpen(false)}
+                    className="rounded-lg p-2 hover:bg-indigo-500"
+                    aria-label="Close Workspace"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-3">
+                <WorkspaceBrowser
+                  compact
+                  selectedId={previewId}
+                  onSelect={setPreviewId}
+                  onPin={isQuizMode ? undefined : pinArtifact}
+                  onOpenChat={openSourceChat}
+                  onItemChanged={workspaceItemChanged}
+                  onItemDeleted={workspaceItemDeleted}
+                  showWorkspaceLink
+                />
+              </div>
+            </div>
+          )}
 
           {panel && (
             <div className="max-h-[55%] overflow-y-auto border-b border-slate-200 bg-slate-50 p-4">
@@ -1000,7 +1304,7 @@ export default function FloatingChatbot() {
               <div className="py-10 text-center text-slate-500">
                 <Bot className="mx-auto mb-2 text-indigo-500" size={32} />
                 <p>Hi! How can I help you today?</p>
-                <p className="mt-1 text-xs">Chats are saved in history. Ask a question, attach a file, or type / for options.</p>
+                <p className="mt-1 text-xs">Chats are saved in history. Ask a question, attach a file, type @ to pin a Workspace item, or / for options.</p>
               </div>
             )}
             {messages.map((message, index) => {
@@ -1064,6 +1368,12 @@ export default function FloatingChatbot() {
                   </div>
                 )}
                 {message.content && <p className="whitespace-pre-wrap text-sm">{message.content}</p>}
+                <EducationalImageCard
+                  key={message.imageUrl || 'image-pending'}
+                  imageUrl={message.imageUrl}
+                  caption={message.imageCaption}
+                  loading={message.imageStatus === 'generating'}
+                />
                 {message.quizzes?.map((quiz) => (
                   <div key={quiz.id} className="mt-3 rounded-xl border border-indigo-200 bg-white p-3">
                     <p className="flex items-center gap-2 text-xs font-semibold text-emerald-700">
@@ -1079,6 +1389,12 @@ export default function FloatingChatbot() {
                     </a>
                   </div>
                 ))}
+                <MessageArtifacts
+                  refs={message.role === 'user' ? message.pinnedArtifacts : message.artifacts}
+                  kind={message.role === 'user' ? 'pinned' : 'saved'}
+                  onOpen={setPreviewId}
+                  onDark={message.role === 'user'}
+                />
                 {message.warnings?.map((warning) => (
                   <p key={warning} className="mt-2 text-xs text-amber-700">{warning}</p>
                 ))}
@@ -1110,6 +1426,64 @@ export default function FloatingChatbot() {
                     ))}
                   </div>
                 )}
+                {message.role === 'assistant' && !activeAssistant && Number.isInteger(message.threadIndex)
+                  && (message.content?.trim() || message.imageUrl) && (saveDraft?.index === index ? (
+                  <form
+                    onSubmit={(event) => void saveToWorkspace(event, message, index)}
+                    className="mt-3 space-y-2 rounded-lg border border-slate-200 bg-white p-2"
+                  >
+                    <label className="block text-xs font-medium text-slate-600">
+                      Title
+                      <input
+                        value={saveDraft.title}
+                        onChange={(event) => setSaveDraft((draft) => ({ ...draft, title: event.target.value }))}
+                        maxLength={160}
+                        autoFocus
+                        className="mt-1 w-full rounded border border-slate-300 px-2 py-1 text-sm"
+                      />
+                    </label>
+                    <label className="block text-xs font-medium text-slate-600">
+                      Type
+                      <select
+                        value={saveDraft.type}
+                        onChange={(event) => setSaveDraft((draft) => ({ ...draft, type: event.target.value }))}
+                        className="mt-1 w-full rounded border border-slate-300 bg-white px-2 py-1 text-sm"
+                      >
+                        {SAVE_TYPES.filter((type) => type !== 'diagram' || message.imageUrl).map((type) => (
+                          <option key={type} value={type}>{TYPE_LABELS[type]}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {saveDraft.error && <p role="alert" className="text-xs text-red-600">{saveDraft.error}</p>}
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        disabled={saveDraft.saving}
+                        className="flex-1 rounded bg-indigo-600 px-2 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        {saveDraft.saving ? 'Saving…' : 'Save to Workspace'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSaveDraft(null)}
+                        className="rounded border border-slate-300 px-2 py-1 text-xs text-slate-600"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openSaveForm(message, index)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-indigo-700"
+                    >
+                      <BookmarkPlus size={13} /> Save to Workspace
+                    </button>
+                    {message.savedNote && <span role="status" className="text-xs text-emerald-700">{message.savedNote}</span>}
+                  </div>
+                ))}
               </div>
               );
             })}
@@ -1129,6 +1503,15 @@ export default function FloatingChatbot() {
                   </span>
                 ))}
               </div>
+            )}
+            <PinnedChips
+              pins={pinned}
+              onOpen={setPreviewId}
+              onRemove={(id) => setPinned((current) => current.filter((pin) => pin.id !== id))}
+              disabled={isStreaming}
+            />
+            {isQuizMode && pinned.length > 0 && (
+              <p className="mb-2 text-xs text-amber-700">Pinned items are not used while a quiz is active.</p>
             )}
             {(webSearch || appTools) && (
               <div className="mb-2 flex gap-2">
@@ -1157,6 +1540,19 @@ export default function FloatingChatbot() {
                   ))}
                 </div>
               )}
+              {mentionOpen && (
+                <MentionMenu
+                  query={mention.query}
+                  results={mentionSearch.results}
+                  loading={mentionSearch.loading}
+                  error={mentionSearch.error}
+                  activeIndex={mentionIndex}
+                  onHover={setMentionIndex}
+                  onPick={pinArtifact}
+                  onBrowse={() => setIsWorkspaceOpen(true)}
+                  pinnedIds={pinned.map(({ id }) => id)}
+                />
+              )}
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1178,25 +1574,44 @@ export default function FloatingChatbot() {
               >
                 <Paperclip size={19} />
               </button>
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={startMention}
+                disabled={isQuizMode || isStreaming}
+                className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-40"
+                aria-label="Pin a Workspace item"
+                title="Pin a Workspace item (@)"
+              >
+                <AtSign size={19} />
+              </button>
               <textarea
                 ref={inputRef}
                 value={input}
-                onChange={(event) => setInput(event.target.value)}
+                onChange={(event) => {
+                  setInput(event.target.value);
+                  updateMention(event.target.value, event.target.selectionStart);
+                }}
+                onSelect={(event) => updateMention(event.currentTarget.value, event.currentTarget.selectionStart)}
+                onBlur={() => window.setTimeout(() => setMention(null), 150)}
+                aria-controls={mentionOpen ? 'workspace-mention-menu' : undefined}
+                aria-activedescendant={mentionOpen && mentionSearch.results.length ? `workspace-mention-${mentionIndex}` : undefined}
                 onKeyDown={(event) => {
+                  if (mentionOpen && handleMentionKey(event)) return;
                   if (event.key === 'Enter' && !event.shiftKey && !slashMenuOpen) {
                     event.preventDefault();
                     void sendMessage(event);
                   }
                   if (event.key === 'Escape' && slashMenuOpen) setInput('');
                 }}
-                placeholder="Ask anything… (type / for options)"
+                placeholder="Ask anything… (/ for options, @ to pin Workspace items)"
                 rows={1}
                 className="max-h-28 min-h-10 flex-1 resize-none rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
                 disabled={isStreaming}
               />
               <button
                 type="submit"
-                disabled={isStreaming || (!input.trim() && attachments.length === 0) || slashMenuOpen}
+                disabled={isStreaming || (!input.trim() && attachments.length === 0 && (isQuizMode || !pinned.length)) || slashMenuOpen}
                 className="rounded-lg bg-indigo-600 p-2 text-white hover:bg-indigo-700 disabled:opacity-50"
                 aria-label="Send message"
               >
@@ -1286,6 +1701,18 @@ export default function FloatingChatbot() {
             </div>
           </form>
         </section>
+      )}
+
+      {previewId && !isWorkspaceOpen && (
+        <ArtifactPreview
+          artifactId={previewId}
+          onClose={() => setPreviewId(null)}
+          onChanged={workspaceItemChanged}
+          onDeleted={workspaceItemDeleted}
+          onOpenChat={openSourceChat}
+          onPin={isQuizMode ? undefined : pinArtifact}
+          showWorkspaceLink
+        />
       )}
     </>
   );
