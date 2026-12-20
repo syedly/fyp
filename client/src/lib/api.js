@@ -65,7 +65,8 @@ export async function apiJSON(path, options = {}) {
 }
 
 export async function aiJSON(path, options = {}) {
-  const headers = { 'Content-Type': 'application/json', ...options.headers };
+  const isForm = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  const headers = { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...options.headers };
   if (_accessToken) headers.Authorization = `Bearer ${_accessToken}`;
   let res = await fetch(`${AI_ENGINE_URL}${path}`, { ...options, headers });
   if (res.status === 401) {
@@ -126,6 +127,16 @@ const FRIENDLY_MESSAGES = {
   MEMORY_NOT_CONFIGURED: 'Memory storage is not configured. Check the AI engine MongoDB settings.',
   MEMORY_UNAVAILABLE: 'Saved memories are temporarily unavailable. Please try again.',
   MEMORY_NOT_FOUND: 'That saved memory was not found.',
+  KNOWLEDGE_NOT_CONFIGURED: 'The private knowledge base is not configured. Check the AI engine MongoDB settings.',
+  KNOWLEDGE_DOCUMENT_LIMIT: 'Your knowledge base has reached its 100-file limit.',
+  KNOWLEDGE_SIZE_LIMIT: 'Your knowledge base has reached its storage limit.',
+  KNOWLEDGE_FILE_TOO_LARGE: 'PDF files or extracted text exceed the knowledge base size limit.',
+  KNOWLEDGE_EMBEDDING_FAILED: 'The PDF could not be indexed. Please try again.',
+  KNOWLEDGE_STORAGE_FAILED: 'The PDF could not be saved to your knowledge base.',
+  KNOWLEDGE_UNAVAILABLE: 'Your private knowledge base is temporarily unavailable.',
+  KNOWLEDGE_FILE_NOT_FOUND: 'That PDF was not found in your knowledge base.',
+  UNSUPPORTED_KNOWLEDGE_FILE: 'Upload a PDF file.',
+  NO_ATTACHMENT_TEXT: 'No selectable text was found in that PDF. Scanned PDFs need OCR before they can be used.',
   ATTACHMENT_TOO_LARGE: 'Each chat attachment must be 10 MB or smaller.',
   ATTACHMENTS_TOO_LARGE: 'All chat attachments together must be 20 MB or smaller.',
   QUIZ_ATTACHMENT_BLOCKED: 'Attachments are disabled while a quiz is active.',
