@@ -4,6 +4,7 @@ const {
   compactThreadNow,
   getCompactionError,
 } = require('../services/chatCompaction');
+const { pinnedRefs } = require('../services/pinnedArtifacts');
 
 const MAX_MESSAGES_PER_THREAD = 200;
 
@@ -24,6 +25,13 @@ function messageFromBody(body) {
   }
   if (body.thinkingStatus) message.thinkingStatus = body.thinkingStatus;
   if (body.provider) message.provider = body.provider;
+  if (body.imageUrl) message.imageUrl = body.imageUrl;
+  if (body.imageCaption) message.imageCaption = body.imageCaption.trim();
+  if (body.artifacts?.length) {
+    message.artifacts = body.artifacts.map(({ id, title, type, version, action }) => ({
+      id, title, type, version, action,
+    }));
+  }
   if (body.quizCreated) {
     message.quizCreated = {
       id: body.quizCreated.id,
@@ -57,6 +65,7 @@ async function listThreads(req, res, next) {
 async function createThread(req, res, next) {
   try {
     const text = req.body.message.trim();
+    const pinned = await pinnedRefs(req.user.sub, req.body.pinnedArtifactIds);
     const thread = await ChatThread.create({
       userId: req.user.sub,
       title: titleFor(text),
@@ -64,7 +73,9 @@ async function createThread(req, res, next) {
         role: 'user',
         text,
         attachmentNames: req.body.attachmentNames || [],
+        ...(pinned.length ? { pinnedArtifacts: pinned } : {}),
       }],
+      ...(pinned.length ? { pinnedArtifacts: pinned } : {}),
     });
     res.status(201).json({ thread: threadDto(thread) });
   } catch (err) { next(err); }
@@ -89,7 +100,14 @@ async function appendMessage(req, res, next) {
     ) {
       return res.status(409).json({ error: 'This chat reached its message limit. Start a new chat.' });
     }
-    thread.messages.push(messageFromBody(req.body));
+    const message = messageFromBody(req.body);
+    // A user message records what it pinned; the thread keeps the current pins for the composer.
+    if (req.body.role === 'user' && Array.isArray(req.body.pinnedArtifactIds)) {
+      const pinned = await pinnedRefs(req.user.sub, req.body.pinnedArtifactIds);
+      if (pinned.length) message.pinnedArtifacts = pinned;
+      thread.pinnedArtifacts = pinned;
+    }
+    thread.messages.push(message);
     if (req.body.role === 'assistant' && req.body.contextUsage) {
       thread.lastContextUsage = req.body.contextUsage;
     }
