@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     OPENROUTER_MODELS: str = "openai/gpt-4o-mini,anthropic/claude-3.5-haiku,google/gemini-2.5-flash,deepseek/deepseek-chat"
     # Seconds to wait for the Hugging Face image Space (it runs on CPU, so allow for its queue).
     IMAGE_GENERATION_TIMEOUT_SECONDS: int = 60
+    # Emails a user may send from chat drafts per hour (each one is still confirmed with Send).
+    EMAIL_SENDS_PER_HOUR: int = 20
 
     class Config:
         env_file = ".env"

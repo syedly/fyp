@@ -128,14 +128,19 @@ const HEADING_STYLES = {
   1: 'text-xl font-bold', 2: 'text-lg font-bold', 3: 'text-base font-semibold',
   4: 'text-sm font-semibold', 5: 'text-sm font-semibold', 6: 'text-sm font-medium',
 };
+const COMPACT_HEADING_STYLES = {
+  1: 'text-base font-bold', 2: 'text-base font-semibold', 3: 'text-sm font-semibold',
+  4: 'text-sm font-semibold', 5: 'text-sm font-medium', 6: 'text-sm font-medium',
+};
 
-function Blocks({ blocks, prefix }) {
+function Blocks({ blocks, prefix, compact = false }) {
+  const headingStyles = compact ? COMPACT_HEADING_STYLES : HEADING_STYLES;
   return blocks.map((block, index) => {
     const key = `${prefix}-${index}`;
     switch (block.type) {
       case 'heading': {
         const Tag = `h${block.level}`;
-        return <Tag key={key} className={`${HEADING_STYLES[block.level]} mt-4 first:mt-0 text-slate-900`}>{inline(block.text, key)}</Tag>;
+        return <Tag key={key} className={`${headingStyles[block.level]} ${compact ? 'mt-3' : 'mt-4'} first:mt-0 text-slate-900`}>{inline(block.text, key)}</Tag>;
       }
       case 'code':
         return (
@@ -148,7 +153,7 @@ function Blocks({ blocks, prefix }) {
       case 'quote':
         return (
           <blockquote key={key} className="mt-3 border-l-4 border-slate-300 pl-3 text-slate-600">
-            <Blocks blocks={block.blocks} prefix={key} />
+            <Blocks blocks={block.blocks} prefix={key} compact={compact} />
           </blockquote>
         );
       case 'ul':
@@ -188,10 +193,11 @@ function Blocks({ blocks, prefix }) {
   });
 }
 
-export default function MarkdownPreview({ content, className = '' }) {
+// compact: for chat bubbles (smaller headings and spacing).
+export default function MarkdownPreview({ content, className = '', compact = false }) {
   return (
-    <div className={`text-sm text-slate-800 ${className}`}>
-      <Blocks blocks={parseMarkdown(content)} prefix="md" />
+    <div className={`min-w-0 text-sm text-slate-800 ${className}`}>
+      <Blocks blocks={parseMarkdown(content)} prefix="md" compact={compact} />
     </div>
   );
 }

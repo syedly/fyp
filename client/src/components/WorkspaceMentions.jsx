@@ -47,7 +47,7 @@ export function MentionMenu({
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-medium text-slate-800">{artifact.title}</span>
                 <span className="block text-xs text-slate-500">
-                  {TYPE_LABELS[artifact.type]} · v{artifact.version} · {SOURCE_LABELS[artifact.source]}
+                  {TYPE_LABELS[artifact.type]} · v{artifact.version} · {artifact.owner ? `Shared by ${artifact.owner.name}` : SOURCE_LABELS[artifact.source]}
                   {artifact.originalFilename ? ` · ${artifact.originalFilename}` : ''}
                 </span>
               </span>
@@ -118,7 +118,9 @@ export function MessageArtifacts({ refs, kind, onOpen, onDark = false }) {
           title={`Preview ${ref.title} in your Workspace`}
         >
           {kind === 'pinned' ? <Pin size={12} aria-hidden="true" /> : <ArtifactTypeIcon type={ref.type} size={12} />}
-          <span className="shrink-0 opacity-80">{ACTION_LABELS[kind === 'pinned' ? 'pinned' : ref.action] || 'Saved'}:</span>
+          <span className="shrink-0 opacity-80">
+            {kind === 'pinned' ? 'Pinned' : ref.type === 'file' && ref.action !== 'updated' ? 'File' : ACTION_LABELS[ref.action] || 'Saved'}:
+          </span>
           <span className="max-w-40 truncate font-medium">{ref.title}</span>
           <span className="shrink-0 opacity-80">v{ref.version}</span>
         </button>

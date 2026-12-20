@@ -1,18 +1,20 @@
 // The Workspace: everything the AI saved and every file the user uploaded, with tabs, search,
 // drag-and-drop upload, and a preview. Used by the Workspace page and the chat's Workspace drawer.
 import { useEffect, useRef, useState } from 'react';
-import { Loader2, Pin, Search, Upload } from 'lucide-react';
+import { Loader2, Pin, Search, Upload, Users } from 'lucide-react';
 import { friendlyError, publicMediaUrl } from '../lib/api';
 import {
   MAX_UPLOAD_BYTES, UPLOAD_ACCEPT, WORKSPACE_TABS, formatBytes, isImageArtifact, listArtifacts,
   timeAgo, uploadArtifact,
 } from '../lib/workspace';
 import ArtifactPreview from './ArtifactPreview';
+import ShareDialog from './ShareDialog';
 import { ArtifactBadges, ArtifactTypeIcon } from './WorkspaceBadges';
 
 const ACCEPTED = new Set(UPLOAD_ACCEPT.split(',').map((extension) => extension.slice(1)));
 
-function ArtifactCard({ artifact, onOpen, onPin, compact }) {
+function ArtifactCard({ artifact, onOpen, onPin, onShare, compact }) {
+  const isOwner = !artifact.access || artifact.access === 'owner';
   const image = isImageArtifact(artifact) && artifact.fileUrl;
   return (
     <div className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-indigo-300 hover:shadow">
@@ -33,21 +35,35 @@ function ArtifactCard({ artifact, onOpen, onPin, compact }) {
           </span>
           <ArtifactBadges artifact={artifact} />
           <span className="mt-auto text-xs text-slate-500">
+            {!isOwner && artifact.owner ? `From ${artifact.owner.name} · ` : ''}
             {artifact.originalFilename ? `${formatBytes(artifact.fileSize)} · ` : ''}Updated {timeAgo(artifact.updatedAt)}
           </span>
         </span>
       </button>
-      {onPin && (
-        <button
-          type="button"
-          onClick={() => onPin(artifact)}
-          className="absolute right-2 top-2 rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-sm hover:text-indigo-700"
-          aria-label={`Pin ${artifact.title} to the chat`}
-          title="Pin to chat"
-        >
-          <Pin size={14} />
-        </button>
-      )}
+      <span className="absolute right-2 top-2 flex gap-1">
+        {isOwner && (
+          <button
+            type="button"
+            onClick={() => onShare(artifact)}
+            className="rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-sm hover:text-indigo-700"
+            aria-label={`Share ${artifact.title}`}
+            title="Share"
+          >
+            <Users size={14} />
+          </button>
+        )}
+        {onPin && (
+          <button
+            type="button"
+            onClick={() => onPin(artifact)}
+            className="rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-sm hover:text-indigo-700"
+            aria-label={`Pin ${artifact.title} to the chat`}
+            title="Pin to chat"
+          >
+            <Pin size={14} />
+          </button>
+        )}
+      </span>
     </div>
   );
 }
@@ -65,6 +81,7 @@ export default function WorkspaceBrowser({
   const [dragging, setDragging] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [ownSelection, setOwnSelection] = useState(null);
+  const [sharingItem, setSharingItem] = useState(null);
   const fileInputRef = useRef(null);
   const dragDepth = useRef(0);
   const tab = WORKSPACE_TABS.find(({ id }) => id === tabId) || WORKSPACE_TABS[0];
@@ -221,7 +238,7 @@ export default function WorkspaceBrowser({
         ) : items.length ? (
           <div className={`grid gap-3 ${compact ? 'grid-cols-1' : 'sm:grid-cols-2 lg:grid-cols-3'} ${loading ? 'opacity-60' : ''}`}>
             {items.map((artifact) => (
-              <ArtifactCard key={artifact._id} artifact={artifact} onOpen={select} onPin={onPin} compact={compact} />
+              <ArtifactCard key={artifact._id} artifact={artifact} onOpen={select} onPin={onPin} onShare={setSharingItem} compact={compact} />
             ))}
           </div>
         ) : (
@@ -233,7 +250,9 @@ export default function WorkspaceBrowser({
             <Upload size={24} className="text-slate-400" />
             {search
               ? 'Nothing in this section matches your search.'
-              : tabId === 'all'
+              : tabId === 'shared'
+                ? 'Nothing has been shared with you yet. When someone shares a Workspace item with your email, it appears here.'
+                : tabId === 'all'
                 ? 'Your Workspace is empty. Drop files here, or ask the AI to save a reply to your Workspace.'
                 : 'Nothing here yet. Drop files here or choose files to upload.'}
           </button>
@@ -244,6 +263,14 @@ export default function WorkspaceBrowser({
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-indigo-400 bg-indigo-50/90 text-sm font-medium text-indigo-800">
           Drop to upload to your Workspace
         </div>
+      )}
+
+      {sharingItem && (
+        <ShareDialog
+          artifact={sharingItem}
+          onClose={() => setSharingItem(null)}
+          onChanged={(updated) => changed({ ...sharingItem, sharedWith: updated.sharedWith })}
+        />
       )}
 
       {current && (

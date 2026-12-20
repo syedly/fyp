@@ -48,6 +48,15 @@ const listRules = [
   )).withMessage('must be up to 20 comma-separated Workspace item ids'),
   query('q').optional().isString().withMessage('must be text').bail()
     .isLength({ max: 200 }).withMessage('must be at most 200 characters'),
+  query('scope').optional().isIn(['own', 'shared', 'all']).withMessage('must be own, shared, or all'),
+];
+
+const shareRules = [
+  idParam,
+  body('email').isString().withMessage('must be text').bail()
+    .trim().isEmail().withMessage('must be an email address').bail()
+    .isLength({ max: 254 }).withMessage('must be at most 254 characters'),
+  body('permission').optional().isIn(['view', 'edit']).withMessage('must be view or edit'),
 ];
 
 const createRules = [
@@ -63,6 +72,10 @@ const createRules = [
 
 const uploadRules = [
   titleRule(body('title').optional({ values: 'falsy' })),
+  // "ai": a file the assistant created in chat (with its chat and the Markdown it was made from).
+  body('source').optional().isIn(['upload', 'ai']).withMessage('must be upload or ai'),
+  body('threadId').optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid chat thread id'),
+  contentRule('content'),
   body('tags').optional().isString().withMessage('must be comma-separated text').bail()
     .isLength({ max: 500 }).withMessage('must be at most 500 characters'),
 ];
@@ -86,5 +99,10 @@ router.post('/upload', upload.single('file'), validate(uploadRules), controller.
 router.get('/:id', validate(idParam), controller.getArtifact);
 router.patch('/:id', validate(updateRules), controller.updateArtifact);
 router.delete('/:id', validate(idParam), controller.deleteArtifact);
+router.post('/:id/share', validate(shareRules), controller.shareArtifact);
+router.delete('/:id/share/:userId', validate(
+  idParam,
+  param('userId').isMongoId().withMessage('must be a valid user id'),
+), controller.unshareArtifact);
 
 module.exports = router;

@@ -212,7 +212,7 @@ def test_list_searches_the_users_workspace_without_returning_content(monkeypatch
 
     assert workspace.requests == [{
         "method": "GET", "path": "/artifacts", "json": None,
-        "params": {"q": "Python quiz", "type": "quiz"}, "headers": {"Authorization": "Bearer user-token"},
+        "params": {"q": "Python quiz", "type": "quiz", "scope": "all"}, "headers": {"Authorization": "Bearer user-token"},
     }]
     assert result == {"count": 1, "artifacts": [{
         "id": QUIZ_ID, "title": "Python quiz", "type": "quiz", "version": 1, "source": "ai",
@@ -503,7 +503,8 @@ def test_chat_attaches_workspace_tools_with_the_chats_thread(chat_route):
     assert response.status_code == 200
     assert call["tools"] == TOOL_NAMES
     assert artifact_tools.instructions() in call["system"]
-    assert call["tool_context"] == {"threadId": THREAD_ID}
+    assert call["tool_context"]["threadId"] == THREAD_ID
+    assert call["tool_context"]["userText"].endswith("Add 2 hard questions to my Python quiz")
 
 
 def test_chat_offers_drawing_and_saving_together_when_both_are_asked(chat_route):

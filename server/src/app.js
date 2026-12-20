@@ -25,6 +25,7 @@ const skillRoutes = require('./routes/skills');
 const scheduleRoutes = require('./routes/schedules');
 const mediaRoutes = require('./routes/media');
 const artifactRoutes = require('./routes/artifacts');
+const subAgentRoutes = require('./routes/subagents');
 
 const app = express();
 
@@ -60,6 +61,8 @@ app.use('/api/skills', skillRoutes);
 app.use('/api/schedules', scheduleRoutes);
 app.use('/api/media', mediaRoutes);
 app.use('/api/artifacts', artifactRoutes);
+app.use('/api/subagents', subAgentRoutes);
+app.use('/api/chat-threads', subAgentRoutes.threadRouter);
 
 app.use(errorHandler);
 

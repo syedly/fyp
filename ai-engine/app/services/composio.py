@@ -1,3 +1,4 @@
+import hashlib
 import logging
 from urllib.parse import quote
 
@@ -183,6 +184,51 @@ class ComposioClient:
             f"/tool_router/session/{quote(session_id, safe='')}/execute",
             body={"tool_slug": slug, "arguments": arguments},
         )
+
+    async def execute_action(self, slug, *, user_id, connected_account_id, arguments):
+        """Runs one tool directly on a user's connected account, outside a tool-router session.
+        Used only for actions the user confirmed in the app, such as sending a reviewed email."""
+        return await self.request(
+            "POST",
+            f"/tools/execute/{quote(slug, safe='')}",
+            body={
+                "connected_account_id": connected_account_id,
+                "user_id": user_id,
+                "arguments": arguments,
+            },
+        )
+
+    async def upload_file(self, *, toolkit_slug, tool_slug, filename, mimetype, data):
+        """Stages a file in Composio's storage for one tool and returns the descriptor the tool takes
+        ({name, mimetype, s3key}). Composio returns a presigned upload URL; the bytes go straight there."""
+        staged = await self.request(
+            "POST",
+            "/files/upload/request",
+            body={
+                "toolkit_slug": toolkit_slug,
+                "tool_slug": tool_slug,
+                "filename": filename,
+                "mimetype": mimetype,
+                "md5": hashlib.md5(data, usedforsecurity=False).hexdigest(),
+            },
+        )
+        upload_url = staged.get("new_presigned_url") or staged.get("newPresignedUrl")
+        key = staged.get("key")
+        if not isinstance(upload_url, str) or not upload_url.startswith("https://") or not isinstance(key, str) or not key:
+            raise AIError(502, "COMPOSIO_BAD_RESPONSE", "Composio did not return a place to upload the attachment.")
+        headers = {"Content-Type": mimetype}
+        if (staged.get("metadata") or {}).get("storage_backend") == "azure_blob_storage":
+            headers["x-ms-blob-type"] = "BlockBlob"
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                uploaded = await client.put(upload_url, content=data, headers=headers)
+        except httpx.HTTPError as exc:
+            log.warning("Composio file upload failed: %s", type(exc).__name__)
+            raise AIError(502, "COMPOSIO_UPLOAD_FAILED", "The attachment could not be uploaded. Please try again.") from exc
+        if not uploaded.is_success:
+            log.warning("Composio file upload returned HTTP %s", uploaded.status_code)
+            raise AIError(502, "COMPOSIO_UPLOAD_FAILED", f"The attachment could not be uploaded (HTTP {uploaded.status_code}).")
+        return {"name": filename, "mimetype": mimetype, "s3key": key}
 
     async def delete_session(self, session_id):
         try:

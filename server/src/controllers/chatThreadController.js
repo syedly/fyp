@@ -4,7 +4,10 @@ const {
   compactThreadNow,
   getCompactionError,
 } = require('../services/chatCompaction');
+const { draftForChat } = require('../services/emailAttachments');
+const { emailDraft } = require('../services/emailDrafts');
 const { pinnedRefs } = require('../services/pinnedArtifacts');
+const { subagentRefs } = require('./subAgentController');
 
 const MAX_MESSAGES_PER_THREAD = 200;
 
@@ -101,6 +104,15 @@ async function appendMessage(req, res, next) {
       return res.status(409).json({ error: 'This chat reached its message limit. Start a new chat.' });
     }
     const message = messageFromBody(req.body);
+    // A reply's email draft is stored unsent, with attachments the user may open; only the Send button
+    // (emailController) sends it.
+    const draft = req.body.role === 'assistant' ? emailDraft(req.body.emailDraft) : null;
+    if (draft) message.emailDraft = await draftForChat(req.user.sub, draft);
+    // Sub-agents this reply started, as they are now (a fast one may already have finished).
+    if (req.body.role === 'assistant' && req.body.subagents?.length) {
+      const refs = await subagentRefs(req.user.sub, req.body.subagents);
+      if (refs.length) message.subagents = refs;
+    }
     // A user message records what it pinned; the thread keeps the current pins for the composer.
     if (req.body.role === 'user' && Array.isArray(req.body.pinnedArtifactIds)) {
       const pinned = await pinnedRefs(req.user.sub, req.body.pinnedArtifactIds);

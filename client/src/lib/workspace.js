@@ -15,7 +15,10 @@ export const WORKSPACE_TABS = [
   { id: 'diagrams', label: 'Diagrams', filter: { type: 'diagram' } },
   { id: 'notes', label: 'Notes', filter: { type: 'note,summary' } },
   { id: 'quizzes', label: 'Quizzes', filter: { type: 'quiz' } },
+  { id: 'shared', label: 'Shared with me', filter: { scope: 'shared' } },
 ];
+
+export const ACCESS_LABELS = { view: 'View only', edit: 'Can edit' };
 
 export const TYPE_LABELS = {
   note: 'Note', quiz: 'Quiz', diagram: 'Diagram', summary: 'Summary', code: 'Code', file: 'File',
@@ -40,8 +43,9 @@ function query(params) {
   return text ? `?${text}` : '';
 }
 
-export async function listArtifacts({ q, type, source, threadId, ids, signal } = {}) {
-  const result = await apiJSON(`/artifacts${query({ q, type, source, threadId, ids: ids?.join(',') })}`, { signal });
+// scope: "own" (default), "shared" (shared with the user), or "all".
+export async function listArtifacts({ q, type, source, threadId, ids, scope, signal } = {}) {
+  const result = await apiJSON(`/artifacts${query({ q, type, source, threadId, scope, ids: ids?.join(',') })}`, { signal });
   return result.artifacts || [];
 }
 
@@ -59,6 +63,17 @@ export async function updateArtifact(id, changes) {
     body: JSON.stringify(changes),
   });
   return result.artifact;
+}
+
+export function shareArtifact(id, email, permission = 'view') {
+  return apiJSON(`/artifacts/${encodeURIComponent(id)}/share`, {
+    method: 'POST',
+    body: JSON.stringify({ email, permission }),
+  });
+}
+
+export function unshareArtifact(id, userId) {
+  return apiJSON(`/artifacts/${encodeURIComponent(id)}/share/${encodeURIComponent(userId)}`, { method: 'DELETE' });
 }
 
 export function deleteArtifact(id) {
@@ -123,6 +138,18 @@ export function suggestedType(message) {
   return 'note';
 }
 
+function emailDraftReference({
+  to = [], cc = [], bcc = [], subject = '', body = '', status = 'draft', attachments = [],
+}) {
+  const recipients = [`to: ${to.join(', ')}`];
+  if (cc.length) recipients.push(`cc: ${cc.join(', ')}`);
+  if (bcc.length) recipients.push(`bcc: ${bcc.join(', ')}`);
+  if (attachments.length) {
+    recipients.push(`attachments: ${attachments.map(({ filename, id }) => `${filename} (id ${id})`).join(', ')}`);
+  }
+  return `[Email draft (${status}) ${recipients.join('; ')}; subject: "${subject}"]\n${body}\n[End of email draft]`;
+}
+
 // A chat message as model context, mirroring server/src/services/messageContext.js.
 export function messageContextText(message) {
   const references = [];
@@ -131,11 +158,13 @@ export function messageContextText(message) {
   }
   for (const item of message.artifacts || []) references.push(`[Artifact: ${item.title} (v${item.version}, ${item.type})]`);
   for (const item of message.pinnedArtifacts || []) references.push(`[Pinned: ${item.title} (v${item.version}, ${item.type})]`);
+  if (message.emailDraft?.body) references.push(emailDraftReference(message.emailDraft));
+  for (const run of message.subagents || []) references.push(`[Sub-Agent: ${run.title} (${run.status})]`);
   const text = String(message.content || '');
   if (!references.length) return text;
-  const suffix = `\n${references.join('\n')}`;
+  const suffix = `\n${references.join('\n')}`.slice(0, MAX_CONTEXT_MESSAGE_CHARS - 1);
   const room = MAX_CONTEXT_MESSAGE_CHARS - suffix.length;
-  return (text.length > room ? `${text.slice(0, room - 1)}…` : text) + suffix;
+  return (text.length > room ? `${text.slice(0, Math.max(0, room - 1))}…` : text) + suffix;
 }
 
 // The Workspace item an AI reply created or updated (its "artifact" stream event), or null if malformed.

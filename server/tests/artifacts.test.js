@@ -89,6 +89,16 @@ function recordChatWrites(t) {
   return writes;
 }
 
+// Removes files a test stored without deleting them through the API.
+function removeStoredFiles(t, responses) {
+  t.after(() => {
+    for (const response of responses) {
+      const fileUrl = response.body?.artifact?.fileUrl;
+      if (fileUrl) fs.rmSync(workspaceFilePath(fileUrl), { force: true });
+    }
+  });
+}
+
 // A Mongoose-like query result: awaitable, or read with .lean().
 function query(value) {
   return {
@@ -385,6 +395,79 @@ test('chat messages keep generated images from Cloudinary or this server, and re
   ]) {
     assert.equal((await reply(imageUrl)).status, 400, imageUrl);
   }
+});
+
+test('a file the assistant made is an AI item linked to its chat, read-only, and deleted with its file', async (t) => {
+  const rows = useFakeArtifacts(t);
+  const threadId = new mongoose.Types.ObjectId().toString();
+  t.mock.method(ChatThread, 'exists', async () => ({ _id: threadId }));
+  t.mock.method(Schedule, 'findOne', () => ({ select: () => ({ lean: async () => null }) }));
+  recordChatWrites(t);
+  const markdown = '# Recursion notes\nA function that calls itself.';
+
+  const uploaded = await api('POST', '/api/artifacts/upload', fileForm(PDF_BYTES, 'recursion-notes.pdf', 'application/pdf', {
+    title: 'Recursion notes', source: 'ai', threadId, content: markdown,
+  }));
+
+  assert.equal(uploaded.status, 201);
+  const { artifact } = uploaded.body;
+  assert.equal(artifact.source, 'ai');
+  assert.equal(artifact.type, 'file');
+  assert.equal(String(artifact.threadId), threadId);
+  assert.equal(artifact.content, markdown, 'the Markdown it was made from keeps it searchable and pinnable');
+  assert.equal(artifact.mimeType, 'application/pdf');
+  assert.match(artifact.fileUrl, /^\/uploads\/workspace\/[a-f0-9-]{36}\.pdf$/);
+
+  const changed = await api('PATCH', `/api/artifacts/${artifact._id}`, { content: 'Something else' });
+  assert.equal(changed.status, 400);
+  assert.equal(changed.body.code, 'ARTIFACT_READ_ONLY');
+  const renamed = await api('PATCH', `/api/artifacts/${artifact._id}`, { title: 'Recursion notes (PDF)' });
+  assert.equal(renamed.status, 200);
+  assert.equal(renamed.body.artifact.version, 2);
+
+  const deleted = await api('DELETE', `/api/artifacts/${artifact._id}`);
+  assert.equal(deleted.body.fileRemoved, true);
+  assert.equal(fs.existsSync(workspaceFilePath(artifact.fileUrl)), false);
+  assert.equal(rows.length, 0);
+});
+
+test('a file made in a schedule chat is labelled a schedule item, and other chats are refused', async (t) => {
+  useFakeArtifacts(t);
+  const threadId = new mongoose.Types.ObjectId().toString();
+  const scheduleId = new mongoose.Types.ObjectId();
+  let threadExists = true;
+  t.mock.method(ChatThread, 'exists', async () => (threadExists ? { _id: threadId } : null));
+  t.mock.method(Schedule, 'findOne', () => ({ select: () => ({ lean: async () => ({ _id: scheduleId }) }) }));
+  const upload = () => api('POST', '/api/artifacts/upload', fileForm('name,mark\nAli,9\n', 'marks.csv', 'text/csv', {
+    title: 'Marks', source: 'ai', threadId,
+  }));
+
+  const scheduled = await upload();
+  removeStoredFiles(t, [scheduled]);
+  assert.equal(scheduled.status, 201);
+  assert.equal(scheduled.body.artifact.source, 'schedule');
+  assert.equal(String(scheduled.body.artifact.scheduleId), String(scheduleId));
+  assert.equal(scheduled.body.artifact.content, 'name,mark\nAli,9\n', 'a text file keeps its own text');
+
+  threadExists = false;
+  assert.equal((await upload()).status, 404, "another user's chat cannot be linked");
+});
+
+test('a user upload cannot pose as an AI file or link itself to a chat', async (t) => {
+  useFakeArtifacts(t);
+
+  const uploaded = await api('POST', '/api/artifacts/upload', fileForm(PDF_BYTES, 'lecture.pdf', 'application/pdf', {
+    threadId: new mongoose.Types.ObjectId().toString(), content: 'Pretend text',
+  }));
+  removeStoredFiles(t, [uploaded]);
+
+  assert.equal(uploaded.status, 201);
+  assert.equal(uploaded.body.artifact.source, 'upload');
+  assert.equal(uploaded.body.artifact.threadId, null);
+  assert.equal(uploaded.body.artifact.content, '');
+  assert.equal((await api('POST', '/api/artifacts/upload', fileForm(PDF_BYTES, 'a.pdf', 'application/pdf', {
+    source: 'teacher',
+  }))).status, 400);
 });
 
 test('files that could run in the browser are rejected and never stored', async (t) => {

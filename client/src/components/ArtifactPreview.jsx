@@ -4,13 +4,14 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
-  Download, ExternalLink, Loader2, MessageSquareText, Pencil, Pin, Save, Trash2, X,
+  Download, ExternalLink, Loader2, MessageSquareText, Pencil, Pin, Save, Trash2, Users, X,
 } from 'lucide-react';
 import { friendlyError, publicMediaUrl } from '../lib/api';
 import {
-  SOURCE_LABELS, deleteArtifact, downloadText, formatBytes, getArtifact, isImageArtifact,
+  ACCESS_LABELS, SOURCE_LABELS, deleteArtifact, downloadText, formatBytes, getArtifact, isImageArtifact,
   timeAgo, updateArtifact, workspacePath,
 } from '../lib/workspace';
+import ShareDialog from './ShareDialog';
 import EducationalImageCard from './EducationalImageCard';
 import MarkdownPreview from './MarkdownPreview';
 import { ArtifactBadges, ArtifactTypeIcon } from './WorkspaceBadges';
@@ -48,6 +49,17 @@ function Body({ artifact }) {
     );
   }
   const plain = PLAIN_TEXT_TYPES.has(artifact.mimeType) || (artifact.type === 'code' && !content.includes('```'));
+  const madeFile = artifact.type === 'file' && /pdf|wordprocessingml/.test(artifact.mimeType || '');
+  if (madeFile) {
+    return (
+      <>
+        <p className="mb-3 rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+          This is the text of the {artifact.mimeType.includes('pdf') ? 'PDF' : 'Word'} file. Download it for the formatted file.
+        </p>
+        <MarkdownPreview content={content} />
+      </>
+    );
+  }
   if (plain) {
     return (
       <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg bg-slate-900 p-4 text-xs leading-relaxed text-slate-100">
@@ -69,6 +81,7 @@ export default function ArtifactPreview({
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [sharing, setSharing] = useState(false);
   const closeRef = useRef(null);
 
   useEffect(() => {
@@ -94,7 +107,7 @@ export default function ArtifactPreview({
 
   useEffect(() => {
     const onKey = (event) => {
-      if (event.key !== 'Escape' || document.querySelector('[aria-label="Close expanded visual"]')) return;
+      if (event.key !== 'Escape' || document.querySelector('[aria-label="Close expanded visual"], #share-dialog-title')) return;
       if (editing) setEditing(false);
       else onClose();
     };
@@ -102,7 +115,10 @@ export default function ArtifactPreview({
     return () => window.removeEventListener('keydown', onKey);
   }, [editing, onClose]);
 
-  const isUpload = artifact?.source === 'upload';
+  // Files, whether uploaded or made by the assistant, are read-only apart from their name.
+  const isFile = artifact?.type === 'file';
+  const isOwner = !artifact?.access || artifact.access === 'owner';
+  const canEdit = isOwner || artifact?.access === 'edit';
 
   const startEditing = () => {
     setDraft({ title: artifact.title, content: artifact.content || '' });
@@ -117,7 +133,7 @@ export default function ArtifactPreview({
     const title = draft.title.trim();
     if (!title) return setError('Add a title.');
     if (title !== artifact.title) changes.title = title;
-    if (!isUpload && draft.content !== (artifact.content || '')) changes.content = draft.content;
+    if (!isFile && draft.content !== (artifact.content || '')) changes.content = draft.content;
     if (!Object.keys(changes).length) return setEditing(false);
     setBusy('save');
     setError('');
@@ -151,7 +167,8 @@ export default function ArtifactPreview({
   };
 
   const fileUrl = artifact?.fileUrl ? publicMediaUrl(artifact.fileUrl) : '';
-  const canDownloadText = artifact && !isUpload && (artifact.content || '').trim();
+  const downloadsFile = Boolean(fileUrl) && (isFile || isImageArtifact(artifact));
+  const canDownloadText = artifact && !downloadsFile && (artifact.content || '').trim();
 
   return createPortal(
     <div
@@ -174,6 +191,9 @@ export default function ArtifactPreview({
               <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
                 <ArtifactBadges artifact={artifact} />
                 <span>Updated {timeAgo(artifact.updatedAt)}</span>
+                {!isOwner && artifact.owner && (
+                  <span>Shared by {artifact.owner.name} ({artifact.owner.email}) · {ACCESS_LABELS[artifact.access]}</span>
+                )}
                 {artifact.originalFilename && (
                   <span className="truncate">{artifact.originalFilename}{artifact.fileSize ? ` · ${formatBytes(artifact.fileSize)}` : ''}</span>
                 )}
@@ -213,8 +233,8 @@ export default function ArtifactPreview({
                   className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"
                 />
               </label>
-              {isUpload ? (
-                <p className="text-xs text-slate-500">Uploaded files are read-only; you can rename them.</p>
+              {isFile ? (
+                <p className="text-xs text-slate-500">Files are read-only; you can rename them.</p>
               ) : (
                 <label className="block text-sm font-medium text-slate-700">
                   Content (Markdown)
@@ -261,14 +281,21 @@ export default function ArtifactPreview({
               </>
             ) : (
               <>
-                <button type="button" onClick={startEditing} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
-                  <Pencil size={14} /> {isUpload ? 'Rename' : 'Edit'}
-                </button>
+                {canEdit && (
+                  <button type="button" onClick={startEditing} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
+                    <Pencil size={14} /> {isFile ? 'Rename' : 'Edit'}
+                  </button>
+                )}
+                {isOwner && (
+                  <button type="button" onClick={() => setSharing(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
+                    <Users size={14} /> Share{artifact.sharedWith?.length ? ` (${artifact.sharedWith.length})` : ''}
+                  </button>
+                )}
                 {canDownloadText ? (
                   <button type="button" onClick={() => downloadText(artifact)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
                     <Download size={14} /> Download
                   </button>
-                ) : fileUrl && (
+                ) : downloadsFile && (
                   <a
                     href={fileUrl}
                     download={artifact.originalFilename || true}
@@ -284,7 +311,7 @@ export default function ArtifactPreview({
                     <Pin size={14} /> Pin to chat
                   </button>
                 )}
-                {artifact.threadId && onOpenChat && (
+                {isOwner && artifact.threadId && onOpenChat && (
                   <button type="button" onClick={() => onOpenChat(String(artifact.threadId))} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">
                     <MessageSquareText size={14} /> Open {artifact.source === 'schedule' ? 'schedule chat' : 'source chat'}
                   </button>
@@ -296,19 +323,31 @@ export default function ArtifactPreview({
                 )}
                 <span className="flex-1" />
                 <span className="hidden text-xs text-slate-400 sm:inline">{SOURCE_LABELS[artifact.source]} item</span>
-                <button
-                  type="button"
-                  onClick={() => void remove()}
-                  disabled={busy === 'delete'}
-                  className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50"
-                >
-                  {busy === 'delete' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />} Delete
-                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={() => void remove()}
+                    disabled={busy === 'delete'}
+                    className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-red-600 hover:bg-red-50 disabled:opacity-50"
+                  >
+                    {busy === 'delete' ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />} Delete
+                  </button>
+                )}
               </>
             )}
           </footer>
         )}
       </section>
+      {sharing && artifact && (
+        <ShareDialog
+          artifact={artifact}
+          onClose={() => setSharing(false)}
+          onChanged={(updated) => {
+            setArtifact((current) => ({ ...current, sharedWith: updated.sharedWith }));
+            onChanged?.({ ...artifact, sharedWith: updated.sharedWith });
+          }}
+        />
+      )}
     </div>,
     document.body,
   );
