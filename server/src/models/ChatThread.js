@@ -14,6 +14,19 @@ const quizCardSchema = new Schema({
   accessCode: { type: String, maxlength: 6 },
 }, { _id: false });
 
+const contextUsageSchema = new Schema({
+  usedTokens: { type: Number, min: 0 },
+  maxTokens: { type: Number, default: 400000 },
+  percentage: { type: Number, min: 0 },
+  compacted: { type: Boolean, default: false },
+  compacting: { type: Boolean, default: false },
+  summaryTokens: { type: Number, min: 0 },
+  recentMessagesTokens: { type: Number, min: 0 },
+  systemAndMemoryTokens: { type: Number, min: 0 },
+  recentMessageCount: { type: Number, min: 0 },
+  summarizedUpTo: { type: Number, default: -1 },
+}, { _id: false });
+
 const messageSchema = new Schema({
   role: { type: String, enum: ['user', 'assistant'], required: true },
   text: { type: String, required: true, maxlength: 30000 },
@@ -31,6 +44,11 @@ const chatThreadSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
   title: { type: String, required: true, maxlength: 80 },
   messages: { type: [messageSchema], default: [] },
+  summary: { type: String, default: '', maxlength: 30000 },
+  summarizedUpTo: { type: Number, default: -1 },
+  lastContextUsage: { type: contextUsageSchema, default: undefined },
+  compacting: { type: Boolean, default: false },
+  compactionError: { type: String, default: '', maxlength: 500 },
 }, { timestamps: true });
 
 chatThreadSchema.index({ userId: 1, updatedAt: -1 });
