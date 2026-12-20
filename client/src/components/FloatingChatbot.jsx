@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { apiFetch, apiJSON, friendlyError } from '../lib/api';
 import {
   Bot,
@@ -88,7 +89,10 @@ function formatTokenCount(value) {
 }
 
 export default function FloatingChatbot() {
-  const [isOpen, setIsOpen] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const requestedThreadId = new URLSearchParams(location.search).get('threadId');
+  const [isOpen, setIsOpen] = useState(Boolean(requestedThreadId));
   const [messages, setMessages] = useState([]);
   const [expandedThinkingIndex, setExpandedThinkingIndex] = useState(null);
   const [threadId, setThreadId] = useState(null);
@@ -125,6 +129,12 @@ export default function FloatingChatbot() {
   const filteredActions = SLASH_ACTIONS.filter((action) =>
     `${action.command} ${action.label}`.toLowerCase().includes(input.slice(1).toLowerCase()),
   );
+
+  useEffect(() => {
+    if (!requestedThreadId) return;
+    setIsOpen(true);
+    setIsNewChatSelected(false);
+  }, [requestedThreadId]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -174,7 +184,24 @@ export default function FloatingChatbot() {
       if (threadsResult.status === 'fulfilled') {
         const savedThreads = threadsResult.value.threads || [];
         setThreads(savedThreads);
-        if (!isNewChatSelected && !threadId && messages.length === 0 && savedThreads[0]) {
+        if (requestedThreadId) {
+          setIsLoadingThread(true);
+          try {
+            const result = await apiJSON(`/ai/threads/${encodeURIComponent(requestedThreadId)}`);
+            if (cancelled) return;
+            setThreadId(result.thread._id);
+            setThreadTitle(result.thread.title);
+            setThreadSummary(result.thread.summary || '');
+            setContextUsage(threadContextUsage(result.thread));
+            setMessages(displayThreadMessages(result.thread));
+            setExpandedThinkingIndex(null);
+            setPanel(null);
+          } catch (requestError) {
+            if (!cancelled) setError(friendlyError(requestError));
+          } finally {
+            if (!cancelled) setIsLoadingThread(false);
+          }
+        } else if (!isNewChatSelected && !threadId && messages.length === 0 && savedThreads[0]) {
           setIsLoadingThread(true);
           try {
             const result = await apiJSON(`/ai/threads/${encodeURIComponent(savedThreads[0]._id)}`);
@@ -198,7 +225,7 @@ export default function FloatingChatbot() {
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, [isOpen, location.search]);
 
   const appendToLastAssistant = (update) => {
     setMessages((current) => {
@@ -244,6 +271,7 @@ export default function FloatingChatbot() {
   };
 
   const startNewChat = () => {
+    if (location.search) navigate(location.pathname, { replace: true });
     setThreadId(null);
     setThreadTitle('');
     setThreadSummary('');
