@@ -108,7 +108,13 @@ class ModelRouter:
 
     def _with_thinking(self, config, model: str, wanted: str, scope: str):
         level = LEVELS[self._level_index(model, wanted, scope)].upper()
-        return config.model_copy(update={"thinking_config": types.ThinkingConfig(thinking_level=level)})
+        existing = getattr(config, "thinking_config", None)
+        include_thoughts = bool(getattr(existing, "include_thoughts", False))
+        thinking_config = types.ThinkingConfig(
+            thinking_level=level,
+            include_thoughts=include_thoughts,
+        )
+        return config.model_copy(update={"thinking_config": thinking_config})
 
     # --- error handling --------------------------------------------------
     def _handle_api_error(self, model: str, purpose: str, e: errors.APIError, scope: str):
