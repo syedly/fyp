@@ -34,6 +34,7 @@ export default function TeacherDashboard() {
           <Link to="/leaderboard" className="text-gray-600 hover:text-blue-600">Leaderboard</Link>
           <Link to="/integrations" className="text-gray-600 hover:text-blue-600">Connected apps</Link>
           <Link to="/skills" className="text-gray-600 hover:text-blue-600">AI Skills</Link>
+          <Link to="/workspace" className="text-gray-600 hover:text-blue-600">Workspace</Link>
           <Link to="/schedules" className="text-gray-600 hover:text-blue-600">Schedules</Link>
           <span className="text-gray-600">{user?.name}</span>
           <button onClick={logout} className="text-red-500 hover:underline text-sm">Logout</button>
