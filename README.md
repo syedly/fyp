@@ -25,7 +25,7 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - Study chatbot with file/image attachments, web search, optional read-only connected-app tools, and saved personal memories; during a quiz it explains concepts but disables attachments, tools, and task skills, and will not reveal answers.
 - Chat task skill for creating and saving quizzes from a conversation; it asks for the topic or question count if either is missing and returns an open-quiz card.
 - AI Skills page: enable built-in quiz, personal learning-data, study-plan, and lesson-plan skills; create private custom instructions in the page or ask the assistant to save a custom skill in chat.
-- Gemini may provide a collapsible provider-generated thought summary in chat; availability depends on the selected Gemini model. Other providers may not return one.
+- Tool-assisted chat streams the answer and shows brief activity labels while using skills or connected apps. Gemini may also provide a collapsible provider-generated thought summary; availability depends on the selected model.
 - Private chat threads are saved to your account and the most recent conversation reopens automatically; use **Chat history** to switch conversations or **New chat** to start a fresh one.
 - Bring Your Own Key (BYOK) for Gemini, OpenAI, Anthropic, OpenRouter, or a custom OpenAI-compatible provider. Keys are encrypted per user; users can select a model and reasoning effort.
 
