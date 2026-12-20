@@ -22,6 +22,7 @@ const {
   appendMessage,
   compactThread,
 } = require('../controllers/chatThreadController');
+const { isGeneratedImageUrl } = require('../services/mediaStorage');
 
 const chatUpload = multer({
   storage: multer.memoryStorage(),
@@ -37,14 +38,21 @@ const chatUpload = multer({
   },
 });
 
+// Workspace items pinned with "@": ownership is checked when they are stored.
+const pinnedRules = [
+  body('pinnedArtifactIds').optional().isArray({ max: 5 }).withMessage('must contain at most 5 Workspace items'),
+  body('pinnedArtifactIds.*').isMongoId().withMessage('must be a valid Workspace item id'),
+];
 const threadCreateRules = [
   body('message').isString().withMessage('must be text').bail().trim()
     .isLength({ min: 1, max: 4000 }).withMessage('must be 1–4000 characters'),
   body('attachmentNames').optional().isArray({ max: 5 }).withMessage('must contain at most 5 filenames'),
   body('attachmentNames.*').optional().isString().withMessage('must be text').bail()
     .isLength({ max: 255 }).withMessage('must be at most 255 characters'),
+  ...pinnedRules,
 ];
 const threadMessageRules = [
+  ...pinnedRules,
   body('role').isIn(['user', 'assistant']).withMessage('must be user or assistant'),
   body('text').isString().withMessage('must be text').bail().trim()
     .isLength({ min: 1, max: 30000 }).withMessage('must be 1–30000 characters'),
@@ -64,6 +72,23 @@ const threadMessageRules = [
   body('warnings').optional().isArray({ max: 10 }).withMessage('must contain at most 10 warnings'),
   body('warnings.*').optional().isString().withMessage('must be text').bail()
     .isLength({ max: 1000 }).withMessage('must be at most 1000 characters'),
+  // A Cloudinary secure_url, or /uploads/generated/... for an image kept on this server.
+  body('imageUrl').optional().isString().withMessage('must be text').bail()
+    .custom(isGeneratedImageUrl).withMessage('must be a generated image URL'),
+  // An empty caption is left out rather than refusing the whole reply (and with it the image).
+  body('imageCaption').optional({ values: 'falsy' }).isString().withMessage('must be text').bail()
+    .trim().isLength({ max: 300 }).withMessage('must be at most 300 characters'),
+  body('artifacts').optional().isArray({ max: 5 }).withMessage('must contain at most 5 Workspace items'),
+  body('artifacts.*.id').exists().withMessage('is required').bail()
+    .isMongoId().withMessage('must be a valid Workspace item id'),
+  body('artifacts.*.title').exists().withMessage('is required').bail()
+    .isString().withMessage('must be text').bail()
+    .trim().isLength({ min: 1, max: 160 }).withMessage('must be 1–160 characters'),
+  body('artifacts.*.type').exists().withMessage('is required').bail()
+    .isIn(['note', 'quiz', 'diagram', 'summary', 'code', 'file']).withMessage('must be a valid Workspace item type'),
+  body('artifacts.*.version').exists().withMessage('is required').bail()
+    .isInt({ min: 1 }).withMessage('must be a version number').toInt(),
+  body('artifacts.*.action').optional().isIn(['created', 'updated']).withMessage('must be created or updated'),
   body('contextUsage').optional().isObject().withMessage('must be a context usage object'),
   body('contextUsage.usedTokens').optional().isInt({ min: 0 }).withMessage('must be a non-negative token count').toInt(),
   body('contextUsage.maxTokens').optional().isInt({ min: 1, max: 400000 }).withMessage('must be between 1 and 400000').toInt(),
