@@ -30,7 +30,7 @@ async def list_integrations(user=Depends(verify_token)):
 
 @router.post("/{toolkit}/connect")
 async def connect_integration(
-    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets)$"),
+    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets|notion)$"),
     user=Depends(verify_token),
 ):
     user_id = _user_id(user)
@@ -56,7 +56,7 @@ async def connect_integration(
 @router.delete("/{toolkit}")
 async def disconnect_integration(
     body: DisconnectRequest,
-    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets)$"),
+    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets|notion)$"),
     user=Depends(verify_token),
 ):
     user_id = _user_id(user)
