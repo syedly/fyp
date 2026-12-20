@@ -53,7 +53,7 @@ flowchart LR
   S -- "Checkout + webhook" --> P
 ```
 
-- The **server** owns LMS data and encrypted AI profiles in MongoDB. The **AI engine** uses MongoDB through Mem0 for user-scoped chatbot memories and turns learning content into quizzes and streamed chat answers. Both verify the same JWT (shared `JWT_SECRET`).
+- The **server** owns LMS data and encrypted AI profiles in MongoDB. The **AI engine** uses MongoDB for user-scoped Mem0 memories and private PDF knowledge, and turns learning content into quizzes and streamed chat answers. Both verify the same JWT (shared `JWT_SECRET`).
 - The server forwards decrypted provider keys only to the AI engine for an authenticated request. Keep `AI_ENGINE_URL` on a private network or use HTTPS in production; never expose provider keys to the browser or logs.
 - Assignment review is teacher-triggered. Similarity checks compare only up to the 500 most recent submissions for the same assignment; they are not an internet plagiarism search. Gemini observations are advisory, require quoted evidence from the submission, and cannot establish authorship or misconduct.
 - Quiz generation, assignment reviews, and chat go through the authenticated server proxy, which applies each user's provider, model, effort, and encrypted provider key. Gemini, OpenAI-compatible APIs, and Anthropic use provider-specific adapters.
@@ -61,6 +61,7 @@ flowchart LR
 - Chat transcripts are stored in MongoDB as account-scoped threads. Attachment filenames are retained for context, but uploaded file contents are not saved and must be attached again after reopening a thread.
 - Chat file support: PDF, TXT, Markdown, CSV, JSON, DOCX, PPTX, and common images; up to 5 files, 10 MB per file, 20 MB total, and 30,000 extracted text characters. Scanned PDFs have no OCR. Active quizzes block uploads, web search, and connected-app tools.
 - Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete memories from the chat. Memory extraction uses the selected provider key; embeddings use a local FastEmbed model, so no separate memory API key is needed.
+- Users can add up to 100 PDFs to the private knowledge base from **Connected apps**. Extracted text is chunked and embedded locally, stored separately from Mem0, and retrieved only for that user's chat; each PDF is limited to 20 MB and 1,000,000 extracted characters. Scanned PDFs without selectable text are rejected.
 - Gemini and OpenRouter support web search. Read-only connected-app tools work with all supported providers. Custom API endpoints must use public HTTPS URLs; private/local destinations are blocked.
 - Design documents are in [`architecture/`](architecture/) (docs 00–11). Where the built system deliberately differs from them, see [`architecture/12-as-built-changes.md`](architecture/12-as-built-changes.md).
 
@@ -148,9 +149,9 @@ macOS/Linux: `openssl rand -hex 32`
 | Variable | Purpose | Example (placeholder) |
 |---|---|---|
 | `JWT_SECRET` | **Exactly the same value as in `server/.env`** | `replace_with_a_long_random_string_min_32_chars` |
-| `COMPOSIO_API_KEY` | Optional Composio project key for per-user Gmail, Drive and Sheets connections | `PLACEHOLDER_REPLACE_WITH_COMPOSIO_PROJECT_KEY` |
-| `MONGODB_URI` | MongoDB connection used by Mem0 for chat memories. The launcher copies the server URI when set. | `mongodb://localhost:27017/edupulse` |
-| `MEM0_DB_NAME` | MongoDB database for user-scoped memories and embeddings; separate from LMS collections. | `edupulse_mem0` |
+| `COMPOSIO_API_KEY` | Optional Composio project key for per-user Gmail, Drive, Sheets, and Notion connections | `PLACEHOLDER_REPLACE_WITH_COMPOSIO_PROJECT_KEY` |
+| `MONGODB_URI` | MongoDB connection used for chat memories and private PDF knowledge. The launcher copies the server URI when set. | `mongodb://localhost:27017/edupulse` |
+| `MEM0_DB_NAME` | MongoDB database for user-scoped memories and PDF knowledge collections; separate from LMS collections. | `edupulse_mem0` |
 | `EDUPULSE_API_URL` | Private server API base URL used by chat skills to perform authenticated EduPulse actions | `http://localhost:5000/api` |
 | `CLIENT_URL` | Client URL used as the OAuth callback after connecting an app | `http://localhost:5173` |
 | `GEMINI_MODELS` | Suggested Gemini model fallback chain used when a user selects the default model | `gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.6-flash,gemini-3.5-flash` |
@@ -168,13 +169,17 @@ Generate a 32-byte encryption key locally (for example, `openssl rand -hex 32`) 
 
 To use memories, configure `MONGODB_URI` in the AI engine and ensure the local FastEmbed model can be downloaded on first use. Mem0 extracts useful facts with the user's selected provider and creates embeddings locally; durable facts and embeddings are stored in MongoDB, with per-user cosine search in the AI engine. No Atlas Search index is required. Mem0 telemetry is disabled. Chat messages and attachments are sent to the selected AI provider; memory extraction uses the same provider key and may incur provider charges.
 
+### Private PDF knowledge base
+
+Users upload PDFs from the **Private PDF knowledge base** section on the **Connected apps** page. The AI engine extracts selectable text, splits it into passages, creates local FastEmbed embeddings, and stores them in dedicated `knowledge_documents` and `knowledge_chunks` collections in `MEM0_DB_NAME`. Chat retrieves only relevant passages belonging to the signed-in user and includes their filenames in the assistant context. This is separate from Mem0's conversational memory collection; removing a PDF deletes its indexed passages. No OCR is performed.
+
 ### Composio connected apps
 
-To let the assistant search a user's Gmail, Google Drive, or Google Sheets:
+To let the assistant search a user's Gmail, Google Drive, Google Sheets, or Notion:
 
 1. Create a Composio project and copy its project API key.
 2. Put the key in `ai-engine/.env` as `COMPOSIO_API_KEY=...`. Do not put it in `client/.env`, a `VITE_` variable, or a committed file.
-3. Restart the AI engine, sign in, and open **Connected apps** from the dashboard or the chat window. Each user connects their own Google account there.
+3. Restart the AI engine, sign in, and open **Connected apps** from the dashboard or the chat window. Each user connects their own accounts there.
 4. Ask the assistant about that connected account in chat.
 
 The app uses Composio-managed OAuth and keeps the Composio key on the AI backend. Chat sessions are scoped to the signed-in user and only enable read-only tools. When asked about connected data, matching results are sent to the user's selected AI provider to answer; users see this disclosure on the Connected apps screen. No email sending or file editing actions are enabled.
