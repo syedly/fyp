@@ -5,7 +5,7 @@ import base64
 import hashlib
 import hmac
 import re
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -25,6 +25,7 @@ from ..services.chat_attachments import (
 )
 from ..services.composio import TOOLKITS, composio, integrations_status
 from ..services.gemini import ai
+from ..services import pinned_context
 from ..services.automatic_memories import extract_and_store_chat_memories, get_user_memories
 from ..services.chat_compaction import (
     MAX_CONTEXT_TOKENS,
@@ -36,7 +37,7 @@ from ..services.chat_compaction import (
     summarize_messages,
 )
 from ..services import anthropic_provider, openai_compatible, skill_harness
-from ..services import schedule_tools
+from ..services import artifact_tools, image_skill, schedule_tools
 from ..services.knowledge_base import search_knowledge
 from ..services.memories import delete_all_memories, delete_memory, get_memories, remember_conversation, search_memories
 from ..services.user_skills import get_active_user_skills
@@ -44,7 +45,8 @@ from ..services.user_skills import get_active_user_skills
 router = APIRouter(tags=["chatbot"])
 log = logging.getLogger("edupulse.ai")
 chat_limiter = RateLimiter(window_seconds=60)
-MAX_TOOL_ROUNDS = 3
+# Enough rounds to find, read, and update a Workspace item, then answer.
+MAX_TOOL_ROUNDS = 5
 MAX_TOOL_CALLS = 6
 MAX_TOOL_RESULT_CHARS = 16000
 _background_memory_tasks = set()
@@ -91,6 +93,12 @@ class ChatRequest(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=MAX_HISTORY)
     summary: str = Field(default="", max_length=30000)
     summarizedUpTo: int = Field(default=-1, ge=-1)
+    # The saved chat this message belongs to; Workspace items made from it link back to it.
+    threadId: str | None = Field(default=None, pattern=r"^[a-f0-9]{24}$")
+    # Workspace items the user pinned to this message with "@" (the server forwards only the user's own).
+    pinnedArtifactIds: list[Annotated[str, Field(pattern=r"^[a-f0-9]{24}$")]] = Field(
+        default_factory=list, max_length=pinned_context.MAX_PINNED,
+    )
 
 
 class CompactMessage(BaseModel):
@@ -230,6 +238,43 @@ def _schedule_management_is_needed(message, history):
     )
 
 
+_ARTIFACT_NOUN = (
+    r"(?:notes?|quiz(?:zes)?|diagrams?|summary|summaries|flashcards?|outlines?|cheat\s*sheets?"
+    r"|study\s+guides?|uploads?|artifacts?)"
+)
+_SAVED_NOUN = rf"(?:{_ARTIFACT_NOUN}|code|snippets?|files?|documents?|docs?|items?)"
+_EDIT_VERB = (
+    r"\b(?:update|edit|modify|change|revise|add|append|insert|remove|delete|rename|retitle|fix|expand"
+    r"|extend|improve|rewrite|shorten|correct|tag)\b"
+)
+_WORKSPACE_REQUEST = re.compile(
+    # "my Workspace", "to the workspace" (not "a workspace in VS Code"), "my artifacts" (not "build artifacts")
+    r"\b(?:to|in|into|from|on|my|the|your|our)\s+(?:edupulse\s+)?workspace\b"
+    r"|\b(?:my|the|your|our|saved)\s+(?:workspace\s+)?artifacts?\b"
+    # "save this", but not a coding question such as "save it as a CSV" or "save it in pandas"
+    r"|\bsave\s+(?:it|this|that|these|those)\b"
+    r"(?!\s+(?:as|to|into)\s+(?:an?\s+)?(?:csv|json|txt|pdf|png|jpe?g|file|variable|database|db|disk|excel|spreadsheet)\b)"
+    r"(?!\s+(?:in|using|with)\s+(?:python|java|javascript|js|c\+\+|c#|pandas|numpy|excel|sql)\b)"
+    rf"|\bsave\s+(?:the|my|this|that|these|those|your)\s+(?:[\w-]+\s+){{0,3}}?"
+    rf"(?:{_ARTIFACT_NOUN}|answer|response|explanation|questions?|image|picture|visual|lesson|plan|snippets?)\b"
+    rf"|\bmy\s+(?:[\w-]+\s+){{0,3}}?{_ARTIFACT_NOUN}\b"
+    rf"|\b(?:saved|uploaded)\s+(?:[\w-]+\s+){{0,3}}?{_SAVED_NOUN}\b"
+    rf"|{_EDIT_VERB}[^.?!]{{0,80}}?\b(?:the|that|this)\s+(?:[\w-]+\s+){{0,3}}?{_ARTIFACT_NOUN}\b",
+    re.IGNORECASE,
+)
+
+
+def _workspace_is_needed(message, history):
+    """Workspace tools: the user names their Workspace or a saved item, asks to save, or edits an item
+    that was just saved or pinned."""
+    if _WORKSPACE_REQUEST.search(message):
+        return True
+    return bool(re.search(_EDIT_VERB, message, re.IGNORECASE)) and any(
+        ("[Artifact:" in turn.text if turn.role == "assistant" else "[Pinned:" in turn.text)
+        for turn in history[-2:]
+    )
+
+
 def _study_plan_is_needed(message):
     return bool(re.search(
         r"\b(?:study plan|study schedule|plan my studies|schedule my studying)\b",
@@ -259,11 +304,26 @@ def _custom_skill_context(custom_skills):
     return guidance + json.dumps(custom_skills, ensure_ascii=True)
 
 
-async def _execute_tool(session_id, name, args, authorization):
+async def _execute_tool(session_id, name, args, authorization, context=None):
+    if name == image_skill.TOOL["name"]:
+        log.info("Executing educational image skill.")
+        try:
+            return _bounded_result(await image_skill.execute(args, authorization))
+        except Exception as exc:
+            log.warning("Educational image skill failed: %s", type(exc).__name__)
+            return {"status": "error", "error": "The educational image could not be generated. Please try again."}
     if schedule_tools.has_tool(name):
         log.info("Executing schedule-management tool: %s", name)
         try:
             return _bounded_result(await schedule_tools.execute(name, args, authorization))
+        except AIError as exc:
+            return {"error": exc.message, "code": exc.code}
+    if artifact_tools.has_tool(name):
+        log.info("Executing Workspace tool: %s", name)
+        try:
+            return _bounded_result(await artifact_tools.execute(
+                name, args, authorization, thread_id=(context or {}).get("threadId"),
+            ))
         except AIError as exc:
             return {"error": exc.message, "code": exc.code}
     if skill_harness.has_tool(name):
@@ -292,12 +352,16 @@ async def _execute_tool(session_id, name, args, authorization):
         return {"error": exc.message}
 
 
-async def _dispatch_tool(session_id, name, args, authorization, skill_executed):
+async def _dispatch_tool(session_id, name, args, authorization, skill_executed, context=None):
     executed_skills = set(skill_executed)
-    guarded_tool = skill_harness.has_tool(name) or schedule_tools.has_tool(name)
+    guarded_tool = (
+        skill_harness.has_tool(name)
+        or schedule_tools.has_tool(name)
+        or name == image_skill.TOOL["name"]
+    )
     if guarded_tool and name in executed_skills:
         return {"error": "This action has already run for this message."}, executed_skills
-    result = await _execute_tool(session_id, name, args, authorization)
+    result = await _execute_tool(session_id, name, args, authorization, context)
     if guarded_tool:
         executed_skills.add(name)
     return result, executed_skills
@@ -314,6 +378,11 @@ def _tool_activity(name, session_id=None):
         "list_schedules": "Checking your schedules…",
         "update_schedule": "Updating your schedule…",
         "delete_schedule": "Deleting your schedule…",
+        "generate_educational_diagram": "Generating your educational visual…",
+        "list_artifacts": "Searching your Workspace…",
+        "get_artifact": "Opening a Workspace item…",
+        "create_artifact": "Saving to your Workspace…",
+        "update_artifact": "Updating your Workspace item…",
     }
     if name in labels:
         return labels[name]
@@ -321,6 +390,28 @@ def _tool_activity(name, session_id=None):
         safe_name = re.sub(r"[^A-Za-z0-9 _-]", "", str(name)).replace("_", " ").strip()[:60]
         return f"Searching connected apps{f': {safe_name}' if safe_name else ''}…"
     return "Using an EduPulse skill…"
+
+
+async def _emit_image_result(emit, name, result):
+    if name != image_skill.TOOL["name"]:
+        return
+    if result.get("status") == "success":
+        await emit({
+            "imageUrl": result["imageUrl"],
+            "imageCaption": result["caption"],
+            "imageStatus": "ready",
+        })
+    else:
+        await emit({"imageStatus": "failed"})
+
+
+async def _emit_artifact_result(emit, name, result):
+    """Tells the client (and schedule runner) which Workspace item this reply saved or changed."""
+    if name not in ("create_artifact", "update_artifact"):
+        return
+    status = result.get("status")
+    if status in ("created", "updated") and isinstance(result.get("artifact"), dict):
+        await emit({"artifact": {**result["artifact"], "action": status}})
 
 
 def _user_log_ref(user_id):
@@ -335,7 +426,7 @@ def _user_log_ref(user_id):
 
 async def _answer_with_tools(
     contents, system, session_id, tools, effort, selected_model, web_search, api_key, authorization,
-    event_sink=None,
+    event_sink=None, tool_context=None,
 ):
     async def emit(event):
         if event_sink:
@@ -425,6 +516,9 @@ async def _answer_with_tools(
         function_responses = []
         for call in calls:
             await emit({"status": _tool_activity(call.name, session_id)})
+            is_image_tool = call.name == image_skill.TOOL["name"]
+            if is_image_tool:
+                await emit({"imageStatus": "generating"})
             if call.name not in allowed_tools:
                 result = {"error": "This tool is not available for this request."}
             elif executed >= MAX_TOOL_CALLS:
@@ -434,10 +528,12 @@ async def _answer_with_tools(
             else:
                 executed += 1
                 result, skill_executed = await _dispatch_tool(
-                    session_id, call.name, call.args, authorization, skill_executed,
+                    session_id, call.name, call.args, authorization, skill_executed, context=tool_context,
                 )
                 if result.get("type") == "quiz_created":
                     quiz_actions.append(result)
+            await _emit_image_result(emit, call.name, result)
+            await _emit_artifact_result(emit, call.name, result)
             await emit({"status": "Preparing your answer…"})
             function_responses.append(
                 types.Part.from_function_response(
@@ -469,7 +565,7 @@ def _openai_tool_declarations(tools):
 
 async def _answer_with_openai_tools(
     messages, session_id, tools, credentials: AIProviderCredentials, web_search, authorization,
-    event_sink=None,
+    event_sink=None, tool_context=None,
 ):
     async def emit(event):
         if event_sink:
@@ -520,6 +616,8 @@ async def _answer_with_openai_tools(
             function = call.get("function") or {}
             name = function.get("name")
             await emit({"status": _tool_activity(name, session_id)})
+            if name == image_skill.TOOL["name"]:
+                await emit({"imageStatus": "generating"})
             try:
                 args = json.loads(function.get("arguments") or "{}")
             except (TypeError, ValueError):
@@ -533,10 +631,12 @@ async def _answer_with_openai_tools(
             else:
                 executed += 1
                 result, skill_executed = await _dispatch_tool(
-                    session_id, name, args, authorization, skill_executed,
+                    session_id, name, args, authorization, skill_executed, context=tool_context,
                 )
                 if result.get("type") == "quiz_created":
                     quiz_actions.append(result)
+            await _emit_image_result(emit, name, result)
+            await _emit_artifact_result(emit, name, result)
             await emit({"status": "Preparing your answer…"})
             messages.append({
                 "role": "tool",
@@ -559,7 +659,9 @@ def _anthropic_tool_declarations(tools):
     } for tool in tools]
 
 
-async def _answer_with_anthropic_tools(messages, system, session_id, tools, credentials, authorization, event_sink=None):
+async def _answer_with_anthropic_tools(
+    messages, system, session_id, tools, credentials, authorization, event_sink=None, tool_context=None,
+):
     async def emit(event):
         if event_sink:
             await event_sink(event)
@@ -609,6 +711,8 @@ async def _answer_with_anthropic_tools(messages, system, session_id, tools, cred
             name = call.get("name")
             args = call.get("input")
             await emit({"status": _tool_activity(name, session_id)})
+            if name == image_skill.TOOL["name"]:
+                await emit({"imageStatus": "generating"})
             if name not in allowed_tools:
                 result = {"error": "This tool is not available for this request."}
             elif executed >= MAX_TOOL_CALLS:
@@ -618,10 +722,12 @@ async def _answer_with_anthropic_tools(messages, system, session_id, tools, cred
             else:
                 executed += 1
                 result, skill_executed = await _dispatch_tool(
-                    session_id, name, args, authorization, skill_executed,
+                    session_id, name, args, authorization, skill_executed, context=tool_context,
                 )
                 if result.get("type") == "quiz_created":
                     quiz_actions.append(result)
+            await _emit_image_result(emit, name, result)
+            await _emit_artifact_result(emit, name, result)
             await emit({"status": "Preparing your answer…"})
             results.append({
                 "type": "tool_result",
@@ -1068,6 +1174,26 @@ async def chat(
     ):
         tools.extend(schedule_tools.tools())
         system += "\n\n" + schedule_tools.instructions()
+    if not body.isActiveTest and image_skill.image_request_is_explicit(body.message):
+        tools.append(image_skill.TOOL)
+        system += "\n\n" + image_skill.INSTRUCTIONS
+    pinned_items = []
+    pinned_warning = None
+    if body.pinnedArtifactIds and body.isActiveTest:
+        pinned_warning = "Pinned Workspace items are not used while a quiz is active."
+    elif body.pinnedArtifactIds and user_id:
+        pinned_items, pinned_warnings = await pinned_context.load_pinned(
+            body.pinnedArtifactIds, request.headers.get("authorization"),
+        )
+        pinned_warning = " ".join(pinned_warnings) or None
+    if pinned_items:
+        system += "\n\n" + pinned_context.context_block(pinned_items)
+    if pinned_items or (user_id and not body.isActiveTest and _workspace_is_needed(body.message, body.history)):
+        tools.extend(artifact_tools.tools())
+        system += "\n\n" + artifact_tools.instructions()
+    if pinned_items:
+        system += "\n\n" + pinned_context.UPDATE_INSTRUCTIONS
+    tool_context = {"threadId": body.threadId}
     connected_tools = []
     connected_toolkits = []
     if use_tools:
@@ -1171,6 +1297,7 @@ async def chat(
     warning = " ".join(
         value for value in [
             memory_warning, user_memory_warning, knowledge_warning, skills_warning, integration_warning,
+            pinned_warning,
         ] if value
     ) or None
 
@@ -1180,7 +1307,7 @@ async def chat(
             async def run_openai_tools(event_sink):
                 answer, used_tools, quiz_actions, sources = await _answer_with_openai_tools(
                     messages, session_id, tools, credentials, use_web_search, request.headers.get("authorization"),
-                    event_sink=event_sink,
+                    event_sink=event_sink, tool_context=tool_context,
                 )
                 return answer, used_tools, quiz_actions, sources
 
@@ -1195,7 +1322,7 @@ async def chat(
             async def run_anthropic_tools(event_sink):
                 answer, used_tools, quiz_actions, sources = await _answer_with_anthropic_tools(
                     messages, system, session_id, tools, credentials, request.headers.get("authorization"),
-                    event_sink=event_sink,
+                    event_sink=event_sink, tool_context=tool_context,
                 )
                 return answer, used_tools, quiz_actions, sources
 
@@ -1264,6 +1391,7 @@ async def chat(
             answer, used_tools, quiz_actions, _ = await _answer_with_tools(
                 contents, system, session_id, tools, body.effort, body.model, use_web_search,
                 credentials.api_key, request.headers.get("authorization"), event_sink=event_sink,
+                tool_context=tool_context,
             )
             return answer, used_tools, quiz_actions, []
 
