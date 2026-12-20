@@ -7,7 +7,10 @@ export function PageNav({ back = '/dashboard', backLabel = 'Dashboard', children
   return (
     <nav className="bg-white shadow px-4 sm:px-6 py-3 flex flex-wrap gap-x-4 gap-y-2 justify-between items-center">
       <Link to={back} className="font-bold text-blue-700">← {backLabel}</Link>
-      <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">{children}</div>
+      <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
+        <Link to="/schedules" className="text-sm text-gray-600 hover:text-blue-600">Schedules</Link>
+        {children}
+      </div>
     </nav>
   );
 }
