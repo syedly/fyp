@@ -75,9 +75,14 @@ async function loadUserAISettings(userId) {
     err.code = 'AI_BASE_URL_REQUIRED';
     throw err;
   }
+  const apiKey = decryptSecret(encrypted);
+  const geminiKey = profile?.providerKeys?.gemini;
   return {
     provider,
-    apiKey: decryptSecret(encrypted),
+    apiKey,
+    geminiApiKey: provider === 'gemini'
+      ? apiKey
+      : (geminiKey?.ciphertext ? decryptSecret(geminiKey) : ''),
     model,
     effort: profile?.effort || 'low',
     baseUrl: provider === 'custom' ? profile.customBaseUrl : '',
