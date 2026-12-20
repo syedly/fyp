@@ -49,6 +49,8 @@ const threadMessageRules = [
     .isLength({ min: 1, max: 30000 }).withMessage('must be 1–30000 characters'),
   body('thinking').optional().isString().withMessage('must be text').bail()
     .isLength({ max: 30000 }).withMessage('must be at most 30000 characters'),
+  body('thinkingStatus').optional().isIn(['available', 'unavailable']).withMessage('must be a valid summary status'),
+  body('provider').optional().isIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']).withMessage('must be a valid provider'),
   body('attachmentNames').optional().isArray({ max: 5 }).withMessage('must contain at most 5 filenames'),
   body('attachmentNames.*').optional().isString().withMessage('must be text').bail()
     .isLength({ max: 255 }).withMessage('must be at most 255 characters'),
