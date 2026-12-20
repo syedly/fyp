@@ -5,6 +5,7 @@ const {
   calculateNextRunAt,
   executeSchedule,
   refreshSchedule,
+  unlockedScheduleFilter,
 } = require('../services/scheduleRunner');
 
 const DEFAULT_TIMEZONE = 'Asia/Karachi';
@@ -97,15 +98,10 @@ async function updateSchedule(req, res, next) {
 
 async function deleteSchedule(req, res, next) {
   try {
-    const now = new Date();
     const schedule = await Schedule.findOneAndDelete({
       _id: req.params.id,
       userId: req.user.sub,
-      $or: [
-        { lockUntil: { $exists: false } },
-        { lockUntil: null },
-        { lockUntil: { $lte: now } },
-      ],
+      ...unlockedScheduleFilter(new Date()),
     });
     if (!schedule) {
       const exists = await Schedule.exists({ _id: req.params.id, userId: req.user.sub });
