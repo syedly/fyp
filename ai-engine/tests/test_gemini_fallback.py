@@ -4,6 +4,7 @@ import asyncio
 import httpx
 import pytest
 from google.genai import errors
+from google.genai import types
 
 from app.core.config import settings
 from app.core.errors import AIError
@@ -160,6 +161,18 @@ def test_unsupported_thinking_level_retries_same_model_one_level_up():
     fake.calls.clear()
     run(router.generate("hi", level="minimal"))  # remembered: goes straight to LOW
     assert fake.calls == [("m1", "LOW")]
+
+
+def test_model_router_preserves_include_thoughts_when_applying_thinking_level():
+    router, _, _ = make({})
+    config = types.GenerateContentConfig(
+        thinking_config=types.ThinkingConfig(include_thoughts=True),
+    )
+
+    updated = router._with_thinking(config, "m1", "low", "test")
+
+    assert updated.thinking_config.thinking_level.value == "LOW"
+    assert updated.thinking_config.include_thoughts is True
 
 
 def test_stream_falls_back_before_first_chunk():
