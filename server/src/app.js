@@ -22,10 +22,11 @@ const leaderboardRoutes = require('./routes/leaderboard');
 const assignmentRoutes = require('./routes/assignments');
 const aiRoutes = require('./routes/ai');
 const skillRoutes = require('./routes/skills');
+const scheduleRoutes = require('./routes/schedules');
 
 const app = express();
 
-connectDB();
+app.set('dbReady', connectDB());
 
 app.disable('x-powered-by');
 app.use(helmet());
@@ -54,6 +55,7 @@ app.use('/api/leaderboard', leaderboardRoutes);
 app.use('/api', assignmentRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/skills', skillRoutes);
+app.use('/api/schedules', scheduleRoutes);
 
 app.use(errorHandler);
 
