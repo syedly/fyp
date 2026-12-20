@@ -1,4 +1,5 @@
 const { Schema, model } = require('mongoose');
+const { DEFAULT_ENABLED_SKILLS } = require('../services/skillCatalog');
 
 const userSchema = new Schema({
   name: { type: String, required: true, trim: true },
@@ -8,6 +9,7 @@ const userSchema = new Schema({
   purchasedBooks: [{ type: Schema.Types.ObjectId, ref: 'Product' }],
   enrolledCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
   teachingCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
+  enabledSkills: { type: [String], default: () => [...DEFAULT_ENABLED_SKILLS] },
   refreshTokenHash: { type: String, default: null },
   streak: { type: Number, default: 0 },
   lastActivityDate: { type: Date, default: null }, // last quiz submission, for the daily streak
