@@ -47,12 +47,18 @@ def _load_skills():
 _SKILLS = _load_skills()
 
 
-def tools():
-    return [skill["tool"] for skill in _SKILLS.values()]
+def tools(names=None):
+    selected = _SKILLS if names is None else {
+        name: _SKILLS[name] for name in names if name in _SKILLS
+    }
+    return [skill["tool"] for skill in selected.values()]
 
 
-def instructions():
-    return "\n\n".join(skill["instructions"] for skill in _SKILLS.values())
+def instructions(names=None):
+    selected = _SKILLS if names is None else {
+        name: _SKILLS[name] for name in names if name in _SKILLS
+    }
+    return "\n\n".join(skill["instructions"] for skill in selected.values())
 
 
 def has_tool(name):
