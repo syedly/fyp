@@ -21,6 +21,7 @@ const paymentRoutes = require('./routes/payments');
 const leaderboardRoutes = require('./routes/leaderboard');
 const assignmentRoutes = require('./routes/assignments');
 const aiRoutes = require('./routes/ai');
+const skillRoutes = require('./routes/skills');
 
 const app = express();
 
@@ -52,6 +53,7 @@ app.use('/api/payments', paymentRoutes);
 app.use('/api/leaderboard', leaderboardRoutes);
 app.use('/api', assignmentRoutes);
 app.use('/api/ai', aiRoutes);
+app.use('/api/skills', skillRoutes);
 
 app.use(errorHandler);
 
