@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { CheckCircle2, ExternalLink, HardDrive, Loader2, Mail, RefreshCw, ShieldCheck, Table2, Unplug } from 'lucide-react';
+import { BookOpen, CheckCircle2, ExternalLink, FileText, HardDrive, Loader2, Mail, RefreshCw, ShieldCheck, Table2, Trash2, Unplug, Upload } from 'lucide-react';
 import { aiJSON, friendlyError } from '../lib/api';
 import { ErrorState, PageNav } from '../components/ui';
+
+const MAX_KNOWLEDGE_FILE_BYTES = 20 * 1024 * 1024;
 
 const APPS = [
   { slug: 'gmail', name: 'Gmail', description: 'Search your inbox and ask for summaries of messages.', icon: Mail },
   { slug: 'googledrive', name: 'Google Drive', description: 'Find and summarize files you can already access.', icon: HardDrive },
   { slug: 'googlesheets', name: 'Google Sheets', description: 'Look up spreadsheet data and ask questions about it.', icon: Table2 },
+  { slug: 'notion', name: 'Notion', description: 'Search pages and content in your connected Notion workspace.', icon: BookOpen },
 ];
 
 export default function Integrations() {
@@ -16,6 +19,13 @@ export default function Integrations() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [documents, setDocuments] = useState([]);
+  const [knowledgeError, setKnowledgeError] = useState('');
+  const [knowledgeLoading, setKnowledgeLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [removingDocument, setRemovingDocument] = useState('');
+  const [selectedPdf, setSelectedPdf] = useState(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -30,7 +40,22 @@ export default function Integrations() {
     }
   }
 
-  useEffect(() => { refresh(); }, []);
+  async function refreshKnowledge() {
+    setKnowledgeError('');
+    try {
+      const result = await aiJSON('/knowledge/documents');
+      setDocuments(result.documents || []);
+    } catch (err) {
+      setKnowledgeError(friendlyError(err));
+    } finally {
+      setKnowledgeLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    refresh();
+    refreshKnowledge();
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -70,6 +95,48 @@ export default function Integrations() {
       setError(friendlyError(err));
     } finally {
       setBusy('');
+    }
+  }
+
+  async function addPdf(event) {
+    event.preventDefault();
+    if (!selectedPdf) {
+      setKnowledgeError('Choose a PDF file first.');
+      return;
+    }
+    if (selectedPdf.size > MAX_KNOWLEDGE_FILE_BYTES) {
+      setKnowledgeError('PDF files must be 20 MB or smaller.');
+      return;
+    }
+    const formData = new FormData();
+    formData.append('file', selectedPdf);
+    setUploading(true);
+    setKnowledgeError('');
+    try {
+      const result = await aiJSON('/knowledge/documents', { method: 'POST', body: formData });
+      setNotice(`${result.document.filename} was added to your private knowledge base.`);
+      setSelectedPdf(null);
+      setFileInputKey((key) => key + 1);
+      await refreshKnowledge();
+    } catch (err) {
+      setKnowledgeError(friendlyError(err));
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function removePdf(document) {
+    if (!window.confirm(`Remove ${document.filename} and its indexed content from your knowledge base?`)) return;
+    setRemovingDocument(document.id);
+    setKnowledgeError('');
+    try {
+      await aiJSON(`/knowledge/documents/${encodeURIComponent(document.id)}`, { method: 'DELETE' });
+      setNotice(`${document.filename} was removed from your knowledge base.`);
+      await refreshKnowledge();
+    } catch (err) {
+      setKnowledgeError(friendlyError(err));
+    } finally {
+      setRemovingDocument('');
     }
   }
 
@@ -142,12 +209,75 @@ export default function Integrations() {
 
         {loading && <div className="mt-4 flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Checking connections...</div>}
 
+        <section className="mt-8 rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+          <div className="flex items-start gap-3">
+            <span className="rounded-xl bg-indigo-50 p-3 text-indigo-700"><FileText className="h-6 w-6" /></span>
+            <div>
+              <h2 className="text-lg font-semibold text-gray-900">Private PDF knowledge base</h2>
+              <p className="mt-1 text-sm text-gray-600">
+                Add PDFs for future chats. EduPulse stores account-scoped text passages and retrieves relevant passages for your account only.
+              </p>
+            </div>
+          </div>
+          <form onSubmit={addPdf} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+            <label className="flex-1 text-sm font-medium text-gray-700">
+              PDF file (20 MB max)
+              <input
+                key={fileInputKey}
+                type="file"
+                accept=".pdf,application/pdf"
+                onChange={(event) => setSelectedPdf(event.target.files?.[0] || null)}
+                disabled={uploading}
+                className="mt-1 block w-full rounded-lg border border-gray-300 p-2 text-sm"
+              />
+            </label>
+            <button type="submit" disabled={!selectedPdf || uploading}
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
+              {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
+              {uploading ? 'Indexing PDF...' : 'Add to knowledge base'}
+            </button>
+          </form>
+          {knowledgeError && <p role="alert" className="mt-3 text-sm text-red-700">{knowledgeError}</p>}
+          <div className="mt-4 border-t border-gray-100 pt-4">
+            <h3 className="text-sm font-semibold text-gray-800">Your PDFs</h3>
+            {knowledgeLoading ? (
+              <p className="mt-2 flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" /> Loading files...</p>
+            ) : documents.length === 0 ? (
+              <p className="mt-2 text-sm text-gray-500">No PDFs added yet.</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-gray-100">
+                {documents.map((document) => (
+                  <li key={document.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <FileText className="h-4 w-4 shrink-0 text-gray-400" />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-gray-800">{document.filename}</p>
+                        <p className="text-xs text-gray-500">{document.chunkCount} searchable passages</p>
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => removePdf(document)} disabled={removingDocument === document.id}
+                      className="inline-flex items-center gap-1 rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs text-gray-600 hover:bg-gray-50 disabled:opacity-50">
+                      {removingDocument === document.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <p className="mt-3 text-xs text-gray-500">
+            Only relevant passages are sent to your selected AI provider during chat. This is separate from conversational memories; removing a file deletes its indexed text. Scanned PDFs without selectable text are not supported yet.
+          </p>
+        </section>
+
         <aside className="mt-6 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm text-blue-950">
           <h2 className="flex items-center gap-2 font-semibold"><ShieldCheck className="h-5 w-5" /> Your data and permissions</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-blue-900">
             <li>Connections are per signed-in user and can be disconnected here.</li>
             <li>The assistant is restricted to read-only app tools; it cannot send email or edit, delete, or share files.</li>
-            <li>When you ask about a connected app, relevant results are sent to Gemini to generate the answer. Only connect accounts you are comfortable using this way.</li>
+            <li>When you ask about a connected app, relevant results are sent to your selected AI provider. Only connect accounts you are comfortable using this way.</li>
+            <li>Notion is read-only, and uploaded PDF passages are retrieved only for your signed-in account.</li>
+            <li>In chat, enable connected-app tools with <code>/tools</code> for messages that should search Gmail, Drive, Sheets, or Notion.</li>
           </ul>
         </aside>
       </main>
