@@ -194,6 +194,8 @@ async function runChecks() {
       role: 'assistant',
       text: 'How many questions should it have?',
       thinking: 'I should ask for the missing question count.',
+      thinkingStatus: 'available',
+      provider: 'gemini',
       quizCreated: {
         id: '507f1f77bcf86cd799439011',
         title: 'Saved quiz',
@@ -212,6 +214,8 @@ async function runChecks() {
       && loaded.data.thread.messages[0].attachmentNames[0] === 'notes.pdf'
       && loaded.data.thread.messages[1].quizCreated?.title === 'Saved quiz'
       && loaded.data.thread.messages[1].thinking === 'I should ask for the missing question count.'
+      && loaded.data.thread.messages[1].thinkingStatus === 'available'
+      && loaded.data.thread.messages[1].provider === 'gemini'
       && mine.data.threads.some((thread) => thread._id === threadId)
       && other.status === 404 && !otherList.data.threads.some((thread) => thread._id === threadId),
       `create ${created.status}, append/load ${appended.status}/${loaded.status}, other-user read ${other.status}`);
