@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.main import app
 from app.routers.chatbot import MAX_TOOL_RESULT_CHARS, _bounded_result, _function_declarations
-from app.services.composio import composio, integrations_status
+from app.services.composio import TOOLKITS, composio, integrations_status
 
 
 def test_integration_status_only_reports_supported_toolkits():
@@ -18,9 +18,11 @@ def test_integration_status_only_reports_supported_toolkits():
         ("gmail", "connected"),
         ("googledrive", "pending"),
         ("googlesheets", "disconnected"),
+        ("notion", "disconnected"),
     ]
     assert providers[0]["connectedAccountId"] == "ca_gmail"
     assert providers[1]["connectedAccountId"] == "ca_drive"
+    assert TOOLKITS["notion"] == "Notion"
 
 
 def test_composio_json_schema_is_accepted_by_gemini_tool_declarations():
@@ -74,3 +76,45 @@ def test_disconnect_cannot_revoke_another_users_connection(monkeypatch):
 
     assert response.status_code == 404
     assert revoked == []
+
+
+def test_notion_uses_the_existing_user_scoped_composio_connect_flow(monkeypatch):
+    monkeypatch.setattr(settings, "COMPOSIO_API_KEY", "test-key")
+    calls = []
+
+    async def list_accounts(user_id):
+        assert user_id == "signed-in-user"
+        return []
+
+    async def create_session(user_id, toolkits):
+        calls.append(("session", user_id, toolkits))
+        return "session-id"
+
+    async def create_link(session_id, toolkit, callback_url):
+        calls.append(("link", session_id, toolkit, callback_url))
+        return "https://connect.composio.dev/notion"
+
+    async def delete_session(session_id):
+        calls.append(("cleanup", session_id))
+
+    monkeypatch.setattr(composio, "list_accounts", list_accounts)
+    monkeypatch.setattr(composio, "create_session", create_session)
+    monkeypatch.setattr(composio, "create_link", create_link)
+    monkeypatch.setattr(composio, "delete_session", delete_session)
+    token = jwt.encode(
+        {"sub": "signed-in-user", "type": "access"},
+        settings.JWT_SECRET,
+        algorithm="HS256",
+    )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/integrations/notion/connect",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["redirectUrl"] == "https://connect.composio.dev/notion"
+    assert calls[0] == ("session", "signed-in-user", ["notion"])
+    assert calls[1][2] == "notion"
+    assert calls[2] == ("cleanup", "session-id")
