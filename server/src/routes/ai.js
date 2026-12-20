@@ -15,6 +15,12 @@ const {
   deleteMemory,
   deleteAllMemories,
 } = require('../controllers/aiController');
+const {
+  listThreads,
+  createThread,
+  getThread,
+  appendMessage,
+} = require('../controllers/chatThreadController');
 
 const chatUpload = multer({
   storage: multer.memoryStorage(),
@@ -30,6 +36,50 @@ const chatUpload = multer({
   },
 });
 
+const threadCreateRules = [
+  body('message').isString().withMessage('must be text').bail().trim()
+    .isLength({ min: 1, max: 4000 }).withMessage('must be 1–4000 characters'),
+  body('attachmentNames').optional().isArray({ max: 5 }).withMessage('must contain at most 5 filenames'),
+  body('attachmentNames.*').optional().isString().withMessage('must be text').bail()
+    .isLength({ max: 255 }).withMessage('must be at most 255 characters'),
+];
+const threadMessageRules = [
+  body('role').isIn(['user', 'assistant']).withMessage('must be user or assistant'),
+  body('text').isString().withMessage('must be text').bail().trim()
+    .isLength({ min: 1, max: 30000 }).withMessage('must be 1–30000 characters'),
+  body('thinking').optional().isString().withMessage('must be text').bail()
+    .isLength({ max: 30000 }).withMessage('must be at most 30000 characters'),
+  body('attachmentNames').optional().isArray({ max: 5 }).withMessage('must contain at most 5 filenames'),
+  body('attachmentNames.*').optional().isString().withMessage('must be text').bail()
+    .isLength({ max: 255 }).withMessage('must be at most 255 characters'),
+  body('sources').optional().isArray({ max: 10 }).withMessage('must contain at most 10 sources'),
+  body('sources.*.title').optional().isString().withMessage('must be text').bail()
+    .isLength({ max: 200 }).withMessage('must be at most 200 characters'),
+  body('sources.*.url').optional().isString().withMessage('must be text').bail()
+    .isLength({ max: 2000 }).withMessage('must be at most 2000 characters')
+    .isURL({ protocols: ['http', 'https'], require_protocol: true }).withMessage('must be an HTTP(S) URL'),
+  body('warnings').optional().isArray({ max: 10 }).withMessage('must contain at most 10 warnings'),
+  body('warnings.*').optional().isString().withMessage('must be text').bail()
+    .isLength({ max: 1000 }).withMessage('must be at most 1000 characters'),
+  body('quizCreated').optional().isObject().withMessage('must be a quiz card'),
+  body('quizCreated.id').optional().isMongoId().withMessage('must be a valid quiz id'),
+  body('quizCreated.title').optional().isString().withMessage('must be text').bail()
+    .isLength({ min: 1, max: 200 }).withMessage('must be 1–200 characters'),
+  body('quizCreated.questionCount').optional().isInt({ min: 1, max: 20 }).withMessage('must be between 1 and 20').toInt(),
+  body('quizCreated.mode').optional().isIn(['teacher-led', 'peer-to-peer']).withMessage('must be a valid quiz mode'),
+  body('quizCreated.path').optional().isString().withMessage('must be text').bail()
+    .matches(/^\/quiz\/[a-f0-9]{24}\/(?:manage|take)$/i).withMessage('must be a valid quiz path'),
+  body('quizCreated.accessCode').optional({ nullable: true }).isString().withMessage('must be text').bail()
+    .matches(/^\d{6}$/).withMessage('must be a 6-digit access code'),
+];
+
+router.get('/threads', requireAuth, listThreads);
+router.post('/threads', requireAuth, validate(threadCreateRules), createThread);
+router.get('/threads/:threadId', requireAuth, validate(param('threadId').isMongoId()), getThread);
+router.post('/threads/:threadId/messages', requireAuth, validate(
+  param('threadId').isMongoId(),
+  ...threadMessageRules,
+), appendMessage);
 router.get('/profile', requireAuth, getProfile);
 router.patch('/profile', requireAuth, validate(
   oneOf('provider', ['gemini', 'openai', 'anthropic', 'openrouter', 'custom'], { optional: true }),
