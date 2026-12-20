@@ -27,11 +27,30 @@ test('reads streaming AI text and context events from SSE', async () => {
   async function* chunks() {
     yield Buffer.from('data: {"text":"Study output"}\n\n');
     yield Buffer.from('data: {"contextUsage":{"usedTokens":120}}\n\n');
+    yield Buffer.from('data: {"imageUrl":"/uploads/generated/unique.png","imageCaption":"A study diagram."}\n\n');
     yield Buffer.from('data: [DONE]\n\n');
   }
   const result = await readAIStream(chunks());
   assert.equal(result.answer, 'Study output');
   assert.equal(result.contextUsage.usedTokens, 120);
+  assert.equal(result.imageUrl, '/uploads/generated/unique.png');
+  assert.equal(result.imageCaption, 'A study diagram.');
+  assert.deepEqual(result.artifacts, []);
+});
+
+test('keeps one valid Workspace reference per item from a schedule’s SSE stream', async () => {
+  const id = new mongoose.Types.ObjectId().toString();
+  const artifact = (fields) => `data: ${JSON.stringify({ artifact: { id, title: 'Python quiz', type: 'quiz', ...fields } })}\n\n`;
+  async function* chunks() {
+    yield Buffer.from(artifact({ version: 1, action: 'created' }));
+    yield Buffer.from('data: {"text":"Saved your quiz, then added a hard question."}\n\n');
+    yield Buffer.from(artifact({ version: 2, action: 'updated', content: 'Full quiz text' }));
+    yield Buffer.from('data: {"artifact":{"id":"not-an-id","title":"Broken","type":"quiz","version":1}}\n\n');
+    yield Buffer.from(`data: ${JSON.stringify({ artifact: { id, title: 'Python quiz', type: 'essay', version: 3 } })}\n\n`);
+    yield Buffer.from('data: [DONE]\n\n');
+  }
+  const result = await readAIStream(chunks());
+  assert.deepEqual(result.artifacts, [{ id, title: 'Python quiz', type: 'quiz', version: 2, action: 'updated' }]);
 });
 
 test('repeated runs append both outputs to the schedule’s existing thread', async (t) => {
