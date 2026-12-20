@@ -75,7 +75,7 @@ async def complete_chat(api_key, model, system, messages, tools=None):
     return {"text": text, "tool_calls": tool_calls, "blocks": blocks}
 
 
-async def stream_chat(api_key, model, system, messages) -> AsyncIterator[dict]:
+async def stream_chat(api_key, model, system, messages, tools=None) -> AsyncIterator[dict]:
     timeout = httpx.Timeout(settings.GEMINI_TOTAL_TIMEOUT_SECONDS, connect=15)
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=False, trust_env=False) as client:
@@ -83,10 +83,11 @@ async def stream_chat(api_key, model, system, messages) -> AsyncIterator[dict]:
                 "POST",
                 MESSAGES_URL,
                 headers=_headers(api_key),
-                json=_request_body(model, system, messages, stream=True),
+                json=_request_body(model, system, messages, tools=tools, stream=True),
             ) as response:
                 if response.status_code >= 400:
                     _error(response, await response.aread())
+                tool_uses = {}
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
                         continue
@@ -94,11 +95,36 @@ async def stream_chat(api_key, model, system, messages) -> AsyncIterator[dict]:
                         event = json.loads(line[6:])
                     except ValueError:
                         continue
-                    if event.get("type") != "content_block_delta":
-                        continue
-                    delta = event.get("delta") or {}
-                    if delta.get("type") == "text_delta" and delta.get("text"):
-                        yield {"text": delta["text"]}
+                    event_type = event.get("type")
+                    if event_type == "content_block_start":
+                        block = event.get("content_block") or {}
+                        if block.get("type") == "tool_use" and isinstance(event.get("index"), int):
+                            tool_uses[event["index"]] = {
+                                "id": str(block.get("id") or ""),
+                                "name": str(block.get("name") or ""),
+                                "input": block.get("input") if isinstance(block.get("input"), dict) else {},
+                                "partial_json": "",
+                            }
+                    elif event_type == "content_block_delta":
+                        delta = event.get("delta") or {}
+                        if delta.get("type") == "text_delta" and delta.get("text"):
+                            yield {"text": delta["text"]}
+                        elif delta.get("type") == "input_json_delta" and isinstance(event.get("index"), int):
+                            tool = tool_uses.get(event["index"])
+                            if tool and isinstance(delta.get("partial_json"), str):
+                                tool["partial_json"] += delta["partial_json"]
+                if tool_uses:
+                    calls = []
+                    for index in sorted(tool_uses):
+                        tool = tool_uses[index]
+                        if tool["partial_json"]:
+                            try:
+                                tool["input"] = json.loads(tool["partial_json"])
+                            except ValueError:
+                                tool["input"] = None
+                        tool.pop("partial_json", None)
+                        calls.append(tool)
+                    yield {"tool_calls": calls}
     except httpx.TimeoutException:
         raise AIError(504, "AI_PROVIDER_TIMEOUT", "Anthropic took too long to respond. Please try again.")
     except httpx.RequestError as exc:
