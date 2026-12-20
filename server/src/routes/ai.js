@@ -22,6 +22,8 @@ const {
   appendMessage,
   compactThread,
 } = require('../controllers/chatThreadController');
+const { sendEmailDraft } = require('../controllers/emailController');
+const { emailDraft } = require('../services/emailDrafts');
 const { isGeneratedImageUrl } = require('../services/mediaStorage');
 
 const chatUpload = multer({
@@ -89,6 +91,10 @@ const threadMessageRules = [
   body('artifacts.*.version').exists().withMessage('is required').bail()
     .isInt({ min: 1 }).withMessage('must be a version number').toInt(),
   body('artifacts.*.action').optional().isIn(['created', 'updated']).withMessage('must be created or updated'),
+  body('subagents').optional().isArray({ max: 6 }).withMessage('must contain at most 6 sub-agents'),
+  body('subagents.*.id').isMongoId().withMessage('must be a valid sub-agent id'),
+  body('emailDraft').optional().custom((value) => Boolean(emailDraft(value)))
+    .withMessage('must have 1–10 valid recipients, a subject of at most 250 characters, and a message'),
   body('contextUsage').optional().isObject().withMessage('must be a context usage object'),
   body('contextUsage.usedTokens').optional().isInt({ min: 0 }).withMessage('must be a non-negative token count').toInt(),
   body('contextUsage.maxTokens').optional().isInt({ min: 1, max: 400000 }).withMessage('must be between 1 and 400000').toInt(),
@@ -122,6 +128,13 @@ router.post('/threads/:threadId/messages', requireAuth, validate(
 router.post('/threads/:threadId/compact', requireAuth, validate(
   param('threadId').isMongoId(),
 ), compactThread);
+// The user clicked Send on an email the assistant drafted (the body is the reviewed draft).
+router.post('/threads/:threadId/messages/:messageIndex/email', requireAuth, validate(
+  param('threadId').isMongoId().withMessage('must be a valid chat thread id'),
+  param('messageIndex').isInt({ min: 0, max: 199 }).withMessage('must be a chat message position'),
+  body().custom((value) => Boolean(emailDraft(value)))
+    .withMessage('must have 1–10 valid recipients, a subject of at most 250 characters, and a message'),
+), sendEmailDraft);
 router.get('/profile', requireAuth, getProfile);
 router.patch('/profile', requireAuth, validate(
   oneOf('provider', ['gemini', 'openai', 'anthropic', 'openrouter', 'custom'], { optional: true }),

@@ -12,6 +12,8 @@ const User = require('../models/User');
 const aiEngineClient = require('./aiEngineClient');
 const userAIProfile = require('./userAIProfile');
 const chatCompaction = require('./chatCompaction');
+const { draftForChat } = require('./emailAttachments');
+const { emailDraft } = require('./emailDrafts');
 const { artifactRef, messageContextText } = require('./messageContext');
 
 const TASK_REFRESH_CRON = '* * * * *';
@@ -104,6 +106,7 @@ async function readAIStream(stream) {
     imageUrl: '',
     imageCaption: '',
     artifacts: [],
+    emailDraft: null,
   };
   const consume = (frame) => {
     const event = parseServerEvent(frame);
@@ -121,6 +124,9 @@ async function readAIStream(stream) {
     if (event.contextUsage) result.contextUsage = event.contextUsage;
     if (event.imageUrl) result.imageUrl = event.imageUrl;
     if (event.imageCaption) result.imageCaption = event.imageCaption;
+    // A scheduled run can only draft an email; the user reviews it in the schedule's chat and sends it.
+    const draft = emailDraft(event.emailDraft);
+    if (draft) result.emailDraft = draft;
     const ref = artifactRef(event.artifact);
     if (ref) {
       // One reference per Workspace item: a later update in the same run replaces the earlier entry.
@@ -262,6 +268,7 @@ async function executeSchedule(scheduleId, { userId, manual = false } = {}) {
       aiSettings,
       triggerText,
     );
+    const draft = answer.emailDraft ? await draftForChat(schedule.userId, answer.emailDraft) : undefined;
     thread.messages.push({
       role: 'assistant',
       text: answer.answer,
@@ -274,6 +281,7 @@ async function executeSchedule(scheduleId, { userId, manual = false } = {}) {
       imageUrl: answer.imageUrl || undefined,
       imageCaption: answer.imageCaption || undefined,
       artifacts: answer.artifacts.length ? answer.artifacts : undefined,
+      emailDraft: draft,
       createdAt: new Date(),
     });
     if (answer.contextUsage) thread.lastContextUsage = answer.contextUsage;

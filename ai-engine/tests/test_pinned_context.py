@@ -9,7 +9,7 @@ from google.genai import types
 from app.core.config import settings
 from app.core.errors import AIError
 from app.routers import chatbot
-from app.services import artifact_tools, pinned_context
+from app.services import artifact_tools, pinned_context, stored_files
 from app.services.chat_attachments import document_text
 from test_artifact_tools import (  # noqa: F401 (chat_route is a fixture)
     QUIZ_ID,
@@ -178,7 +178,7 @@ def test_nothing_is_loaded_without_a_signed_in_user_or_valid_ids(monkeypatch):
 def test_files_are_only_read_from_this_apps_uploads_or_cloudinary(value, expected):
     if expected == "local":
         expected = f"{server_origin()}{value}"
-    assert pinned_context._file_url(value) == expected
+    assert stored_files.file_url(value) == expected
 
 
 def test_downloads_stop_at_the_upload_size_limit(monkeypatch):
@@ -188,7 +188,7 @@ def test_downloads_stop_at_the_upload_size_limit(monkeypatch):
 
         async def aiter_bytes(self):
             for _ in range(3):
-                yield b"x" * (pinned_context.MAX_FILE_BYTES // 2)
+                yield b"x" * (stored_files.MAX_FILE_BYTES // 2)
 
     class Stream:
         async def __aenter__(self):
@@ -210,11 +210,11 @@ def test_downloads_stop_at_the_upload_size_limit(monkeypatch):
         def stream(self, method, url):
             return Stream()
 
-    monkeypatch.setattr(pinned_context.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(stored_files.httpx, "AsyncClient", Client)
 
     with pytest.raises(AIError) as error:
-        run(pinned_context._download(CLOUDINARY_PDF))
-    assert error.value.code == "PINNED_FILE_TOO_LARGE"
+        run(stored_files.download(CLOUDINARY_PDF))
+    assert error.value.code == "FILE_TOO_LARGE"
 
 
 def test_network_errors_become_a_readable_failure(monkeypatch):
@@ -228,11 +228,11 @@ def test_network_errors_become_a_readable_failure(monkeypatch):
         async def __aexit__(self, *_):
             return None
 
-    monkeypatch.setattr(pinned_context.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(stored_files.httpx, "AsyncClient", Client)
 
     with pytest.raises(AIError) as error:
-        run(pinned_context._download(CLOUDINARY_PDF))
-    assert error.value.code == "PINNED_FILE_UNAVAILABLE"
+        run(stored_files.download(CLOUDINARY_PDF))
+    assert error.value.code == "FILE_UNAVAILABLE"
 
 
 # --- The prompt context --------------------------------------------------------------------------
@@ -293,7 +293,7 @@ def test_chat_gives_pinned_items_to_the_model_with_in_place_update_instructions(
     assert f'"id": "{NOTES_ID}"' in call["system"]
     assert "A function that calls itself." in call["system"]
     assert pinned_context.UPDATE_INSTRUCTIONS in call["system"]
-    assert call["tool_context"] == {"threadId": THREAD_ID}
+    assert call["tool_context"]["threadId"] == THREAD_ID
 
 
 def test_a_deleted_pin_is_left_out_and_the_user_is_told(monkeypatch, chat_route):

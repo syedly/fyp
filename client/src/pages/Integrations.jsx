@@ -274,7 +274,7 @@ export default function Integrations() {
           <h2 className="flex items-center gap-2 font-semibold"><ShieldCheck className="h-5 w-5" /> Your data and permissions</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-blue-900">
             <li>Connections are per signed-in user and can be disconnected here.</li>
-            <li>The assistant is restricted to read-only app tools; it cannot send email or edit, delete, or share files.</li>
+            <li>The assistant is restricted to read-only app tools; it cannot edit, delete, or share files. It can draft an email, but the email is sent from your Gmail only when you review it and click Send.</li>
             <li>When you ask about a connected app, relevant results are sent to your selected AI provider. Only connect accounts you are comfortable using this way.</li>
             <li>Notion is read-only, and uploaded PDF passages are retrieved only for your signed-in account.</li>
             <li>In chat, enable connected-app tools with <code>/tools</code> for messages that should search Gmail, Drive, Sheets, or Notion.</li>

@@ -18,6 +18,10 @@ import {
 } from '../lib/workspace';
 import ArtifactPreview from './ArtifactPreview';
 import EducationalImageCard from './EducationalImageCard';
+import EmailDraftCard from './EmailDraftCard';
+import MarkdownPreview from './MarkdownPreview';
+import { SubAgentInspector, SubAgentPills } from './SubAgentPills';
+import { withSubagent } from '../lib/subagents';
 import WorkspaceBrowser from './WorkspaceBrowser';
 import { MentionMenu, MessageArtifacts, PinnedChips } from './WorkspaceMentions';
 import {
@@ -88,7 +92,9 @@ function displayThreadMessages(thread) {
     quizzes: message.quizCreated ? [message.quizCreated] : [],
     artifacts: message.artifacts || [],
     pinnedArtifacts: message.pinnedArtifacts || [],
-    // The message's position in the saved chat; "Save to Workspace" refers to it by this.
+    emailDraft: message.emailDraft || null,
+    subagents: message.subagents || [],
+    // The message's position in the saved chat; "Save to Workspace" and Send refer to it by this.
     threadIndex,
   }));
 }
@@ -163,6 +169,7 @@ export default function FloatingChatbot() {
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [previewId, setPreviewId] = useState(null);
   const [saveDraft, setSaveDraft] = useState(null);
+  const [inspectedRunId, setInspectedRunId] = useState(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
@@ -178,7 +185,7 @@ export default function FloatingChatbot() {
   const refreshPins = async (refs) => {
     if (!refs.length) return;
     try {
-      const current = await listArtifacts({ ids: refs.map(({ id }) => id) });
+      const current = await listArtifacts({ ids: refs.map(({ id }) => id), scope: 'all' });
       const found = new Map(current.map((artifact) => [String(artifact._id), artifactRef(artifact)]));
       const requested = new Set(refs.map(({ id }) => id));
       setPinned((shown) => shown.flatMap((pin) => {
@@ -546,6 +553,39 @@ export default function FloatingChatbot() {
     if (warning) setError(warning);
   };
 
+  // Send on a draft: the server sends the reviewed draft once and records it on the message.
+  // Returns null when sent, or { message, code } to show on the card.
+  const sendEmailDraft = async (message, index, reviewed) => {
+    if (!threadId || !Number.isInteger(message.threadIndex)) {
+      return { message: 'Wait for the reply to be saved, then send.' };
+    }
+    try {
+      const response = await apiFetch(
+        `/ai/threads/${encodeURIComponent(threadId)}/messages/${message.threadIndex}/email`,
+        { method: 'POST', body: JSON.stringify(reviewed) },
+      );
+      const result = await response.json().catch(() => ({}));
+      if (result.emailDraft) {
+        setMessages((current) => current.map((item, itemIndex) => (
+          itemIndex === index ? { ...item, emailDraft: result.emailDraft } : item
+        )));
+      }
+      if (response.ok) return null;
+      return { message: friendlyError({ code: result.code, message: result.error }), code: result.code };
+    } catch (requestError) {
+      return { message: friendlyError(requestError), code: requestError.code };
+    }
+  };
+
+  // A pill saw its sub-agent move on: keep the reply's reference (and so its history line) current.
+  const updateSubagentStatus = (runId, status) => {
+    setMessages((current) => current.map((message) => (
+      message.subagents?.some((ref) => ref.id === runId && ref.status !== status)
+        ? { ...message, subagents: message.subagents.map((ref) => (ref.id === runId ? { ...ref, status } : ref)) }
+        : message
+    )));
+  };
+
   const openSourceChat = (id) => {
     setPreviewId(null);
     setIsWorkspaceOpen(false);
@@ -621,6 +661,8 @@ export default function FloatingChatbot() {
     let assistantImageUrl = '';
     let assistantImageCaption = '';
     let assistantArtifacts = [];
+    let assistantEmailDraft = null;
+    let assistantSubagents = [];
     let assistantContextUsage = contextUsage;
     let responseStreamStarted = false;
     try {
@@ -763,6 +805,18 @@ export default function FloatingChatbot() {
               setPinned((current) => current.map((pin) => (pin.id === ref.id ? artifactRef(ref) : pin)));
             }
           }
+          if (chunk.emailDraft?.to?.length && chunk.emailDraft.body) {
+            const {
+              to, cc = [], bcc = [], subject = '', body, attachments = [],
+            } = chunk.emailDraft;
+            assistantEmailDraft = { to, cc, bcc, subject, body, attachments };
+            appendToLastAssistant(() => ({ emailDraft: { ...assistantEmailDraft, status: 'draft' } }));
+          }
+          if (chunk.subagent?.id) {
+            const { id, title, role, status = 'queued' } = chunk.subagent;
+            assistantSubagents = withSubagent(assistantSubagents, { id, title, role, status });
+            appendToLastAssistant((current) => ({ subagents: withSubagent(current.subagents, { id, title, role, status }) }));
+          }
           if (chunk.imageStatus) {
             appendToLastAssistant(() => ({
               imageStatus: chunk.imageStatus,
@@ -805,6 +859,10 @@ export default function FloatingChatbot() {
               ...(assistantQuiz ? { quizCreated: assistantQuiz } : {}),
               ...imageFields(assistantImageUrl, assistantImageCaption),
               ...(assistantArtifacts.length ? { artifacts: assistantArtifacts } : {}),
+              ...(assistantEmailDraft ? {
+                emailDraft: { ...assistantEmailDraft, attachments: assistantEmailDraft.attachments.map(({ id }) => id) },
+              } : {}),
+              ...(assistantSubagents.length ? { subagents: assistantSubagents } : {}),
             }),
           });
           setThreadSummary(savedResult.thread.summary || '');
@@ -832,6 +890,10 @@ export default function FloatingChatbot() {
               ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
               ...imageFields(assistantImageUrl, assistantImageCaption),
               ...(assistantArtifacts.length ? { artifacts: assistantArtifacts } : {}),
+              ...(assistantEmailDraft ? {
+                emailDraft: { ...assistantEmailDraft, attachments: assistantEmailDraft.attachments.map(({ id }) => id) },
+              } : {}),
+              ...(assistantSubagents.length ? { subagents: assistantSubagents } : {}),
             }),
           });
           appendToLastAssistant(() => ({ threadIndex: failedResult.thread.messages.length - 1 }));
@@ -1367,7 +1429,9 @@ export default function FloatingChatbot() {
                     )}
                   </div>
                 )}
-                {message.content && <p className="whitespace-pre-wrap text-sm">{message.content}</p>}
+                {message.content && (message.role === 'assistant'
+                  ? <MarkdownPreview content={message.content} compact />
+                  : <p className="whitespace-pre-wrap text-sm">{message.content}</p>)}
                 <EducationalImageCard
                   key={message.imageUrl || 'image-pending'}
                   imageUrl={message.imageUrl}
@@ -1389,6 +1453,16 @@ export default function FloatingChatbot() {
                     </a>
                   </div>
                 ))}
+                {message.role === 'assistant' && (
+                  <SubAgentPills subagents={message.subagents} onOpen={setInspectedRunId} onStatus={updateSubagentStatus} />
+                )}
+                {message.role === 'assistant' && message.emailDraft && (
+                  <EmailDraftCard
+                    draft={message.emailDraft}
+                    canSend={!activeAssistant && Number.isInteger(message.threadIndex)}
+                    onSend={(reviewed) => sendEmailDraft(message, index, reviewed)}
+                  />
+                )}
                 <MessageArtifacts
                   refs={message.role === 'user' ? message.pinnedArtifacts : message.artifacts}
                   kind={message.role === 'user' ? 'pinned' : 'saved'}
@@ -1701,6 +1775,14 @@ export default function FloatingChatbot() {
             </div>
           </form>
         </section>
+      )}
+
+      {inspectedRunId && (
+        <SubAgentInspector
+          runId={inspectedRunId}
+          onClose={() => setInspectedRunId(null)}
+          onOpenArtifact={(id) => setPreviewId(id)}
+        />
       )}
 
       {previewId && !isWorkspaceOpen && (

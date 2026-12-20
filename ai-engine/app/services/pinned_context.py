@@ -1,7 +1,7 @@
 """Workspace items a user pinned to a chat message with "@", given to the model as grounded context.
 
-Each item is read from the EduPulse API with the user's own token, so only that user's items can
-be pinned. Uploaded PDF, DOCX, and PPTX files are read from where they are stored (this app's
+Each item is read from the EduPulse API with the user's own token, so only items the user may open
+(their own, or shared with them) can be pinned. Uploaded PDF, DOCX, and PPTX files are read from where they are stored (this app's
 server or Cloudinary) for their text; images and diagrams are described by their caption and URL.
 """
 import asyncio
@@ -11,58 +11,23 @@ import re
 from pathlib import PurePosixPath
 from urllib.parse import urlparse
 
-import httpx
-
-from ..core.config import settings
 from ..core.errors import AIError
 from . import artifact_tools
 from .chat_attachments import document_text
+from .stored_files import download as _download, file_url as _file_url
 
 log = logging.getLogger("edupulse.pinned")
 
 MAX_PINNED = 5
 # All pinned content together, in characters; an item that needs less leaves its share to the others.
 MAX_PINNED_CONTEXT_CHARS = 24_000
-# Matches the Workspace upload limit, so any uploaded file can be read.
-MAX_FILE_BYTES = 20 * 1024 * 1024
-FILE_TIMEOUT_SECONDS = 20
 _OBJECT_ID = re.compile(r"^[a-f0-9]{24}$")
-_LOCAL_FILE = re.compile(r"^/uploads/(?:workspace|generated)/[a-f0-9-]{36}\.[a-z0-9]{1,5}$")
 _READABLE_FILES = {".pdf", ".docx", ".pptx"}
 
 UPDATE_INSTRUCTIONS = """The user pinned the Workspace items above to this message. Use them as the main reference for the request.
 - When the user asks to change, extend, fix, or rename a pinned item, update that exact item in place: call update_artifact with its id and expected_version set to its version shown above, without searching for it first. Use append_content to add material.
 - Never create a new Workspace item instead of updating a pinned one, unless the user explicitly asks for a separate copy.
-- Uploaded files stay read-only (only their title and tags can change). If the user asks to edit one's text, offer to save the edited text as a new note, and create it only if they agree."""
-
-
-def _file_url(value):
-    """An absolute URL for a stored file this app may read, or None for anything else."""
-    if not isinstance(value, str):
-        return None
-    if _LOCAL_FILE.fullmatch(value):
-        origin = re.sub(r"/api/?$", "", settings.EDUPULSE_API_URL.rstrip("/"))
-        return f"{origin}{value}"
-    parsed = urlparse(value)
-    if parsed.scheme == "https" and parsed.hostname == "res.cloudinary.com" and parsed.port is None:
-        return value
-    return None
-
-
-async def _download(url):
-    data = bytearray()
-    try:
-        async with httpx.AsyncClient(timeout=FILE_TIMEOUT_SECONDS, follow_redirects=False) as client:
-            async with client.stream("GET", url) as response:
-                if not response.is_success:
-                    raise AIError(502, "PINNED_FILE_UNAVAILABLE", f"The file could not be read (HTTP {response.status_code}).")
-                async for chunk in response.aiter_bytes():
-                    data.extend(chunk)
-                    if len(data) > MAX_FILE_BYTES:
-                        raise AIError(413, "PINNED_FILE_TOO_LARGE", "The file is too large to read in chat.")
-    except httpx.HTTPError as exc:
-        raise AIError(502, "PINNED_FILE_UNAVAILABLE", "The file could not be downloaded.") from exc
-    return bytes(data)
+- Files (type "file") stay read-only: only their title and tags can change. If the user asks to edit one's text, offer to save the edited text as a new note or file, and create it only if they agree."""
 
 
 def _extension(artifact):
@@ -71,8 +36,8 @@ def _extension(artifact):
 
 
 async def _file_text(artifact):
-    """Text extracted from an uploaded PDF, DOCX, or PPTX that the server kept no text for, else None."""
-    if artifact.get("source") != "upload" or (artifact.get("content") or "").strip():
+    """Text extracted from a PDF, DOCX, or PPTX file that the server kept no text for, else None."""
+    if artifact.get("type") != "file" or (artifact.get("content") or "").strip():
         return None
     extension = _extension(artifact)
     url = _file_url(artifact.get("fileUrl"))
@@ -108,7 +73,7 @@ async def _load_one(artifact_id, authorization):
         text = extracted
         if not extracted:
             notes.append("No selectable text was found in this file.")
-    elif not text.strip() and not notes and artifact.get("source") == "upload" and not _is_image(artifact):
+    elif not text.strip() and not notes and artifact.get("type") == "file" and not _is_image(artifact):
         notes.append("This file's contents cannot be read in chat; only its details are available.")
     if _is_image(artifact):
         notes.append(
@@ -172,7 +137,7 @@ def context_block(items):
         text = item["text"]
         shown = text[:share]
         notes = list(item["notes"])
-        if len(shown) < len(text) and item.get("source") == "upload":
+        if len(shown) < len(text) and item.get("type") == "file":
             notes.append(f"Only the first {len(shown):,} characters of this file's text are shown here.")
         elif len(shown) < len(text):
             notes.append(

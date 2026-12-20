@@ -31,6 +31,37 @@ const pinnedRefSchema = new Schema({
   version: { type: Number, required: true, min: 1 },
 }, { _id: false });
 
+// A Workspace file attached to an email draft (looked up again, with access checked, when sending).
+const emailAttachmentSchema = new Schema({
+  id: { type: String, required: true, match: /^[a-f0-9]{24}$/ },
+  title: { type: String, required: true, maxlength: 160 },
+  filename: { type: String, required: true, maxlength: 255 },
+  mimeType: { type: String, required: true, maxlength: 120 },
+  size: { type: Number, min: 0, default: 0 },
+}, { _id: false });
+
+// An email the assistant drafted. It is sent from the user's connected Gmail only when they click Send.
+const emailDraftSchema = new Schema({
+  to: [{ type: String, maxlength: 254 }],
+  cc: [{ type: String, maxlength: 254 }],
+  bcc: [{ type: String, maxlength: 254 }],
+  subject: { type: String, default: '', maxlength: 250 },
+  body: { type: String, required: true, maxlength: 20000 },
+  attachments: { type: [emailAttachmentSchema], default: [] },
+  status: { type: String, enum: ['draft', 'sending', 'sent', 'failed'], default: 'draft' },
+  attemptedAt: { type: Date },
+  sentAt: { type: Date },
+  error: { type: String, maxlength: 300 },
+}, { _id: false });
+
+// A sub-agent this reply started (the run itself is a SubAgentRun); its status is kept current.
+const subagentRefSchema = new Schema({
+  id: { type: String, required: true, match: /^[a-f0-9]{24}$/ },
+  title: { type: String, required: true, maxlength: 120 },
+  role: { type: String, required: true, maxlength: 60 },
+  status: { type: String, enum: ['queued', 'running', 'completed', 'failed'], default: 'queued' },
+}, { _id: false });
+
 const contextUsageSchema = new Schema({
   usedTokens: { type: Number, min: 0 },
   maxTokens: { type: Number, default: 400000 },
@@ -58,6 +89,8 @@ const messageSchema = new Schema({
   artifacts: { type: [artifactRefSchema], default: undefined },
   pinnedArtifacts: { type: [pinnedRefSchema], default: undefined },
   quizCreated: { type: quizCardSchema, default: undefined },
+  emailDraft: { type: emailDraftSchema, default: undefined },
+  subagents: { type: [subagentRefSchema], default: undefined },
   createdAt: { type: Date, default: Date.now },
 }, { _id: false });
 

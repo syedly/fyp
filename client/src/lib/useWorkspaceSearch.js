@@ -14,7 +14,7 @@ export function useWorkspaceSearch(query, enabled) {
     setState((current) => ({ ...current, loading: true, error: '' }));
     const timer = window.setTimeout(async () => {
       try {
-        const results = await listArtifacts({ q: query, signal: controller.signal });
+        const results = await listArtifacts({ q: query, scope: 'all', signal: controller.signal });
         setState({ results: results.slice(0, SHOWN), loading: false, error: '' });
       } catch (error) {
         if (error.name !== 'AbortError') setState({ results: [], loading: false, error: friendlyError(error) });
