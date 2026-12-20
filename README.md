@@ -24,6 +24,8 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - Marketplace: buy textbooks, study guides and course access; download purchased files.
 - Study chatbot with file/image attachments, web search, optional read-only connected-app tools, and saved personal memories; during a quiz it explains concepts but disables attachments, tools, and task skills, and will not reveal answers.
 - Chat task skill for creating and saving quizzes from a conversation; it asks for the topic or question count if either is missing and returns an open-quiz card.
+- AI Skills page: enable built-in quiz, personal learning-data, study-plan, and lesson-plan skills; create private custom instructions in the page or ask the assistant to save a custom skill in chat.
+- Gemini may provide a collapsible provider-generated thought summary in chat; availability depends on the selected Gemini model. Other providers may not return one.
 - Private chat threads are saved to your account and the most recent conversation reopens automatically; use **Chat history** to switch conversations or **New chat** to start a fresh one.
 - Bring Your Own Key (BYOK) for Gemini, OpenAI, Anthropic, OpenRouter, or a custom OpenAI-compatible provider. Keys are encrypted per user; users can select a model and reasoning effort.
 
@@ -57,7 +59,7 @@ flowchart LR
 - The server forwards decrypted provider keys only to the AI engine for an authenticated request. Keep `AI_ENGINE_URL` on a private network or use HTTPS in production; never expose provider keys to the browser or logs.
 - Assignment review is teacher-triggered. Similarity checks compare only up to the 500 most recent submissions for the same assignment; they are not an internet plagiarism search. Gemini observations are advisory, require quoted evidence from the submission, and cannot establish authorship or misconduct.
 - Quiz generation, assignment reviews, and chat go through the authenticated server proxy, which applies each user's provider, model, effort, and encrypted provider key. Gemini, OpenAI-compatible APIs, and Anthropic use provider-specific adapters.
-- Chat skills live under `ai-engine/skills/<skill-name>/` with a `SKILL.md` instruction file and `skill.py` implementation. The create-quiz skill calls the authenticated server quiz endpoint, so generated quizzes use the signed-in user's provider and are persisted by the server.
+- Chat skills live under `ai-engine/skills/<skill-name>/` with a `SKILL.md` instruction file and `skill.py` implementation. Built-in preferences and custom skill definitions are stored per user by the authenticated server; custom definitions are plain-language guidance and are never executed as code. Skill tools call authenticated server endpoints, so actions use the signed-in user's account.
 - Chat transcripts are stored in MongoDB as account-scoped threads. Attachment filenames are retained for context, but uploaded file contents are not saved and must be attached again after reopening a thread.
 - Chat file support: PDF, TXT, Markdown, CSV, JSON, DOCX, PPTX, and common images; up to 5 files, 10 MB per file, 20 MB total, and 30,000 extracted text characters. Scanned PDFs have no OCR. Active quizzes block uploads, web search, and connected-app tools.
 - Useful text-only conversations may be saved automatically as private Mem0 memories in MongoDB. Users can inspect and delete memories from the chat. Memory extraction uses the selected provider key; embeddings use a local FastEmbed model, so no separate memory API key is needed.
