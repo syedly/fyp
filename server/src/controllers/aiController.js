@@ -124,6 +124,7 @@ async function proxyChat(req, res, next) {
       'X-AI-API-Key': apiKey,
       'X-AI-Model': model,
       'X-AI-Effort': effort,
+      ...(aiSettings.geminiApiKey ? { 'X-AI-Gemini-API-Key': aiSettings.geminiApiKey } : {}),
       ...(baseUrl ? { 'X-AI-Base-URL': baseUrl } : {}),
     };
     let upstreamBody = payload;
