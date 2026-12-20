@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     # Chat messages allowed per user per minute.
     CHAT_RATE_LIMIT_PER_MINUTE: int = 20
     OPENROUTER_MODELS: str = "openai/gpt-4o-mini,anthropic/claude-3.5-haiku,google/gemini-2.5-flash,deepseek/deepseek-chat"
+    # Seconds to wait for the Hugging Face image Space (it runs on CPU, so allow for its queue).
+    IMAGE_GENERATION_TIMEOUT_SECONDS: int = 60
 
     class Config:
         env_file = ".env"
