@@ -9,7 +9,7 @@ load_dotenv()
 
 from .core.config import settings
 from .core.errors import AIError
-from .routers import quiz_generation, chatbot, integrations, assignment_review
+from .routers import quiz_generation, chatbot, integrations, assignment_review, knowledge
 
 # Our own log lines (model failures, which model answered). Kept separate from uvicorn's loggers.
 _log = logging.getLogger("edupulse.ai")
@@ -54,3 +54,4 @@ app.include_router(quiz_generation.router)
 app.include_router(chatbot.router)
 app.include_router(integrations.router)
 app.include_router(assignment_review.router)
+app.include_router(knowledge.router)
