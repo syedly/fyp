@@ -14,6 +14,9 @@ function messageFromBody(body) {
     sources: body.sources || [],
     warnings: body.warnings || [],
   };
+  if (typeof body.thinking === 'string' && body.thinking.trim()) {
+    message.thinking = body.thinking.trim();
+  }
   if (body.quizCreated) {
     message.quizCreated = {
       id: body.quizCreated.id,
