@@ -122,6 +122,11 @@ async function generateQuizFromAI(req, res, next) {
   } catch (err) { next(err); }
 }
 
+function createQuizFromAssistant(req, res, next) {
+  req.body = { ...(req.body || {}), sourceType: 'prompt', prompt: req.body?.topic };
+  return generateQuizFromAI(req, res, next);
+}
+
 async function createQuizManual(req, res, next) {
   try {
     // Teacher-only route: mode comes from the role, never from the body.
@@ -473,6 +478,6 @@ async function endQuiz(req, res, next) {
 }
 
 module.exports = {
-  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
+  generateQuizFromAI, createQuizFromAssistant, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
   listMyQuizzes, listSharedWithMe, listCourseQuizzes,
 };
