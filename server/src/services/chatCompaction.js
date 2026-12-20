@@ -1,7 +1,9 @@
 const axios = require('axios');
+const mongoose = require('mongoose');
 const ChatThread = require('../models/ChatThread');
 const { loadUserAISettings } = require('./userAIProfile');
 const { AI_ENGINE_URL, toAiError } = require('./aiEngineClient');
+const { messageContextText } = require('./messageContext');
 
 const RECENT_WINDOW = 10;
 const COMPACT_MESSAGE_THRESHOLD = 16;
@@ -17,7 +19,7 @@ function eligibleMessages(thread) {
   return {
     end,
     messages: thread.messages.slice(Math.max(0, cursor + 1), end)
-      .map(({ role, text }) => ({ role, text })),
+      .map((message) => ({ role: message.role, text: messageContextText(message) })),
   };
 }
 
@@ -62,7 +64,7 @@ async function runCompaction(threadId, userId, accessToken, { manual = false } =
   if (!manual && !shouldAutoCompact(thread)) return thread;
 
   const locked = await ChatThread.findOneAndUpdate(
-    { _id: threadId, userId, compacting: { $ne: true } },
+    { _id: threadId, userId, compacting: mongoose.trusted({ $ne: true }) },
     { $set: {
       compacting: true,
       compactionError: '',
