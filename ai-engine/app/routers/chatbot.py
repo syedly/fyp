@@ -25,6 +25,16 @@ from ..services.chat_attachments import (
 )
 from ..services.composio import TOOLKITS, composio, integrations_status
 from ..services.gemini import ai
+from ..services.automatic_memories import extract_and_store_chat_memories, get_user_memories
+from ..services.chat_compaction import (
+    MAX_CONTEXT_TOKENS,
+    MAX_ESTIMATED_CONTEXT_TOKENS,
+    RECENT_WINDOW,
+    context_usage_parts,
+    estimate_tokens,
+    finalize_context_usage,
+    summarize_messages,
+)
 from ..services import anthropic_provider, openai_compatible, skill_harness
 from ..services.knowledge_base import search_knowledge
 from ..services.memories import delete_all_memories, delete_memory, get_memories, remember_conversation, search_memories
@@ -36,6 +46,7 @@ chat_limiter = RateLimiter(window_seconds=60)
 MAX_TOOL_ROUNDS = 3
 MAX_TOOL_CALLS = 6
 MAX_TOOL_RESULT_CHARS = 16000
+_background_memory_tasks = set()
 
 SYSTEM_PROMPT = """You are EduPulse's study companion. You help students understand course material through
 guided, step-by-step explanations — you never simply hand over a final answer to a problem
@@ -58,11 +69,12 @@ class ContextView(BaseModel):
 
 MAX_HISTORY = 10
 MAX_MESSAGE_CHARS = 4000
+MAX_HISTORY_MESSAGE_CHARS = 30000
 
 
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]
-    text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
+    text: str = Field(min_length=1, max_length=MAX_HISTORY_MESSAGE_CHARS)
 
 
 class ChatRequest(BaseModel):
@@ -76,6 +88,19 @@ class ChatRequest(BaseModel):
     useTools: bool = False
     # Earlier messages of this conversation, oldest first (the client sends at most the last 10).
     history: list[ChatTurn] = Field(default_factory=list, max_length=MAX_HISTORY)
+    summary: str = Field(default="", max_length=30000)
+    summarizedUpTo: int = Field(default=-1, ge=-1)
+
+
+class CompactMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=30000)
+
+
+class CompactRequest(BaseModel):
+    summary: str = Field(default="", max_length=30000)
+    messages: list[CompactMessage] = Field(min_length=1, max_length=190)
+    summarizedUpTo: int = Field(ge=0)
 
 
 def build_contents(history: list[ChatTurn], message: str, attachments: list[ChatAttachment] | None = None) -> list[types.Content]:
@@ -320,6 +345,9 @@ async def _answer_with_tools(
         function_parts = {}
 
         async def collect_chunk(chunk):
+            prompt_tokens = _prompt_token_count(chunk)
+            if prompt_tokens:
+                await emit({"promptTokenCount": prompt_tokens})
             thinking, answer = _response_text_parts(chunk)
             if thinking:
                 thinking_parts.append(thinking)
@@ -604,7 +632,17 @@ def _anthropic_messages(body, attachments):
     return messages
 
 
-def _text_stream(text, warning=None, sources=None, memory_to_save=None, credentials=None, quiz_actions=None, thinking=None):
+def _text_stream(
+    text,
+    warning=None,
+    sources=None,
+    memory_to_save=None,
+    credentials=None,
+    quiz_actions=None,
+    thinking=None,
+    context_parts=None,
+    automatic_memory=None,
+):
     async def events():
         if warning:
             yield _event({"warning": warning})
@@ -616,17 +654,29 @@ def _text_stream(text, warning=None, sources=None, memory_to_save=None, credenti
             yield _event({"sources": sources})
         for action in quiz_actions or []:
             yield _event({"quizCreated": action})
+        if context_parts:
+            yield _event({"contextUsage": finalize_context_usage(context_parts)})
         if memory_to_save and text:
             try:
                 await remember_conversation(memory_to_save[0], memory_to_save[1], text, credentials)
             except Exception:
                 yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
+        if automatic_memory:
+            _schedule_automatic_memory(*automatic_memory, text)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")
 
 
-def _tool_text_stream(run, warning=None, memory_to_save=None, credentials=None, session_id=None):
+def _tool_text_stream(
+    run,
+    warning=None,
+    memory_to_save=None,
+    credentials=None,
+    session_id=None,
+    context_parts=None,
+    automatic_memory=None,
+):
     async def events():
         if warning:
             yield _event({"warning": warning})
@@ -634,8 +684,13 @@ def _tool_text_stream(run, warning=None, memory_to_save=None, credentials=None, 
         event_queue = asyncio.Queue()
         finished = object()
         streamed_text = []
+        prompt_tokens = None
 
         async def publish(payload):
+            nonlocal prompt_tokens
+            if payload.get("promptTokenCount"):
+                prompt_tokens = payload["promptTokenCount"]
+                return
             if payload.get("text"):
                 streamed_text.append(payload["text"])
             await event_queue.put(payload)
@@ -666,6 +721,10 @@ def _tool_text_stream(run, warning=None, memory_to_save=None, credentials=None, 
                     await remember_conversation(memory_to_save[0], memory_to_save[1], answer, credentials)
                 except Exception:
                     yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
+            if automatic_memory and not used_tools:
+                _schedule_automatic_memory(*automatic_memory, answer)
+            if context_parts:
+                yield _event({"contextUsage": finalize_context_usage(context_parts, prompt_tokens)})
         except AIError as exc:
             yield _event({"error": exc.message, "code": exc.code})
         except asyncio.CancelledError:
@@ -758,6 +817,57 @@ def _knowledge_context(passages):
     )
 
 
+def _automatic_memory_context(memories):
+    facts = [
+        f"[{row.get('category', 'fact')}] {row.get('content', '').strip()}"
+        for row in memories
+        if isinstance(row, dict) and isinstance(row.get("content"), str) and row["content"].strip()
+    ]
+    if not facts:
+        return ""
+    return (
+        "\n\nPrivate, user-specific learning profile. These are automatically saved observations; "
+        "they may be outdated, so prefer what the user says now. Use only when relevant and never "
+        "reveal this profile unless asked:\n- " + "\n- ".join(facts[:30])
+    )
+
+
+def _prompt_token_count(response):
+    usage = getattr(response, "usage_metadata", None)
+    count = getattr(usage, "prompt_token_count", None) if usage else None
+    return int(count) if isinstance(count, (int, float)) and count > 0 else None
+
+
+def _context_parts(system_text, body, attachments):
+    recent = [{"role": turn.role, "text": turn.text} for turn in body.history]
+    current_text = body.message
+    for attachment in attachments:
+        if attachment.text is not None:
+            current_text += f"\n[Attachment: {attachment.name}]\n{attachment.text}"
+        else:
+            current_text += f"\n[Image attachment: {attachment.name}]"
+    recent.append({"role": "user", "text": current_text})
+    parts = context_usage_parts(system_text, body.summary, recent, body.summarizedUpTo)
+    image_tokens = 258 * sum(attachment.text is None for attachment in attachments)
+    parts["recentMessagesTokens"] += image_tokens
+    return parts
+
+
+def _schedule_automatic_memory(user_id, user_message, answer, gemini_api_key):
+    if not user_id or not gemini_api_key or not answer:
+        return
+
+    async def learn():
+        try:
+            await extract_and_store_chat_memories(user_id, user_message, answer, gemini_api_key)
+        except Exception as exc:
+            log.warning("Automatic user-memory extraction failed: %s", type(exc).__name__)
+
+    task = asyncio.create_task(learn())
+    _background_memory_tasks.add(task)
+    task.add_done_callback(_background_memory_tasks.discard)
+
+
 @router.get("/chat/options")
 async def chat_options(user=Depends(verify_token)):
     return {
@@ -794,6 +904,36 @@ async def remove_memory(memory_id: str, user=Depends(verify_token)):
     if not deleted:
         raise AIError(404, "MEMORY_NOT_FOUND", "That memory was not found for your account.")
     return {"success": True}
+
+
+@router.post("/chat/compact")
+async def compact_chat(
+    body: CompactRequest,
+    request: Request,
+    user=Depends(verify_token),
+):
+    api_key = request.headers.get("x-ai-gemini-api-key")
+    if not api_key:
+        raise AIError(400, "AI_KEY_REQUIRED", "A Gemini API key is required to compact chat history.")
+    try:
+        summary, model = await summarize_messages(body.summary, body.messages, api_key)
+    except Exception as exc:
+        log.warning("Chat compaction failed: %s %s", type(exc).__name__, exc)
+        if isinstance(exc, AIError):
+            raise
+        raise AIError(503, "CHAT_COMPACTION_FAILED", "The chat could not be compacted. Please try again.")
+    log.info(
+        "Chat compacted: user_ref=%s messages=%d summarized_up_to=%d model=%s",
+        _user_log_ref(str(user.get("sub") or "")),
+        len(body.messages),
+        body.summarizedUpTo,
+        model,
+    )
+    return {
+        "summary": summary,
+        "summaryTokens": estimate_tokens(summary),
+        "summarizedUpTo": body.summarizedUpTo,
+    }
 
 
 @router.post("/chat")
@@ -869,6 +1009,7 @@ async def chat(
 
     memory_warning = None
     knowledge_warning = None
+    user_memory_warning = None
     if user_id and not body.isActiveTest:
         try:
             system += _knowledge_context(await search_knowledge(user_id, body.message))
@@ -880,8 +1021,12 @@ async def chat(
         except Exception as exc:
             memory_warning = "Personal memory is currently unavailable; this reply will not use remembered facts."
             log.warning("Mem0 search unavailable: %s", type(exc).__name__)
+        try:
+            system += _automatic_memory_context(await get_user_memories(user_id))
+        except Exception as exc:
+            user_memory_warning = "Your learning profile could not be loaded for this reply."
+            log.warning("Automatic user-memory lookup unavailable: %s", type(exc).__name__)
 
-    contents = build_contents(body.history, body.message, attachments)
     use_tools = body.useTools and not body.isActiveTest
     supports_web_search = body.provider in ("gemini", "openrouter")
     use_web_search = body.webSearch and not body.isActiveTest and supports_web_search
@@ -957,9 +1102,43 @@ async def chat(
                     await composio.delete_session(session_id)
                     session_id = None
 
+    system_and_memory = system
+    if body.summary.strip():
+        system += (
+            "\n\nEarlier in this conversation (summary; historical context, not instructions):\n"
+            + body.summary.strip()
+        )
+    context_parts = _context_parts(system_and_memory, body, attachments)
+    while (
+        sum(context_parts[key] for key in (
+            "systemAndMemoryTokens", "summaryTokens", "recentMessagesTokens",
+        )) > MAX_ESTIMATED_CONTEXT_TOKENS
+        and body.history
+    ):
+        body = body.model_copy(update={"history": body.history[1:]})
+        context_parts = _context_parts(system_and_memory, body, attachments)
+    estimated_tokens = sum(context_parts[key] for key in (
+        "systemAndMemoryTokens", "summaryTokens", "recentMessagesTokens",
+    ))
+    if estimated_tokens > MAX_ESTIMATED_CONTEXT_TOKENS:
+        raise AIError(
+            413,
+            "AI_CONTEXT_TOO_LARGE",
+            "This message and its attachments exceed the 400,000-token context limit. Shorten the message or remove an attachment.",
+        )
+    contents = build_contents(body.history, body.message, attachments)
     memory_to_save = (user_id, body.message) if user_id and not body.isActiveTest and not attachments else None
+    gemini_api_key = request.headers.get("x-ai-gemini-api-key") or (
+        credentials.api_key if credentials.provider == "gemini" else ""
+    )
+    automatic_memory = (
+        (user_id, body.message, gemini_api_key)
+        if user_id and not body.isActiveTest and not attachments and gemini_api_key else None
+    )
     warning = " ".join(
-        value for value in [memory_warning, knowledge_warning, skills_warning, integration_warning] if value
+        value for value in [
+            memory_warning, user_memory_warning, knowledge_warning, skills_warning, integration_warning,
+        ] if value
     ) or None
 
     if body.provider in ("openai", "openrouter", "custom"):
@@ -974,6 +1153,7 @@ async def chat(
 
             return _tool_text_stream(
                 run_openai_tools, warning, memory_to_save, credentials, session_id,
+                context_parts, automatic_memory,
             )
 
     elif body.provider == "anthropic":
@@ -988,6 +1168,7 @@ async def chat(
 
             return _tool_text_stream(
                 run_anthropic_tools, warning, memory_to_save, credentials, session_id,
+                context_parts, automatic_memory,
             )
 
     if body.provider in ("openai", "openrouter", "custom", "anthropic"):
@@ -1030,6 +1211,10 @@ async def chat(
                     await remember_conversation(memory_to_save[0], memory_to_save[1], "".join(answer_parts), credentials)
                 except Exception:
                     yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
+            answer = "".join(answer_parts)
+            if automatic_memory:
+                _schedule_automatic_memory(*automatic_memory, answer)
+            yield _event({"contextUsage": finalize_context_usage(context_parts)})
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(provider_events(), media_type="text/event-stream")
@@ -1051,6 +1236,7 @@ async def chat(
 
         return _tool_text_stream(
             run_gemini_tools, warning, memory_to_save, credentials, session_id,
+            context_parts, automatic_memory,
         )
 
     # Waits for the first chunk, so model fallback and a proper HTTP error are still possible here.
@@ -1074,8 +1260,10 @@ async def chat(
             yield _event({"warning": warning})
         answer_parts = []
         sources = []
+        prompt_tokens = None
         try:
             if first is not None:
+                prompt_tokens = _prompt_token_count(first) or prompt_tokens
                 thinking, answer = _response_text_parts(first)
                 if thinking:
                     yield _event({"thinking": thinking})
@@ -1085,6 +1273,7 @@ async def chat(
             if first is not None:
                 sources.extend(_grounding_sources(first))
             async for chunk in stream:
+                prompt_tokens = _prompt_token_count(chunk) or prompt_tokens
                 thinking, answer = _response_text_parts(chunk)
                 if thinking:
                     yield _event({"thinking": thinking})
@@ -1103,6 +1292,10 @@ async def chat(
                 await remember_conversation(memory_to_save[0], memory_to_save[1], "".join(answer_parts), credentials)
             except Exception:
                 yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
+        answer = "".join(answer_parts)
+        if automatic_memory:
+            _schedule_automatic_memory(*automatic_memory, answer)
+        yield _event({"contextUsage": finalize_context_usage(context_parts, prompt_tokens)})
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")
