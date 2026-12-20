@@ -17,6 +17,8 @@ function messageFromBody(body) {
   if (typeof body.thinking === 'string' && body.thinking.trim()) {
     message.thinking = body.thinking.trim();
   }
+  if (body.thinkingStatus) message.thinkingStatus = body.thinkingStatus;
+  if (body.provider) message.provider = body.provider;
   if (body.quizCreated) {
     message.quizCreated = {
       id: body.quizCreated.id,
