@@ -1,4 +1,9 @@
 const ChatThread = require('../models/ChatThread');
+const {
+  scheduleAutomaticCompaction,
+  compactThreadNow,
+  getCompactionError,
+} = require('../services/chatCompaction');
 
 const MAX_MESSAGES_PER_THREAD = 200;
 
@@ -32,14 +37,20 @@ function messageFromBody(body) {
   return message;
 }
 
+function threadDto(thread) {
+  if (!thread) return thread;
+  const value = typeof thread.toObject === 'function' ? thread.toObject() : thread;
+  return { ...value, contextUsage: value.lastContextUsage || null };
+}
+
 async function listThreads(req, res, next) {
   try {
     const threads = await ChatThread.find({ userId: req.user.sub })
-      .select('title createdAt updatedAt')
+      .select('title createdAt updatedAt summary summarizedUpTo lastContextUsage compacting compactionError')
       .sort({ updatedAt: -1 })
       .limit(50)
       .lean();
-    res.json({ threads });
+    res.json({ threads: threads.map(threadDto) });
   } catch (err) { next(err); }
 }
 
@@ -55,7 +66,7 @@ async function createThread(req, res, next) {
         attachmentNames: req.body.attachmentNames || [],
       }],
     });
-    res.status(201).json({ thread });
+    res.status(201).json({ thread: threadDto(thread) });
   } catch (err) { next(err); }
 }
 
@@ -63,7 +74,7 @@ async function getThread(req, res, next) {
   try {
     const thread = await ChatThread.findOne({ _id: req.params.threadId, userId: req.user.sub }).lean();
     if (!thread) return res.status(404).json({ error: 'Chat thread not found' });
-    res.json({ thread });
+    res.json({ thread: threadDto(thread) });
   } catch (err) { next(err); }
 }
 
@@ -79,9 +90,38 @@ async function appendMessage(req, res, next) {
       return res.status(409).json({ error: 'This chat reached its message limit. Start a new chat.' });
     }
     thread.messages.push(messageFromBody(req.body));
+    if (req.body.role === 'assistant' && req.body.contextUsage) {
+      thread.lastContextUsage = req.body.contextUsage;
+    }
     await thread.save();
-    res.json({ thread });
+    if (req.body.role === 'assistant') {
+      try {
+        await scheduleAutomaticCompaction(
+          thread._id,
+          req.user.sub,
+          req.headers.authorization,
+        );
+      } catch (compactionError) {
+        console.error('Could not schedule automatic chat compaction:', compactionError.message);
+      }
+    }
+    const updatedThread = await ChatThread.findOne({ _id: thread._id, userId: req.user.sub }).lean();
+    res.json({ thread: threadDto(updatedThread) });
   } catch (err) { next(err); }
 }
 
-module.exports = { listThreads, createThread, getThread, appendMessage };
+async function compactThread(req, res, next) {
+  try {
+    const thread = await compactThreadNow(
+      req.params.threadId,
+      req.user.sub,
+      req.headers.authorization,
+    );
+    if (!thread) return res.status(404).json({ error: 'Chat thread not found' });
+    res.json({ thread: threadDto(thread) });
+  } catch (err) {
+    next(getCompactionError(err));
+  }
+}
+
+module.exports = { listThreads, createThread, getThread, appendMessage, compactThread };
