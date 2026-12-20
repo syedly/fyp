@@ -1,6 +1,9 @@
+import asyncio
 import json
 import logging
 import base64
+import hashlib
+import hmac
 import re
 from typing import Literal
 
@@ -218,16 +221,24 @@ def _custom_skill_context(custom_skills):
 
 async def _execute_tool(session_id, name, args, authorization):
     if skill_harness.has_tool(name):
+        log.info("Executing EduPulse skill tool: %s", name)
         try:
             return _bounded_result(await skill_harness.execute(name, args, authorization))
         except AIError as exc:
             return {"error": exc.message, "code": exc.code}
     if not session_id:
         return {"error": "This connected-app tool is not available for this request."}
+    log.info("Executing Composio tool: %s", name)
     try:
         tool_result = await composio.execute_tool(session_id, name, args)
         if tool_result.get("result_type") != "completed":
+            log.warning(
+                "Composio tool failed: name=%s result_type=%s",
+                name,
+                tool_result.get("result_type", "missing"),
+            )
             return {"error": tool_result.get("error") or "The connected service could not complete that read."}
+        log.info("Composio tool completed: %s", name)
         return _bounded_result(tool_result.get("data"))
     except AIError as exc:
         if not exc.code.startswith("COMPOSIO_"):
@@ -245,7 +256,40 @@ async def _dispatch_tool(session_id, name, args, authorization, skill_executed):
     return result, executed_skills
 
 
-async def _answer_with_tools(contents, system, session_id, tools, effort, selected_model, web_search, api_key, authorization):
+def _tool_activity(name, session_id=None):
+    labels = {
+        "create_quiz": "Creating and saving your quiz…",
+        "get_my_learning_data": "Looking up your EduPulse data…",
+        "build_study_plan": "Building your study plan…",
+        "create_lesson_plan": "Preparing your lesson plan…",
+        "create_custom_skill": "Saving your custom skill…",
+    }
+    if name in labels:
+        return labels[name]
+    if session_id:
+        safe_name = re.sub(r"[^A-Za-z0-9 _-]", "", str(name)).replace("_", " ").strip()[:60]
+        return f"Searching connected apps{f': {safe_name}' if safe_name else ''}…"
+    return "Using an EduPulse skill…"
+
+
+def _user_log_ref(user_id):
+    if not user_id:
+        return "missing"
+    return hmac.new(
+        settings.JWT_SECRET.encode("utf-8"),
+        user_id.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:12]
+
+
+async def _answer_with_tools(
+    contents, system, session_id, tools, effort, selected_model, web_search, api_key, authorization,
+    event_sink=None,
+):
+    async def emit(event):
+        if event_sink:
+            await event_sink(event)
+
     declarations = _function_declarations(tools)
     declared_tools = [types.Tool(function_declarations=declarations)]
     if web_search:
@@ -260,9 +304,11 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
     skill_executed = set()
     quiz_actions = []
     thinking_parts = []
+    answer_parts = []
 
     for _ in range(MAX_TOOL_ROUNDS):
-        response, _ = await ai.generate(
+        await emit({"status": "Thinking…"})
+        model, first, stream = await ai.stream(
             contents,
             config=config,
             purpose="chat",
@@ -270,17 +316,61 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
             models=[selected_model] if selected_model != "default" else None,
             api_key=api_key,
         )
-        model_content, calls = _function_calls(response)
-        thinking, answer = _response_text_parts(response)
-        if thinking:
-            thinking_parts.append(thinking)
-        if not calls:
-            return answer or "I couldn't produce a response. Please try again.", executed > 0, quiz_actions, "".join(thinking_parts)
+        model_parts = []
+        function_parts = {}
 
-        if model_content:
-            contents.append(model_content)
+        async def collect_chunk(chunk):
+            thinking, answer = _response_text_parts(chunk)
+            if thinking:
+                thinking_parts.append(thinking)
+                await emit({"thinking": thinking})
+            if answer:
+                answer_parts.append(answer)
+                await emit({"text": answer})
+            candidates = getattr(chunk, "candidates", None) or []
+            content = getattr(candidates[0], "content", None) if candidates else None
+            for part in getattr(content, "parts", None) or []:
+                call = getattr(part, "function_call", None)
+                if call:
+                    key = getattr(call, "id", None) or call.name
+                    previous = function_parts.get(key)
+                    if previous:
+                        previous_call = previous.function_call
+                        arguments = dict(previous_call.args) if isinstance(previous_call.args, dict) else {}
+                        if isinstance(call.args, dict):
+                            arguments.update(call.args)
+                        function_parts[key] = types.Part(function_call=types.FunctionCall(
+                            name=call.name or previous_call.name,
+                            args=arguments,
+                            id=getattr(call, "id", None) or getattr(previous_call, "id", None),
+                        ))
+                    else:
+                        function_parts[key] = part
+                else:
+                    model_parts.append(part)
+
+        if first is not None:
+            await collect_chunk(first)
+        async for chunk in stream:
+            await collect_chunk(chunk)
+
+        calls = [
+            part.function_call for part in function_parts.values()
+            if getattr(part, "function_call", None)
+        ]
+        if not calls:
+            if not answer_parts:
+                answer = "I couldn't produce a response. Please try again."
+                answer_parts.append(answer)
+                await emit({"text": answer})
+            return "".join(answer_parts), executed > 0, quiz_actions, "".join(thinking_parts)
+
+        model_parts.extend(function_parts.values())
+        if model_parts:
+            contents.append(types.Content(role="model", parts=model_parts))
         function_responses = []
         for call in calls:
+            await emit({"status": _tool_activity(call.name, session_id)})
             if call.name not in allowed_tools:
                 result = {"error": "This tool is not available for this request."}
             elif executed >= MAX_TOOL_CALLS:
@@ -294,6 +384,7 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
                 )
                 if result.get("type") == "quiz_created":
                     quiz_actions.append(result)
+            await emit({"status": "Preparing your answer…"})
             function_responses.append(
                 types.Part.from_function_response(
                     id=call.id,
@@ -303,7 +394,10 @@ async def _answer_with_tools(contents, system, session_id, tools, effort, select
             )
         contents.append(types.Content(role="user", parts=function_responses))
         if quiz_actions:
-            return _quiz_created_reply(quiz_actions[0]), True, quiz_actions, "".join(thinking_parts)
+            reply = _quiz_created_reply(quiz_actions[0])
+            answer_parts.append(reply)
+            await emit({"text": reply})
+            return "".join(answer_parts), True, quiz_actions, "".join(thinking_parts)
 
     raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its tool-call limit. Please narrow your request and try again.")
 
@@ -321,38 +415,57 @@ def _openai_tool_declarations(tools):
 
 async def _answer_with_openai_tools(
     messages, session_id, tools, credentials: AIProviderCredentials, web_search, authorization,
+    event_sink=None,
 ):
+    async def emit(event):
+        if event_sink:
+            await event_sink(event)
+
     allowed_tools = {tool["name"] for tool in tools}
     declarations = _openai_tool_declarations(tools)
     executed = 0
     sources = []
+    answer_parts = []
     skill_executed = set()
     quiz_actions = []
     for _ in range(MAX_TOOL_ROUNDS):
-        response_message, found_sources = await openai_compatible.complete_chat(
+        await emit({"status": "Thinking…"})
+        turn_parts = []
+        calls = []
+        async for item in openai_compatible.stream_chat(
             credentials.provider,
             credentials.api_key,
             credentials.model,
             messages,
             credentials.effort,
             web_search,
+            credentials.base_url,
             tools=declarations,
-            base_url=credentials.base_url,
-        )
-        sources.extend(found_sources)
-        calls = response_message.get("tool_calls") or []
+        ):
+            if item.get("text"):
+                turn_parts.append(item["text"])
+                answer_parts.append(item["text"])
+                await emit({"text": item["text"]})
+            if item.get("tool_calls"):
+                calls.extend(item["tool_calls"])
+            if item.get("sources"):
+                sources.extend(item["sources"])
         if not calls:
-            answer = response_message.get("content") or "I couldn't produce a response. Please try again."
-            return answer, sources, executed > 0, quiz_actions
+            if not answer_parts:
+                answer = "I couldn't produce a response. Please try again."
+                answer_parts.append(answer)
+                await emit({"text": answer})
+            return "".join(answer_parts), executed > 0, quiz_actions, sources
 
         messages.append({
             "role": "assistant",
-            "content": response_message.get("content"),
+            "content": "".join(turn_parts) or None,
             "tool_calls": calls,
         })
         for call in calls:
             function = call.get("function") or {}
             name = function.get("name")
+            await emit({"status": _tool_activity(name, session_id)})
             try:
                 args = json.loads(function.get("arguments") or "{}")
             except (TypeError, ValueError):
@@ -370,13 +483,17 @@ async def _answer_with_openai_tools(
                 )
                 if result.get("type") == "quiz_created":
                     quiz_actions.append(result)
+            await emit({"status": "Preparing your answer…"})
             messages.append({
                 "role": "tool",
                 "tool_call_id": call.get("id", ""),
                 "content": json.dumps({"result": result}, ensure_ascii=True, default=str),
             })
         if quiz_actions:
-            return _quiz_created_reply(quiz_actions[0]), sources, True, quiz_actions
+            reply = _quiz_created_reply(quiz_actions[0])
+            answer_parts.append(reply)
+            await emit({"text": reply})
+            return "".join(answer_parts), True, quiz_actions, sources
     raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its tool-call limit. Please narrow your request and try again.")
 
 
@@ -388,29 +505,56 @@ def _anthropic_tool_declarations(tools):
     } for tool in tools]
 
 
-async def _answer_with_anthropic_tools(messages, system, session_id, tools, credentials, authorization):
+async def _answer_with_anthropic_tools(messages, system, session_id, tools, credentials, authorization, event_sink=None):
+    async def emit(event):
+        if event_sink:
+            await event_sink(event)
+
     allowed_tools = {tool["name"] for tool in tools}
     declarations = _anthropic_tool_declarations(tools)
     executed = 0
     skill_executed = set()
     quiz_actions = []
+    answer_parts = []
     for _ in range(MAX_TOOL_ROUNDS):
-        response = await anthropic_provider.complete_chat(
+        await emit({"status": "Thinking…"})
+        turn_parts = []
+        calls = []
+        async for item in anthropic_provider.stream_chat(
             credentials.api_key,
             credentials.model,
             system,
             messages,
             tools=declarations,
-        )
-        calls = response["tool_calls"]
+        ):
+            if item.get("text"):
+                turn_parts.append(item["text"])
+                answer_parts.append(item["text"])
+                await emit({"text": item["text"]})
+            if item.get("tool_calls"):
+                calls.extend(item["tool_calls"])
         if not calls:
-            return response["text"] or "I couldn't produce a response. Please try again.", executed > 0, quiz_actions
+            if not answer_parts:
+                answer = "I couldn't produce a response. Please try again."
+                answer_parts.append(answer)
+                await emit({"text": answer})
+            return "".join(answer_parts), executed > 0, quiz_actions, []
 
-        messages.append({"role": "assistant", "content": response["blocks"]})
+        assistant_blocks = []
+        if turn_parts:
+            assistant_blocks.append({"type": "text", "text": "".join(turn_parts)})
+        assistant_blocks.extend({
+            "type": "tool_use",
+            "id": call.get("id", ""),
+            "name": call.get("name", ""),
+            "input": call.get("input") if isinstance(call.get("input"), dict) else {},
+        } for call in calls)
+        messages.append({"role": "assistant", "content": assistant_blocks})
         results = []
         for call in calls:
             name = call.get("name")
             args = call.get("input")
+            await emit({"status": _tool_activity(name, session_id)})
             if name not in allowed_tools:
                 result = {"error": "This tool is not available for this request."}
             elif executed >= MAX_TOOL_CALLS:
@@ -424,6 +568,7 @@ async def _answer_with_anthropic_tools(messages, system, session_id, tools, cred
                 )
                 if result.get("type") == "quiz_created":
                     quiz_actions.append(result)
+            await emit({"status": "Preparing your answer…"})
             results.append({
                 "type": "tool_result",
                 "tool_use_id": call.get("id", ""),
@@ -431,7 +576,10 @@ async def _answer_with_anthropic_tools(messages, system, session_id, tools, cred
             })
         messages.append({"role": "user", "content": results})
         if quiz_actions:
-            return _quiz_created_reply(quiz_actions[0]), True, quiz_actions
+            reply = _quiz_created_reply(quiz_actions[0])
+            answer_parts.append(reply)
+            await emit({"text": reply})
+            return "".join(answer_parts), True, quiz_actions, []
     raise AIError(503, "AI_TOOL_LIMIT", "The assistant reached its tool-call limit. Please narrow your request and try again.")
 
 
@@ -473,6 +621,67 @@ def _text_stream(text, warning=None, sources=None, memory_to_save=None, credenti
                 await remember_conversation(memory_to_save[0], memory_to_save[1], text, credentials)
             except Exception:
                 yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
+
+def _tool_text_stream(run, warning=None, memory_to_save=None, credentials=None, session_id=None):
+    async def events():
+        if warning:
+            yield _event({"warning": warning})
+
+        event_queue = asyncio.Queue()
+        finished = object()
+        streamed_text = []
+
+        async def publish(payload):
+            if payload.get("text"):
+                streamed_text.append(payload["text"])
+            await event_queue.put(payload)
+
+        async def perform():
+            try:
+                return await run(publish)
+            finally:
+                await event_queue.put(finished)
+
+        task = asyncio.create_task(perform())
+        try:
+            while True:
+                payload = await event_queue.get()
+                if payload is finished:
+                    break
+                yield _event(payload)
+
+            answer, used_tools, quiz_actions, sources = await task
+            if answer and not streamed_text:
+                yield _event({"text": answer})
+            if sources:
+                yield _event({"sources": sources})
+            for action in quiz_actions or []:
+                yield _event({"quizCreated": action})
+            if memory_to_save and answer and not used_tools:
+                try:
+                    await remember_conversation(memory_to_save[0], memory_to_save[1], answer, credentials)
+                except Exception:
+                    yield _event({"warning": "I couldn't save a chat memory right now. Your reply is unaffected."})
+        except AIError as exc:
+            yield _event({"error": exc.message, "code": exc.code})
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("Tool-assisted chat stream failed: %s %s", type(exc).__name__, exc)
+            yield _event({
+                "error": "The answer was interrupted, please try again.",
+                "code": "AI_STREAM_FAILED",
+            })
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            if session_id:
+                await composio.delete_session(session_id)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")
@@ -681,31 +890,72 @@ async def chat(
     integration_warning = None
     session_id = None
     tools = skill_harness.tools(skill_names)
-    if composio.configured and use_tools and user_id:
-        try:
-            accounts = await composio.list_accounts(user_id)
-            providers = integrations_status(accounts)
-            connected_toolkits = [provider["slug"] for provider in providers if provider["status"] == "connected"]
-            if connected_toolkits:
-                session_id = await composio.create_session(user_id, connected_toolkits)
-                app_names = ", ".join(TOOLKITS[slug] for slug in connected_toolkits)
-                connected_tools = await composio.search_tools(
-                    session_id,
-                    f"Find read-only tools in the user's connected {app_names} accounts to answer: {body.message}",
+    connected_tools = []
+    connected_toolkits = []
+    if use_tools:
+        user_ref = _user_log_ref(user_id)
+        log.info(
+            "Connected-app tools requested: user_ref=%s composio_configured=%s",
+            user_ref,
+            composio.configured,
+        )
+        if not composio.configured:
+            integration_warning = "Connected apps are enabled, but Composio is not configured in the AI engine."
+        elif not user_id:
+            integration_warning = "Connected apps are enabled, but this request has no authenticated user mapping."
+        else:
+            try:
+                accounts = await composio.list_accounts(user_id)
+                providers = integrations_status(accounts)
+                connected_toolkits = [
+                    provider["slug"] for provider in providers if provider["status"] == "connected"
+                ]
+                log.info(
+                    "Composio accounts loaded: user_ref=%s account_count=%d connected_toolkits=%s",
+                    user_ref,
+                    len(accounts),
+                    ",".join(connected_toolkits) or "none",
                 )
-                if not connected_tools:
-                    integration_warning = "I couldn't find a suitable read-only tool for your connected apps."
-                tools.extend(connected_tools)
-        except AIError as exc:
-            if not exc.code.startswith("COMPOSIO_"):
+                if not connected_toolkits:
+                    integration_warning = (
+                        "Connected apps are enabled, but no active Composio accounts were found for this user. "
+                        "Reconnect Gmail in Connected apps and try again."
+                    )
+                else:
+                    session_id = await composio.create_session(user_id, connected_toolkits)
+                    app_names = ", ".join(TOOLKITS[slug] for slug in connected_toolkits)
+                    connected_tools = await composio.search_tools(
+                        session_id,
+                        f"Find read-only tools in the user's connected {app_names} accounts to answer: {body.message}",
+                    )
+                    log.info(
+                        "Composio tools loaded: user_ref=%s session_created=true tool_count=%d tool_names=%s",
+                        user_ref,
+                        len(connected_tools),
+                        ",".join(tool["name"] for tool in connected_tools) or "none",
+                    )
+                    if not connected_tools:
+                        integration_warning = "I couldn't find a suitable read-only tool for your connected apps."
+                        await composio.delete_session(session_id)
+                        session_id = None
+                    else:
+                        tools.extend(connected_tools)
+                        system += (
+                            "\n\nConnected-app tools are attached for this reply. When the user asks about "
+                            "their connected apps, call an applicable read-only tool before answering or "
+                            "claiming you lack access. If a tool fails or returns no matching data, explain "
+                            "that accurately and do not imply the lookup succeeded."
+                        )
+            except AIError as exc:
+                if not exc.code.startswith("COMPOSIO_"):
+                    if session_id:
+                        await composio.delete_session(session_id)
+                    raise
+                integration_warning = "Your connected apps are temporarily unavailable, so I couldn't look them up. Please try again."
+                log.warning("Composio chat tools unavailable: user_ref=%s code=%s", user_ref, exc.code)
                 if session_id:
                     await composio.delete_session(session_id)
-                raise
-            integration_warning = "Your connected apps are temporarily unavailable, so I couldn't look them up. Please try again."
-            log.warning("Composio chat tools unavailable: %s", exc.code)
-            if session_id:
-                await composio.delete_session(session_id)
-                session_id = None
+                    session_id = None
 
     memory_to_save = (user_id, body.message) if user_id and not body.isActiveTest and not attachments else None
     warning = " ".join(
@@ -715,30 +965,30 @@ async def chat(
     if body.provider in ("openai", "openrouter", "custom"):
         messages = _openai_compatible_messages(body, system, attachments)
         if tools:
-            try:
-                answer, sources, used_tools, quiz_actions = await _answer_with_openai_tools(
+            async def run_openai_tools(event_sink):
+                answer, used_tools, quiz_actions, sources = await _answer_with_openai_tools(
                     messages, session_id, tools, credentials, use_web_search, request.headers.get("authorization"),
+                    event_sink=event_sink,
                 )
-            finally:
-                if session_id:
-                    await composio.delete_session(session_id)
-            if used_tools:
-                memory_to_save = None
-            return _text_stream(answer, warning, sources, memory_to_save, credentials, quiz_actions)
+                return answer, used_tools, quiz_actions, sources
+
+            return _tool_text_stream(
+                run_openai_tools, warning, memory_to_save, credentials, session_id,
+            )
 
     elif body.provider == "anthropic":
         messages = _anthropic_messages(body, attachments)
         if tools:
-            try:
-                answer, used_tools, quiz_actions = await _answer_with_anthropic_tools(
+            async def run_anthropic_tools(event_sink):
+                answer, used_tools, quiz_actions, sources = await _answer_with_anthropic_tools(
                     messages, system, session_id, tools, credentials, request.headers.get("authorization"),
+                    event_sink=event_sink,
                 )
-            finally:
-                if session_id:
-                    await composio.delete_session(session_id)
-            if used_tools:
-                memory_to_save = None
-            return _text_stream(answer, warning, memory_to_save, credentials, quiz_actions)
+                return answer, used_tools, quiz_actions, sources
+
+            return _tool_text_stream(
+                run_anthropic_tools, warning, memory_to_save, credentials, session_id,
+            )
 
     if body.provider in ("openai", "openrouter", "custom", "anthropic"):
         if body.provider == "anthropic":
@@ -785,19 +1035,22 @@ async def chat(
         return StreamingResponse(provider_events(), media_type="text/event-stream")
 
     if tools:
-        try:
-            answer, used_tools, quiz_actions, thinking = await _answer_with_tools(
+        log.info(
+            "Gemini tool schemas attached: user_ref=%s tool_count=%d tool_names=%s",
+            _user_log_ref(user_id),
+            len(tools),
+            ",".join(tool["name"] for tool in tools),
+        )
+
+        async def run_gemini_tools(event_sink):
+            answer, used_tools, quiz_actions, _ = await _answer_with_tools(
                 contents, system, session_id, tools, body.effort, body.model, use_web_search,
-                credentials.api_key, request.headers.get("authorization"),
+                credentials.api_key, request.headers.get("authorization"), event_sink=event_sink,
             )
-        finally:
-            if session_id:
-                await composio.delete_session(session_id)
-        if used_tools:
-            memory_to_save = None
-        return _text_stream(
-            answer, warning, memory_to_save=memory_to_save, credentials=credentials,
-            quiz_actions=quiz_actions, thinking=thinking,
+            return answer, used_tools, quiz_actions, []
+
+        return _tool_text_stream(
+            run_gemini_tools, warning, memory_to_save, credentials, session_id,
         )
 
     # Waits for the first chunk, so model fallback and a proper HTTP error are still possible here.
