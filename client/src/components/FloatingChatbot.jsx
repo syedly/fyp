@@ -22,6 +22,7 @@ const ACCEPTED_EXTENSIONS = new Set([
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 20 * 1024 * 1024;
 const MAX_FILES = 5;
+const MAX_CONTEXT_TOKENS = 400000;
 const AI_PROVIDERS = [
   { id: 'gemini', label: 'Google Gemini', keyLabel: 'Gemini API key', modelPlaceholder: 'e.g. gemini-2.5-flash' },
   { id: 'openai', label: 'OpenAI', keyLabel: 'OpenAI API key', modelPlaceholder: 'e.g. gpt-4o-mini' },
@@ -63,12 +64,39 @@ function displayThreadMessages(thread) {
   }));
 }
 
+function threadContextUsage(thread) {
+  return {
+    usedTokens: 0,
+    maxTokens: MAX_CONTEXT_TOKENS,
+    percentage: 0,
+    compacted: Boolean(thread.summary),
+    compacting: Boolean(thread.compacting),
+    summaryTokens: 0,
+    recentMessagesTokens: 0,
+    systemAndMemoryTokens: 0,
+    recentMessageCount: 0,
+    summarizedUpTo: Number.isInteger(thread.summarizedUpTo) ? thread.summarizedUpTo : -1,
+    ...(thread.lastContextUsage || thread.contextUsage || {}),
+    compacting: Boolean(thread.compacting || thread.lastContextUsage?.compacting || thread.contextUsage?.compacting),
+    compactionError: thread.compactionError || '',
+  };
+}
+
+function formatTokenCount(value) {
+  const count = Number(value) || 0;
+  return count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
+}
+
 export default function FloatingChatbot() {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([]);
   const [expandedThinkingIndex, setExpandedThinkingIndex] = useState(null);
   const [threadId, setThreadId] = useState(null);
   const [threadTitle, setThreadTitle] = useState('');
+  const [threadSummary, setThreadSummary] = useState('');
+  const [contextUsage, setContextUsage] = useState(threadContextUsage({}));
+  const [isContextPopoverOpen, setIsContextPopoverOpen] = useState(false);
+  const [isManualCompacting, setIsManualCompacting] = useState(false);
   const [threads, setThreads] = useState([]);
   const [isLoadingThreads, setIsLoadingThreads] = useState(false);
   const [isLoadingThread, setIsLoadingThread] = useState(false);
@@ -153,6 +181,8 @@ export default function FloatingChatbot() {
             if (cancelled) return;
             setThreadId(result.thread._id);
             setThreadTitle(result.thread.title);
+            setThreadSummary(result.thread.summary || '');
+            setContextUsage(threadContextUsage(result.thread));
             setMessages(displayThreadMessages(result.thread));
             setExpandedThinkingIndex(null);
           } catch (requestError) {
@@ -200,6 +230,8 @@ export default function FloatingChatbot() {
       const result = await apiJSON(`/ai/threads/${encodeURIComponent(id)}`);
       setThreadId(result.thread._id);
       setThreadTitle(result.thread.title);
+      setThreadSummary(result.thread.summary || '');
+      setContextUsage(threadContextUsage(result.thread));
       setMessages(displayThreadMessages(result.thread));
       setExpandedThinkingIndex(null);
       setIsNewChatSelected(false);
@@ -214,6 +246,9 @@ export default function FloatingChatbot() {
   const startNewChat = () => {
     setThreadId(null);
     setThreadTitle('');
+    setThreadSummary('');
+    setContextUsage(threadContextUsage({}));
+    setIsContextPopoverOpen(false);
     setMessages([]);
     setExpandedThinkingIndex(null);
     setAttachments([]);
@@ -222,6 +257,32 @@ export default function FloatingChatbot() {
     setPanel(null);
     setIsNewChatSelected(true);
   };
+
+  useEffect(() => {
+    if (!isOpen || !threadId || !contextUsage.compacting) return undefined;
+    let active = true;
+    const refresh = async () => {
+      try {
+        const result = await apiJSON(`/ai/threads/${encodeURIComponent(threadId)}`);
+        if (!active || result.thread._id !== threadId) return;
+        setThreadSummary(result.thread.summary || '');
+        setContextUsage(threadContextUsage(result.thread));
+      } catch (requestError) {
+        if (active) {
+          setContextUsage((current) => ({
+            ...current,
+            compacting: false,
+            compactionError: friendlyError(requestError),
+          }));
+        }
+      }
+    };
+    const timer = window.setInterval(() => void refresh(), 1500);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [contextUsage.compacting, isOpen, threadId]);
 
   const addFiles = (selectedFiles) => {
     setError('');
@@ -267,6 +328,28 @@ export default function FloatingChatbot() {
     inputRef.current?.focus();
   };
 
+  const compactNow = async () => {
+    if (!threadId || isManualCompacting || contextUsage.compacting) return;
+    setIsManualCompacting(true);
+    setContextUsage((current) => ({ ...current, compacting: true, compactionError: '' }));
+    try {
+      const result = await apiJSON(`/ai/threads/${encodeURIComponent(threadId)}/compact`, {
+        method: 'POST',
+      });
+      setThreadSummary(result.thread.summary || '');
+      setContextUsage(threadContextUsage(result.thread));
+    } catch (requestError) {
+      setContextUsage((current) => ({
+        ...current,
+        compacting: false,
+        compactionError: friendlyError(requestError),
+      }));
+      setError(friendlyError(requestError));
+    } finally {
+      setIsManualCompacting(false);
+    }
+  };
+
   const sendMessage = async (event) => {
     event.preventDefault();
     const prompt = input.trim();
@@ -302,6 +385,7 @@ export default function FloatingChatbot() {
     let assistantSources = [];
     let assistantWarnings = [];
     let assistantQuiz = null;
+    let assistantContextUsage = contextUsage;
     let responseStreamStarted = false;
     try {
       if (activeThreadId) {
@@ -336,9 +420,11 @@ export default function FloatingChatbot() {
           id: document.querySelector('[data-ai-context-id]')?.getAttribute('data-ai-context-id') || window.location.pathname,
         },
         isActiveTest: isQuizMode,
-        history: history.slice(-10)
+        history: messages.slice(-10)
           .filter(({ content }) => content?.trim())
           .map(({ role, content }) => ({ role, text: content })),
+        summary: threadSummary,
+        summarizedUpTo: contextUsage.summarizedUpTo,
         provider: replyProvider,
         model: profile?.model || 'default',
         effort: profile?.effort || 'medium',
@@ -419,11 +505,19 @@ export default function FloatingChatbot() {
               quizzes: [...(current.quizzes || []), chunk.quizCreated],
             }));
           }
+          if (chunk.contextUsage) {
+            assistantContextUsage = {
+              ...assistantContextUsage,
+              ...chunk.contextUsage,
+              compactionError: '',
+            };
+            setContextUsage(assistantContextUsage);
+          }
         }
       }
       if (assistantText.trim()) {
         try {
-          await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
+          const savedResult = await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
             method: 'POST',
             body: JSON.stringify({
               role: 'assistant',
@@ -433,9 +527,12 @@ export default function FloatingChatbot() {
               ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
               sources: assistantSources,
               warnings: assistantWarnings,
+              contextUsage: assistantContextUsage,
               ...(assistantQuiz ? { quizCreated: assistantQuiz } : {}),
             }),
           });
+          setThreadSummary(savedResult.thread.summary || '');
+          setContextUsage(threadContextUsage(savedResult.thread));
           void loadThreads();
         } catch (saveError) {
           setError(`The answer is shown, but it could not be saved to chat history. ${friendlyError(saveError)}`);
@@ -561,6 +658,18 @@ export default function FloatingChatbot() {
     setPanel('memories');
     void loadMemories();
   };
+
+  const contextPercentage = Math.min(100, Math.max(0, Number(contextUsage.percentage) || 0));
+  const ringColor = contextPercentage >= 85
+    ? '#f97316'
+    : contextPercentage >= 60
+      ? '#f59e0b'
+      : '#6366f1';
+  const contextStatus = contextUsage.compacting
+    ? 'Compacting older messages…'
+    : contextUsage.compacted
+      ? 'Compacted older messages'
+      : 'Active (not compacted yet)';
 
   return (
     <>
@@ -1065,6 +1174,87 @@ export default function FloatingChatbot() {
               >
                 {isStreaming ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
               </button>
+              <button
+                type="button"
+                onClick={() => setIsContextPopoverOpen((open) => !open)}
+                aria-label="Show context usage"
+                aria-expanded={isContextPopoverOpen}
+                title="Context usage"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className={`h-7 w-7 ${contextUsage.compacting ? 'animate-pulse' : ''}`}
+                  role="img"
+                  aria-label={`${Math.round(contextPercentage)}% context used`}
+                >
+                  <circle cx="12" cy="12" r="9" fill="none" stroke="#e2e8f0" strokeWidth="2.5" />
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9"
+                    fill="none"
+                    stroke={ringColor}
+                    strokeWidth="2.5"
+                    strokeLinecap="round"
+                    strokeDasharray={`${2 * Math.PI * 9}`}
+                    strokeDashoffset={`${2 * Math.PI * 9 * (1 - contextPercentage / 100)}`}
+                    transform="rotate(-90 12 12)"
+                  />
+                </svg>
+              </button>
+              {isContextPopoverOpen && (
+                <div className="absolute bottom-12 right-0 z-30 w-72 rounded-xl border border-slate-200 bg-white p-4 text-slate-700 shadow-xl">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-semibold text-slate-900">Context window</p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {formatTokenCount(contextUsage.usedTokens)} / 400k tokens ({contextPercentage.toFixed(1)}%)
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIsContextPopoverOpen(false)}
+                      aria-label="Close context usage"
+                      className="text-slate-400 hover:text-slate-700"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full transition-all"
+                      style={{ width: `${contextPercentage}%`, backgroundColor: ringColor }}
+                    />
+                  </div>
+                  <dl className="mt-3 space-y-2 text-xs">
+                    <div className="flex justify-between gap-3">
+                      <dt>System + Memory</dt>
+                      <dd className="font-medium">{formatTokenCount(contextUsage.systemAndMemoryTokens)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt>Compacted Summary</dt>
+                      <dd className="font-medium">{formatTokenCount(contextUsage.summaryTokens)}</dd>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <dt>Recent Messages ({contextUsage.recentMessageCount})</dt>
+                      <dd className="font-medium">{formatTokenCount(contextUsage.recentMessagesTokens)}</dd>
+                    </div>
+                  </dl>
+                  <p className="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-500">{contextStatus}</p>
+                  {contextUsage.compactionError && (
+                    <p role="alert" className="mt-2 text-xs text-rose-700">{contextUsage.compactionError}</p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void compactNow()}
+                    disabled={!threadId || isStreaming || isManualCompacting || contextUsage.compacting}
+                    className="mt-3 w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {isManualCompacting || contextUsage.compacting ? 'Compacting…' : 'Compact now'}
+                  </button>
+                </div>
+              )}
             </div>
           </form>
         </section>
