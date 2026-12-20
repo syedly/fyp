@@ -95,4 +95,4 @@ async function reviewAssignment({ accessToken, userId, title, instructions, cont
   }
 }
 
-module.exports = { AI_ENGINE_URL, toAiError, generateQuiz, extractAssignmentPdf, reviewAssignment };
+module.exports = { AI_ENGINE_URL, aiHeaders, toAiError, generateQuiz, extractAssignmentPdf, reviewAssignment };
