@@ -28,6 +28,7 @@ It is a final-year project made of three services: a React client, a Node/Expres
 - Tool-assisted chat streams the answer and shows brief activity labels while using skills or connected apps. Gemini may also provide a collapsible provider-generated thought summary; availability depends on the selected model.
 - Private chat threads are saved to your account and the most recent conversation reopens automatically; use **Chat history** to switch conversations or **New chat** to start a fresh one.
 - Long chats keep a rolling 400,000-token context: older messages are compacted into a private summary without removing the original transcript. The composer context ring shows usage and offers manual compaction.
+- Recurring study schedules can be managed from **Schedules** or created in chat; each run appends its output to that schedule's one persistent private chat thread.
 - Durable learning preferences, goals, and topic strengths or weaknesses are saved privately from chat and quiz results, then used to personalize later replies.
 - Bring Your Own Key (BYOK) for Gemini, OpenAI, Anthropic, OpenRouter, or a custom OpenAI-compatible provider. Keys are encrypted per user; users can select a model and reasoning effort.
 
@@ -78,9 +79,9 @@ flowchart LR
 | Part | Technology |
 |---|---|
 | Client | React 19, Vite, Tailwind CSS v4, React Router, socket.io-client, lucide-react icons |
-| Server | Node.js 22+, Express 5, Mongoose 9 (MongoDB), Socket.io, express-validator, helmet, JWT (jsonwebtoken), bcryptjs, multer, Stripe SDK, nodemailer |
+| Server | Node.js 22+, Express 5, Mongoose 9 (MongoDB), Socket.io, node-cron, express-validator, helmet, JWT (jsonwebtoken), bcryptjs, multer, Stripe SDK, nodemailer |
 | AI engine | Python 3.12, FastAPI, uvicorn, google-genai, Anthropic Messages API, OpenAI-compatible Chat Completions, Mem0, FastEmbed, httpx, pydantic, pdfplumber, BeautifulSoup, youtube-transcript-api, tiktoken |
-| Tests | `npm run verify` (end-to-end API suite), pytest (AI engine) |
+| Tests | `npm test --prefix server` (Node unit tests), `npm run verify` (end-to-end API suite), pytest (AI engine) |
 
 ## Prerequisites
 
@@ -145,6 +146,7 @@ macOS/Linux: `openssl rand -hex 32`
 | `CLIENT_URL` | Client origin (CORS, Socket.io, links in emails and checkout) | `http://localhost:5173` |
 | `AI_ENGINE_URL` | Where the server calls the AI engine | `http://localhost:8000` |
 | `AI_ENGINE_TIMEOUT_MS` | How long to wait for AI generation; keep it above the AI engine's `GEMINI_TOTAL_TIMEOUT_SECONDS` | `300000` |
+| `SCHEDULES_ENABLED` | Enables background cron execution; manual **Run now** stays available when disabled | `false` |
 | `AI_PROVIDER_ENCRYPTION_KEY` | Random 32-byte key (64 hex characters) used to encrypt all user AI provider keys with AES-256-GCM. Keep stable and private; changing it makes existing keys unreadable. Existing installs may keep `OPENROUTER_ENCRYPTION_KEY` as a compatibility alias. | generated locally |
 | `STRIPE_SECRET_KEY` | Stripe test key. Without a real key (and outside production) the marketplace uses demo payments | `sk_test_PLACEHOLDER` |
 | `STRIPE_WEBHOOK_SECRET` | Verifies Stripe webhook signatures | `whsec_PLACEHOLDER` |
@@ -178,6 +180,10 @@ Generate a 32-byte encryption key locally (for example, `openssl rand -hex 32`) 
 Automatic categorized learning-memory extraction and chat compaction use the user's saved Gemini key. If a different provider is selected, keep a Gemini key saved as well; other chat providers continue to work if it is not configured, but those Gemini-backed background features will be unavailable.
 
 To use memories, configure `MONGODB_URI` in the AI engine and ensure the local FastEmbed model can be downloaded on first use. Mem0 extracts useful facts with the user's selected provider and creates embeddings locally; durable facts and embeddings are stored in MongoDB, with per-user cosine search in the AI engine. No Atlas Search index is required. Mem0 telemetry is disabled. Chat messages and attachments are sent to the selected AI provider; memory extraction uses the same provider key and may incur provider charges.
+
+### Schedules
+
+Users can create and manage recurring schedules from **Schedules** or ask the assistant to create, list, update, pause, resume, or delete one. Scheduled runs use the user's saved AI provider settings and append both the trigger and response to one dedicated chat thread per schedule. Set `SCHEDULES_ENABLED=true` in `server/.env` and restart the server to enable automatic cron runs; **Run now** and schedule management remain available with cron disabled. Schedule times use IANA timezones and default to `Asia/Karachi`.
 
 ### Private PDF knowledge base
 
