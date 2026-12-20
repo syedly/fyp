@@ -196,6 +196,18 @@ async function runChecks() {
       thinking: 'I should ask for the missing question count.',
       thinkingStatus: 'available',
       provider: 'gemini',
+      contextUsage: {
+        usedTokens: 12500,
+        maxTokens: 400000,
+        percentage: 3.13,
+        compacted: false,
+        compacting: false,
+        summaryTokens: 0,
+        recentMessagesTokens: 9000,
+        systemAndMemoryTokens: 3500,
+        recentMessageCount: 2,
+        summarizedUpTo: -1,
+      },
       quizCreated: {
         id: '507f1f77bcf86cd799439011',
         title: 'Saved quiz',
@@ -216,6 +228,9 @@ async function runChecks() {
       && loaded.data.thread.messages[1].thinking === 'I should ask for the missing question count.'
       && loaded.data.thread.messages[1].thinkingStatus === 'available'
       && loaded.data.thread.messages[1].provider === 'gemini'
+      && loaded.data.thread.summary === ''
+      && loaded.data.thread.summarizedUpTo === -1
+      && loaded.data.thread.contextUsage?.usedTokens === 12500
       && mine.data.threads.some((thread) => thread._id === threadId)
       && other.status === 404 && !otherList.data.threads.some((thread) => thread._id === threadId),
       `create ${created.status}, append/load ${appended.status}/${loaded.status}, other-user read ${other.status}`);
