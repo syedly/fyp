@@ -3,6 +3,7 @@ import { apiFetch, apiJSON, friendlyError } from '../lib/api';
 import {
   Bot,
   Check,
+  ChevronDown,
   FileText,
   History,
   Image,
@@ -53,6 +54,8 @@ function displayThreadMessages(thread) {
     role: message.role,
     content: message.text,
     thinking: message.thinking || '',
+    thinkingStatus: message.thinkingStatus || '',
+    provider: message.provider || '',
     attachmentNames: message.attachmentNames || [],
     sources: message.sources || [],
     warnings: message.warnings || [],
@@ -63,6 +66,7 @@ function displayThreadMessages(thread) {
 export default function FloatingChatbot() {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([]);
+  const [expandedThinkingIndex, setExpandedThinkingIndex] = useState(null);
   const [threadId, setThreadId] = useState(null);
   const [threadTitle, setThreadTitle] = useState('');
   const [threads, setThreads] = useState([]);
@@ -150,6 +154,7 @@ export default function FloatingChatbot() {
             setThreadId(result.thread._id);
             setThreadTitle(result.thread.title);
             setMessages(displayThreadMessages(result.thread));
+            setExpandedThinkingIndex(null);
           } catch (requestError) {
             if (!cancelled) setError(friendlyError(requestError));
           } finally {
@@ -196,6 +201,7 @@ export default function FloatingChatbot() {
       setThreadId(result.thread._id);
       setThreadTitle(result.thread.title);
       setMessages(displayThreadMessages(result.thread));
+      setExpandedThinkingIndex(null);
       setIsNewChatSelected(false);
       setPanel(null);
     } catch (requestError) {
@@ -209,6 +215,7 @@ export default function FloatingChatbot() {
     setThreadId(null);
     setThreadTitle('');
     setMessages([]);
+    setExpandedThinkingIndex(null);
     setAttachments([]);
     setInput('');
     setError('');
@@ -273,7 +280,16 @@ export default function FloatingChatbot() {
       attachmentNames: sentAttachments.map((file) => file.name),
     };
     const history = [...messages, userMessage];
-    setMessages([...history, { role: 'assistant', content: '', thinking: '', sources: [] }]);
+    const replyProvider = profile?.provider || 'gemini';
+    setMessages([...history, {
+      role: 'assistant',
+      content: '',
+      thinking: '',
+      activity: '',
+      provider: replyProvider,
+      sources: [],
+    }]);
+    setExpandedThinkingIndex(history.length);
     setInput('');
     setAttachments([]);
     setError('');
@@ -286,6 +302,7 @@ export default function FloatingChatbot() {
     let assistantSources = [];
     let assistantWarnings = [];
     let assistantQuiz = null;
+    let responseStreamStarted = false;
     try {
       if (activeThreadId) {
         await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
@@ -322,7 +339,7 @@ export default function FloatingChatbot() {
         history: history.slice(-10)
           .filter(({ content }) => content?.trim())
           .map(({ role, content }) => ({ role, text: content })),
-        provider: profile?.provider || 'gemini',
+        provider: replyProvider,
         model: profile?.model || 'default',
         effort: profile?.effort || 'medium',
         webSearch: webSearch && !isQuizMode,
@@ -345,6 +362,7 @@ export default function FloatingChatbot() {
         throw requestError;
       }
 
+      responseStreamStarted = true;
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
@@ -370,13 +388,20 @@ export default function FloatingChatbot() {
             streamError.code = chunk.code;
             throw streamError;
           }
+          if (Object.prototype.hasOwnProperty.call(chunk, 'status')) {
+            appendToLastAssistant(() => ({ activity: chunk.status || '' }));
+          }
           if (chunk.text) {
             assistantText += chunk.text;
-            appendToLastAssistant((current) => ({ content: current.content + chunk.text }));
+            setExpandedThinkingIndex(null);
+            appendToLastAssistant((current) => ({ content: current.content + chunk.text, activity: '' }));
           }
           if (chunk.thinking) {
             assistantThinking += chunk.thinking;
-            appendToLastAssistant((current) => ({ thinking: (current.thinking || '') + chunk.thinking }));
+            appendToLastAssistant((current) => ({
+              thinking: (current.thinking || '') + chunk.thinking,
+              thinkingStatus: 'available',
+            }));
           }
           if (chunk.warning) {
             assistantWarnings.push(chunk.warning);
@@ -403,6 +428,8 @@ export default function FloatingChatbot() {
             body: JSON.stringify({
               role: 'assistant',
               text: assistantText,
+              provider: replyProvider,
+              thinkingStatus: assistantThinking.trim() ? 'available' : 'unavailable',
               ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
               sources: assistantSources,
               warnings: assistantWarnings,
@@ -426,6 +453,8 @@ export default function FloatingChatbot() {
             body: JSON.stringify({
               role: 'assistant',
               text: failureText,
+              provider: replyProvider,
+              thinkingStatus: assistantThinking.trim() ? 'available' : 'unavailable',
               ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
             }),
           });
@@ -435,6 +464,11 @@ export default function FloatingChatbot() {
         }
       }
     } finally {
+      if (responseStreamStarted) {
+        appendToLastAssistant(() => ({
+          thinkingStatus: assistantThinking.trim() ? 'available' : 'unavailable',
+        }));
+      }
       setIsStreaming(false);
     }
   };
@@ -832,7 +866,21 @@ export default function FloatingChatbot() {
                 <p className="mt-1 text-xs">Chats are saved in history. Ask a question, attach a file, or type / for options.</p>
               </div>
             )}
-            {messages.map((message, index) => (
+            {messages.map((message, index) => {
+              const activeAssistant = isStreaming && index === messages.length - 1;
+              const hasThinking = Boolean(message.thinking?.trim());
+              const hasActivity = Boolean(message.activity);
+              const isThinkingExpanded = expandedThinkingIndex === index;
+              const showProgress = message.role === 'assistant'
+                && (hasThinking || hasActivity || activeAssistant || message.thinkingStatus);
+              const summaryLabel = activeAssistant
+                ? (hasThinking ? 'Thinking summary…' : (message.activity || 'Working…'))
+                : hasThinking
+                  ? (isThinkingExpanded ? 'Hide thinking summary' : 'View thinking summary')
+                  : message.thinkingStatus === 'unavailable'
+                    ? (isThinkingExpanded ? 'Hide details' : 'Thought summary unavailable')
+                    : 'View activity';
+              return (
               <div
                 key={`${index}-${message.role}`}
                 className={`max-w-[85%] rounded-2xl px-4 py-2 ${
@@ -841,13 +889,42 @@ export default function FloatingChatbot() {
                     : 'bg-slate-100 text-slate-800'
                 }`}
               >
-                {message.role === 'assistant' && message.thinking?.trim() && (
-                  <details open={isStreaming && index === messages.length - 1} className="mb-2 rounded-lg border border-slate-200 bg-white/70 px-3 py-2 text-xs text-slate-600">
-                    <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-700">
-                      {isStreaming && index === messages.length - 1 ? 'Thinking summary…' : 'View thinking summary'}
-                    </summary>
-                    <p className="mt-2 whitespace-pre-wrap leading-relaxed">{message.thinking}</p>
-                  </details>
+                {showProgress && (
+                  <div className="mb-2 rounded-lg border border-slate-200 bg-white/70 px-3 py-2 text-xs text-slate-600">
+                    <button
+                      type="button"
+                      aria-expanded={isThinkingExpanded}
+                      onClick={() => setExpandedThinkingIndex((current) => (
+                        current === index ? null : index
+                      ))}
+                      className="flex w-full items-center justify-between gap-2 text-left font-medium text-slate-500 hover:text-slate-700"
+                    >
+                      {summaryLabel}
+                      <ChevronDown
+                        size={14}
+                        className={`shrink-0 transition-transform ${isThinkingExpanded ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    {isThinkingExpanded && hasThinking && (
+                      <p className="mt-2 whitespace-pre-wrap leading-relaxed">{message.thinking}</p>
+                    )}
+                    {isThinkingExpanded && hasActivity && (
+                      <p role="status" className="mt-2 flex items-center gap-2 text-slate-500">
+                        {activeAssistant && <Loader2 className="h-3 w-3 animate-spin" />}
+                        {message.activity}
+                      </p>
+                    )}
+                    {isThinkingExpanded && !hasThinking && !hasActivity && message.thinkingStatus === 'unavailable' && (
+                      <p className="mt-2 text-slate-500">
+                        {message.provider && message.provider !== 'gemini'
+                          ? 'This provider does not return a separate thought summary. Tool activity appears here while it runs.'
+                          : 'Gemini did not return a thought summary for this reply. Tool activity appears here while tools run.'}
+                      </p>
+                    )}
+                    {isThinkingExpanded && !hasThinking && !hasActivity && !message.thinkingStatus && (
+                      <p className="mt-2 text-slate-500">Waiting for the provider&apos;s thought summary, if available.</p>
+                    )}
+                  </div>
                 )}
                 {message.content && <p className="whitespace-pre-wrap text-sm">{message.content}</p>}
                 {message.quizzes?.map((quiz) => (
@@ -897,7 +974,8 @@ export default function FloatingChatbot() {
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
             <div ref={messagesEndRef} />
           </div>
 
