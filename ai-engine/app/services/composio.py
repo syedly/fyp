@@ -116,19 +116,52 @@ class ComposioClient:
 
         schemas = response.get("tool_schemas", {})
         results = response.get("results", [])
+        if not isinstance(schemas, dict) or not isinstance(results, list):
+            raise AIError(502, "COMPOSIO_BAD_RESPONSE", "Composio returned invalid tool search results.")
+
         ordered_slugs = []
         for result in results:
             if not isinstance(result, dict):
                 continue
-            for slug in result.get("primary_tool_slugs", []) + result.get("related_tool_slugs", []):
+            primary_slugs = result.get("primary_tool_slugs", [])
+            related_slugs = result.get("related_tool_slugs", [])
+            if not isinstance(primary_slugs, list) or not isinstance(related_slugs, list):
+                continue
+            for slug in primary_slugs + related_slugs:
                 if slug not in ordered_slugs:
                     ordered_slugs.append(slug)
 
+        unresolved_slugs = []
+        for slug in ordered_slugs:
+            schema = schemas.get(slug)
+            if not isinstance(schema, dict) or not isinstance(schema.get("input_schema"), dict):
+                unresolved_slugs.append(slug)
+        schema_ref_count = len(unresolved_slugs)
+        if unresolved_slugs:
+            resolved = await self.execute_tool(
+                session_id,
+                "COMPOSIO_GET_TOOL_SCHEMAS",
+                {"tool_slugs": unresolved_slugs},
+            )
+            if resolved.get("result_type") != "completed":
+                log.warning(
+                    "Composio schema lookup failed: result_type=%s tool_count=%d",
+                    resolved.get("result_type", "missing"),
+                    len(unresolved_slugs),
+                )
+                raise AIError(502, "COMPOSIO_SCHEMA_LOOKUP_FAILED", "Composio could not load the full tool schemas.")
+            resolved_schemas = (resolved.get("data") or {}).get("tool_schemas")
+            if not isinstance(resolved_schemas, dict):
+                raise AIError(502, "COMPOSIO_BAD_RESPONSE", "Composio returned invalid full tool schemas.")
+            schemas.update(resolved_schemas)
+
         tools = []
         for slug in ordered_slugs:
-            schema = schemas.get(slug, {})
+            schema = schemas.get(slug)
+            if not isinstance(schema, dict):
+                continue
             input_schema = schema.get("input_schema")
-            if schema.get("hasFullSchema") is not True or not isinstance(input_schema, dict):
+            if not isinstance(input_schema, dict):
                 continue
             tools.append({
                 "name": slug,
@@ -137,6 +170,11 @@ class ComposioClient:
             })
             if len(tools) == 6:
                 break
+        log.info(
+            "Composio tool discovery complete: loaded=%d schema_refs_requested=%d",
+            len(tools),
+            schema_ref_count,
+        )
         return tools
 
     async def execute_tool(self, session_id, slug, arguments):
