@@ -1,6 +1,13 @@
 const API_URL = import.meta.env.VITE_API_URL;
 const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
 
+export function publicMediaUrl(path) {
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path)) return path;
+  const serverOrigin = API_URL.replace(/\/api\/?$/, '');
+  return `${serverOrigin}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 let _accessToken = null;
 let _onUnauthorized = null;
 
