@@ -7,6 +7,7 @@ const User = require('../models/User');
 const { scoreSubmission } = require('../services/scoring');
 const { nextStreak } = require('../services/streak');
 const { monitorRoom, canManage, quizAccess } = require('../services/quizAccess');
+const { recordQuizOutcomeMemory } = require('../services/userMemory');
 
 // Simple shape check (something@something.tld); real delivery is up to SMTP.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -393,6 +394,12 @@ async function submitQuiz(req, res, next) {
     const studyMinutesAdded = Math.round(durationSeconds / 60);
     user.totalStudyMinutes = (user.totalStudyMinutes || 0) + studyMinutesAdded;
     await user.save();
+
+    try {
+      await recordQuizOutcomeMemory(user._id, quiz, score);
+    } catch (memoryError) {
+      console.error('Automatic quiz memory update failed:', memoryError.message);
+    }
 
     // Live monitor updates go to the monitor room only (creator / course owner), never to other students.
     const io = req.app.get('io');
