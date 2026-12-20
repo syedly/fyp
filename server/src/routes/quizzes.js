@@ -5,7 +5,7 @@ const { aiLimiter } = require('../middleware/rateLimiter');
 const multer = require('multer');
 const { validate, body, idParam, optionalId, text, oneOf, intIn } = require('../middleware/validate');
 const {
-  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
+  generateQuizFromAI, createQuizFromAssistant, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
   listMyQuizzes, listSharedWithMe,
 } = require('../controllers/quizController');
 
@@ -37,6 +37,11 @@ const manualRules = [
   optionalId('courseId'),
   body('questions').isArray({ min: 1, max: 100 }).withMessage('must be a list of 1–100 questions'),
 ];
+const assistantRules = [
+  text('topic', { max: 2000 }),
+  intIn('numQuestions', 1, 20),
+  oneOf('difficulty', ['easy', 'medium', 'hard'], { optional: true }),
+];
 const shareRules = [
   idParam(),
   body('emails').isArray({ min: 1, max: 50 }).withMessage('must be a list of 1–50 email addresses'),
@@ -51,6 +56,7 @@ const submitRules = [
 ];
 
 router.post('/generate', requireAuth, aiLimiter, upload.single('pdfFile'), validate(generateRules), generateQuizFromAI);
+router.post('/assistant', requireAuth, aiLimiter, validate(assistantRules), createQuizFromAssistant);
 router.post('/', requireAuth, requireRole('Teacher'), validate(manualRules), createQuizManual);
 router.get('/mine', requireAuth, listMyQuizzes);
 router.get('/shared-with-me', requireAuth, listSharedWithMe);
