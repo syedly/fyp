@@ -3,6 +3,8 @@ node_modules/
 dist/
 build/
 *.log
+# Generated chat images and Workspace uploads kept on this server (see server/src/services/mediaStorage.js)
+/server/uploads/
 
 # Python
 ai-engine/venv/
