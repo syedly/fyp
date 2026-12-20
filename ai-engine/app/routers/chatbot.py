@@ -36,6 +36,7 @@ from ..services.chat_compaction import (
     summarize_messages,
 )
 from ..services import anthropic_provider, openai_compatible, skill_harness
+from ..services import schedule_tools
 from ..services.knowledge_base import search_knowledge
 from ..services.memories import delete_all_memories, delete_memory, get_memories, remember_conversation, search_memories
 from ..services.user_skills import get_active_user_skills
@@ -215,6 +216,20 @@ def _custom_skill_creation_is_needed(message, history):
     ))
 
 
+def _schedule_management_is_needed(message, history):
+    schedule_request = re.compile(
+        r"\b(?:schedules?|reminders?|remind me|recurring)\b"
+        r"|\bevery\s+(?:day|week|weekday|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+        re.IGNORECASE,
+    )
+    if schedule_request.search(message):
+        return True
+    return any(
+        turn.role == "user" and schedule_request.search(turn.text)
+        for turn in history[-4:]
+    )
+
+
 def _study_plan_is_needed(message):
     return bool(re.search(
         r"\b(?:study plan|study schedule|plan my studies|schedule my studying)\b",
@@ -245,6 +260,12 @@ def _custom_skill_context(custom_skills):
 
 
 async def _execute_tool(session_id, name, args, authorization):
+    if schedule_tools.has_tool(name):
+        log.info("Executing schedule-management tool: %s", name)
+        try:
+            return _bounded_result(await schedule_tools.execute(name, args, authorization))
+        except AIError as exc:
+            return {"error": exc.message, "code": exc.code}
     if skill_harness.has_tool(name):
         log.info("Executing EduPulse skill tool: %s", name)
         try:
@@ -273,10 +294,11 @@ async def _execute_tool(session_id, name, args, authorization):
 
 async def _dispatch_tool(session_id, name, args, authorization, skill_executed):
     executed_skills = set(skill_executed)
-    if skill_harness.has_tool(name) and name in executed_skills:
-        return {"error": "This skill has already run for this message."}, executed_skills
+    guarded_tool = skill_harness.has_tool(name) or schedule_tools.has_tool(name)
+    if guarded_tool and name in executed_skills:
+        return {"error": "This action has already run for this message."}, executed_skills
     result = await _execute_tool(session_id, name, args, authorization)
-    if skill_harness.has_tool(name):
+    if guarded_tool:
         executed_skills.add(name)
     return result, executed_skills
 
@@ -288,6 +310,10 @@ def _tool_activity(name, session_id=None):
         "build_study_plan": "Building your study plan…",
         "create_lesson_plan": "Preparing your lesson plan…",
         "create_custom_skill": "Saving your custom skill…",
+        "create_schedule": "Creating your schedule…",
+        "list_schedules": "Checking your schedules…",
+        "update_schedule": "Updating your schedule…",
+        "delete_schedule": "Deleting your schedule…",
     }
     if name in labels:
         return labels[name]
@@ -1035,6 +1061,13 @@ async def chat(
     integration_warning = None
     session_id = None
     tools = skill_harness.tools(skill_names)
+    if (
+        not body.isActiveTest
+        and body.contextView.type != "schedule"
+        and _schedule_management_is_needed(body.message, body.history)
+    ):
+        tools.extend(schedule_tools.tools())
+        system += "\n\n" + schedule_tools.instructions()
     connected_tools = []
     connected_toolkits = []
     if use_tools:
