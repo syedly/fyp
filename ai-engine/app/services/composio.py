@@ -13,6 +13,7 @@ TOOLKITS = {
     "gmail": "Gmail",
     "googledrive": "Google Drive",
     "googlesheets": "Google Sheets",
+    "notion": "Notion",
 }
 
 
