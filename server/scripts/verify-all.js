@@ -81,7 +81,15 @@ function startServer(uri) {
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '' },
+    env: {
+      ...process.env,
+      MONGODB_URI: uri,
+      PORT,
+      NODE_ENV: 'development',
+      STRIPE_SECRET_KEY: '',
+      SMTP_HOST: '',
+      SCHEDULES_ENABLED: 'false',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -234,6 +242,44 @@ async function runChecks() {
       && mine.data.threads.some((thread) => thread._id === threadId)
       && other.status === 404 && !otherList.data.threads.some((thread) => thread._id === threadId),
       `create ${created.status}, append/load ${appended.status}/${loaded.status}, other-user read ${other.status}`);
+  });
+  await check('schedules: CRUD, pause/resume, run history, and preserved chat thread', async () => {
+    const created = await call('POST', '/schedules', ctx.s1, {
+      title: 'Verify schedule',
+      prompt: 'Review a topic.',
+      cronExpression: '0 21 * * *',
+      timezone: 'Asia/Karachi',
+    });
+    const scheduleId = created.data.schedule?._id;
+    const threadId = created.data.schedule?.threadId;
+    if (created.status !== 201 || !scheduleId || !threadId) {
+      return pass(false, `create ${created.status}`);
+    }
+
+    const edited = await call('PATCH', `/schedules/${scheduleId}`, ctx.s1, {
+      title: 'Verify schedule updated',
+      cronExpression: '30 20 * * 1,3',
+    });
+    const paused = await call('PATCH', `/schedules/${scheduleId}`, ctx.s1, { status: 'paused' });
+    const resumed = await call('PATCH', `/schedules/${scheduleId}`, ctx.s1, { status: 'active' });
+    const history = await call('GET', `/schedules/${scheduleId}/runs`, ctx.s1);
+    const listed = await call('GET', '/schedules', ctx.s1);
+    const removed = await call('DELETE', `/schedules/${scheduleId}`, ctx.s1);
+    const preservedThread = await call('GET', `/ai/threads/${threadId}`, ctx.s1);
+    const hiddenFromList = await call('GET', '/schedules', ctx.s1);
+
+    return pass(
+      edited.status === 200 && edited.data.schedule.title === 'Verify schedule updated'
+      && edited.data.schedule.cronExpression === '30 20 * * 1,3'
+      && paused.status === 200 && paused.data.schedule.status === 'paused'
+      && resumed.status === 200 && resumed.data.schedule.status === 'active'
+      && history.status === 200 && history.data.runs.length === 0
+      && listed.data.schedules.some((schedule) => schedule._id === scheduleId)
+      && removed.status === 200 && removed.data.preservedThreadId === threadId
+      && preservedThread.status === 200
+      && !hiddenFromList.data.schedules.some((schedule) => schedule._id === scheduleId),
+      `create/edit/pause/resume/history/delete ${created.status}/${edited.status}/${paused.status}/${resumed.status}/${history.status}/${removed.status}; thread ${preservedThread.status}`,
+    );
   });
   await check('AI profile: encrypted OpenRouter key, redacted response, and per-user isolation', async () => {
     const secret = 'sk-or-v1-test-key-for-verification-123456';
