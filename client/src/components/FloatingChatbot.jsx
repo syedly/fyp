@@ -52,6 +52,7 @@ function displayThreadMessages(thread) {
   return (thread.messages || []).map((message) => ({
     role: message.role,
     content: message.text,
+    thinking: message.thinking || '',
     attachmentNames: message.attachmentNames || [],
     sources: message.sources || [],
     warnings: message.warnings || [],
@@ -272,7 +273,7 @@ export default function FloatingChatbot() {
       attachmentNames: sentAttachments.map((file) => file.name),
     };
     const history = [...messages, userMessage];
-    setMessages([...history, { role: 'assistant', content: '', sources: [] }]);
+    setMessages([...history, { role: 'assistant', content: '', thinking: '', sources: [] }]);
     setInput('');
     setAttachments([]);
     setError('');
@@ -281,6 +282,7 @@ export default function FloatingChatbot() {
     let activeThreadId = threadId;
     let userMessageSaved = false;
     let assistantText = '';
+    let assistantThinking = '';
     let assistantSources = [];
     let assistantWarnings = [];
     let assistantQuiz = null;
@@ -372,6 +374,10 @@ export default function FloatingChatbot() {
             assistantText += chunk.text;
             appendToLastAssistant((current) => ({ content: current.content + chunk.text }));
           }
+          if (chunk.thinking) {
+            assistantThinking += chunk.thinking;
+            appendToLastAssistant((current) => ({ thinking: (current.thinking || '') + chunk.thinking }));
+          }
           if (chunk.warning) {
             assistantWarnings.push(chunk.warning);
             appendToLastAssistant((current) => ({
@@ -397,6 +403,7 @@ export default function FloatingChatbot() {
             body: JSON.stringify({
               role: 'assistant',
               text: assistantText,
+              ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
               sources: assistantSources,
               warnings: assistantWarnings,
               ...(assistantQuiz ? { quizCreated: assistantQuiz } : {}),
@@ -416,7 +423,11 @@ export default function FloatingChatbot() {
         try {
           await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
             method: 'POST',
-            body: JSON.stringify({ role: 'assistant', text: failureText }),
+            body: JSON.stringify({
+              role: 'assistant',
+              text: failureText,
+              ...(assistantThinking.trim() ? { thinking: assistantThinking } : {}),
+            }),
           });
           void loadThreads();
         } catch (saveError) {
@@ -830,6 +841,14 @@ export default function FloatingChatbot() {
                     : 'bg-slate-100 text-slate-800'
                 }`}
               >
+                {message.role === 'assistant' && message.thinking?.trim() && (
+                  <details open={isStreaming && index === messages.length - 1} className="mb-2 rounded-lg border border-slate-200 bg-white/70 px-3 py-2 text-xs text-slate-600">
+                    <summary className="cursor-pointer select-none font-medium text-slate-500 hover:text-slate-700">
+                      {isStreaming && index === messages.length - 1 ? 'Thinking summary…' : 'View thinking summary'}
+                    </summary>
+                    <p className="mt-2 whitespace-pre-wrap leading-relaxed">{message.thinking}</p>
+                  </details>
+                )}
                 {message.content && <p className="whitespace-pre-wrap text-sm">{message.content}</p>}
                 {message.quizzes?.map((quiz) => (
                   <div key={quiz.id} className="mt-3 rounded-xl border border-indigo-200 bg-white p-3">
