@@ -105,7 +105,9 @@ async def complete_chat(
     return choice.get("message") or {}, _unique_sources(_citations((choice.get("message") or {}).get("annotations")))
 
 
-async def stream_chat(provider, api_key, model, messages, effort, web_search=False, base_url=None) -> AsyncIterator[dict]:
+async def stream_chat(
+    provider, api_key, model, messages, effort, web_search=False, base_url=None, tools=None,
+) -> AsyncIterator[dict]:
     endpoint = await _endpoint(provider, base_url)
     timeout = httpx.Timeout(settings.GEMINI_TOTAL_TIMEOUT_SECONDS, connect=15)
     try:
@@ -114,11 +116,12 @@ async def stream_chat(provider, api_key, model, messages, effort, web_search=Fal
                 "POST",
                 endpoint,
                 headers=_headers(provider, api_key),
-                json=_request_body(model, messages, effort, web_search, stream=True),
+                json=_request_body(model, messages, effort, web_search, tools=tools, stream=True),
             ) as response:
                 if response.status_code >= 400:
                     _error(response, await response.aread(), provider)
                 sources = []
+                tool_calls = {}
                 async for line in response.aiter_lines():
                     if not line.startswith("data: "):
                         continue
@@ -140,7 +143,27 @@ async def stream_chat(provider, api_key, model, messages, effort, web_search=Fal
                         for part in content:
                             if isinstance(part, dict) and part.get("type") == "text" and part.get("text"):
                                 yield {"text": part["text"]}
+                    for call in delta.get("tool_calls") or []:
+                        if not isinstance(call, dict):
+                            continue
+                        index = call.get("index")
+                        if not isinstance(index, int):
+                            continue
+                        saved = tool_calls.setdefault(index, {
+                            "id": "",
+                            "type": "function",
+                            "function": {"name": "", "arguments": ""},
+                        })
+                        if isinstance(call.get("id"), str):
+                            saved["id"] = call["id"]
+                        function = call.get("function") or {}
+                        if isinstance(function.get("name"), str):
+                            saved["function"]["name"] += function["name"]
+                        if isinstance(function.get("arguments"), str):
+                            saved["function"]["arguments"] += function["arguments"]
                     sources.extend(_citations(delta.get("annotations")))
+                if tool_calls:
+                    yield {"tool_calls": [tool_calls[index] for index in sorted(tool_calls)]}
                 if sources:
                     yield {"sources": _unique_sources(sources)}
     except httpx.TimeoutException:
