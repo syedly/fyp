@@ -138,6 +138,49 @@ async function runChecks() {
     ctx.s2 = login.data.accessToken;
     return pass(a.status === 401 && b.status === 401, `refresh-as-bearer ${a.status}, access-at-refresh ${b.status}`);
   });
+  await check('skills: built-in settings and custom skills are user-scoped', async () => {
+    const ownCatalog = await call('GET', '/skills', ctx.teacher);
+    const otherCatalog = await call('GET', '/skills', ctx.outsider);
+    const enabled = await call('PUT', '/skills/builtins/build_study_plan', ctx.teacher, { enabled: true });
+    const created = await call('POST', '/skills/custom', ctx.teacher, {
+      name: `Verify Skill ${stamp}`,
+      description: 'A private verification skill for test coverage.',
+      instructions: 'Ask the learner what topic they want to review, then guide a short practice session.',
+      action: 'none',
+    });
+    const customId = created.data.skill?.id;
+    const renamed = customId
+      ? await call('PATCH', `/skills/custom/${customId}`, ctx.teacher, {
+        name: `Verify Skill Updated ${stamp}`,
+        description: 'An updated private verification skill.',
+      })
+      : { status: 0 };
+    const [ownActive, otherActive] = await Promise.all([
+      call('GET', '/skills/active', ctx.teacher),
+      call('GET', '/skills/active', ctx.outsider),
+    ]);
+    const disabled = customId
+      ? await call('PATCH', `/skills/custom/${customId}`, ctx.teacher, { enabled: false })
+      : { status: 0 };
+    const afterDisable = await call('GET', '/skills/active', ctx.teacher);
+    const removed = customId
+      ? await call('DELETE', `/skills/custom/${customId}`, ctx.teacher)
+      : { status: 0 };
+    return pass(
+      ownCatalog.status === 200 && otherCatalog.status === 200
+      && ownCatalog.data.builtInSkills.some((skill) => skill.id === 'create_quiz' && skill.enabled)
+      && enabled.status === 200 && created.status === 201
+      && renamed.status === 200 && renamed.data.skill?.name === `Verify Skill Updated ${stamp}`
+      && ownActive.data.enabledBuiltIns.includes('build_study_plan')
+      && ownActive.data.customSkills.some((skill) => skill.id === customId)
+      && !otherActive.data.enabledBuiltIns.includes('build_study_plan')
+      && !otherActive.data.customSkills.some((skill) => skill.id === customId)
+      && disabled.status === 200
+      && !afterDisable.data.customSkills.some((skill) => skill.id === customId)
+      && removed.status === 200,
+      `catalog ${ownCatalog.status}, custom create ${created.status}, other-user isolation ${otherActive.status}`,
+    );
+  });
   await check('chat threads: messages persist, quiz cards reload, and threads stay user-scoped', async () => {
     const created = await call('POST', '/ai/threads', ctx.s1, {
       message: 'Create a quiz about photosynthesis',
@@ -150,6 +193,7 @@ async function runChecks() {
     const appended = await call('POST', `/ai/threads/${threadId}/messages`, ctx.s1, {
       role: 'assistant',
       text: 'How many questions should it have?',
+      thinking: 'I should ask for the missing question count.',
       quizCreated: {
         id: '507f1f77bcf86cd799439011',
         title: 'Saved quiz',
@@ -167,6 +211,7 @@ async function runChecks() {
       && loaded.data.thread.messages.length === 2
       && loaded.data.thread.messages[0].attachmentNames[0] === 'notes.pdf'
       && loaded.data.thread.messages[1].quizCreated?.title === 'Saved quiz'
+      && loaded.data.thread.messages[1].thinking === 'I should ask for the missing question count.'
       && mine.data.threads.some((thread) => thread._id === threadId)
       && other.status === 404 && !otherList.data.threads.some((thread) => thread._id === threadId),
       `create ${created.status}, append/load ${appended.status}/${loaded.status}, other-user read ${other.status}`);
