@@ -88,7 +88,7 @@ def test_gemini_tool_selection_and_execution_emit_live_activity(monkeypatch):
     async def fake_stream(*args, **kwargs):
         return next(responses)
 
-    async def fake_dispatch(session_id, name, args, authorization, skill_executed):
+    async def fake_dispatch(session_id, name, args, authorization, skill_executed, context=None):
         assert name == "get_my_learning_data"
         assert args == {"category": "courses"}
         return {"courses": {"count": 2}}, skill_executed
@@ -232,7 +232,7 @@ def test_openai_tool_chat_streams_progress_and_answer(monkeypatch):
         else:
             yield {"text": "You have two courses."}
 
-    async def fake_dispatch(session_id, name, args, authorization, skill_executed):
+    async def fake_dispatch(session_id, name, args, authorization, skill_executed, context=None):
         return {"courses": {"count": 2}}, skill_executed
 
     async def emit(event):
@@ -273,7 +273,7 @@ def test_anthropic_tool_chat_streams_progress_and_answer(monkeypatch):
         else:
             yield {"text": "You have two courses."}
 
-    async def fake_dispatch(session_id, name, args, authorization, skill_executed):
+    async def fake_dispatch(session_id, name, args, authorization, skill_executed, context=None):
         return {"courses": {"count": 2}}, skill_executed
 
     async def emit(event):
