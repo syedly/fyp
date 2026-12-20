@@ -28,6 +28,7 @@ export default function StudentDashboard() {
           <Link to="/marketplace" className="text-gray-600 hover:text-blue-600">Marketplace</Link>
           <Link to="/leaderboard" className="text-gray-600 hover:text-blue-600">Leaderboard</Link>
           <Link to="/integrations" className="text-gray-600 hover:text-blue-600">Connected apps</Link>
+          <Link to="/skills" className="text-gray-600 hover:text-blue-600">AI Skills</Link>
           <span className="text-gray-600">{user?.name}</span>
           <button onClick={logout} className="text-red-500 hover:underline text-sm">Logout</button>
         </div>
