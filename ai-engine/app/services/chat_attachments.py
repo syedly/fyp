@@ -59,6 +59,17 @@ def _docx_text(data: bytes, extension: str) -> str:
     return "\n".join(pieces)
 
 
+def document_text(data: bytes, extension: str, max_pdf_chars: int | None = None) -> str | None:
+    """The text of a PDF, DOCX, PPTX, or plain-text file, or None for other types (such as images)."""
+    if extension == ".pdf":
+        return extract_text_from_pdf(data, max_pdf_chars)
+    if extension in DOC_EXTENSIONS:
+        return _docx_text(data, extension)
+    if extension in TEXT_EXTENSIONS:
+        return data.decode("utf-8-sig", errors="replace")
+    return None
+
+
 async def prepare_chat_attachments(files: list[UploadFile]) -> list[ChatAttachment]:
     if len(files) > MAX_FILES:
         raise AIError(413, "TOO_MANY_ATTACHMENTS", f"Attach no more than {MAX_FILES} files.")
