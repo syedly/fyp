@@ -2,6 +2,7 @@ const axios = require('axios');
 const AIProfile = require('../models/AIProfile');
 const { encryptSecret } = require('../services/secretEncryption');
 const { AI_ENGINE_URL, toAiError } = require('../services/aiEngineClient');
+const { pinnedRefs } = require('../services/pinnedArtifacts');
 const {
   DEFAULTS,
   KEY_SELECT,
@@ -112,8 +113,11 @@ async function proxyChat(req, res, next) {
     const aiSettings = await loadUserAISettings(req.user.sub);
     const { provider, model, effort, apiKey, baseUrl } = aiSettings;
 
+    const requested = chatPayload(req);
     const payload = {
-      ...chatPayload(req),
+      ...requested,
+      // Only the user's own Workspace items reach the AI engine, which then reads them as that user.
+      pinnedArtifactIds: (await pinnedRefs(req.user.sub, requested.pinnedArtifactIds)).map(({ id }) => id),
       provider,
       model,
       effort,
