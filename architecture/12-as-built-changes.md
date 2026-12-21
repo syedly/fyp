@@ -120,6 +120,19 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## Teacher management and smart course assignment (21 Dec 2026)
+
+| Area | Before | Built | Why |
+|---|---|---|---|
+| Teacher ↔ faculty / department | `FacultyMember.professional.faculty` / `department` as one text each; `User.departmentId` | `FacultyMember.facultyDepartmentAssignments` [{ facultyId, departmentIds }], validated against the structure on every save. The text fields are now derived from it (comma-joined) and `User.departmentId` follows the first department. Teachers without a profile association fall back to `User.departmentId` | Spec: one teacher in several faculties and departments without invalid combinations. The spec's separate `teachers` collection was not added: the existing `FacultyMember` profile is the teacher record |
+| Specialties | Free-text "specialization" | `FacultyMember.specialties` (list) + `SystemSetting.specialtyCatalog`; matching to a course uses its title words and a topic table (e.g. programming → Python, C++, Java) | Spec: recommendation only, never a restriction |
+| Assignments | `CourseAllocation` (one teacher per offering) | Same collection, plus `instructorRole` (Primary / Assistant), `creditHours` snapshot and `workloadOverride` {loadBefore, limit, newLoad, reason, by, at}. A primary replaces the previous primary (status Replaced) and owns `offering.teacherId` and the LMS course; assistants are recorded beside it. Old rows count as Primary | Spec's `teacherCourseAssignments` mapped onto the existing model to avoid a duplicate collection; offering = course + term + section, so "same teacher, course, term, section" is one active row |
+| Workload | Not tracked | Credit hours of active assignments in Planned / Active offerings; limit = profile `maxCreditHours` or `SystemSetting.maxTeachingCreditHours` (default 12). Override needs `admin.workload.override` and `allowWorkloadOverride` | Spec: configurable, not one fixed university limit |
+| Credit hours | `creditHours`, `theoryCreditHours`, `labCreditHours` set independently | Total computed in a `pre('validate')` hook | Spec: the total is never typed |
+| Rules everywhere | Any teacher could be put on any offering | `checkAssignable` runs for the new page, `POST /academic/allocations` and the offering form (create / change teacher) | Server-side validation; no bypass through older screens |
+
+Not done: assistant teachers are recorded, counted in workload and shown on their dashboard, but the course tools (lectures, attendance, marks) stay with the primary teacher, because the LMS course has a single owner.
+
 ## Additions: university calendar, automatic enrollment, timetable drafts, room capacity (20 Dec 2026)
 
 | Area | Before | Built | Why |

@@ -46,11 +46,12 @@ const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('sem
 const offeringRules = [
   id('catalogCourseId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'), ...ids('sectionIds', 20), id('teacherId'),
   oneOf('teachingType', ['Theory', 'Lab', 'Both'], { optional: true }), str('scheduleNote', 300),
-  status(['Planned', 'Active', 'Completed', 'Cancelled', 'Archived']),
+  status(['Planned', 'Active', 'Completed', 'Cancelled', 'Archived']), bool('overrideWorkload'), str('overrideReason', 300),
 ];
 const allocationRules = [
   id('offeringId'), id('teacherId'), oneOf('teachingType', ['Theory', 'Lab', 'Both'], { optional: true }),
   str('scheduleNote', 300), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'),
+  oneOf('instructorRole', ['Primary', 'Assistant'], { optional: true }), bool('overrideWorkload'), str('overrideReason', 300),
 ];
 const enrollmentRules = [id('studentId'), id('offeringId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId')];
 

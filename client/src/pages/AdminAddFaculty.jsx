@@ -15,6 +15,10 @@ import { createFaculty } from '../lib/adminStore';
 import { fetchLookups } from '../lib/academicStore';
 import { Modal } from '../components/admin/AcademicUI';
 import { CopyButton } from '../components/ui';
+import TeacherAcademicFields, { emptyAcademics, academicsPayload, academicsProblem } from '../components/admin/TeacherAcademicFields';
+import { fetchSpecialties } from '../lib/teacherAssignmentStore';
+import { publicSettings } from '../lib/umsStore';
+import { useAuth } from '../context/AuthContext';
 
 const STEPS = [
   { key: 'personal', label: 'Personal Info' },
@@ -161,6 +165,15 @@ export default function AdminAddFaculty() {
   const [savedQuals, setSavedQuals] = useState(draft?.savedQuals || []);
 
   const [academic, setAcademic] = useState(draft?.academic || emptyAcademic());
+  // Official associations (one or many faculties → their departments), specialties and workload limit.
+  const { can } = useAuth();
+  const [acad, setAcadState] = useState(draft?.acad || emptyAcademics());
+  const [specialtyOptions, setSpecialtyOptions] = useState([]);
+  const [defaultLimit, setDefaultLimit] = useState(12);
+  useEffect(() => {
+    fetchSpecialties().then(setSpecialtyOptions).catch(() => {});
+    publicSettings().then((d) => { if (d?.settings?.maxTeachingCreditHours) setDefaultLimit(d.settings.maxTeachingCreditHours); }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -184,13 +197,6 @@ export default function AdminAddFaculty() {
       });
     return () => { cancelled = true; };
   }, []);
-
-  const proDepartments = useMemo(
-    () => (lookups.departments || []).filter(
-      (d) => professional.facultyId && String(d.facultyId) === String(professional.facultyId),
-    ),
-    [lookups.departments, professional.facultyId],
-  );
 
   const acadDepartments = useMemo(
     () => (lookups.departments || []).filter(
@@ -264,6 +270,7 @@ export default function AdminAddFaculty() {
       qualifications,
       savedQuals,
       academic,
+      acad,
       research,
       step,
       savedAt: new Date().toISOString(),
@@ -294,9 +301,9 @@ export default function AdminAddFaculty() {
       if (!personal.mobile.trim()) return 'Mobile number is required';
     }
     if (step === 1) {
-      if (!professional.facultyId || !professional.departmentId || !professional.designation) {
-        return 'Faculty, department and designation are required (from academic structure)';
-      }
+      const problem = academicsProblem(acad, lookups.faculties);
+      if (problem) return problem;
+      if (!professional.designation) return 'Designation is required';
       if (!professional.joiningDate) return 'Joining date is required';
     }
     return '';
@@ -341,8 +348,10 @@ export default function AdminAddFaculty() {
       flash(err);
       return;
     }
-    if (!professional.facultyId || !professional.departmentId) {
-      flash('Select faculty and department from the academic structure');
+    const problem = academicsProblem(acad, lookups.faculties);
+    if (problem) {
+      flash(problem);
+      setStep(1);
       return;
     }
     setSaving(true);
@@ -368,6 +377,7 @@ export default function AdminAddFaculty() {
         employeeId,
         photo: photoPreview || '',
         status: professional.statusActive ? 'Active' : 'Inactive',
+        ...academicsPayload(acad),
         departmentId: professional.departmentId || academic.departmentId || undefined,
         programId: academic.programIds?.[0] || undefined,
         personal,
@@ -428,31 +438,21 @@ export default function AdminAddFaculty() {
     setResearch((p) => ({ ...p, [key]: value }));
   }
 
-  function setProfessionalFaculty(facultyId) {
-    const faculty = labelById(lookups.faculties, facultyId);
+  // The first association also fills the single faculty / department used by the later steps.
+  function setAcad(next) {
+    setAcadState(next);
+    const first = next.assignments[0];
+    const facultyId = first?.facultyId || '';
+    const departmentId = first?.departmentIds?.[0] || '';
     setProfessional((p) => ({
       ...p,
       facultyId,
-      faculty,
-      departmentId: '',
-      department: '',
+      faculty: labelById(lookups.faculties, facultyId),
+      departmentId,
+      department: labelById(lookups.departments, departmentId),
     }));
-    setAcademic((a) => ({
-      ...a,
-      facultyId: a.facultyId || facultyId,
-      faculty: a.faculty || faculty,
-      departmentId: a.facultyId && a.facultyId !== facultyId ? a.departmentId : '',
-      department: a.facultyId && a.facultyId !== facultyId ? a.department : '',
-    }));
-  }
-
-  function setProfessionalDepartment(departmentId) {
-    const department = labelById(lookups.departments, departmentId);
-    setProfessional((p) => ({ ...p, departmentId, department }));
-    setAcademic((a) => ({
-      ...a,
-      departmentId: a.departmentId || departmentId,
-      department: a.department || department,
+    setAcademic((a) => (a.facultyId ? a : {
+      ...a, facultyId, faculty: labelById(lookups.faculties, facultyId), departmentId, department: labelById(lookups.departments, departmentId),
     }));
   }
 
@@ -679,9 +679,25 @@ export default function AdminAddFaculty() {
               <header className="afadd-card-head">
                 <div>
                   <h2>Step 2: Professional &amp; Employment Details</h2>
-                  <p>Set faculty unit, designation, and employment status.</p>
+                  <p>Faculties, departments and specialties, then designation and employment status.</p>
                 </div>
               </header>
+
+              <section className="afadd-span-all tacad-card" aria-label="Faculties, departments and specialties">
+                <h3>Academic associations</h3>
+                <p className="tdash-muted text-sm">A teacher can belong to several faculties and departments. Course assignment lists this teacher only for courses of these departments.</p>
+                {lookupsError && <p className="afac-modal-error" role="alert">{lookupsError}</p>}
+                <TeacherAcademicFields
+                  faculties={lookups.faculties}
+                  departments={lookups.departments}
+                  value={acad}
+                  onChange={setAcad}
+                  specialtyOptions={specialtyOptions}
+                  canAddSpecialty={can('admin.specialties.manage')}
+                  onSpecialtyAdded={setSpecialtyOptions}
+                  defaultLimit={defaultLimit}
+                />
+              </section>
 
               <div className="afadd-grid-3">
                 <Field label="Employee ID" required>
@@ -689,31 +705,6 @@ export default function AdminAddFaculty() {
                     <Lock className="w-3.5 h-3.5" />
                     <input className="feham-field" value={employeeId} readOnly />
                   </span>
-                </Field>
-                <Field label="Faculty" required>
-                  <select
-                    className="feham-field"
-                    value={professional.facultyId}
-                    onChange={(e) => setProfessionalFaculty(e.target.value)}
-                  >
-                    <option value="">Select faculty</option>
-                    {(lookups.faculties || []).map((f) => (
-                      <option key={f._id} value={f._id}>{f.name}</option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Department" required>
-                  <select
-                    className="feham-field"
-                    value={professional.departmentId}
-                    onChange={(e) => setProfessionalDepartment(e.target.value)}
-                    disabled={!professional.facultyId}
-                  >
-                    <option value="">{professional.facultyId ? 'Select department' : 'Select faculty first'}</option>
-                    {proDepartments.map((d) => (
-                      <option key={d._id} value={d._id}>{d.name}</option>
-                    ))}
-                  </select>
                 </Field>
 
                 <Field label="Designation" required>

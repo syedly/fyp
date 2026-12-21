@@ -42,6 +42,12 @@ const systemSettingSchema = new Schema(
     libraryLoanDays: { type: Number, default: 14, min: 1, max: 180 },
     libraryFinePerDay: { type: Number, default: 20, min: 0, max: 10000 },
     libraryMaxBooks: { type: Number, default: 3, min: 1, max: 50 },
+    // Teaching workload: default limit per teacher (credit hours of active assignments); a teacher profile may set its own.
+    maxTeachingCreditHours: { type: Number, default: 12, min: 1, max: 60 },
+    // Whether staff with admin.workload.override may assign past the limit (with a reason, kept on the assignment).
+    allowWorkloadOverride: { type: Boolean, default: true },
+    // Shared list of teacher specialties offered in the teacher form (teachers' own entries are added automatically).
+    specialtyCatalog: { type: [{ type: String, trim: true, maxlength: 60 }], default: undefined },
     // Online admission form open to the public.
     admissionsOpen: { type: Boolean, default: true },
     // AI permissions (spec v2 Phase 13), set by the Super Admin: on/off and features per group, and whether

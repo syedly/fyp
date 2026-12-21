@@ -17,6 +17,7 @@ import { EmptyState, ErrorState, LoadingState } from './ui';
 import { fetchDashboardExtras, fetchTeacherProfile } from '../lib/teacherStore';
 import { teacherDashboard } from '../lib/dashboardStore';
 import TeacherUmsPanel from './dashboard/TeacherUmsPanel';
+import TeacherAssignmentsCard from './dashboard/TeacherAssignmentsCard';
 
 export default function TeacherDashboard() {
   const { user } = useAuth();
@@ -256,6 +257,8 @@ export default function TeacherDashboard() {
       </section>
 
       <TeacherUmsPanel dash={ums} onChange={setUms} />
+
+      <TeacherAssignmentsCard />
 
       <div className="tdash-mid">
         <section id="your-courses" className="tdash-card tdash-span-2">

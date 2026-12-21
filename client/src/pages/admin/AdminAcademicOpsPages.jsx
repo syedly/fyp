@@ -682,7 +682,11 @@ export function AdminAllocationPage() {
 
   return (
     <AcademicShell>
-      <PageHead title="Course Allocation" subtitle="Assign teachers to course offerings." actions={<PrimaryAdd label="Allocate Teacher" onClick={() => setOpen(true)} />} />
+      <PageHead
+        title="Allocation History"
+        subtitle="Every teacher assignment, including replaced and cancelled ones. Use Teacher Course Assignment to assign by program semester with specialties and workload."
+        actions={<PrimaryAdd label="Allocate Teacher" onClick={() => setOpen(true)} />}
+      />
       <Toast message={toast} />
       {error && <ErrorState message={error} onRetry={load} />}
       <DataTable
@@ -698,8 +702,15 @@ export function AdminAllocationPage() {
               : '—',
           },
           { key: 'teacher', label: 'Teacher', render: (r) => labelOf(r.teacherId) },
+          { key: 'role', label: 'Role', render: (r) => r.instructorRole || 'Primary' },
           { key: 'type', label: 'Type', render: (r) => r.teachingType },
           { key: 'sem', label: 'Semester', render: (r) => labelOf(r.semesterId) },
+          { key: 'sec', label: 'Section', render: (r) => labelOf(r.sectionId) },
+          {
+            key: 'ov',
+            label: 'Workload override',
+            render: (r) => (r.workloadOverride ? `${r.workloadOverride.newLoad}/${r.workloadOverride.limit} CH · ${r.workloadOverride.reason}` : '—'),
+          },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
           {
             key: 'a',
@@ -709,11 +720,16 @@ export function AdminAllocationPage() {
                 <button
                   type="button"
                   className="tdash-btn-ghost"
+                  disabled={r.status !== 'Active'}
                   onClick={async () => {
                     if (!window.confirm('Cancel this allocation?')) return;
-                    await api.deleteAllocation(r._id);
-                    flash('Allocation cancelled');
-                    load();
+                    try {
+                      await api.deleteAllocation(r._id);
+                      flash('Allocation cancelled');
+                      load();
+                    } catch (err) {
+                      flash(err.message);
+                    }
                   }}
                 >
                   Cancel

@@ -36,6 +36,7 @@ export const ADMIN_PAGE_PERMS = {
   '/admin/makeup': ['admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule', 'dept.makeup.review', 'admin.syllabus.view', 'dept.syllabus.view'],
   '/admin/offerings': ['admin.offerings.view', 'dept.offerings.view'],
   '/admin/allocation': ['admin.allocation.view', 'dept.allocation.review'],
+  '/admin/teacher-assignment': ['admin.allocation.view', 'admin.allocation.manage'],
   '/admin/enrollment': ['admin.enrollment.view'],
   '/admin/users': ['admin.users.view'],
   '/admin/teachers': ['admin.teachers.view', 'hr.staff.view'],

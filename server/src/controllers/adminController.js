@@ -14,6 +14,40 @@ const CourseOffering = require('../models/CourseOffering');
 const CourseEnrollment = require('../models/CourseEnrollment');
 const { syncAssignedCourses } = require('../services/facultyCourseSync');
 const { generateTempPassword } = require('../services/passwords');
+const teacherAcademics = require('../services/teacherAcademics');
+const SystemSetting = require('../models/SystemSetting');
+const { getSettings } = require('../services/settings');
+const { hasPermission } = require('../constants/permissions');
+
+const ACADEMIC_FIELDS = ['facultyDepartmentAssignments', 'specialties', 'maxCreditHours'];
+const canEditAcademics = (user) => hasPermission(user, 'admin.teachers.manage', 'admin.teachers.academics');
+
+/**
+ * Reads the official academic part of a teacher profile from the body (only the fields present).
+ * Associations are checked against the structure; specialties are cleaned; the shared specialty list grows.
+ */
+async function readAcademics(body = {}) {
+  const out = {};
+  if (body.facultyDepartmentAssignments !== undefined) {
+    const { value, labels } = await teacherAcademics.normalizeAssociations(body.facultyDepartmentAssignments);
+    out.facultyDepartmentAssignments = value;
+    out.labels = labels;
+  }
+  if (body.specialties !== undefined) out.specialties = teacherAcademics.cleanSpecialties(body.specialties);
+  if (body.maxCreditHours !== undefined) {
+    const n = body.maxCreditHours === null || body.maxCreditHours === '' ? null : Number(body.maxCreditHours);
+    out.maxCreditHours = n;
+  }
+  return out;
+}
+
+function academicError(res, err) {
+  if (err instanceof teacherAcademics.AssignmentError) {
+    res.status(err.status).json({ error: err.message, code: err.code });
+    return true;
+  }
+  return false;
+}
 
 function agendaMinutes(timeStr = '') {
   const raw = String(timeStr || '');
@@ -121,6 +155,9 @@ function toListItem(doc) {
     qualifications: doc.qualifications || [],
     academic: doc.academic,
     research: doc.research,
+    facultyDepartmentAssignments: doc.facultyDepartmentAssignments || [],
+    specialties: doc.specialties || [],
+    maxCreditHours: doc.maxCreditHours ?? null,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -374,6 +411,18 @@ async function createFaculty(req, res, next) {
     if (!personal.firstName || !personal.lastName || !officialEmail) {
       return res.status(400).json({ error: 'First name, last name, and official email are required' });
     }
+    if (ACADEMIC_FIELDS.some((f) => body[f] !== undefined) && !canEditAcademics(req.authUser)) {
+      return res.status(403).json({ error: 'You do not have permission to set faculty / department associations or specialties', code: 'MISSING_PERMISSION' });
+    }
+    const academics = await readAcademics(body);
+    if (body.facultyDepartmentAssignments !== undefined) {
+      if (!academics.facultyDepartmentAssignments.length) {
+        return res.status(400).json({ error: 'Choose at least one faculty and one of its departments', code: 'VALIDATION_ERROR' });
+      }
+      // Older screens read the first faculty / department as text.
+      professional.faculty = academics.labels.faculties.join(', ');
+      professional.department = academics.labels.departments.join(', ');
+    }
     if (!professional.faculty || !professional.department || !professional.designation) {
       return res.status(400).json({ error: 'Faculty, department, and designation are required' });
     }
@@ -392,7 +441,8 @@ async function createFaculty(req, res, next) {
     const passwordHash = await bcrypt.hash(loginPassword, 12);
     const displayName = buildDisplayName(personal, professional.designation);
 
-    const departmentId = body.departmentId || professional.departmentId || null;
+    const departmentId = academics.facultyDepartmentAssignments?.[0]?.departmentIds?.[0]
+      || body.departmentId || professional.departmentId || null;
     const programId = body.programId || (Array.isArray(academic.programIds) && academic.programIds[0]) || null;
 
     let user = await User.findOne({ email: officialEmail });
@@ -439,6 +489,9 @@ async function createFaculty(req, res, next) {
         statusActive: professional.statusActive !== false,
       },
       qualifications,
+      ...(academics.facultyDepartmentAssignments ? { facultyDepartmentAssignments: academics.facultyDepartmentAssignments } : {}),
+      ...(academics.specialties ? { specialties: academics.specialties } : {}),
+      ...(academics.maxCreditHours !== undefined ? { maxCreditHours: academics.maxCreditHours } : {}),
       academic: {
         faculty: academic.faculty || professional.faculty,
         department: academic.department || professional.department,
@@ -474,6 +527,7 @@ async function createFaculty(req, res, next) {
       message: `Faculty created. Teacher login — Email: ${officialEmail} · One-time password: ${loginPassword} (must be changed at first login)`,
     });
   } catch (err) {
+    if (academicError(res, err)) return;
     if (err.code === 11000) {
       return res.status(409).json({ error: 'Faculty or employee ID already exists' });
     }
@@ -487,6 +541,26 @@ async function updateFaculty(req, res, next) {
     if (!doc) return res.status(404).json({ error: 'Faculty member not found' });
 
     const body = req.body || {};
+    let labels = null;
+    if (ACADEMIC_FIELDS.some((f) => body[f] !== undefined)) {
+      if (!canEditAcademics(req.authUser)) {
+        return res.status(403).json({ error: 'You do not have permission to change faculty / department associations or specialties', code: 'MISSING_PERMISSION' });
+      }
+      const academics = await readAcademics(body);
+      if (academics.facultyDepartmentAssignments) {
+        if (!academics.facultyDepartmentAssignments.length) {
+          return res.status(400).json({ error: 'Choose at least one faculty and one of its departments', code: 'VALIDATION_ERROR' });
+        }
+        doc.facultyDepartmentAssignments = academics.facultyDepartmentAssignments;
+        labels = academics.labels;
+        // The account's department follows the first association; existing course assignments are not touched.
+        if (doc.userId) {
+          await User.findByIdAndUpdate(doc.userId, { departmentId: academics.facultyDepartmentAssignments[0].departmentIds[0] });
+        }
+      }
+      if (academics.specialties) doc.specialties = academics.specialties;
+      if (academics.maxCreditHours !== undefined) doc.maxCreditHours = academics.maxCreditHours;
+    }
     if (body.photo !== undefined) doc.photo = body.photo;
     if (body.status) doc.status = body.status;
     if (body.personal) {
@@ -496,10 +570,18 @@ async function updateFaculty(req, res, next) {
       }
     }
     if (body.professional) {
-      doc.professional = { ...doc.professional.toObject?.() || doc.professional, ...body.professional };
+      const pro = { ...body.professional };
+      // With official associations, the faculty / department text always follows them.
+      if (doc.facultyDepartmentAssignments?.length) { delete pro.faculty; delete pro.department; }
+      doc.professional = { ...doc.professional.toObject?.() || doc.professional, ...pro };
       if (body.professional.experience != null) {
         doc.professional.experience = Number(body.professional.experience) || 0;
       }
+    }
+    if (labels) {
+      // Older screens read the faculty / department as text.
+      doc.professional.faculty = labels.faculties.join(', ');
+      doc.professional.department = labels.departments.join(', ');
     }
     if (body.qualifications) doc.qualifications = body.qualifications;
     if (body.academic) {
@@ -537,8 +619,38 @@ async function updateFaculty(req, res, next) {
 
     res.json({ faculty: toListItem(doc.toObject()) });
   } catch (err) {
+    if (academicError(res, err)) return;
     next(err);
   }
+}
+
+/** Only the official academic part (associations, specialties, workload limit): for staff with admin.teachers.academics. */
+async function updateFacultyAcademics(req, res, next) {
+  const body = req.body || {};
+  req.body = Object.fromEntries(ACADEMIC_FIELDS.filter((f) => body[f] !== undefined).map((f) => [f, body[f]]));
+  if (!Object.keys(req.body).length) return res.status(400).json({ error: 'Nothing to update', code: 'VALIDATION_ERROR' });
+  return updateFaculty(req, res, next);
+}
+
+async function listSpecialties(req, res, next) {
+  try {
+    res.json({ items: await teacherAcademics.specialtyCatalog() });
+  } catch (err) { next(err); }
+}
+
+/** Adds a specialty to the shared list (no duplicates, case-insensitive). */
+async function addSpecialty(req, res, next) {
+  try {
+    const [name] = teacherAcademics.cleanSpecialties([req.body?.name]);
+    if (!name || name.length < 2) return res.status(400).json({ error: 'Specialty name must be 2–60 characters', code: 'VALIDATION_ERROR' });
+    const current = await teacherAcademics.specialtyCatalog();
+    const existing = current.find((s) => s.toLowerCase() === name.toLowerCase());
+    if (existing) return res.json({ item: existing, created: false, items: current });
+    const settings = await getSettings();
+    const list = teacherAcademics.cleanSpecialties([...(settings.specialtyCatalog || teacherAcademics.DEFAULT_SPECIALTIES), name]);
+    await SystemSetting.updateOne({ key: 'global' }, { $set: { specialtyCatalog: list, updatedBy: req.user.sub } });
+    res.status(201).json({ item: name, created: true, items: await teacherAcademics.specialtyCatalog() });
+  } catch (err) { next(err); }
 }
 
 async function deleteFaculty(req, res, next) {
@@ -620,6 +732,9 @@ module.exports = {
   getFaculty,
   createFaculty,
   updateFaculty,
+  updateFacultyAcademics,
+  listSpecialties,
+  addSpecialty,
   deleteFaculty,
   listTeachers,
   listStudents,

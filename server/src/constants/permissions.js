@@ -104,11 +104,14 @@ const PERMISSIONS = {
 
   'admin.teachers.view': 'Teacher Management — View',
   'admin.teachers.manage': 'Teacher Management — Manage',
+  'admin.teachers.academics': 'Teacher Management — Faculty / Department Associations & Specialties',
+  'admin.specialties.manage': 'Teacher Management — Add Specialties to the Shared List',
   'admin.students.view': 'Student Management — View',
   'admin.students.manage': 'Student Management — Manage',
 
   'admin.allocation.view': 'Course Allocation — View',
   'admin.allocation.manage': 'Course Allocation — Manage',
+  'admin.workload.override': 'Course Allocation — Override Teacher Workload Limit',
   'admin.enrollment.view': 'Course Enrollment — View',
   'admin.enrollment.manage': 'Course Enrollment — Manage',
 
@@ -232,7 +235,7 @@ const OFFICE_PRESETS = {
   ],
   HR: [
     ...byPrefix('hr.'),
-    'admin.teachers.view', 'admin.teachers.manage', 'messaging.department.inbox', ...STAFF_BASICS,
+    'admin.teachers.view', 'admin.teachers.manage', 'admin.teachers.academics', 'admin.specialties.manage', 'messaging.department.inbox', ...STAFF_BASICS,
   ],
   Academic: [
     'admin.faculties.view', 'admin.faculties.create', 'admin.faculties.edit',
@@ -245,7 +248,7 @@ const OFFICE_PRESETS = {
     'admin.offerings.view', 'admin.offerings.create', 'admin.offerings.edit',
     'admin.allocation.view', 'admin.allocation.manage',
     'admin.enrollment.view', 'admin.enrollment.manage',
-    'admin.teachers.view', 'admin.students.view',
+    'admin.teachers.view', 'admin.teachers.academics', 'admin.specialties.manage', 'admin.students.view',
     'admin.calendar.manage', 'admin.timetable.view', 'admin.timetable.manage', 'admin.classrooms.view', 'admin.classrooms.manage',
     'admin.makeup.view', 'admin.makeup.schedule', 'admin.syllabus.view', 'admin.syllabus.manage', 'admin.makeup.approve', 'admin.attendance.view',
     'admin.reports.view', 'announcements.department.publish', ...STAFF_BASICS,

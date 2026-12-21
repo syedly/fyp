@@ -25,6 +25,7 @@ router.patch('/', requireAuth, requirePermission('admin.settings.edit'), validat
   body('academicCalendar.*.startDate').isISO8601().withMessage('must be a date').toDate(),
   body('academicCalendar.*.endDate').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date').toDate(),
   intIn('libraryLoanDays', 1, 180), intIn('libraryFinePerDay', 0, 10000), intIn('libraryMaxBooks', 1, 50), bool('admissionsOpen'),
+  intIn('maxTeachingCreditHours', 1, 60), bool('allowWorkloadOverride'),
 ), s.updateSettings);
 
 module.exports = router;

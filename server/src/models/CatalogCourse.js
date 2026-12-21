@@ -47,4 +47,13 @@ const catalogCourseSchema = new Schema(
 
 catalogCourseSchema.index({ code: 1 }, { unique: true });
 
+// Total credit hours = theory + practical (lab). A course saved with only a total (older forms, imports) is treated as all theory.
+catalogCourseSchema.pre('validate', function totalCredits() {
+  const theory = Number(this.theoryCreditHours) || 0;
+  const lab = Number(this.labCreditHours) || 0;
+  if (theory + lab > 0) this.creditHours = theory + lab;
+  else if (Number(this.creditHours) > 0) { this.theoryCreditHours = Number(this.creditHours); this.labCreditHours = 0; }
+  else this.creditHours = 0;
+});
+
 module.exports = model('CatalogCourse', catalogCourseSchema);

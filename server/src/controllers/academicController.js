@@ -8,6 +8,8 @@ const Semester = require('../models/Semester');
 const ClassSection = require('../models/ClassSection');
 const CourseOffering = require('../models/CourseOffering');
 const CourseAllocation = require('../models/CourseAllocation');
+const teacherAcademics = require('../services/teacherAcademics');
+const { ensureLmsCourse } = teacherAcademics;
 const CourseEnrollment = require('../models/CourseEnrollment');
 const Course = require('../models/Course');
 const User = require('../models/User');
@@ -724,27 +726,6 @@ async function resolveOfferingSections(item, body, previousPrimary = null) {
 }
 
 
-async function ensureLmsCourse(offering, catalog, teacherId) {
-  if (!teacherId || !catalog) return null;
-  const title = `${catalog.code} ${catalog.title}`.trim();
-  let lms = offering.lmsCourseId
-    ? await Course.findById(offering.lmsCourseId)
-    : await Course.findOne({ teacherId, title });
-  if (!lms) {
-    lms = await Course.create({
-      title,
-      description: `Offering ${offering.offeringId} · Assigned by Admin`,
-      teacherId,
-    });
-    await User.findByIdAndUpdate(teacherId, { $addToSet: { teachingCourses: lms._id } });
-  } else if (String(lms.teacherId) !== String(teacherId)) {
-    lms.teacherId = teacherId;
-    await lms.save();
-    await User.findByIdAndUpdate(teacherId, { $addToSet: { teachingCourses: lms._id } });
-  }
-  return lms._id;
-}
-
 async function listOfferings(req, res, next) {
   try {
     const q = {};
@@ -781,6 +762,10 @@ async function createOffering(req, res, next) {
     }
     const catalog = await CatalogCourse.findById(catalogCourseId);
     if (!catalog) return res.status(400).json({ error: 'Catalog course not found' });
+    // Same rules as Teacher Course Assignment: active teacher of the course's faculty/department, workload limit.
+    const check = teacherId ? await teacherAcademics.checkAssignable({
+      teacherId, catalog, actor: req.authUser, override: req.body.overrideWorkload === true, reason: req.body.overrideReason,
+    }) : null;
     const offeringId = await nextSimpleId(CourseOffering, 'offeringId', 'OFF');
     const item = new CourseOffering({
       offeringId,
@@ -800,6 +785,7 @@ async function createOffering(req, res, next) {
       item.status = status || 'Active';
     }
     await item.save();
+    if (teacherId) await teacherAcademics.recordPrimary(item, teacherId, req.authUser, check?.workloadOverride);
     const synced = await autoEnroll.syncOffering(item.toObject(), req.user.sub);
     const populated = await CourseOffering.findById(item._id)
       .populate('catalogCourseId', 'code title courseId creditHours')
@@ -812,6 +798,7 @@ async function createOffering(req, res, next) {
       .lean();
     res.status(201).json({ item: populated, enrolled: synced.added });
   } catch (err) {
+    if (err instanceof teacherAcademics.AssignmentError) return res.status(err.status).json({ error: err.message, code: err.code, ...err.extra });
     if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester', code: 'SECTION_CONFLICT' });
     next(err);
   }
@@ -823,6 +810,7 @@ async function updateOffering(req, res, next) {
     if (!item) return res.status(404).json({ error: 'Offering not found' });
     const body = req.body || {};
     const previousPrimary = item.sectionId;
+    const previousTeacher = item.teacherId ? String(item.teacherId) : null;
     ['catalogCourseId', 'sessionId', 'semesterId', 'programId', 'sectionId', 'teacherId', 'teachingType', 'status'].forEach((k) => {
       if (body[k] !== undefined) item[k] = body[k] || null;
     });
@@ -830,12 +818,26 @@ async function updateOffering(req, res, next) {
     if (body.teacherId && !(await User.exists({ _id: body.teacherId, role: 'Teacher' }))) {
       return res.status(400).json({ error: 'Teacher user not found', code: 'VALIDATION_ERROR' });
     }
+    const teacherChanged = body.teacherId !== undefined && String(body.teacherId || '') !== String(previousTeacher || '');
+    let check = null;
+    if (teacherChanged && body.teacherId) {
+      const catalogForCheck = await CatalogCourse.findById(item.catalogCourseId);
+      check = await teacherAcademics.checkAssignable({
+        teacherId: body.teacherId, catalog: catalogForCheck, actor: req.authUser, override: body.overrideWorkload === true, reason: body.overrideReason,
+      });
+    }
     await resolveOfferingSections(item, body, previousPrimary);
     if (item.teacherId) {
       const catalog = await CatalogCourse.findById(item.catalogCourseId);
       item.lmsCourseId = await ensureLmsCourse(item, catalog, item.teacherId);
     }
     await item.save();
+    if (teacherChanged) {
+      await teacherAcademics.recordPrimary(item, body.teacherId || null, req.authUser, check?.workloadOverride);
+      if (previousTeacher && item.lmsCourseId && previousTeacher !== String(item.teacherId || '')) {
+        await User.findByIdAndUpdate(previousTeacher, { $pull: { teachingCourses: item.lmsCourseId } });
+      }
+    }
     const synced = await autoEnroll.syncOffering(item.toObject(), req.user.sub);
     const populated = await CourseOffering.findById(item._id)
       .populate('catalogCourseId', 'code title courseId creditHours')
@@ -848,6 +850,7 @@ async function updateOffering(req, res, next) {
       .lean();
     res.json({ item: populated, enrolled: synced.added, dropped: synced.dropped });
   } catch (err) {
+    if (err instanceof teacherAcademics.AssignmentError) return res.status(err.status).json({ error: err.message, code: err.code, ...err.extra });
     if (err.code === 11000) return res.status(409).json({ error: 'Offering already exists for this course/section/semester', code: 'SECTION_CONFLICT' });
     next(err);
   }
@@ -891,50 +894,15 @@ async function listAllocations(req, res, next) {
 async function createAllocation(req, res, next) {
   try {
     const {
-      offeringId, teacherId, teachingType, scheduleNote, sessionId, semesterId, programId, sectionId,
+      offeringId, teacherId, teachingType, scheduleNote, instructorRole, overrideWorkload, overrideReason,
     } = req.body || {};
     if (!offeringId || !teacherId) {
       return res.status(400).json({ error: 'Offering and teacher are required' });
     }
-    const offering = await CourseOffering.findById(offeringId);
-    if (!offering) return res.status(404).json({ error: 'Offering not found' });
-    const teacher = await User.findOne({ _id: teacherId, role: 'Teacher' });
-    if (!teacher) return res.status(400).json({ error: 'Teacher user not found' });
-
-    await CourseAllocation.updateMany(
-      { offeringId, status: 'Active' },
-      { status: 'Replaced' },
-    );
-
-    const allocationId = await nextSimpleId(CourseAllocation, 'allocationId', 'ALC');
-    const allocation = await CourseAllocation.create({
-      allocationId,
-      offeringId,
-      teacherId,
-      sessionId: sessionId || offering.sessionId,
-      semesterId: semesterId || offering.semesterId,
-      programId: programId || offering.programId,
-      sectionId: sectionId || offering.sectionId,
-      teachingType: teachingType || offering.teachingType || 'Theory',
-      scheduleNote: (scheduleNote || offering.scheduleNote || '').trim(),
-      status: 'Active',
-      assignedBy: req.user.sub,
+    const { allocation } = await teacherAcademics.assignTeacher({
+      offeringId, teacherId, role: instructorRole, override: overrideWorkload === true, reason: overrideReason,
+      actor: req.authUser, teachingType, scheduleNote,
     });
-
-    const previousTeacher = offering.teacherId;
-    offering.teacherId = teacherId;
-    offering.teachingType = allocation.teachingType;
-    offering.scheduleNote = allocation.scheduleNote;
-    const catalog = await CatalogCourse.findById(offering.catalogCourseId);
-    offering.lmsCourseId = await ensureLmsCourse(offering, catalog, teacherId);
-    if (offering.status === 'Planned') offering.status = 'Active';
-    await offering.save();
-    if (previousTeacher && String(previousTeacher) !== String(teacherId) && offering.lmsCourseId) {
-      await User.findByIdAndUpdate(previousTeacher, { $pull: { teachingCourses: offering.lmsCourseId } });
-    }
-    // Students of the section (enrolled before a teacher existed) join the teacher's LMS course too.
-    await autoEnroll.syncOffering(offering.toObject(), req.user.sub);
-
     const populated = await CourseAllocation.findById(allocation._id)
       .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
       .populate('teacherId', 'name email')
@@ -944,44 +912,20 @@ async function createAllocation(req, res, next) {
       .populate('sectionId', 'name')
       .lean();
     res.status(201).json({ item: populated });
-  } catch (err) { next(err); }
-}
-
-/**
- * When an allocation ends, the old teacher must lose the LMS course: it moves to the next active teacher, or is
- * held by the admin who cancelled it until someone is allocated again (admins cannot use teacher routes).
- */
-async function handOverLmsCourse(offering, oldTeacherId, newTeacherId, adminId) {
-  if (!offering.lmsCourseId) return;
-  const lms = await Course.findById(offering.lmsCourseId);
-  if (!lms || String(lms.teacherId) !== String(oldTeacherId)) return;
-  lms.teacherId = newTeacherId || adminId;
-  await lms.save();
-  await User.findByIdAndUpdate(oldTeacherId, { $pull: { teachingCourses: lms._id } });
-  if (newTeacherId) await User.findByIdAndUpdate(newTeacherId, { $addToSet: { teachingCourses: lms._id } });
+  } catch (err) {
+    if (err instanceof teacherAcademics.AssignmentError) return res.status(err.status).json({ error: err.message, code: err.code, ...err.extra });
+    next(err);
+  }
 }
 
 async function deleteAllocation(req, res, next) {
   try {
-    const item = await CourseAllocation.findById(req.params.id);
-    if (!item) return res.status(404).json({ error: 'Allocation not found' });
-    item.status = 'Cancelled';
-    await item.save();
-    if (item.status === 'Cancelled') {
-      const offering = await CourseOffering.findById(item.offeringId);
-      if (offering && String(offering.teacherId) === String(item.teacherId)) {
-        const other = await CourseAllocation.findOne({
-          offeringId: offering._id,
-          status: 'Active',
-          _id: mongoose.trusted({ $ne: item._id }),
-        }).sort({ createdAt: -1 });
-        offering.teacherId = other?.teacherId || null;
-        await offering.save();
-        await handOverLmsCourse(offering, item.teacherId, other?.teacherId || null, req.user.sub);
-      }
-    }
+    const item = await teacherAcademics.cancelAssignment(req.params.id, req.user.sub);
     res.json({ item });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err instanceof teacherAcademics.AssignmentError) return res.status(err.status).json({ error: err.message, code: err.code });
+    next(err);
+  }
 }
 
 async function listEnrollments(req, res, next) {

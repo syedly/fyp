@@ -115,14 +115,20 @@ function CourseForm({ form, setForm, lookups, onSubmit, onCancel, saving, submit
           <Field label="Recommended semester">
             <input className="feham-field" type="number" min="1" value={form.recommendedSemester} onChange={(e) => set('recommendedSemester', e.target.value)} />
           </Field>
-          <Field label="Credit hours">
-            <input className="feham-field" type="number" min="0" step="0.5" value={form.creditHours} onChange={(e) => set('creditHours', e.target.value)} />
+          <Field label="Theory credit hours">
+            <input className="feham-field" type="number" min="0" max="30" step="0.5" value={form.theoryCreditHours} onChange={(e) => set('theoryCreditHours', e.target.value)} />
           </Field>
-          <Field label="Theory credits">
-            <input className="feham-field" type="number" min="0" step="0.5" value={form.theoryCreditHours} onChange={(e) => set('theoryCreditHours', e.target.value)} />
+          <Field label="Practical credit hours">
+            <input className="feham-field" type="number" min="0" max="30" step="0.5" value={form.labCreditHours} onChange={(e) => set('labCreditHours', e.target.value)} />
           </Field>
-          <Field label="Lab credits">
-            <input className="feham-field" type="number" min="0" step="0.5" value={form.labCreditHours} onChange={(e) => set('labCreditHours', e.target.value)} />
+          <Field label="Total credit hours">
+            <input
+              className="feham-field"
+              value={(Number(form.theoryCreditHours) || 0) + (Number(form.labCreditHours) || 0)}
+              readOnly
+              aria-readonly="true"
+              title="Theory + practical, calculated automatically"
+            />
           </Field>
           <Field label="Duration (weeks)">
             <input className="feham-field" type="number" min="1" value={form.durationWeeks} onChange={(e) => set('durationWeeks', e.target.value)} />
@@ -358,7 +364,7 @@ export function AdminCatalogCoursesPage() {
             label: 'Programs',
             render: (r) => (r.programIds || []).map((p) => p.code || p.name).join(', ') || '—',
           },
-          { key: 'cr', label: 'Credits', render: (r) => r.creditHours },
+          { key: 'cr', label: 'Credit hours', render: (r) => `${r.creditHours} (${r.theoryCreditHours ?? r.creditHours}+${r.labCreditHours ?? 0})` },
           { key: 'sem', label: 'Sem', render: (r) => r.recommendedSemester },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
           {
@@ -448,7 +454,7 @@ export function AdminCatalogCourseDetailPage() {
         <p><strong>Department:</strong> {labelOf(c.departmentId)}</p>
         <p><strong>Programs:</strong> {(c.programIds || []).map((p) => p.name).join(', ') || '—'}</p>
         <p><strong>Recommended semester:</strong> {c.recommendedSemester}</p>
-        <p><strong>Theory / Lab:</strong> {c.theoryCreditHours} / {c.labCreditHours}</p>
+        <p><strong>Theory / Practical:</strong> {c.theoryCreditHours} / {c.labCreditHours} (total {c.creditHours})</p>
         <p><strong>Status:</strong> <StatusPill status={c.status} /></p>
         <p><strong>Offerings using this course:</strong> {data.offeringsCount || 0}</p>
         <p className="tdash-muted text-sm">{c.description || 'No description.'}</p>

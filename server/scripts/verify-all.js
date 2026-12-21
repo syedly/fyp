@@ -408,9 +408,179 @@ async function runChecks() {
   await phase13Checks(ctx, { stamp });
   await phase14Checks(ctx, { stamp });
   await umsAutomationChecks(ctx, { email, login, stamp });
+  await teacherAssignmentChecks(ctx, { email, login, stamp });
 }
 
 // ---------------------------------------------------------------------------- Automatic enrollment, timetable publishing, university calendar
+
+// ---------------------------------------------------------------------------- Teacher management & smart course assignment
+
+async function teacherAssignmentChecks(ctx, { email, login, stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const adm = (m, p, tok, b) => call(m, `/admin${p}`, tok, b);
+  const ta = (m, p, tok, b) => call(m, `/teacher-assignments${p}`, tok, b);
+  const tag = String(stamp).slice(-5);
+  const g = {};
+  // Teacher profile (Add Teacher form) with official associations; the account gets a known password for the test.
+  const profile = async (who, assignments, extra = {}) => {
+    const res = await adm('POST', '/faculty', ctx.super, {
+      personal: { firstName: 'Verify', lastName: who, officialEmail: email(who), mobile: '03001234567' },
+      professional: { designation: 'Lecturer', joiningDate: '2026-01-01' },
+      facultyDepartmentAssignments: assignments, ...extra,
+    });
+    if (res.data.faculty?.userId) {
+      await User.updateOne({ _id: res.data.faculty.userId }, { passwordHash: await bcrypt.hash(PASSWORD, 12), mustChangePassword: false });
+    }
+    return res;
+  };
+
+  await check('teacher profile: one faculty + one department; several faculties + departments (same faculty merged, specialties de-duplicated); a department of another faculty 400; a faculty without departments 400; removing a faculty drops its departments', async () => {
+    const fac2 = await su('POST', '/faculties', { name: `Verify Engineering ${tag}`, code: `VE${tag}` });
+    g.fac2 = fac2.data.item?._id;
+    const [dep2, dep1b] = [
+      await su('POST', '/departments', { name: `Verify Electrical ${tag}`, code: `VEE${tag}`, facultyId: g.fac2 }),
+      await su('POST', '/departments', { name: `Verify Software ${tag}`, code: `VSE${tag}`, facultyId: ctx.facId }),
+    ];
+    Object.assign(g, { dep2: dep2.data.item?._id, dep1b: dep1b.data.item?._id });
+    const t1 = await profile('tasg1', [{ facultyId: ctx.facId, departmentIds: [ctx.depId] }], { specialties: ['Python', 'C++', 'Programming', ' python '] });
+    const t2 = await profile('tasg2', [
+      { facultyId: ctx.facId, departmentIds: [ctx.depId] }, { facultyId: g.fac2, departmentIds: [g.dep2] }, { facultyId: ctx.facId, departmentIds: [g.dep1b, ctx.depId] },
+    ], { specialties: ['Mathematics', 'Statistics'] });
+    const t3 = await profile('tasg3', [{ facultyId: g.fac2, departmentIds: [g.dep2] }], { specialties: ['Programming'] });
+    const t4 = await profile('tasg4', [{ facultyId: ctx.facId, departmentIds: [ctx.depId] }], { status: 'Inactive', specialties: ['Programming'] });
+    const wrong = await profile('tasgbad', [{ facultyId: ctx.facId, departmentIds: [g.dep2] }]);
+    const empty = await profile('tasgempty', [{ facultyId: ctx.facId, departmentIds: [] }]);
+    Object.assign(g, {
+      p1: t1.data.faculty?._id, p2: t2.data.faculty?._id, p3: t3.data.faculty?._id,
+      u1: t1.data.faculty?.userId, u2: t2.data.faculty?.userId, u3: t3.data.faculty?.userId, u4: t4.data.faculty?.userId,
+    });
+    const a2 = t2.data.faculty?.facultyDepartmentAssignments || [];
+    const merged = a2.length === 2 && a2.find((a) => String(a.facultyId) === String(ctx.facId))?.departmentIds?.length === 2;
+    // Remove Engineering from teacher 2: its department goes with it.
+    const removed = await adm('PATCH', `/faculty/${g.p2}/academics`, ctx.super, { facultyDepartmentAssignments: [{ facultyId: ctx.facId, departmentIds: [ctx.depId, g.dep1b] }] });
+    const r2 = removed.data.faculty || {};
+    const ok = t1.status === 201 && JSON.stringify(t1.data.faculty?.specialties) === JSON.stringify(['Python', 'C++', 'Programming'])
+      && t2.status === 201 && merged && t3.status === 201 && t4.status === 201
+      && wrong.status === 400 && wrong.data.code === 'INVALID_ASSOCIATION' && empty.status === 400
+      && removed.status === 200 && r2.facultyDepartmentAssignments?.length === 1 && !String(r2.professional?.faculty).includes('Engineering')
+      && !(r2.facultyDepartmentAssignments || []).some((a) => (a.departmentIds || []).map(String).includes(String(g.dep2)));
+    return pass(ok, `one ${t1.status} specialties ${JSON.stringify(t1.data.faculty?.specialties)}, multi ${t2.status} merged ${merged}, other ${t3.status}, inactive ${t4.status}, wrong dept ${wrong.status} ${wrong.data.code}, no dept ${empty.status}, remove faculty ${removed.status} -> ${r2.facultyDepartmentAssignments?.length} faculty, ${r2.professional?.faculty}`);
+  });
+
+  await check('courses: total credit hours = theory + practical (2+1 = 3); a total alone counts as theory; assignment page lists the program semester curriculum with credit hours and sections', async () => {
+    const pf = await su('POST', '/courses', { code: `VPF${tag}`, title: 'Programming Fundamentals', facultyId: ctx.facId, departmentId: ctx.depId, theoryCreditHours: 2, labCreditHours: 1, creditHours: 9 });
+    const calc = await su('POST', '/courses', { code: `VCA${tag}`, title: 'Calculus', facultyId: ctx.facId, departmentId: ctx.depId, creditHours: 3 });
+    Object.assign(g, { pf: pf.data.item?._id, calc: calc.data.item?._id });
+    const cur = await Promise.all([g.pf, g.calc].map((id) => su('POST', '/curriculum', { programId: ctx.progId, catalogCourseId: id, semesterNumber: 6 })));
+    const sec = (n) => su('POST', '/sections', { name: `T${n}-${tag}`, programId: ctx.progId, sessionId: ctx.sesId, semesterId: ctx.semId, semesterNumber: 6 });
+    const [sx, sy] = [await sec('X'), await sec('Y')];
+    Object.assign(g, { sx: sx.data.item?._id, sy: sy.data.item?._id });
+    const list = await ta('GET', `/courses?semesterId=${ctx.semId}&programId=${ctx.progId}&semesterNumber=6`, ctx.super);
+    const row = (list.data.courses || []).find((c) => String(c._id) === String(g.pf));
+    const opts = await ta('GET', '/options', ctx.super);
+    return pass(pf.status === 201 && pf.data.item?.creditHours === 3 && calc.data.item?.theoryCreditHours === 3 && calc.data.item?.labCreditHours === 0
+      && cur.every((r) => r.status === 201) && list.status === 200 && list.data.courses?.length === 2 && row?.credits?.total === 3 && row?.credits?.practical === 1
+      && list.data.sections?.length === 2 && opts.status === 200 && opts.data.programs?.some((p) => String(p._id) === String(ctx.progId) && String(p.facultyId) === String(ctx.facId)),
+    `PF ${pf.status} total ${pf.data.item?.creditHours}, calculus ${calc.data.item?.theoryCreditHours}+${calc.data.item?.labCreditHours}, curriculum ${cur.map((r) => r.status)}, list ${list.status} courses ${list.data.courses?.length} PF ${JSON.stringify(row?.credits)} sections ${list.data.sections?.length}, options ${opts.status}`);
+  });
+
+  await check('teacher list: only active teachers of the course faculty + department (other faculty and inactive teacher hidden); matching specialties ranked first (Python for Programming, Mathematics for Calculus) with workload and availability', async () => {
+    const pfList = await ta('GET', `/teachers?catalogCourseId=${g.pf}`, ctx.super);
+    const calcList = await ta('GET', `/teachers?catalogCourseId=${g.calc}`, ctx.super);
+    const ids = (pfList.data.items || []).map((t) => String(t._id));
+    const first = pfList.data.items?.[0] || {};
+    const firstCalc = calcList.data.items?.[0] || {};
+    const search = await ta('GET', `/teachers?catalogCourseId=${g.pf}&q=statistics`, ctx.super);
+    return pass(pfList.status === 200 && ids.includes(String(g.u1)) && ids.includes(String(g.u2)) && !ids.includes(String(g.u3)) && !ids.includes(String(g.u4))
+      && String(first._id) === String(g.u1) && first.matchedSpecialties?.includes('Python') && first.matchedSpecialties?.includes('Programming')
+      && first.workload === 0 && first.available === true && first.limit > 0 && first.departments?.length >= 1
+      && String(firstCalc._id) === String(g.u2) && firstCalc.matchedSpecialties?.includes('Mathematics')
+      && search.data.items?.length === 1 && String(search.data.items[0]._id) === String(g.u2),
+    `PF ${pfList.status}: ${pfList.data.total} teachers, has t1 ${ids.includes(String(g.u1))} t2 ${ids.includes(String(g.u2))} other ${ids.includes(String(g.u3))} inactive ${ids.includes(String(g.u4))}, first ${first.name} ${JSON.stringify(first.matchedSpecialties)}; Calculus first ${firstCalc.name} ${JSON.stringify(firstCalc.matchedSpecialties)}; search ${search.data.items?.length}`);
+  });
+
+  await check('assign: same course, two sections, two teachers; a primary and an assistant on one section; duplicate 409; unrelated teacher 400 NOT_ELIGIBLE (also via the offering form); inactive 400; course outside the curriculum 400', async () => {
+    const assign = (body) => ta('POST', '', ctx.super, { semesterId: ctx.semId, ...body });
+    const x1 = await assign({ sectionId: g.sx, catalogCourseId: g.pf, teacherId: g.u1 });
+    const y2 = await assign({ sectionId: g.sy, catalogCourseId: g.pf, teacherId: g.u2 });
+    const xa = await assign({ sectionId: g.sx, catalogCourseId: g.pf, teacherId: g.u2, instructorRole: 'Assistant' });
+    const dup = await assign({ sectionId: g.sx, catalogCourseId: g.pf, teacherId: g.u1 });
+    const other = await assign({ sectionId: g.sx, catalogCourseId: g.pf, teacherId: g.u3 });
+    const inactive = await assign({ sectionId: g.sx, catalogCourseId: g.pf, teacherId: g.u4 });
+    const outside = await assign({ sectionId: g.sx, catalogCourseId: ctx.catId, teacherId: g.u1 });
+    Object.assign(g, { aX1: x1.data.item?._id, aXa: xa.data.item?._id, offX: x1.data.item?.offeringId, offY: y2.data.item?.offeringId });
+    const viaForm = await su('PATCH', `/offerings/${g.offY}`, { teacherId: g.u3 });
+    const list = await ta('GET', `/courses?semesterId=${ctx.semId}&programId=${ctx.progId}&semesterNumber=6`, ctx.super);
+    const secs = (list.data.courses || []).find((c) => String(c._id) === String(g.pf))?.sections || [];
+    const onX = secs.find((s) => String(s.sectionId) === String(g.sx))?.assignments || [];
+    const onY = secs.find((s) => String(s.sectionId) === String(g.sy))?.assignments || [];
+    return pass(x1.status === 201 && y2.status === 201 && xa.status === 201 && xa.data.item?.role === 'Assistant'
+      && dup.status === 409 && dup.data.code === 'DUPLICATE_ASSIGNMENT' && other.status === 400 && other.data.code === 'NOT_ELIGIBLE'
+      && inactive.status === 400 && inactive.data.code === 'TEACHER_INACTIVE' && outside.status === 400 && outside.data.code === 'NOT_IN_CURRICULUM'
+      && viaForm.status === 400 && viaForm.data.code === 'NOT_ELIGIBLE'
+      && onX.length === 2 && onX.some((a) => a.role === 'Primary' && String(a.teacher?._id) === String(g.u1)) && onY.length === 1 && String(onY[0].teacher?._id) === String(g.u2),
+    `X ${x1.status}, Y ${y2.status}, assistant ${xa.status}, duplicate ${dup.status} ${dup.data.code}, other faculty ${other.status} ${other.data.code}, inactive ${inactive.status} ${inactive.data.code}, outside ${outside.status} ${outside.data.code}, offering form ${viaForm.status} ${viaForm.data.code}, section X ${onX.length} teachers, Y ${onY.length}`);
+  });
+
+  await check('workload: computed from active assignments (primary + assistant); over the limit 409 WORKLOAD_LIMIT; Academic office cannot override (403); override needs a reason, then saves and is recorded in the history', async () => {
+    const w1 = await ta('GET', `/teachers/${g.u1}/workload`, ctx.super);
+    const w2 = await ta('GET', `/teachers/${g.u2}/workload`, ctx.super);
+    const lim = await adm('PATCH', `/faculty/${g.p1}/academics`, ctx.super, { maxCreditHours: 4 });
+    const over = await ta('POST', '', ctx.super, { semesterId: ctx.semId, sectionId: g.sx, catalogCourseId: g.calc, teacherId: g.u1 });
+    const made = await call('POST', '/academic/users', ctx.super, { name: 'Verify Academic Office', email: email('coordtasg'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Academic' });
+    g.coord = (await login('coordtasg')).data.accessToken;
+    const noRight = await ta('POST', '', g.coord, { semesterId: ctx.semId, sectionId: g.sx, catalogCourseId: g.calc, teacherId: g.u1, overrideWorkload: true, overrideReason: 'Short staffed' });
+    const noReason = await ta('POST', '', ctx.super, { semesterId: ctx.semId, sectionId: g.sx, catalogCourseId: g.calc, teacherId: g.u1, overrideWorkload: true, overrideReason: ' ' });
+    const ok = await ta('POST', '', ctx.super, { semesterId: ctx.semId, sectionId: g.sx, catalogCourseId: g.calc, teacherId: g.u1, overrideWorkload: true, overrideReason: 'Short staffed this term' });
+    const hist = await su('GET', `/allocations?teacherId=${g.u1}`);
+    const rec = (hist.data.items || []).find((a) => a.workloadOverride);
+    const w1b = await ta('GET', `/teachers/${g.u1}/workload`, ctx.super);
+    return pass(w1.data.creditHours === 3 && w2.data.creditHours === 6 && w2.data.courses === 2 && lim.status === 200
+      && over.status === 409 && over.data.code === 'WORKLOAD_LIMIT' && over.data.load === 3 && over.data.limit === 4 && over.data.newLoad === 6
+      && made.status === 201 && noRight.status === 403 && noReason.status === 400 && ok.status === 201 && ok.data.item?.override === true
+      && rec?.workloadOverride?.reason === 'Short staffed this term' && rec.workloadOverride.limit === 4 && w1b.data.creditHours === 6 && w1b.data.limit === 4,
+    `t1 ${w1.data.creditHours} CH, t2 ${w2.data.creditHours} CH / ${w2.data.courses}, limit ${lim.status}, over ${over.status} ${over.data.code} ${over.data.load}/${over.data.limit}->${over.data.newLoad}, Academic office ${noRight.status}, no reason ${noReason.status}, override ${ok.status}, history ${rec?.workloadOverride?.reason}, after ${w1b.data.creditHours}/${w1b.data.limit}`);
+  });
+
+  await check('teacher dashboard: each teacher sees only their own assignments (course, program, semester, section, role, credit hours); an assistant has no course tools; no access to another section\'s course; students 403 and teachers cannot use the admin assignment API', async () => {
+    const [tok1, tok2] = [(await login('tasg1')).data.accessToken, (await login('tasg2')).data.accessToken];
+    const [m1, m2] = [await ta('GET', '/my', tok1), await ta('GET', '/my', tok2)];
+    const pfX = (m1.data.items || []).find((i) => i.code === `VPF${tag}`);
+    const asst = (m2.data.items || []).find((i) => i.role === 'Assistant');
+    const prim2 = (m2.data.items || []).find((i) => i.role === 'Primary');
+    const crossing = prim2?.lmsCourseId ? await call('GET', `/courses/${prim2.lmsCourseId}/assignments`, tok1) : { status: 0 };
+    const own = pfX?.lmsCourseId ? await call('GET', `/courses/${pfX.lmsCourseId}/assignments`, tok1) : { status: 0 };
+    const student = await ta('GET', '/my', ctx.s1);
+    const teacherAdmin = await ta('GET', `/teachers?catalogCourseId=${g.pf}`, tok1);
+    const teacherEdit = await adm('PATCH', `/faculty/${g.p1}/academics`, tok1, { specialties: ['Anything'] });
+    return pass(m1.status === 200 && m1.data.items?.length === 2 && pfX?.section && pfX.semesterNumber === 6 && pfX.credits?.total === 3 && pfX.role === 'Primary' && m1.data.totalCreditHours === 6
+      && m2.data.items?.length === 2 && asst && asst.lmsCourseId === null && prim2?.lmsCourseId
+      && crossing.status === 403 && own.status === 200 && student.status === 403 && teacherAdmin.status === 403 && teacherEdit.status === 403,
+    `t1 ${m1.status} ${m1.data.items?.length} items ${m1.data.totalCreditHours} CH (PF ${pfX?.section} sem ${pfX?.semesterNumber} ${pfX?.credits?.total} CH), t2 ${m2.data.items?.length} assistant tools ${asst?.lmsCourseId}, t1 on t2's section ${crossing.status}, own ${own.status}, student ${student.status}, teacher admin API ${teacherAdmin.status}, teacher edits profile ${teacherEdit.status}`);
+  });
+
+  await check('permissions + history: the Academic office may edit associations and add specialties; Accounts 403 for the page, specialties and associations; editing a profile keeps its assignments; cancelling keeps the row in the history', async () => {
+    await call('POST', '/academic/users', ctx.super, { name: 'Verify Accounts', email: email('accttasg'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Accounts' });
+    const acct = (await login('accttasg')).data.accessToken;
+    const before = (await su('GET', `/allocations?teacherId=${g.u1}&status=Active`)).data.items?.length;
+    const edit = await adm('PATCH', `/faculty/${g.p1}/academics`, g.coord, { facultyDepartmentAssignments: [{ facultyId: ctx.facId, departmentIds: [ctx.depId, g.dep1b] }], specialties: ['Python', 'Java'] });
+    const after = (await su('GET', `/allocations?teacherId=${g.u1}&status=Active`)).data.items?.length;
+    const spec = await adm('POST', '/specialties', g.coord, { name: `Quantum ${tag}` });
+    const specList = await adm('GET', '/specialties', g.coord);
+    const acctPage = await ta('GET', '/options', acct);
+    const acctSpec = await adm('POST', '/specialties', acct, { name: 'Nope' });
+    const acctEdit = await adm('PATCH', `/faculty/${g.p1}/academics`, acct, { specialties: ['Nope'] });
+    const coordPage = await ta('GET', '/options', g.coord);
+    const cancel = await ta('DELETE', `/${g.aX1}`, g.coord);
+    const hist = await su('GET', `/allocations?teacherId=${g.u1}`);
+    const cancelled = (hist.data.items || []).find((a) => String(a._id) === String(g.aX1));
+    const again = await ta('DELETE', `/${g.aX1}`, ctx.super);
+    return pass(edit.status === 200 && before === 2 && after === 2 && spec.status === 201 && specList.data.items?.includes(`Quantum ${tag}`)
+      && acctPage.status === 403 && acctSpec.status === 403 && acctEdit.status === 403 && coordPage.status === 200
+      && cancel.status === 200 && cancelled?.status === 'Cancelled' && again.status === 400,
+    `Academic office edits ${edit.status} (assignments ${before} -> ${after}), adds specialty ${spec.status}, Accounts page ${acctPage.status} specialty ${acctSpec.status} edit ${acctEdit.status}, Academic page ${coordPage.status}, cancel ${cancel.status} kept as ${cancelled?.status}, cancel again ${again.status}`);
+  });
+}
 
 async function umsAutomationChecks(ctx, { email, login, stamp }) {
   const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
@@ -1381,6 +1551,8 @@ async function phase2Checks(ctx, { stamp }) {
     const [A, B, C] = secs.map((r) => r.data.item?._id);
     const cat = await su('POST', '/courses', { code: `VC${tag}`, title: 'Verify Course', facultyId: fac.data.item?._id, departmentId: dep.data.item?._id, creditHours: 3 });
     Object.assign(ctx, { A, B, C, semId: sem.data.item?._id, sesId: ses.data.item?._id, catId: cat.data.item?._id, facId: fac.data.item?._id, depId: dep.data.item?._id, progId: prog.data.item?._id });
+    // Teachers only receive courses of a department they belong to.
+    await Promise.all([ctx.ids.teacher, ctx.ids.teacher2].map((id) => su('PATCH', `/users/${id}`, { departmentId: ctx.depId })));
     const off = await su('POST', '/offerings', { catalogCourseId: ctx.catId, sessionId: ctx.sesId, semesterId: ctx.semId, sectionIds: [A, B], teacherId: ctx.ids.teacher });
     ctx.offering = off.data.item;
     ctx.lms = off.data.item?.lmsCourseId;

@@ -16,6 +16,69 @@ import AdminDashLayout from '../components/AdminDashLayout';
 import { deleteFaculty, fetchFacultyList, updateFaculty } from '../lib/adminStore';
 import { fetchLookups } from '../lib/academicStore';
 import { ErrorState, LoadingState } from '../components/ui';
+import { Modal } from '../components/admin/AcademicUI';
+import TeacherAcademicFields, { academicsFromProfile, academicsPayload, academicsProblem } from '../components/admin/TeacherAcademicFields';
+import { fetchSpecialties, updateTeacherAcademics } from '../lib/teacherAssignmentStore';
+import { publicSettings } from '../lib/umsStore';
+import { useAuth } from '../context/AuthContext';
+
+/** Official academic part of a profile: faculties → departments, specialties, workload limit. Course history is untouched. */
+function AcademicProfileModal({ person, onClose, onSaved }) {
+  const { can } = useAuth();
+  const [value, setValue] = useState(() => academicsFromProfile(person));
+  const [lookups, setLookups] = useState(null);
+  const [specialties, setSpecialties] = useState([]);
+  const [limit, setLimit] = useState(12);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetchLookups().then(setLookups).catch((e) => setError(e.message));
+    fetchSpecialties().then(setSpecialties).catch(() => {});
+    publicSettings().then((d) => { if (d?.settings?.maxTeachingCreditHours) setLimit(d.settings.maxTeachingCreditHours); }).catch(() => {});
+  }, []);
+
+  async function save(e) {
+    e.preventDefault();
+    const problem = academicsProblem(value, lookups?.faculties || []);
+    if (problem) { setError(problem); return; }
+    setSaving(true);
+    setError('');
+    try {
+      const res = await updateTeacherAcademics(person._id, academicsPayload(value));
+      onSaved(res.faculty);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title={`Academic profile — ${person.name}`} subtitle="Faculties, departments, specialties and workload limit. Existing course assignments are kept." onClose={onClose} wide>
+      <form onSubmit={save}>
+        {!lookups && !error && <LoadingState text="Loading faculties and departments…" />}
+        {lookups && (
+          <TeacherAcademicFields
+            faculties={lookups.faculties || []}
+            departments={lookups.departments || []}
+            value={value}
+            onChange={setValue}
+            specialtyOptions={specialties}
+            canAddSpecialty={can('admin.specialties.manage')}
+            onSpecialtyAdded={setSpecialties}
+            defaultLimit={limit}
+          />
+        )}
+        {error && <p className="afac-modal-error" role="alert">{error}</p>}
+        <footer className="afac-modal-foot">
+          <button type="button" className="tdash-btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="submit" className="tdash-btn-primary" disabled={saving || !lookups}>{saving ? 'Saving…' : 'Save academic profile'}</button>
+        </footer>
+      </form>
+    </Modal>
+  );
+}
 
 function initials(name = '') {
   const parts = String(name).replace(/^Dr\.|^Engr\./i, '').trim().split(/\s+/).filter(Boolean);
@@ -580,6 +643,8 @@ function EditFacultyModal({ person, onClose, onSaved }) {
   function setField(key, value) {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
+  // Profiles with official associations change faculty / department in the Faculties & Specialties editor only.
+  const linked = (person.facultyDepartmentAssignments || []).length > 0;
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -587,7 +652,7 @@ function EditFacultyModal({ person, onClose, onSaved }) {
       setError('First name, last name, and official email are required.');
       return;
     }
-    if (!form.faculty.trim() || !form.department.trim() || !form.designation.trim()) {
+    if ((!linked && (!form.faculty.trim() || !form.department.trim())) || !form.designation.trim()) {
       setError('Faculty, department, and designation are required.');
       return;
     }
@@ -685,6 +750,12 @@ function EditFacultyModal({ person, onClose, onSaved }) {
           <fieldset className="afac-modal-fieldset">
             <legend>Professional</legend>
             <div className="afac-modal-grid">
+              {linked ? (
+                <p className="afac-modal-span tdash-muted text-sm">
+                  Faculties and departments: <strong>{person.faculty}</strong> — {person.dept}. Change them with <em>Faculties &amp; Specialties</em> on the profile.
+                </p>
+              ) : (
+                <>
               <label>
                 <span>Faculty *</span>
                 <select
@@ -728,6 +799,8 @@ function EditFacultyModal({ person, onClose, onSaved }) {
                   ))}
                 </select>
               </label>
+                </>
+              )}
               <label>
                 <span>Designation *</span>
                 <select className="feham-field" value={form.designation} onChange={(e) => setField('designation', e.target.value)} required>
@@ -798,7 +871,8 @@ function EditFacultyModal({ person, onClose, onSaved }) {
   );
 }
 
-function FacultyQuickProfile({ person, tab, setTab, onClose, onDelete, onEdit }) {
+function FacultyQuickProfile({ person, tab, setTab, onClose, onDelete, onEdit, onEditAcademics }) {
+  const { can } = useAuth();
   if (!person) {
     return (
       <div className="tdash-card afac-empty-panel">
@@ -858,6 +932,8 @@ function FacultyQuickProfile({ person, tab, setTab, onClose, onDelete, onEdit })
             <dl className="afac-dl">
               <div><dt>Faculty</dt><dd>{person.faculty}</dd></div>
               <div><dt>Department</dt><dd>{person.dept}</dd></div>
+              <div><dt>Specialties</dt><dd>{person.specialties?.length ? person.specialties.join(', ') : '—'}</dd></div>
+              <div><dt>Workload limit</dt><dd>{person.maxCreditHours ? `${person.maxCreditHours} CH` : 'University default'}</dd></div>
             </dl>
             <ul className="afac-course-mini">
               {(person.courses || []).slice(0, 2).map((c) => (
@@ -911,6 +987,11 @@ function FacultyQuickProfile({ person, tab, setTab, onClose, onDelete, onEdit })
         <button type="button" className="tdash-btn-primary" onClick={() => onEdit?.(person)}>
           Edit Profile
         </button>
+        {can('admin.teachers.manage', 'admin.teachers.academics') && (
+          <button type="button" className="tdash-btn-ghost" onClick={() => onEditAcademics?.(person)}>
+            Faculties &amp; Specialties
+          </button>
+        )}
         <button
           type="button"
           className="tdash-btn-ghost"
@@ -943,6 +1024,7 @@ export default function AdminTeachersDashboard() {
   const [page, setPage] = useState(1);
   const [toast, setToast] = useState('');
   const [editing, setEditing] = useState(null);
+  const [editingAcademics, setEditingAcademics] = useState(null);
 
   function loadFaculty() {
     setLoading(true);
@@ -1060,6 +1142,7 @@ export default function AdminTeachersDashboard() {
       onClose={() => setSelectedId(null)}
       onDelete={removeFaculty}
       onEdit={openEdit}
+      onEditAcademics={setEditingAcademics}
     />
   );
 
@@ -1068,6 +1151,16 @@ export default function AdminTeachersDashboard() {
       rightPanel={rightPanel}
       bodyClassName={`afac-body ${selected ? 'has-profile' : ''}`.trim()}
     >
+      {editingAcademics && (
+        <AcademicProfileModal
+          person={editingAcademics}
+          onClose={() => setEditingAcademics(null)}
+          onSaved={(updated) => {
+            setEditingAcademics(null);
+            handleEdited(updated);
+          }}
+        />
+      )}
       {editing && (
         <EditFacultyModal
           person={editing}

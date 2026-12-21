@@ -70,6 +70,21 @@ const facultyMemberSchema = new Schema(
 
     qualifications: [qualificationSchema],
 
+    // Official academic associations: one entry per faculty, with the departments of that faculty the teacher belongs to.
+    // Checked on save (services/teacherAcademics): every department must belong to its faculty. Used for course assignment.
+    facultyDepartmentAssignments: {
+      type: [{
+        _id: false,
+        facultyId: { type: Schema.Types.ObjectId, ref: 'AcademicFaculty', required: true },
+        departmentIds: { type: [{ type: Schema.Types.ObjectId, ref: 'Department' }], default: [] },
+      }],
+      default: [],
+    },
+    // Areas of expertise (Python, Databases, Mathematics, ...); used to recommend teachers for a course.
+    specialties: { type: [{ type: String, trim: true, maxlength: 60 }], default: [] },
+    // Personal teaching-load limit in credit hours; null = the university default (SystemSetting.maxTeachingCreditHours).
+    maxCreditHours: { type: Number, min: 1, max: 60, default: null },
+
     academic: {
       faculty: { type: String, trim: true, default: '' },
       department: { type: String, trim: true, default: '' },
@@ -98,5 +113,7 @@ const facultyMemberSchema = new Schema(
   },
   { timestamps: true },
 );
+
+facultyMemberSchema.index({ 'facultyDepartmentAssignments.departmentIds': 1, status: 1 });
 
 module.exports = model('FacultyMember', facultyMemberSchema);

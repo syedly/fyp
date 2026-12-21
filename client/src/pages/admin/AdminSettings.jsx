@@ -44,6 +44,7 @@ export default function AdminSettingsPage() {
         universityName: s.universityName, universityShortName: s.universityShortName, address: s.address, contactEmail: s.contactEmail || undefined, contactPhone: s.contactPhone,
         attendanceThreshold: Number(s.attendanceThreshold), attendanceLateWeight: Number(s.attendanceLateWeight ?? 100), attendanceLeavePolicy: s.attendanceLeavePolicy || 'Excused', passwordPolicy: s.passwordPolicy,
         libraryLoanDays: Number(s.libraryLoanDays), libraryFinePerDay: Number(s.libraryFinePerDay), libraryMaxBooks: Number(s.libraryMaxBooks), admissionsOpen: !!s.admissionsOpen,
+        maxTeachingCreditHours: Number(s.maxTeachingCreditHours ?? 12), allowWorkloadOverride: s.allowWorkloadOverride !== false,
         academicCalendar: s.academicCalendar.filter((ev) => ev.title && ev.startDate).map((ev) => ({ title: ev.title, type: ev.type, startDate: ev.startDate, ...(ev.endDate ? { endDate: ev.endDate } : {}) })),
       };
       const r = await ums.saveSettings(body);
@@ -90,6 +91,12 @@ export default function AdminSettingsPage() {
                 <label className="flex items-center gap-1"><input type="checkbox" checked={!!s.passwordPolicy?.requireNumber} onChange={setPolicy('requireNumber')} /> Number</label>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={!!s.passwordPolicy?.requireSymbol} onChange={setPolicy('requireSymbol')} /> Symbol</label>
               </div>
+            </Section>
+            <Section title="Teaching workload" subtitle="Used by Teacher Course Assignment. A teacher profile may set its own limit.">
+              <FormGrid>
+                <Field label="Default limit per teacher (credit hours)"><input type="number" min="1" max="60" className="feham-field" value={s.maxTeachingCreditHours ?? 12} onChange={set('maxTeachingCreditHours')} /></Field>
+                <label className="flex items-center gap-2 text-sm self-end pb-2"><input type="checkbox" checked={s.allowWorkloadOverride !== false} onChange={set('allowWorkloadOverride')} /> Staff with the override right may assign past the limit (with a reason)</label>
+              </FormGrid>
             </Section>
             <Section title="Library and admissions">
               <FormGrid>

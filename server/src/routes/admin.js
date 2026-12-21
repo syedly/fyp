@@ -11,6 +11,9 @@ const {
   getFaculty,
   createFaculty,
   updateFaculty,
+  updateFacultyAcademics,
+  listSpecialties,
+  addSpecialty,
   deleteFaculty,
   listTeachers,
   listStudents,
@@ -39,7 +42,22 @@ const facultyRules = [
   str('facultyId', 40), str('employeeId', 40),
   body(['departmentId', 'programId']).optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id'),
   status(['Active', 'On Leave', 'Inactive']),
+  ...academicRules(),
 ];
+
+// Official academic part of a teacher profile: faculty → departments associations, specialties, workload limit.
+function academicRules() {
+  return [
+    body('facultyDepartmentAssignments').optional().isArray({ max: 20 }).withMessage('must be a list of at most 20 faculties'),
+    body('facultyDepartmentAssignments.*').isObject().withMessage('must be an object'),
+    body('facultyDepartmentAssignments.*.facultyId').isMongoId().withMessage('must be a valid id'),
+    body('facultyDepartmentAssignments.*.departmentIds').isArray({ min: 1, max: 30 }).withMessage('must list at least one department'),
+    body('facultyDepartmentAssignments.*.departmentIds.*').isMongoId().withMessage('must be a valid id'),
+    body('specialties').optional().isArray({ max: 40 }).withMessage('must be a list of at most 40 specialties'),
+    body('specialties.*').isString().withMessage('must be text').bail().trim().isLength({ min: 1, max: 60 }).withMessage('must be 1–60 characters'),
+    body('maxCreditHours').optional({ values: 'null' }).isInt({ min: 1, max: 60 }).withMessage('must be a whole number from 1 to 60').toInt(),
+  ];
+}
 
 const agendaRules = [
   body('title').isString().withMessage('is required').bail().trim().isLength({ min: 1, max: 200 }).withMessage('must be 1–200 characters'),
@@ -59,6 +77,13 @@ router.get('/faculty/:id', requirePermission('admin.teachers.view', 'hr.staff.vi
 router.post('/faculty', requirePermission('admin.teachers.manage', 'hr.staff.manage'), validate(...facultyRules), createFaculty);
 router.patch('/faculty/:id', requirePermission('admin.teachers.manage', 'hr.staff.manage'), withId(...facultyRules), updateFaculty);
 router.delete('/faculty/:id', requirePermission('admin.teachers.manage', 'hr.staff.manage'), withId(), deleteFaculty);
+router.patch('/faculty/:id/academics', requirePermission('admin.teachers.manage', 'admin.teachers.academics'), withId(...academicRules()), updateFacultyAcademics);
+
+// Teacher specialties offered in the forms; adding to the shared list needs its own right.
+router.get('/specialties', requirePermission('admin.teachers.view', 'admin.teachers.manage', 'admin.teachers.academics', 'admin.allocation.view', 'hr.staff.view'), listSpecialties);
+router.post('/specialties', requirePermission('admin.specialties.manage'), validate(
+  body('name').isString().withMessage('is required').bail().trim().isLength({ min: 2, max: 60 }).withMessage('must be 2–60 characters'),
+), addSpecialty);
 
 router.get('/teachers', requirePermission('admin.teachers.view', 'hr.staff.view'), listTeachers);
 router.get('/students', requirePermission('admin.students.view'), listStudents);
