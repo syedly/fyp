@@ -120,6 +120,27 @@ Extends docs 02 and 04 (courses, lectures, attendance). The LMS `Course` stays t
 | Merged classes | Offering had one `sectionId` (unique per course + semester + section) | Added `sectionIds` (all sections sharing the offering; `sectionId` = the first, so old code keeps working). A section can't be in two live offerings of the same course and semester (`409 SECTION_CONFLICT`); sections may come from different programs/departments. Enrollment records the student's own section, which must be one of the offering's. | Spec: one offering shared by sections from different departments. |
 | Fixes found on the way | — | Cancelling an allocation always failed (`_id: { $ne }` without `mongoose.trusted`, rejected by `sanitizeFilter`); "new students in 30 days" stat had the same problem. A teacher id on an offering must now be a Teacher account. | Found by the new checks. Note: creating several records of one kind **at the same moment** can collide on the generated ids (`SEC-001` …), pre-existing in `services/idGen.js`; the verify setup creates sections one at a time. |
 
+## Merged classes (combined course sections) (21 Dec 2026)
+
+Several course offerings (same course, or an equivalent course of another program) are taught as one class. The
+original offerings, enrollments and records stay as they are; the merge is a link on top of them.
+
+| Area | Built | Why |
+|---|---|---|
+| Data | New `MergedClass` collection: code, title, term, member offerings (`courseOfferingIds`, past members in `formerOfferingIds`), teachers, host offering, shared schedule/room, combined LMS course, sections label, co-teaching and equivalence approvals, status Active/Dissolved, history. `CourseOffering.mergedClassId` is set only while the merge is Active. | A separate collection is needed: the merge has its own lifecycle, approvals and history. Members keep their own ids, so enrollments, marks and transcripts need no change. |
+| Validation | `services/mergedClasses.evaluate`: at least two offerings, same year and term, all live, none already merged, a teacher on each, the same teacher (different teachers only with the `admin.merged.coteach` right and a reason), the same course or confirmed equivalent content, the same credit hours (theory + practical), compatible schedule and room. Warnings for shared students, room capacity and unscheduled offerings. The create form previews this live; the server checks again on save and claims offerings atomically. | The spec's validation list; two admins merging the same offering at the same moment can't both succeed. |
+| Students and course work | A combined LMS course (`Course.mergedClassId`) holds every member's students; enroll/drop and section moves keep it in step (`syncStudent`). Assignments and quizzes have `targetOfferingIds` (empty = everyone); submissions store the student's own offering. Teachers filter submissions by program/section. | One place to teach, while each student's work stays tied to their own course. |
+| Attendance | `/teacher/merged-classes/:id` has one register for the meeting day; saving writes each student to their own offering's `ClassAttendance` register (all registers dry-run first). Reports per student, per original course and on the student's own page. | Attendance stays individual and per course. |
+| Marks | Exams are matched across members by type and title; one sheet saves each mark to the student's own offering's exam. | Marks stay linked to the original enrollment. |
+| Timetable | One schedule on the host offering; members resolve to it. Duplicate member schedules are removed on merge (kept in the record) and conflict checks treat members as one booking. | No duplicate room bookings. |
+| Credit hours | Each offering keeps its own credit hours. Workload policy `mergedWorkloadPolicy` (System Settings): `once` (default; the merged class counts once) or `each`. | Teaching a merged 3 CH class is not 6 CH of workload. |
+| Locks | While merged, an offering's course, term, teacher and status can't be changed on the offering form (409 `MERGED_CLASS`). | Changing a member would break the merge's rules. |
+| Unmerge | Admin-only, with confirmation. Offerings are unlinked, the combined course is archived (read-only, new work 409), all records stay, and the response lists sections that now need their own timetable slot. | Unmerging must not lose academic history. |
+| Access | `admin.merged.view` / `admin.merged.manage` / `admin.merged.coteach`; teachers only reach merged classes they teach. | Merge, edit and unmerge are admin-only. |
+| UI | Admin → Academic Management → **Merged Classes** (list, create with searchable picker and live preview, detail page with breakdown, history, students, add/remove, unmerge). Teacher → **Combined Classes**, plus one card on the dashboard. "Combined" labels on the student dashboard, timetable and course work. | — |
+
+Known limits: only the host offering's teacher can author LMS content in the combined course; makeup sessions stay per offering; after an unmerge, the other sections need their own timetable slot.
+
 ## Teacher management and smart course assignment (21 Dec 2026)
 
 | Area | Before | Built | Why |

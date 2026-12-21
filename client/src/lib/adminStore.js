@@ -1,9 +1,5 @@
 import { apiJSON } from './api';
 
-export function fetchAdminStats() {
-  return apiJSON('/admin/stats');
-}
-
 export function fetchAdminExtras() {
   return apiJSON('/admin/dashboard-extras');
 }

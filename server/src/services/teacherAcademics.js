@@ -9,6 +9,8 @@
  * - Workload = credit hours of the teacher's active assignments (primary and assistant) in live offerings.
  *   The limit is the profile's own `maxCreditHours` or the university default; going past it needs
  *   `admin.workload.override`, a reason, and is recorded on the assignment.
+ * - Merged (cross-listed) classes: with the 'once' policy (default) a merged class counts once (its largest credit
+ *   hours); the other offerings of the class are listed with 0 and `merged: true`.
  */
 const mongoose = require('mongoose');
 const AcademicFaculty = require('../models/AcademicFaculty');
@@ -201,10 +203,10 @@ async function workloadFor(teacherIds) {
   const ids = [...new Set((teacherIds || []).map(str))].filter(isId);
   const out = new Map(ids.map((id) => [id, { creditHours: 0, courses: 0, rows: [] }]));
   if (!ids.length) return out;
-  const allocations = await CourseAllocation.find({ teacherId: t({ $in: ids }), status: 'Active' })
+  const [allocations, settings] = await Promise.all([CourseAllocation.find({ teacherId: t({ $in: ids }), status: 'Active' })
     .populate({
       path: 'offeringId',
-      select: 'offeringId status catalogCourseId sectionId semesterId programId',
+      select: 'offeringId status catalogCourseId sectionId semesterId programId mergedClassId',
       populate: [
         { path: 'catalogCourseId', select: 'code title creditHours theoryCreditHours labCreditHours' },
         { path: 'sectionId', select: 'name semesterNumber' },
@@ -212,21 +214,35 @@ async function workloadFor(teacherIds) {
         { path: 'programId', select: 'code name' },
       ],
     })
-    .lean();
+    .lean(), getSettings()]);
+  const once = (settings?.mergedWorkloadPolicy || 'once') === 'once';
+  // Largest credit hours per (teacher, merged class): that offering counts, the others count 0.
+  const counted = new Map();
+  if (once) {
+    for (const a of allocations) {
+      const o = a.offeringId;
+      if (!o?.mergedClassId || !LIVE.includes(o.status)) continue;
+      const k = `${str(a.teacherId)}|${str(o.mergedClassId)}`;
+      const credit = Number(o.catalogCourseId?.creditHours) || 0;
+      if (!counted.has(k) || counted.get(k).credit < credit) counted.set(k, { credit, allocationId: str(a._id) });
+    }
+  }
   for (const a of allocations) {
     const o = a.offeringId;
     if (!o || !LIVE.includes(o.status)) continue;
     const c = o.catalogCourseId || {};
-    const credit = Number(c.creditHours) || 0;
+    const key = o.mergedClassId ? `${str(a.teacherId)}|${str(o.mergedClassId)}` : null;
+    const shared = once && key && counted.get(key)?.allocationId !== str(a._id);
+    const credit = shared ? 0 : Number(c.creditHours) || 0;
     const w = out.get(str(a.teacherId));
     w.creditHours += credit;
-    w.courses += 1;
+    w.courses += shared ? 0 : 1;
     w.rows.push({
       allocationId: a._id, offeringId: o._id, code: c.code || '', title: c.title || '', creditHours: credit,
       theory: c.theoryCreditHours ?? null, practical: c.labCreditHours ?? null,
       section: o.sectionId?.name || '', semesterNumber: o.sectionId?.semesterNumber ?? null,
       program: o.programId?.code || '', term: o.semesterId?.name || '', role: a.instructorRole || 'Primary',
-      override: !!a.workloadOverride,
+      override: !!a.workloadOverride, merged: !!o.mergedClassId, mergedClassId: o.mergedClassId || null,
     });
   }
   return out;
@@ -450,6 +466,12 @@ async function assignTeacher({
   }
   const catalog = await CatalogCourse.findById(offering.catalogCourseId);
   if (!catalog) throw new AssignmentError(404, 'NOT_FOUND', 'Course not found');
+  if (instructorRole === 'Primary' && offering.mergedClassId && String(offering.teacherId || '') !== String(teacherId)) {
+    const mc = await require('./mergedClasses').activeMergeOf(offering);
+    if (mc) {
+      throw new AssignmentError(409, 'MERGED_CLASS', `This offering is taught in merged class ${mc.mergedClassCode}; all its sections share one teacher. Unmerge it first to change the primary teacher.`, { mergedClassId: mc._id });
+    }
+  }
   if (await CourseAllocation.exists({ offeringId: offering._id, teacherId, status: 'Active' })) {
     const name = (await User.findById(teacherId).select('name').lean())?.name || 'This teacher';
     throw new AssignmentError(409, 'DUPLICATE_ASSIGNMENT', `${name} is already assigned to this course and section`);

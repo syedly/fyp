@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarDays, ClipboardCheck, Clock, FileText, Video } from 'lucide-react';
+import { CalendarDays, ClipboardCheck, Clock, Combine, FileText, Users, Video } from 'lucide-react';
 import { setOnlineClass, dateTime } from '../../lib/dashboardStore';
 import { CalendarList } from './DashWidgets';
 
@@ -61,8 +61,34 @@ function OfferingRow({ o, onSaved }) {
   );
 }
 
+/** One card for a merged (combined) class: its member offerings are listed inside, not as separate rows. */
+function CombinedRow({ c }) {
+  return (
+    <article className="tdash-course-row flex-wrap">
+      <div className="min-w-0">
+        <span className="mrg-badge"><Combine className="w-3 h-3" aria-hidden="true" /> Combined · {c.code}</span>
+        <h3 className="tdash-course-title mt-1">{c.title || c.course}</h3>
+        <p className="tdash-muted text-sm">
+          <Users className="w-3.5 h-3.5 inline" aria-hidden="true" /> {c.students} student{c.students === 1 ? '' : 's'}
+          {c.semester && ` · ${c.semester}`}{c.teachers.length > 1 && ` · with ${c.teachers.join(', ')}`}
+        </p>
+        <ul className="mrg-groups mt-1">
+          {c.groups.map((g) => <li key={g.offeringId}>{[g.program, g.sections.join(', ')].filter(Boolean).join(' ') || 'Group'} · {g.students}</li>)}
+        </ul>
+      </div>
+      <div className="tdash-course-actions">
+        <Link to={`/teacher/merged-classes/${c._id}`} className="tdash-pill teal">Open class</Link>
+        {c.courseId && c.owner && <Link to={`/courses/${c.courseId}`} className="tdash-pill navy">Course work</Link>}
+      </div>
+    </article>
+  );
+}
+
 export default function TeacherUmsPanel({ dash, onChange }) {
   if (!dash) return null;
+  const combined = dash.combined || [];
+  const single = dash.offerings.filter((o) => !o.combined);
+  const count = single.length + combined.length;
   const saved = (id, url) => onChange({ ...dash, offerings: dash.offerings.map((o) => (o._id === id ? { ...o, onlineClassUrl: url } : o)) });
 
   return (
@@ -71,13 +97,14 @@ export default function TeacherUmsPanel({ dash, onChange }) {
         <section className="tdash-card tdash-span-2" aria-label="My classes">
           <div className="tdash-card-head">
             <h2>My classes this semester</h2>
-            <span className="tdash-muted text-sm">{dash.offerings.length} offering{dash.offerings.length === 1 ? '' : 's'}</span>
+            <span className="tdash-muted text-sm">{count} class{count === 1 ? '' : 'es'}</span>
           </div>
-          {dash.offerings.length === 0 ? (
+          {count === 0 ? (
             <p className="tdash-muted text-sm">No course offerings are allocated to you yet.</p>
           ) : (
             <div className="tdash-course-list">
-              {dash.offerings.map((o) => <OfferingRow key={o._id} o={o} onSaved={saved} />)}
+              {combined.map((c) => <CombinedRow key={c._id} c={c} />)}
+              {single.map((o) => <OfferingRow key={o._id} o={o} onSaved={saved} />)}
             </div>
           )}
         </section>

@@ -36,6 +36,7 @@ const OFFERING_POP = [
   { path: 'sectionIds', select: 'name' },
   { path: 'semesterId' },
   { path: 'teacherId', select: 'name email' },
+  { path: 'mergedClassId', select: 'mergedClassCode label status courseOfferingIds hostOfferingId teacherIds' },
 ];
 
 const labelOf = (o) => `${o?.catalogCourseId?.code || ''} ${o?.catalogCourseId?.title || ''}`.trim();
@@ -44,6 +45,7 @@ const offeringView = (o) => ({
   _id: o._id, offeringId: o.offeringId, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '', label: labelOf(o),
   program: o.programId?.code || o.programId?.name || '', sections: sectionsOf(o), semester: o.semesterId?.name || '', status: o.status,
   teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
+  combined: o.mergedClassId?.status === 'Active' ? { _id: o.mergedClassId._id, code: o.mergedClassId.mergedClassCode, label: o.mergedClassId.label } : null,
 });
 const deptsOf = (o) => [o?.catalogCourseId?.departmentId, o?.programId?.departmentId].filter(Boolean).map((d) => String(d._id || d));
 const coordinatorDept = (u) => (u?.role === 'Admin' && u.adminType === 'DepartmentCoordinator' ? String(u.departmentId || '') : null);
@@ -69,8 +71,9 @@ function parseDate(v, fallback = null) {
 
 /** LMS check-ins on that day (students who used the live attendance code). */
 async function checkInsOn(offering, date) {
-  if (!offering.lmsCourseId) return new Set();
-  const rows = await Attendance.find({ courseId: offering.lmsCourseId, sessionOpenedAt: t({ $gte: date, $lt: new Date(date.getTime() + DAY_MS) }) }).select('presentStudents.studentId').lean();
+  const courses = [...(await ca.lmsTargets([offering._id])).keys()];
+  if (!courses.length) return new Set();
+  const rows = await Attendance.find({ courseId: t({ $in: courses }), sessionOpenedAt: t({ $gte: date, $lt: new Date(date.getTime() + DAY_MS) }) }).select('presentStudents.studentId').lean();
   return new Set(rows.flatMap((r) => r.presentStudents.map((p) => String(p.studentId))));
 }
 
@@ -102,9 +105,13 @@ async function myClasses(req, res, next) {
       ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean(),
       ClassAttendance.find({ offeringId: t({ $in: ids }), date: t({ $gte: new Date(today.getTime() - 13 * DAY_MS), $lte: date > today ? date : today }) }).select('offeringId date status records.status').lean(),
       MakeupSession.find({ offeringId: t({ $in: ids }), date, status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
-      CourseEnrollment.aggregate([{ $match: { offeringId: { $in: ids }, status: { $in: ['Enrolled', 'Completed'] } } }, { $group: { _id: '$offeringId', n: { $sum: 1 } } }]),
+      CourseEnrollment.aggregate([{ $match: { offeringId: { $in: [...ids, ...offerings.flatMap((o) => (o.mergedClassId?.status === 'Active' ? o.mergedClassId.courseOfferingIds : []))] }, status: { $in: ['Enrolled', 'Completed'] } } }, { $group: { _id: '$offeringId', n: { $sum: 1 } } }]),
     ]);
-    const enrolled = new Map(rosterCounts.map((r) => [String(r._id), r.n]));
+    const perOffering = new Map(rosterCounts.map((r) => [String(r._id), r.n]));
+    // A merged class is taken once (on its host's slot) for the students of every member offering.
+    const enrolled = new Map(offerings.map((o) => [String(o._id), o.mergedClassId?.status === 'Active'
+      ? o.mergedClassId.courseOfferingIds.reduce((n, id) => n + (perOffering.get(String(id)) || 0), 0)
+      : perOffering.get(String(o._id)) || 0]));
     const sheetOf = new Map(sheets.map((s) => [`${s.offeringId}|${isoDay(s.date)}`, s]));
     const byId = new Map(offerings.map((o) => [String(o._id), o]));
     const classes = [];
@@ -185,19 +192,32 @@ async function saveSheet(req, res, next) {
     const me = req.authUser;
     const offering = await loadOffering(req.body.offeringId);
     if (!offering || accessTo(me, offering) !== 'teacher') return fail(res, 404, 'Course offering not found', 'NOT_FOUND');
-    if (!LIVE.includes(offering.status)) return fail(res, 409, `This course is ${offering.status.toLowerCase()}`, 'INVALID_STATE');
     const date = parseDate(req.body.date);
     if (!date) return fail(res, 400, 'date: must be a date', 'VALIDATION_ERROR');
-    if (date > todayUTC()) return fail(res, 409, 'Attendance opens on the day of the class', 'TOO_EARLY');
-    const meeting = await ca.meetingOn(offering, date);
-    if (meeting.code) return fail(res, 409, meeting.error, meeting.code);
+    const out = await writeRegister({ me, offering, date, records: req.body.records || [], submit: !!req.body.submit });
+    if (out.error) return fail(res, ...out.error);
+    res.json(out.result);
+  } catch (err) { next(err); }
+}
 
-    const records = req.body.records || [];
+/**
+ * Validates and saves the register of one offering's meeting. The caller has checked that `me` may mark it (the
+ * offering's teacher, or a teacher of its merged class). `dryRun` only validates.
+ * Returns { error: [status, message, code, extra] } or { result }.
+ */
+async function writeRegister({ me, offering, date, records, submit: wantSubmit, dryRun = false }) {
+  const bad = (status, error, code, extra = {}) => ({ error: [status, error, code, extra] });
+  {
+    if (!LIVE.includes(offering.status)) return { error: [409, `This course is ${offering.status.toLowerCase()}`, 'INVALID_STATE'] };
+    if (date > todayUTC()) return { error: [409, 'Attendance opens on the day of the class', 'TOO_EARLY'] };
+    const meeting = await ca.meetingOn(offering, date);
+    if (meeting.code) return { error: [409, meeting.error, meeting.code] };
+
     const ids = records.map((r) => String(r.studentId));
-    if (new Set(ids).size !== ids.length) return fail(res, 400, 'A student appears twice', 'DUPLICATE_STUDENT');
+    if (new Set(ids).size !== ids.length) return bad(400, 'A student appears twice', 'DUPLICATE_STUDENT');
     const roster = await ca.rosterOf(offering._id);
     const onRoster = new Set(roster.map((s) => String(s._id)));
-    if (ids.some((id) => !onRoster.has(id))) return fail(res, 400, 'Only students enrolled in this course can be marked', 'NOT_ENROLLED');
+    if (ids.some((id) => !onRoster.has(id))) return bad(400, 'Only students enrolled in this course can be marked', 'NOT_ENROLLED');
 
     const sheet = await ClassAttendance.findOne({ offeringId: offering._id, date });
     const leaveOn = ca.leaveIndex(await ca.approvedLeaves(roster.map((s) => s._id), date, date));
@@ -215,22 +235,23 @@ async function saveSheet(req, res, next) {
     for (const r of records) {
       const lock = locked.get(String(r.studentId));
       if (lock && r.status !== lock.status) {
-        return fail(res, 400, lock.keep.source === 'override'
+        return bad(400, lock.keep.source === 'override'
           ? 'A Super Admin set this student\'s attendance; it cannot be changed here'
           : 'This student has approved leave for this day; only a Super Admin can change it', 'LEAVE_LOCKED', { studentId: r.studentId });
       }
-      if (!lock && r.status === 'Approved Leave') return fail(res, 400, 'Approved Leave comes from an approved leave application and cannot be set by hand', 'LEAVE_LOCKED', { studentId: r.studentId });
+      if (!lock && r.status === 'Approved Leave') return bad(400, 'Approved Leave comes from an approved leave application and cannot be set by hand', 'LEAVE_LOCKED', { studentId: r.studentId });
     }
     const merged = new Map();
     for (const [id, r] of existing) if (onRoster.has(id) && r.source === 'teacher' && !locked.has(id)) merged.set(id, r.toObject ? r.toObject() : r);
     for (const r of records) if (!locked.has(String(r.studentId))) merged.set(String(r.studentId), { studentId: r.studentId, status: r.status, source: 'teacher', markedAt: new Date() });
     for (const [id, l] of locked) merged.set(id, l.keep);
 
-    const submit = !!req.body.submit || sheet?.status === 'Submitted';
+    const submit = !!wantSubmit || sheet?.status === 'Submitted';
     if (submit) {
       const missing = roster.filter((s) => !merged.has(String(s._id)));
-      if (missing.length) return fail(res, 400, `Mark every student before submitting (${missing.length} not marked)`, 'INCOMPLETE', { missing: missing.map((s) => s._id) });
+      if (missing.length) return bad(400, `Mark every student before submitting (${missing.length} not marked)`, 'INCOMPLETE', { missing: missing.map((s) => s._id) });
     }
+    if (dryRun) return { result: { ok: true } };
     const doc = sheet || new ClassAttendance({
       offeringId: offering._id, semesterId: offering.semesterId?._id || offering.semesterId, scheduleId: meeting.schedule._id, date,
       startMin: meeting.schedule.startMin, endMin: meeting.schedule.endMin, roomId: meeting.schedule.roomId?._id || null,
@@ -242,8 +263,8 @@ async function saveSheet(req, res, next) {
       doc.status = 'Submitted';
     }
     await doc.save();
-    res.json({ register: { _id: doc._id, status: doc.status, submittedAt: doc.submittedAt }, counts: countBy(doc.records), marked: doc.records.length, enrolled: roster.length });
-  } catch (err) { next(err); }
+    return { result: { register: { _id: doc._id, status: doc.status, submittedAt: doc.submittedAt }, counts: countBy(doc.records), marked: doc.records.length, enrolled: roster.length } };
+  }
 }
 
 /* ───────── Super Admin override ───────── */
@@ -544,4 +565,7 @@ async function reportOptions(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { myClasses, getSheet, saveSheet, override, offeringSummary, myAttendance, report, reportOptions, scopedOfferings, offeringView };
+module.exports = {
+  myClasses, getSheet, saveSheet, override, offeringSummary, myAttendance, report, reportOptions, scopedOfferings, offeringView,
+  writeRegister, registerRows, checkInsOn, countBy, loadOffering, OFFERING_POP,
+};

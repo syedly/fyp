@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable, Modal, ErrorState,
 } from '../../components/admin/AcademicUI';

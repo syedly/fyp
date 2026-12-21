@@ -409,6 +409,7 @@ async function runChecks() {
   await phase14Checks(ctx, { stamp });
   await umsAutomationChecks(ctx, { email, login, stamp });
   await teacherAssignmentChecks(ctx, { email, login, stamp });
+  await mergedClassChecks(ctx, { email, login, stamp });
 }
 
 // ---------------------------------------------------------------------------- Automatic enrollment, timetable publishing, university calendar
@@ -579,6 +580,275 @@ async function teacherAssignmentChecks(ctx, { email, login, stamp }) {
       && acctPage.status === 403 && acctSpec.status === 403 && acctEdit.status === 403 && coordPage.status === 200
       && cancel.status === 200 && cancelled?.status === 'Cancelled' && again.status === 400,
     `Academic office edits ${edit.status} (assignments ${before} -> ${after}), adds specialty ${spec.status}, Accounts page ${acctPage.status} specialty ${acctSpec.status} edit ${acctEdit.status}, Academic page ${coordPage.status}, cancel ${cancel.status} kept as ${cancelled?.status}, cancel again ${again.status}`);
+  });
+}
+
+// ---------------------------------------------------------------------------- Merged classes (cross-listed course sections)
+
+async function mergedClassChecks(ctx, { email, login, stamp }) {
+  const su = (m, p, b) => call(m, `/academic${p}`, ctx.super, b);
+  const mc = (m, p, tok, b) => call(m, `/merged-classes${p}`, tok, b);
+  const tt = (m, p, tok, b) => call(m, `/timetable${p}`, tok, b);
+  const tag = String(stamp).slice(-5);
+  const DAY = 86400000;
+  const today = new Date(new Date().toISOString().slice(0, 10) + 'T00:00:00.000Z');
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const oid = (v) => new mongoose.Types.ObjectId(String(v));
+  // The class meets on the most recent Monday–Saturday (today included).
+  let meet = today;
+  while (meet.getUTCDay() === 0) meet = new Date(meet.getTime() - DAY);
+  const m = {};
+
+  await check('merged classes setup: active term, two programs (CS + IT), sections, the same course in both (CS "Data Structures" and its IT equivalent, 2+1 CH), one teacher; plus a course with other credit hours, other content, a second teacher and another term', async () => {
+    const sem = (name, status) => su('POST', '/semesters', { name, sessionId: ctx.sesId, semesterNumber: 1, startDate: iso(new Date(today.getTime() - 14 * DAY)), endDate: iso(new Date(today.getTime() + 120 * DAY)), totalWeeks: 14, midtermEndWeek: 7, status });
+    const [s1, s2] = [await sem(`MRG ${tag}`, 'Active'), await sem(`MRG-B ${tag}`, 'Upcoming')];
+    const it = await su('POST', '/programs', { name: `Verify IT ${tag}`, code: `VIT${tag}`, departmentId: ctx.depId });
+    Object.assign(m, { sem: s1.data.item?._id, sem2: s2.data.item?._id, itProg: it.data.item?._id });
+    const sec = (n, prog, semId = m.sem) => su('POST', '/sections', { name: `M${n}-${tag}`, programId: prog, sessionId: ctx.sesId, semesterId: semId, semesterNumber: 7, shift: 'Regular' });
+    const secs = {};
+    for (const [k, prog, semId] of [['A', ctx.progId], ['B', m.itProg], ['C', ctx.progId], ['D', ctx.progId], ['E', ctx.progId, m.sem2], ['F', ctx.progId], ['G', m.itProg]]) secs[k] = (await sec(k, prog, semId)).data.item?._id;
+    m.secs = secs;
+    const course = (code, title, th, lab) => su('POST', '/courses', { code: `${code}${tag}`, title, facultyId: ctx.facId, departmentId: ctx.depId, theoryCreditHours: th, labCreditHours: lab });
+    const cs = await course('VDS', 'Data Structures', 2, 1);
+    const itc = await course('VITDS', 'Data Structures', 2, 1);
+    const ch = await course('VDS3', 'Data Structures', 3, 0);
+    const os = await course('VOS', 'Operating Systems', 2, 1);
+    Object.assign(m, { cs: cs.data.item?._id, itc: itc.data.item?._id, ch: ch.data.item?._id, os: os.data.item?._id });
+    const off = (cat, section, prog, teacher, semId = m.sem) => su('POST', '/offerings', {
+      catalogCourseId: cat, sessionId: ctx.sesId, semesterId: semId, sectionId: section, programId: prog, teacherId: teacher, status: 'Active',
+      overrideWorkload: true, overrideReason: 'Verify merged classes',
+    });
+    const offs = {
+      A: await off(m.cs, secs.A, ctx.progId, ctx.ids.teacher), B: await off(m.itc, secs.B, m.itProg, ctx.ids.teacher),
+      C: await off(m.cs, secs.C, ctx.progId, ctx.ids.teacher2), D: await off(m.ch, secs.D, ctx.progId, ctx.ids.teacher),
+      E: await off(m.cs, secs.E, ctx.progId, ctx.ids.teacher, m.sem2), F: await off(m.cs, secs.F, ctx.progId, ctx.ids.teacher),
+      G: await off(m.os, secs.G, m.itProg, ctx.ids.teacher), H: await off(m.cs, secs.G, m.itProg, ctx.ids.teacher),
+    };
+    m.o = Object.fromEntries(Object.entries(offs).map(([k, r]) => [k, r.data.item?._id]));
+    // Students: mrg1 in CS section A, mrg2 + mrg3 in IT section B, mrg4 in IT section G (offering H, added later).
+    const mk = (who) => call('POST', '/academic/users', ctx.super, { name: `Verify ${who}`, email: email(who), password: PASSWORD, role: 'Student', mustChangePassword: false });
+    const users = {};
+    for (const w of ['mrg1', 'mrg2', 'mrg3', 'mrg4']) users[w] = (await mk(w)).data.user?._id;
+    m.u = users;
+    const en = [
+      await su('POST', '/enrollments', { studentId: users.mrg1, offeringId: m.o.A, sectionId: secs.A, programId: ctx.progId }),
+      await su('POST', '/enrollments', { studentId: users.mrg2, offeringId: m.o.B, sectionId: secs.B, programId: m.itProg }),
+      await su('POST', '/enrollments', { studentId: users.mrg3, offeringId: m.o.B, sectionId: secs.B, programId: m.itProg }),
+      await su('POST', '/enrollments', { studentId: users.mrg4, offeringId: m.o.H, sectionId: secs.G, programId: m.itProg }),
+    ];
+    m.tok = {};
+    for (const w of ['mrg1', 'mrg2', 'mrg3', 'mrg4']) m.tok[w] = (await login(w)).data.accessToken;
+    // The shared slot: offering A meets at 19:00 on the meeting weekday; F meets at another time.
+    const room = await tt('POST', '/classrooms', ctx.super, { roomNumber: `VM${tag}`, floor: 9, capacity: 40 });
+    m.room = room.data.item?._id;
+    const sa = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.A, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '19:00', duration: 60, roomId: m.room, publish: true });
+    const sf = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.F, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '17:00', duration: 60, roomId: m.room, publish: true });
+    const all = [s1, s2, it, cs, itc, ch, os, room];
+    return pass(all.every((r) => r.status === 201) && Object.values(m.secs).every(Boolean) && Object.values(offs).every((r) => r.status === 201) && en.every((r) => r.status === 201)
+      && Object.values(m.tok).every(Boolean) && sa.status === 201 && sf.status === 201 && cs.data.item?.creditHours === 3,
+    `setup ${all.map((r) => r.status).join('/')}, offerings ${Object.values(offs).map((r) => `${r.status}${r.data.code ? ` ${r.data.code}` : ''}`).join('/')}, enrolments ${en.map((r) => r.status).join('/')}, schedules ${sa.status} ${sa.data.code || ''}/${sf.status} ${sf.data.code || ''}`);
+  });
+
+  await check('merge validation: preview of CS-A + IT-B (equivalent course, two programs) is valid with 3 students and a program breakdown; other teacher TEACHER_MISMATCH; other credit hours CREDIT_MISMATCH; other term TERM_MISMATCH; other content CONTENT_MISMATCH; other time SCHEDULE_MISMATCH; one offering only 400', async () => {
+    const pv = (ids, extra = {}, tok = ctx.super) => mc('POST', '/preview', tok, { offeringIds: ids, ...extra });
+    const ok = await pv([m.o.A, m.o.B]);
+    const codes = async (ids) => ((await pv(ids)).data.problems || []).map((p) => p.code);
+    const [teacher, credit, term, content, time] = [await codes([m.o.A, m.o.C]), await codes([m.o.A, m.o.D]), await codes([m.o.A, m.o.E]), await codes([m.o.A, m.o.G]), await codes([m.o.A, m.o.F])];
+    const one = await mc('POST', '', ctx.super, { offeringIds: [m.o.A] });
+    const cs = (ok.data.breakdown || []).map((b) => `${b.program?.code}:${b.students}`).join(',');
+    return pass(ok.status === 200 && ok.data.ok === true && ok.data.totalStudents === 3 && (ok.data.breakdown || []).length === 2 && ok.data.warnings?.some((w) => w.code === 'EQUIVALENT_COURSES')
+      && String(ok.data.hostOfferingId) === String(m.o.A) && ok.data.schedule?.room
+      && teacher.includes('TEACHER_MISMATCH') && credit.includes('CREDIT_MISMATCH') && term.includes('TERM_MISMATCH') && content.includes('CONTENT_MISMATCH')
+      && time.includes('SCHEDULE_MISMATCH') && !time.includes('TEACHER_MISMATCH') && one.status === 400,
+    `preview ${ok.status} ok ${ok.data.ok} students ${ok.data.totalStudents} breakdown ${cs} warnings ${(ok.data.warnings || []).map((w) => w.code)}, teacher ${teacher}, credit ${credit}, term ${term}, content ${content}, time ${time}, one ${one.status}`);
+  });
+
+  await check('co-teaching: different teachers need admin.merged.coteach (Academic office COTEACH_PERMISSION) and a reason (COTEACH_REASON); with both the Super Admin\'s preview is valid; Accounts office 403 on the merge API; teacher and student 403', async () => {
+    await call('POST', '/academic/users', ctx.super, { name: 'Verify Merge Office', email: email('mrgoffice'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Academic' });
+    await call('POST', '/academic/users', ctx.super, { name: 'Verify Merge Accounts', email: email('mrgacct'), password: PASSWORD, mustChangePassword: false, role: 'Admin', adminType: 'SubAdmin', subAdminOffice: 'Accounts' });
+    m.office = (await login('mrgoffice')).data.accessToken;
+    const acct = (await login('mrgacct')).data.accessToken;
+    const body = (reason) => ({ offeringIds: [m.o.A, m.o.C], coTeaching: { approved: true, reason } });
+    const office = await mc('POST', '/preview', m.office, body('Shared lab'));
+    const noReason = await mc('POST', '/preview', ctx.super, body(' '));
+    const sup = await mc('POST', '/preview', ctx.super, body('Shared lab'));
+    const [acctList, acctMerge, tch, stu] = [await mc('GET', '', acct), await mc('POST', '', acct, { offeringIds: [m.o.A, m.o.B] }), await mc('POST', '', ctx.teacher, { offeringIds: [m.o.A, m.o.B] }), await mc('GET', '', m.tok.mrg1)];
+    const pc = (r) => (r.data.problems || []).map((p) => p.code);
+    return pass(pc(office).includes('COTEACH_PERMISSION') && pc(noReason).includes('COTEACH_REASON') && sup.data.ok === true && sup.data.warnings?.some((w) => w.code === 'CO_TEACHING')
+      && acctList.status === 403 && acctMerge.status === 403 && tch.status === 403 && stu.status === 403,
+    `office ${pc(office)}, no reason ${pc(noReason)}, super ok ${sup.data.ok}, Accounts list ${acctList.status} merge ${acctMerge.status}, teacher ${tch.status}, student ${stu.status}`);
+  });
+
+  await check('merge: the Academic office merges CS-A + IT-B (201): code, combined course with all 3 students, offerings keep their own records (enrollments untouched, own LMS course kept), one timetable entry; merging A again 409 ALREADY_MERGED; changing a member\'s teacher 409 MERGED_CLASS', async () => {
+    const before = await mongoose.connection.db.collection('courseenrollments').countDocuments({ offeringId: { $in: [oid(m.o.A), oid(m.o.B)] }, status: 'Enrolled' });
+    const res = await mc('POST', '', m.office, { offeringIds: [m.o.A, m.o.B], title: `Data Structures (Combined) ${tag}` });
+    m.id = res.data.item?._id;
+    m.course = res.data.item?.lmsCourseId;
+    const lms = m.course ? await mongoose.connection.db.collection('courses').findOne({ _id: oid(m.course) }) : null;
+    const offs = await mongoose.connection.db.collection('courseofferings').find({ _id: { $in: [oid(m.o.A), oid(m.o.B)] } }).toArray();
+    const after = await mongoose.connection.db.collection('courseenrollments').countDocuments({ offeringId: { $in: [oid(m.o.A), oid(m.o.B)] }, status: 'Enrolled' });
+    const again = await mc('POST', '', ctx.super, { offeringIds: [m.o.A, m.o.H] });
+    const swap = await su('PATCH', `/offerings/${m.o.B}`, { teacherId: ctx.ids.teacher2 });
+    const schedules = await mongoose.connection.db.collection('classschedules').countDocuments({ offeringId: { $in: [oid(m.o.A), oid(m.o.B)] } });
+    return pass(res.status === 201 && /^MRG-\d{4}-\d{3}/.test(res.data.item?.mergedClassCode || '') && res.data.item?.totalStudents === 3 && res.data.item?.offerings?.length === 2
+      && (lms?.enrolledStudents || []).length === 3 && String(lms?.mergedClassId) === String(m.id) && offs.every((o) => String(o.mergedClassId) === String(m.id) && o.lmsCourseId && String(o.lmsCourseId) !== String(m.course))
+      && before === 3 && after === 3 && again.status === 409 && again.data.code === 'ALREADY_MERGED' && swap.status === 409 && swap.data.code === 'MERGED_CLASS' && schedules === 1,
+    `merge ${res.status} ${res.data.code || res.data.item?.mergedClassCode} students ${res.data.item?.totalStudents}, combined course members ${(lms?.enrolledStudents || []).length}, offerings linked ${offs.filter((o) => String(o.mergedClassId) === String(m.id)).length}, enrolments ${before}->${after}, again ${again.status} ${again.data.code}, teacher change ${swap.status} ${swap.data.code}, schedules ${schedules}`);
+  });
+
+  await check('teacher dashboard: one combined card (programs CS + IT, 3 students, both sections) and the members marked Combined; class page with program/section filters; another teacher and a student cannot open it (404)', async () => {
+    const dash = await call('GET', '/dashboard/teacher', ctx.teacher);
+    const card = (dash.data.combined || []).find((c) => String(c._id) === String(m.id));
+    const marked = (dash.data.offerings || []).filter((o) => [m.o.A, m.o.B].map(String).includes(String(o._id)) && o.combined);
+    const all = await mc('GET', `/${m.id}`, ctx.teacher);
+    const it = await mc('GET', `/${m.id}?programId=${m.itProg}`, ctx.teacher);
+    const secA = await mc('GET', `/${m.id}?sectionId=${m.secs.A}`, ctx.teacher);
+    const [other, stu, mine] = [await mc('GET', `/${m.id}`, ctx.teacher2), await mc('GET', `/${m.id}`, m.tok.mrg1), await mc('GET', '/teacher/mine', ctx.teacher)];
+    return pass(dash.status === 200 && card && card.students === 3 && card.programs?.length === 2 && card.groups?.length === 2 && String(card.courseId) === String(m.course) && marked.length === 2
+      && all.status === 200 && all.data.students?.length === 3 && all.data.filters?.programs?.length === 2 && it.data.students?.length === 2 && it.data.students.every((s) => String(s.program?._id) === String(m.itProg))
+      && secA.data.students?.length === 1 && other.status === 404 && stu.status === 404 && mine.data.items?.some((x) => String(x._id) === String(m.id)),
+    `dashboard ${dash.status} card students ${card?.students} programs ${card?.programs} groups ${card?.groups?.length}, members marked ${marked.length}, class ${all.status} ${all.data.students?.length} students, IT filter ${it.data.students?.length}, section A ${secA.data.students?.length}, teacher2 ${other.status}, student ${stu.status}, mine ${mine.data.items?.length}`);
+  });
+
+  await check('assessments: an assignment for everyone reaches all 3; one for IT-B only is hidden from the CS student (403 on submit); submissions store the student\'s own offering; the teacher sees each student\'s program/section and can filter by it; a quiz for CS-A only: listed for CS, hidden from IT, submission stores offering A', async () => {
+    const due = new Date(Date.now() + 7 * DAY).toISOString();
+    const allA = await call('POST', `/courses/${m.course}/assignments`, ctx.teacher, { title: 'Everyone', dueAt: due, totalMarks: 10 });
+    const itOnly = await call('POST', `/courses/${m.course}/assignments`, ctx.teacher, { title: 'IT only', dueAt: due, totalMarks: 10, targetOfferingIds: [m.o.B] });
+    const bad = await call('POST', `/courses/${m.course}/assignments`, ctx.teacher, { title: 'Bad', dueAt: due, totalMarks: 10, targetOfferingIds: [m.o.F] });
+    const [l1, l2] = [await call('GET', `/courses/${m.course}/assignments`, m.tok.mrg1), await call('GET', `/courses/${m.course}/assignments`, m.tok.mrg2)];
+    const sub = (id, tok) => call('POST', `/assignments/${id}/submit`, tok, form({ text: 'My work' }));
+    const [s1, s2, s1it] = [await sub(allA.data.assignment?._id, m.tok.mrg1), await sub(itOnly.data.assignment?._id, m.tok.mrg2), await sub(itOnly.data.assignment?._id, m.tok.mrg1)];
+    const rows = await mongoose.connection.db.collection('submissions').find({ courseId: oid(m.course) }).toArray();
+    const ofStudent = (u) => rows.find((r) => String(r.studentId) === String(u))?.offeringId;
+    const subs = await call('GET', `/assignments/${allA.data.assignment?._id}/submissions`, ctx.teacher);
+    const subsB = await call('GET', `/assignments/${allA.data.assignment?._id}/submissions?offeringId=${m.o.B}`, ctx.teacher);
+    const r1 = (subs.data.rows || []).find((r) => String(r.student._id) === String(m.u.mrg1));
+    // Quiz for CS-A only.
+    const quiz = await call('POST', '/quizzes', ctx.teacher, { title: 'CS quiz', courseId: m.course, targetOfferingIds: [m.o.A], questions: [{ questionText: '1+1?', options: ['1', '2', '3', '4'], correctOptionIndex: 1 }] });
+    const qid = quiz.data.quiz?._id;
+    const [q1, q2] = [await call('GET', `/courses/${m.course}/quizzes`, m.tok.mrg1), await call('GET', `/courses/${m.course}/quizzes`, m.tok.mrg2)];
+    const live = await call('POST', `/quizzes/${qid}/go-live`, ctx.teacher);
+    const qs1 = await call('POST', `/quizzes/${qid}/submit`, m.tok.mrg1, { answers: [{ questionIndex: 0, selectedOptionIndex: 1 }] });
+    const qs2 = await call('POST', `/quizzes/${qid}/submit`, m.tok.mrg2, { answers: [{ questionIndex: 0, selectedOptionIndex: 1 }] });
+    const qsub = await mongoose.connection.db.collection('quizsubmissions').findOne({ quizId: oid(qid), studentId: oid(m.u.mrg1) });
+    await call('POST', `/quizzes/${qid}/end`, ctx.teacher);
+    return pass(allA.status === 201 && itOnly.status === 201 && bad.status === 400 && bad.data.code === 'INVALID_TARGET'
+      && l1.data.assignments?.length === 1 && l2.data.assignments?.length === 2 && s1.status === 201 && s2.status === 201 && s1it.status === 403
+      && String(ofStudent(m.u.mrg1)) === String(m.o.A) && String(ofStudent(m.u.mrg2)) === String(m.o.B)
+      && subs.data.rows?.length === 3 && r1?.student?.program && r1.student.section && subsB.data.rows?.length === 2
+      && quiz.status === 201 && q1.data.quizzes?.length === 1 && q2.data.quizzes?.length === 0 && live.status === 200 && qs1.status === 200 && qs2.status === 403 && String(qsub?.offeringId) === String(m.o.A),
+    `assign all ${allA.status}, IT only ${itOnly.status}, other target ${bad.status} ${bad.data.code}, CS sees ${l1.data.assignments?.length}, IT sees ${l2.data.assignments?.length}, submit ${s1.status}/${s2.status}, CS on IT-only ${s1it.status}, offerings ${ofStudent(m.u.mrg1) ? 'set' : 'missing'}, teacher rows ${subs.data.rows?.length} (program ${r1?.student?.program}, section ${r1?.student?.section}), IT filter ${subsB.data.rows?.length}, quiz ${quiz.status} CS ${q1.data.quizzes?.length} IT ${q2.data.quizzes?.length}, live ${live.status}, submit CS ${qs1.status} IT ${qs2.status}`);
+  });
+
+  await check('attendance: one combined register for the meeting day (3 rows with program/section); saving writes each student to their own offering\'s register; submit needs everyone marked; reports per student, per original course and on the student\'s own page', async () => {
+    const sheet = await mc('GET', `/${m.id}/attendance?date=${iso(meet)}`, ctx.teacher);
+    const partial = await mc('POST', `/${m.id}/attendance`, ctx.teacher, { date: iso(meet), records: [{ studentId: m.u.mrg2, status: 'Present' }], submit: true });
+    const stranger = await mc('POST', `/${m.id}/attendance`, ctx.teacher, { date: iso(meet), records: [{ studentId: m.u.mrg4, status: 'Present' }] });
+    const save = await mc('POST', `/${m.id}/attendance`, ctx.teacher, { date: iso(meet), submit: true, records: [
+      { studentId: m.u.mrg1, status: 'Present' }, { studentId: m.u.mrg2, status: 'Late' }, { studentId: m.u.mrg3, status: 'Absent' },
+    ] });
+    const regs = await mongoose.connection.db.collection('classattendances').find({ offeringId: { $in: [oid(m.o.A), oid(m.o.B)] }, date: meet }).toArray();
+    const regA = regs.find((r) => String(r.offeringId) === String(m.o.A));
+    const regB = regs.find((r) => String(r.offeringId) === String(m.o.B));
+    const rep = await mc('GET', `/${m.id}/attendance/report`, ctx.teacher);
+    const repIT = await mc('GET', `/${m.id}/attendance/report?programId=${m.itProg}`, ctx.teacher);
+    const mine = await call('GET', '/class-attendance/my', m.tok.mrg2);
+    const subj = (mine.data.subjects || []).find((s) => String(s._id) === String(m.o.B));
+    const other = await mc('POST', `/${m.id}/attendance`, ctx.teacher2, { date: iso(meet), records: [{ studentId: m.u.mrg1, status: 'Present' }] });
+    const rowProg = (sheet.data.rows || []).filter((r) => r.program && r.section).length;
+    return pass(sheet.status === 200 && sheet.data.rows?.length === 3 && rowProg === 3 && sheet.data.canEdit === true
+      && partial.status === 400 && partial.data.code === 'INCOMPLETE' && stranger.status === 400 && save.status === 200 && save.data.registers?.length === 2
+      && regA?.status === 'Submitted' && regA.records.length === 1 && regA.records[0].status === 'Present' && regB?.status === 'Submitted' && regB.records.length === 2
+      && rep.status === 200 && rep.data.students?.length === 3 && rep.data.courses?.length === 2 && rep.data.overall?.held === 3 && repIT.data.students?.length === 2
+      && subj?.held === 1 && subj.late === 1 && other.status === 404,
+    `sheet ${sheet.status} rows ${sheet.data.rows?.length} with program ${rowProg} canEdit ${sheet.data.canEdit} ${sheet.data.blocked?.code || ''}, partial submit ${partial.status} ${partial.data.code}, stranger ${stranger.status}, save ${save.status} ${save.data.code || ''} registers ${save.data.registers?.length}, A ${regA?.status} ${regA?.records?.length}, B ${regB?.status} ${regB?.records?.length}, report ${rep.status} ${rep.data.students?.length}/${rep.data.courses?.length} held ${rep.data.overall?.held}, IT ${repIT.data.students?.length}, IT student own page held ${subj?.held} late ${subj?.late}, teacher2 ${other.status}`);
+  });
+
+  await check('marks: the exam office schedules a midterm for each offering (same time and room allowed for one merged class); the teacher enters marks once on the combined sheet; each mark is stored against the student\'s own offering\'s exam; submit locks both', async () => {
+    const startsAt = new Date(Date.now() - 2 * 3600000).toISOString();
+    const exam = (o) => call('POST', '/exams', ctx.super, { offeringId: o, type: 'Midterm', title: 'Midterm', startsAt, durationMinutes: 60, room: `VM${tag}`, totalMarks: 50, weightage: 30 });
+    const [ea, eb] = [await exam(m.o.A), await exam(m.o.B)];
+    const groups = await mc('GET', `/${m.id}/exams`, ctx.teacher);
+    const g = (groups.data.items || [])[0];
+    const sheet = await mc('GET', `/${m.id}/exams/sheet?key=${encodeURIComponent(g?.key || '')}`, ctx.teacher);
+    const over = await mc('PUT', `/${m.id}/exams/sheet`, ctx.teacher, { key: g?.key, marks: [{ studentId: m.u.mrg1, marks: 80 }] });
+    const save = await mc('PUT', `/${m.id}/exams/sheet`, ctx.teacher, { key: g?.key, submit: true, marks: [
+      { studentId: m.u.mrg1, marks: 40 }, { studentId: m.u.mrg2, marks: 35 }, { studentId: m.u.mrg3, absent: true },
+    ] });
+    const ids = [ea.data.item?._id, eb.data.item?._id].filter(Boolean).map(oid);
+    const marks = await mongoose.connection.db.collection('exammarks').find({ examId: { $in: ids } }).toArray();
+    const mark1 = marks.find((x) => String(x.studentId) === String(m.u.mrg1));
+    const mark2 = marks.find((x) => String(x.studentId) === String(m.u.mrg2));
+    const exams = await mongoose.connection.db.collection('exams').find({ _id: { $in: ids } }).toArray();
+    return pass(ea.status === 201 && eb.status === 201 && groups.status === 200 && g?.covers === 2 && sheet.data.rows?.length === 3 && sheet.data.canEdit === true
+      && over.status === 400 && save.status === 200 && marks.length === 3 && String(mark1?.offeringId) === String(m.o.A) && String(mark1?.examId) === String(ea.data.item?._id)
+      && String(mark2?.offeringId) === String(m.o.B) && exams.length === 2 && exams.every((e) => e.marksStatus === 'Submitted'),
+    `exams ${ea.status}/${eb.status} ${eb.data.code || ''}, groups ${groups.status} covers ${g?.covers}, sheet ${sheet.data.rows?.length} canEdit ${sheet.data.canEdit}, over total ${over.status}, save ${save.status} ${save.data.code || ''}, marks ${marks.length} (CS on exam A ${String(mark1?.examId) === String(ea.data.item?._id)}, IT on B ${String(mark2?.offeringId) === String(m.o.B)}), status ${exams.map((e) => e.marksStatus)}`);
+  });
+
+  await check('timetable: the IT offering cannot get its own slot (409 MERGED_MEMBER); IT students see the shared class (combined label, same room) on their timetable and dashboard; the combined course replaces their own; the teacher is busy at that time for other classes', async () => {
+    const own = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.B, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '19:00', duration: 60, roomId: m.room, publish: true });
+    const my = await tt('GET', '/my', m.tok.mrg2);
+    const cls = (my.data.regular || []).find((r) => String(r.offeringId) === String(m.o.A));
+    const dash = await call('GET', '/dashboard/student', m.tok.mrg2);
+    const course = (dash.data.courses || []).find((c) => String(c.offeringId) === String(m.o.B));
+    const slot = (dash.data.timetable || []).find((x) => x.kind === 'regular' && x.time?.startsWith('7:00'));
+    const busy = await tt('GET', `/check-time?offeringId=${m.o.H}&day=${meet.getUTCDay()}&startTime=19:00&duration=60`, ctx.super);
+    return pass(own.status === 409 && own.data.code === 'MERGED_MEMBER' && cls?.combined && cls.room?.roomNumber === `VM${tag}` && cls.sections?.length === 2
+      && String(course?.courseId) === String(m.course) && course?.combined && slot && busy.data.available === false,
+    `own slot ${own.status} ${own.data.code}, IT timetable ${cls ? `${cls.time} room ${cls.room?.roomNumber} combined ${cls.combined?.code} sections ${cls.sections}` : 'missing'}, dashboard course ${String(course?.courseId) === String(m.course) ? 'combined' : 'own'} slot ${slot?.time}, teacher at 19:00 available ${busy.data.available}`);
+  });
+
+  await check('credit hours: each offering keeps 3 CH; with the "once" workload policy the merged class counts 3 CH (not 6) for the teacher; switching the policy to "each" counts both', async () => {
+    const wl = async () => (await call('GET', `/teacher-assignments/teachers/${ctx.ids.teacher}/workload`, ctx.super)).data;
+    const once = await wl();
+    const rows = (once.rows || []).filter((r) => [m.o.A, m.o.B].map(String).includes(String(r.offeringId)));
+    const set = await call('PATCH', '/settings', ctx.super, { mergedWorkloadPolicy: 'each' });
+    const each = await wl();
+    await call('PATCH', '/settings', ctx.super, { mergedWorkloadPolicy: 'once' });
+    const offs = await mongoose.connection.db.collection('courseofferings').find({ _id: { $in: [oid(m.o.A), oid(m.o.B)] } }).toArray();
+    const cats = await mongoose.connection.db.collection('catalogcourses').find({ _id: { $in: offs.map((o) => o.catalogCourseId) } }).toArray();
+    return pass(rows.length === 2 && rows.reduce((n, r) => n + r.creditHours, 0) === 3 && rows.some((r) => r.creditHours === 0 && r.merged) && set.status === 200 && each.creditHours - once.creditHours === 3 && cats.every((c) => c.creditHours === 3),
+      `merged rows ${rows.map((r) => r.creditHours)}, total once ${once.creditHours} / each ${each.creditHours} (setting ${set.status}), catalog CH ${cats.map((c) => c.creditHours)}`);
+  });
+
+  await check('edit: add the IT-G offering (its student joins the combined course), remove it again (the student leaves the course, records kept); the host offering with the slot cannot be removed (409)', async () => {
+    const add = await mc('PATCH', `/${m.id}`, m.office, { addOfferingIds: [m.o.H] });
+    const inCourse = async () => ((await mongoose.connection.db.collection('courses').findOne({ _id: oid(m.course) }))?.enrolledStudents || []).map(String).includes(String(m.u.mrg4));
+    const joined = await inCourse();
+    const rm = await mc('PATCH', `/${m.id}`, m.office, { removeOfferingIds: [m.o.H] });
+    const left = !(await inCourse());
+    const host = await mc('PATCH', `/${m.id}`, m.office, { removeOfferingIds: [m.o.A] });
+    const h = await mongoose.connection.db.collection('courseofferings').findOne({ _id: oid(m.o.H) });
+    return pass(add.status === 200 && add.data.item?.offerings?.length === 3 && joined && rm.status === 200 && rm.data.item?.offerings?.length === 2 && left && !h.mergedClassId
+      && host.status === 409 && host.data.code === 'HOST_OFFERING',
+    `add ${add.status} ${add.data.code || ''} -> ${add.data.item?.offerings?.length}, joined ${joined}, remove ${rm.status} -> ${rm.data.item?.offerings?.length}, left ${left}, host removal ${host.status} ${host.data.code}`);
+  });
+
+  await check('unmerge: needs confirm (400); the Academic office unmerges; offerings unlinked; every register, submission, quiz attempt and exam mark is kept; the combined course is archived (new work 409); students are notified; the IT offering needs its own slot again', async () => {
+    const noConfirm = await mc('POST', `/${m.id}/unmerge`, m.office, { confirm: false });
+    const counts = async () => Promise.all([
+      mongoose.connection.db.collection('classattendances').countDocuments({ offeringId: { $in: [oid(m.o.A), oid(m.o.B)] } }),
+      mongoose.connection.db.collection('submissions').countDocuments({ courseId: oid(m.course) }),
+      mongoose.connection.db.collection('quizsubmissions').countDocuments({ offeringId: oid(m.o.A) }),
+      mongoose.connection.db.collection('exammarks').countDocuments({ offeringId: { $in: [oid(m.o.A), oid(m.o.B)] } }),
+    ]);
+    const before = await counts();
+    const un = await mc('POST', `/${m.id}/unmerge`, m.office, { confirm: true, reason: 'Sections split for next week' });
+    const after = await counts();
+    const offs = await mongoose.connection.db.collection('courseofferings').find({ _id: { $in: [oid(m.o.A), oid(m.o.B)] } }).toArray();
+    const course = await mongoose.connection.db.collection('courses').findOne({ _id: oid(m.course) });
+    const newWork = await call('POST', `/courses/${m.course}/assignments`, ctx.teacher, { title: 'After', dueAt: new Date(Date.now() + DAY).toISOString(), totalMarks: 5 });
+    const again = await mc('POST', `/${m.id}/unmerge`, m.office, { confirm: true });
+    const notes = await call('GET', '/notifications', m.tok.mrg2);
+    const told = (notes.data.notifications || []).some((n) => n.type === 'merged-class' && /ended/i.test(n.title));
+    const report = await call('GET', '/class-attendance/my', m.tok.mrg2);
+    const subj = (report.data.subjects || []).find((s) => String(s._id) === String(m.o.B));
+    const own = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.B, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '19:00', duration: 60, roomId: m.room });
+    return pass(noConfirm.status === 400 && un.status === 200 && un.data.item?.status === 'Dissolved' && (un.data.needsSchedule || []).map(String).includes(String(m.o.B))
+      && JSON.stringify(before) === JSON.stringify(after) && before.every((n) => n > 0) && offs.every((o) => !o.mergedClassId) && course?.archivedAt
+      && newWork.status === 409 && newWork.data.code === 'COURSE_ARCHIVED' && again.status === 409 && told && subj?.held === 1 && own.status === 409 && own.data.code === 'TIMETABLE_CLASH',
+    `no confirm ${noConfirm.status}, unmerge ${un.status} ${un.data.item?.status} needs slot ${(un.data.needsSchedule || []).length}, records ${before} -> ${after}, unlinked ${offs.every((o) => !o.mergedClassId)}, archived ${!!course?.archivedAt}, new work ${newWork.status} ${newWork.data.code}, again ${again.status}, notified ${told}, IT attendance kept ${subj?.held}, IT slot at the same time/room ${own.status} ${own.data.code}`);
   });
 }
 

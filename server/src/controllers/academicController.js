@@ -15,6 +15,7 @@ const Course = require('../models/Course');
 const User = require('../models/User');
 const { nextCodedId, nextSimpleId } = require('../services/idGen');
 const autoEnroll = require('../services/autoEnroll');
+const mergedClasses = require('../services/mergedClasses');
 const { calendarChanged } = require('../services/calendarBus');
 
 function escapeRegex(s = '') {
@@ -811,6 +812,17 @@ async function updateOffering(req, res, next) {
     const body = req.body || {};
     const previousPrimary = item.sectionId;
     const previousTeacher = item.teacherId ? String(item.teacherId) : null;
+    if (item.mergedClassId) {
+      const changing = ['catalogCourseId', 'sessionId', 'semesterId', 'teacherId'].filter((k) => body[k] !== undefined && String(body[k] || '') !== String(item[k] || ''));
+      if (body.status !== undefined && !['Planned', 'Active'].includes(body.status)) changing.push('status');
+      const mc = changing.length ? await mergedClasses.activeMergeOf(item) : null;
+      if (mc) {
+        return res.status(409).json({
+          error: `This offering is taught in merged class ${mc.mergedClassCode}. Unmerge it first to change its ${changing.join(', ').replace('catalogCourseId', 'course').replace('teacherId', 'teacher').replace('semesterId', 'term').replace('sessionId', 'year')}.`,
+          code: 'MERGED_CLASS', mergedClassId: mc._id,
+        });
+      }
+    }
     ['catalogCourseId', 'sessionId', 'semesterId', 'programId', 'sectionId', 'teacherId', 'teachingType', 'status'].forEach((k) => {
       if (body[k] !== undefined) item[k] = body[k] || null;
     });
@@ -988,6 +1000,7 @@ async function createEnrollment(req, res, next) {
       enrolledBy: req.user.sub,
     });
 
+    await mergedClasses.syncStudent(offering, studentId, true);
     if (offering.lmsCourseId) {
       await Course.findByIdAndUpdate(offering.lmsCourseId, {
         $addToSet: { enrolledStudents: studentId },
@@ -1019,6 +1032,7 @@ async function dropEnrollment(req, res, next) {
     item.status = 'Dropped';
     await item.save();
     const offering = await CourseOffering.findById(item.offeringId);
+    if (offering) await mergedClasses.syncStudent(offering, item.studentId, false);
     if (offering?.lmsCourseId) {
       await Course.findByIdAndUpdate(offering.lmsCourseId, {
         $pull: { enrolledStudents: item.studentId },

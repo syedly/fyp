@@ -167,7 +167,42 @@ export function MaterialsPanel({ courseId, isOwner }) {
 
 const EMPTY_ASSIGNMENT = { title: '', description: '', dueAt: '', totalMarks: 10, allowLate: false };
 
-function AssignmentForm({ courseId, initial, onDone, onCancel }) {
+/** Combined class: send work to everyone or only to chosen programs/sections (empty = everyone). */
+export function TargetPicker({ groups, value, onChange }) {
+  const all = value.length === 0;
+  const toggle = (id) => {
+    const next = value.includes(id) ? value.filter((x) => x !== id) : [...value, id];
+    onChange(next.length === groups.length ? [] : next);
+  };
+  return (
+    <fieldset className="text-sm">
+      <legend className="font-medium">Who gets this</legend>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1">
+        <label className="flex items-center gap-2"><input type="radio" checked={all} onChange={() => onChange([])} /> All students</label>
+        <label className="flex items-center gap-2"><input type="radio" checked={!all} onChange={() => onChange(all ? [String(groups[0]?.offeringId)] : value)} /> Selected programs/sections</label>
+      </div>
+      {!all && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2">
+          {groups.map((g) => (
+            <label key={g.offeringId} className="flex items-center gap-2">
+              <input type="checkbox" checked={value.includes(String(g.offeringId))} onChange={() => toggle(String(g.offeringId))} />
+              {g.label}{g.students != null && <span className="text-gray-400">({g.students})</span>}
+            </label>
+          ))}
+        </div>
+      )}
+    </fieldset>
+  );
+}
+
+const targetText = (a, groups) => {
+  if (!groups || !a.targetOfferingIds?.length) return '';
+  const names = groups.filter((g) => a.targetOfferingIds.some((id) => String(id) === String(g.offeringId))).map((g) => g.label);
+  return names.length ? `for ${names.join(', ')}` : '';
+};
+
+function AssignmentForm({ courseId, initial, combined, onDone, onCancel }) {
+  const [targets, setTargets] = useState(() => (initial?.targetOfferingIds || []).map(String));
   const [form, setForm] = useState(initial
     ? { title: initial.title, description: initial.description || '', dueAt: toLocalInput(initial.dueAt), totalMarks: initial.totalMarks, allowLate: !!initial.allowLate }
     : EMPTY_ASSIGNMENT);
@@ -187,6 +222,7 @@ function AssignmentForm({ courseId, initial, onDone, onCancel }) {
       fd.append('totalMarks', String(form.totalMarks));
       fd.append('allowLate', form.allowLate ? 'true' : 'false');
       if (file) fd.append('file', file);
+      if (combined) fd.append('targetOfferingIds', JSON.stringify(targets));
       if (initial) await apiJSON(`/assignments/${initial._id}`, { method: 'PATCH', body: fd });
       else await apiJSON(`/courses/${courseId}/assignments`, { method: 'POST', body: fd });
       onDone();
@@ -214,6 +250,7 @@ function AssignmentForm({ courseId, initial, onDone, onCancel }) {
           Accept late work (flagged late)
         </label>
       </div>
+      {combined?.groups?.length > 1 && <TargetPicker groups={combined.groups} value={targets} onChange={setTargets} />}
       <label className="text-sm block">{initial?.attachment ? 'Replace brief file (optional)' : 'Brief file (optional)'}
         <input type="file" accept={ACCEPT} className="block mt-1 text-sm" onChange={(e) => pickFile(e, setFile, setMsg)} />
       </label>
@@ -226,7 +263,8 @@ function AssignmentForm({ courseId, initial, onDone, onCancel }) {
 }
 
 function GradingView({ assignment, onClose, onChanged }) {
-  const { data, loading, error, reload } = useData(`/assignments/${assignment._id}/submissions`);
+  const [group, setGroup] = useState('');
+  const { data, loading, error, reload } = useData(`/assignments/${assignment._id}/submissions${group ? `?offeringId=${group}` : ''}`);
   const [drafts, setDrafts] = useState({});
   const [msg, setMsg] = useState('');
 
@@ -248,6 +286,14 @@ function GradingView({ assignment, onClose, onChanged }) {
         <button type="button" className="text-gray-500 hover:text-gray-800" onClick={onClose} aria-label="Close"><X className="w-5 h-5" /></button>
       </div>
       <ErrorState message={msg} />
+      {data?.combined && (
+        <label className="text-sm flex items-center gap-2 mb-3">Program / section
+          <select className="feham-field !w-auto" value={group} onChange={(e) => setGroup(e.target.value)}>
+            <option value="">All</option>
+            {data.combined.groups.map((g) => <option key={g.offeringId} value={g.offeringId}>{g.label}</option>)}
+          </select>
+        </label>
+      )}
       {loading && <LoadingState text="Loading submissions…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
       {data && (
@@ -257,7 +303,7 @@ function GradingView({ assignment, onClose, onChanged }) {
             <tbody>
               {data.rows.map(({ student, submission: s, leftCourse }) => (
                 <tr key={student._id} className="border-b align-top">
-                  <td className="py-2 pr-3">{student.name}<div className="text-xs text-gray-400">{student.email}{leftCourse ? ' · left course' : ''}</div></td>
+                  <td className="py-2 pr-3">{student.name}<div className="text-xs text-gray-400">{student.email}{leftCourse ? ' · left course' : ''}</div>{(student.program || student.section) && <div className="text-xs font-semibold text-teal-700">{[student.program, student.section].filter(Boolean).join(' · ')}</div>}</td>
                   <td className="pr-3">
                     {!s && <span className="text-gray-400">Not submitted</span>}
                     {s?.text && <p className="whitespace-pre-wrap max-w-xs">{s.text}</p>}
@@ -323,13 +369,14 @@ export function AssignmentsPanel({ courseId, isOwner }) {
   return (
     <Section
       title="Assignments"
-      action={isOwner && mode !== 'new' && (
+      action={isOwner && mode !== 'new' && !data?.combined?.archived && (
         <button type="button" className="feham-btn text-sm px-3 py-2" onClick={() => setMode('new')}><Plus className="w-4 h-4" /> New assignment</button>
       )}
     >
       <ErrorState message={msg} />
-      {mode === 'new' && <AssignmentForm courseId={courseId} onDone={() => { setMode(null); reload(); }} onCancel={() => setMode(null)} />}
-      {mode?.edit && <AssignmentForm courseId={courseId} initial={mode.edit} onDone={() => { setMode(null); reload(); }} onCancel={() => setMode(null)} />}
+      {data?.combined && <p className="text-sm mb-3"><span className="mrg-badge">Combined class · {data.combined.code}</span>{data.combined.archived && <span className="text-amber-700 ml-2">Unmerged — kept for records; new work goes in each course.</span>}</p>}
+      {mode === 'new' && <AssignmentForm courseId={courseId} combined={data?.combined} onDone={() => { setMode(null); reload(); }} onCancel={() => setMode(null)} />}
+      {mode?.edit && <AssignmentForm courseId={courseId} combined={data?.combined} initial={mode.edit} onDone={() => { setMode(null); reload(); }} onCancel={() => setMode(null)} />}
       {mode?.grade && <GradingView assignment={mode.grade} onClose={() => setMode(null)} onChanged={reload} />}
       {loading && <LoadingState text="Loading assignments…" />}
       {error && <ErrorState message={error} onRetry={reload} />}
@@ -347,6 +394,7 @@ export function AssignmentsPanel({ courseId, isOwner }) {
                   <p className="font-medium text-gray-800">{a.title}</p>
                   <p className="text-xs text-gray-500 mt-1">
                     Due {formatDate(a.dueAt)} · {a.totalMarks} marks · {a.allowLate ? 'late work accepted' : 'no late work'}
+                    {isOwner && data?.combined && <span className="ml-1 font-semibold text-teal-700">· {targetText(a, data.combined.groups) || 'for all students'}</span>}
                     {overdue && <span className="ml-1 font-semibold text-red-600">· closed</span>}
                   </p>
                   {a.description && <p className="text-sm text-gray-700 mt-2 whitespace-pre-wrap">{a.description}</p>}

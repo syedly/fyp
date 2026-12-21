@@ -18,6 +18,8 @@ const courseOfferingSchema = new Schema(
     onlineClassUrl: { type: String, trim: true, maxlength: 2000, default: '' },
     /** Linked LMS teaching Course (for lectures/quizzes/attendance). */
     lmsCourseId: { type: Schema.Types.ObjectId, ref: 'Course', default: null },
+    /** Cross-listed class this offering is taught in, while that merge is Active (records stay on this offering). */
+    mergedClassId: { type: Schema.Types.ObjectId, ref: 'MergedClass', default: null, index: true },
     status: { type: String, enum: ['Planned', 'Active', 'Completed', 'Cancelled', 'Archived'], default: 'Planned', index: true },
   },
   { timestamps: true },

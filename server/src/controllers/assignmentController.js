@@ -4,12 +4,15 @@
  * - Enrolled students list assignments, submit (text and/or a file) and see only their own submission.
  * - Late work: rejected with 400 DEADLINE_PASSED unless the assignment allows it; accepted late work is flagged.
  * - A student may resubmit until the work is graded.
+ * - Merged class (combined course): an assignment can go to every student or only to chosen programs/sections
+ *   (targetOfferingIds = original offerings); each submission records the student's own offering.
  */
 const mongoose = require('mongoose');
 const Assignment = require('../models/Assignment');
 const Submission = require('../models/Submission');
 const Course = require('../models/Course');
 const { courseAccess } = require('../services/quizAccess');
+const merged = require('../services/mergedClasses');
 const { saveUpload, removeStored, sendStoredFile, fileInfo } = require('../services/fileStorage');
 
 const notFound = (res, what = 'Assignment') => res.status(404).json({ error: `${what} not found` });
@@ -28,31 +31,65 @@ function publicSubmission(s) {
 async function loadAssignment(id, userId, select = '') {
   const assignment = await Assignment.findById(id).select(select);
   if (!assignment) return { assignment: null };
-  const access = await courseAccess(assignment.courseId, userId);
+  const access = await courseAccess(assignment.courseId, userId, 'mergedClassId archivedAt');
+  // In a combined course a student only reaches work meant for their own program/section.
+  if (access.isEnrolled && !access.isOwner && access.course?.mergedClassId) {
+    const ctx = await merged.combinedContext(access.course);
+    access.myOfferingId = ctx?.offeringOf(userId) || null;
+    if (!merged.isTargeted(assignment, access.myOfferingId)) access.isEnrolled = false;
+  }
   return { assignment, ...access };
+}
+
+/** The student's offering whose LMS course this is (for an ordinary course), or null. */
+async function ownOffering(courseId, studentId) {
+  const CourseOffering = require('../models/CourseOffering');
+  const CourseEnrollment = require('../models/CourseEnrollment');
+  const ids = await CourseOffering.find({ lmsCourseId: courseId }).distinct('_id');
+  if (!ids.length) return null;
+  const e = await CourseEnrollment.findOne({ studentId, offeringId: mongoose.trusted({ $in: ids }), status: mongoose.trusted({ $in: ['Enrolled', 'Completed'] }) }).select('offeringId').lean();
+  return e?.offeringId || null;
+}
+
+/** Replies with a MergeError (bad target list); returns true when it did. */
+function targetError(res, err) {
+  if (!(err instanceof merged.MergeError)) return false;
+  res.status(err.status).json({ error: err.message, code: err.code });
+  return true;
 }
 
 async function createAssignment(req, res, next) {
   try {
-    const course = await Course.findById(req.params.courseId).select('teacherId');
+    const course = await Course.findById(req.params.courseId).select('teacherId mergedClassId archivedAt');
     if (!course) return notFound(res, 'Course');
     if (course.teacherId.toString() !== req.user.sub) return forbidden(res, 'Not your course');
+    if (course.archivedAt) return res.status(409).json({ error: 'This combined class was unmerged; its course is kept for records only', code: 'COURSE_ARCHIVED' });
     const { title, description, dueAt, totalMarks, allowLate } = req.body;
+    const targets = await merged.parseTargets(course, req.body.targetOfferingIds);
     const attachment = await saveUpload('assignments', req.file);
     const assignment = await Assignment.create({
       courseId: course._id, title, description, dueAt, totalMarks, allowLate: allowLate === true, attachment: attachment || undefined, createdBy: req.user.sub,
+      targetOfferingIds: targets || [],
     });
     res.status(201).json({ assignment: publicAssignment(await Assignment.findById(assignment._id)) });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (targetError(res, err)) return;
+    next(err);
+  }
 }
 
 // Owner: every assignment with submission counts. Enrolled student: every assignment with their own status.
 async function listAssignments(req, res, next) {
   try {
-    const { course, isOwner, isEnrolled } = await courseAccess(req.params.courseId, req.user.sub);
+    const { course, isOwner, isEnrolled } = await courseAccess(req.params.courseId, req.user.sub, 'mergedClassId archivedAt');
     if (!course) return notFound(res, 'Course');
     if (!isOwner && !isEnrolled) return forbidden(res);
-    const assignments = await Assignment.find({ courseId: course._id }).sort({ dueAt: 1 }).lean();
+    let assignments = await Assignment.find({ courseId: course._id }).sort({ dueAt: 1 }).lean();
+    const ctx = course.mergedClassId ? await merged.combinedContext(course) : null;
+    if (ctx && !isOwner) {
+      const mine = ctx.offeringOf(req.user.sub);
+      assignments = assignments.filter((a) => merged.isTargeted(a, mine));
+    }
     const ids = assignments.map((a) => a._id);
     if (isOwner) {
       const counts = await Submission.aggregate([
@@ -63,6 +100,10 @@ async function listAssignments(req, res, next) {
       return res.json({
         isOwner: true,
         enrolledCount: course.enrolledStudents.length,
+        combined: ctx ? {
+          _id: ctx.mergedClass._id, code: ctx.mergedClass.mergedClassCode, archived: !!course.archivedAt,
+          groups: (await merged.loadOfferings(ctx.members)).map((l) => ({ offeringId: l.card._id, label: `${l.card.program?.code || ''} ${l.card.label}`.trim(), students: l.card.students })),
+        } : null,
         assignments: assignments.map((a) => {
           const c = byId[String(a._id)] || {};
           return publicAssignment(a, { submitted: c.submitted || 0, graded: c.graded || 0, late: c.late || 0, pendingGrading: (c.submitted || 0) - (c.graded || 0) });
@@ -91,6 +132,8 @@ async function updateAssignment(req, res, next) {
     if (!assignment) return notFound(res);
     if (!course || !isOwner) return forbidden(res, 'Not your course');
     for (const f of ['title', 'description', 'dueAt', 'totalMarks']) if (req.body[f] !== undefined) assignment[f] = req.body[f];
+    const targets = await merged.parseTargets(course, req.body.targetOfferingIds);
+    if (targets !== undefined) assignment.targetOfferingIds = targets;
     if (req.body.allowLate !== undefined) assignment.allowLate = req.body.allowLate === true;
     if (req.file) {
       const old = assignment.attachment?.toObject?.();
@@ -101,7 +144,10 @@ async function updateAssignment(req, res, next) {
     if (graded) return res.status(400).json({ error: 'Some work is already graded above the new total marks', code: 'VALIDATION_ERROR' });
     await assignment.save();
     res.json({ assignment: publicAssignment(await Assignment.findById(assignment._id)) });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (targetError(res, err)) return;
+    next(err);
+  }
 }
 
 async function deleteAssignment(req, res, next) {
@@ -130,9 +176,9 @@ async function downloadAttachment(req, res, next) {
 // Student submits (or resubmits before grading). multipart/form-data: text and/or file.
 async function submitAssignment(req, res, next) {
   try {
-    const { assignment, course, isEnrolled } = await loadAssignment(req.params.id, req.user.sub);
+    const { assignment, course, isEnrolled, myOfferingId } = await loadAssignment(req.params.id, req.user.sub);
     if (!assignment) return notFound(res);
-    if (!course || !isEnrolled) return forbidden(res, 'You are not enrolled in this course');
+    if (!course || !isEnrolled) return forbidden(res, course?.mergedClassId ? 'This assignment is not for your program/section' : 'You are not enrolled in this course');
     const text = (req.body.text || '').trim();
     if (!text && !req.file) return res.status(400).json({ error: 'Add a file or some text to submit', code: 'VALIDATION_ERROR' });
 
@@ -151,11 +197,13 @@ async function submitAssignment(req, res, next) {
       if (file) existing.file = file;
       existing.submittedAt = now;
       existing.isLate = isLate;
+      if (myOfferingId) existing.offeringId = myOfferingId;
       submission = await existing.save();
       if (file) await removeStored('submissions', oldFile);
     } else {
       submission = await Submission.create({
         assignmentId: assignment._id, courseId: assignment.courseId, studentId: req.user.sub, text, file: file || undefined, submittedAt: now, isLate,
+        offeringId: myOfferingId || await ownOffering(assignment.courseId, req.user.sub),
       });
     }
     res.status(existing ? 200 : 201).json({ submission: publicSubmission(await Submission.findById(submission._id)), resubmitted: !!existing });
@@ -172,19 +220,32 @@ async function listSubmissions(req, res, next) {
     if (!assignment) return notFound(res);
     if (!course || !isOwner) return forbidden(res, 'Not your course');
     const [full, subs] = await Promise.all([
-      Course.findById(course._id).select('enrolledStudents').populate('enrolledStudents', 'name email').lean(),
+      Course.findById(course._id).select('enrolledStudents mergedClassId').populate('enrolledStudents', 'name email').lean(),
       Submission.find({ assignmentId: assignment._id }).populate('studentId', 'name email').lean(),
     ]);
     const byStudent = Object.fromEntries(subs.map((s) => [String(s.studentId?._id), s]));
-    const rows = (full.enrolledStudents || []).map((st) => {
+    // Combined course: each student with their own program/section; only the students the work is meant for.
+    const ctx = full.mergedClassId ? await merged.combinedContext(full) : null;
+    const info = ctx ? new Map((await merged.rosterOf([...ctx.members, ...(ctx.mergedClass.formerOfferingIds || [])])).map((r) => [String(r._id), r])) : null;
+    const tag = (id) => {
+      const r = info?.get(String(id));
+      return r ? { offeringId: r.offeringId, program: r.program?.code || '', section: r.section?.name || '' } : {};
+    };
+    let students = full.enrolledStudents || [];
+    if (ctx) students = students.filter((st) => merged.isTargeted(assignment, ctx.offeringOf(st._id)) || byStudent[String(st._id)]);
+    if (ctx && req.query.offeringId) students = students.filter((st) => String(ctx.offeringOf(st._id)) === String(req.query.offeringId));
+    const rows = students.map((st) => {
       const s = byStudent[String(st._id)];
-      return { student: { _id: st._id, name: st.name, email: st.email }, submission: s ? publicSubmission({ ...s, studentId: st._id }) : null };
+      return { student: { _id: st._id, name: st.name, email: st.email, ...tag(st._id) }, submission: s ? publicSubmission({ ...s, studentId: st._id }) : null };
     });
     // Work from students who have since left the course is still shown.
-    for (const s of subs) if (!rows.some((r) => String(r.student._id) === String(s.studentId?._id))) {
+    for (const s of subs) if (!req.query.offeringId && !rows.some((r) => String(r.student._id) === String(s.studentId?._id))) {
       rows.push({ student: { _id: s.studentId?._id, name: s.studentId?.name || 'Former student', email: s.studentId?.email }, submission: publicSubmission({ ...s, studentId: s.studentId?._id }), leftCourse: true });
     }
-    res.json({ assignment: publicAssignment(assignment), rows });
+    res.json({
+      assignment: publicAssignment(assignment), rows,
+      combined: ctx ? { _id: ctx.mergedClass._id, code: ctx.mergedClass.mergedClassCode, groups: (await merged.loadOfferings(ctx.members)).map((l) => ({ offeringId: l.card._id, label: `${l.card.program?.code || ''} ${l.card.label}`.trim() })) } : null,
+    });
   } catch (err) { next(err); }
 }
 
@@ -228,8 +289,11 @@ async function downloadSubmission(req, res, next) {
 // Student: all of their assignments across enrolled courses (for the portal / dashboard).
 async function myAssignments(req, res, next) {
   try {
-    const courses = await Course.find({ enrolledStudents: req.user.sub }).select('title').lean();
-    const assignments = await Assignment.find({ courseId: mongoose.trusted({ $in: courses.map((c) => c._id) }) }).sort({ dueAt: 1 }).lean();
+    const courses = await Course.find({ enrolledStudents: req.user.sub }).select('title mergedClassId').lean();
+    let assignments = await Assignment.find({ courseId: mongoose.trusted({ $in: courses.map((c) => c._id) }) }).sort({ dueAt: 1 }).lean();
+    const mineIn = new Map();
+    for (const c of courses.filter((x) => x.mergedClassId)) mineIn.set(String(c._id), (await merged.combinedContext(c))?.offeringOf(req.user.sub) || null);
+    assignments = assignments.filter((a) => !mineIn.has(String(a.courseId)) || merged.isTargeted(a, mineIn.get(String(a.courseId))));
     const subs = await Submission.find({ studentId: req.user.sub, assignmentId: mongoose.trusted({ $in: assignments.map((a) => a._id) }) }).lean();
     const subById = Object.fromEntries(subs.map((s) => [String(s.assignmentId), publicSubmission(s)]));
     const titles = Object.fromEntries(courses.map((c) => [String(c._id), c.title]));

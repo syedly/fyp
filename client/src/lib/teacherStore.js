@@ -101,13 +101,3 @@ function normalizeLeave(l) {
     createdAt: l.createdAt,
   };
 }
-
-/* Legacy sync helpers kept so old imports don't crash during HMR; prefer async API above. */
-export function getTimetable() {
-  return [];
-}
-export function saveTimetable() {}
-export function getLeaves() {
-  return [];
-}
-export function saveLeaves() {}

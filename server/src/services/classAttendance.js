@@ -18,6 +18,7 @@ const CourseEnrollment = require('../models/CourseEnrollment');
 const Application = require('../models/Application');
 const Attendance = require('../models/Attendance');
 const Semester = require('../models/Semester');
+const MergedClass = require('../models/MergedClass');
 const { getSettings } = require('./settings');
 const { dayDate, isoDay, closedDay, DAY_MS } = require('./timetable');
 const { DAY_NAMES } = require('../constants/timetable');
@@ -106,9 +107,27 @@ async function rosterOf(offeringId) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * Offering whose ClassSchedule a class meets on: its own, or for a member of an active merged class the class's
+ * host offering (a merged class has one shared timetable entry). Map offeringId -> schedule-owner offeringId.
+ */
+async function scheduleOwners(offerings) {
+  const out = new Map(offerings.map((o) => [String(o._id), String(o._id)]));
+  const mergedIds = [...new Set(offerings.filter((o) => o.mergedClassId).map((o) => String(o.mergedClassId._id || o.mergedClassId)))];
+  if (!mergedIds.length) return out;
+  const classes = await MergedClass.find({ _id: t({ $in: mergedIds }), status: 'Active' }).select('hostOfferingId').lean();
+  const hostOf = new Map(classes.map((m) => [String(m._id), String(m.hostOfferingId)]));
+  for (const o of offerings) {
+    const host = o.mergedClassId && hostOf.get(String(o.mergedClassId._id || o.mergedClassId));
+    if (host) out.set(String(o._id), host);
+  }
+  return out;
+}
+
 /** Is `date` a meeting of the offering's regular class? { schedule, semester } or { code, error }. */
 async function meetingOn(offering, date) {
-  const schedule = await ClassSchedule.findOne({ offeringId: offering._id, ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean();
+  const owner = (await scheduleOwners([offering])).get(String(offering._id));
+  const schedule = await ClassSchedule.findOne({ offeringId: owner, ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean();
   if (!schedule) return { code: 'NOT_SCHEDULED', error: 'This course has no regular class on the timetable yet' };
   const semester = offering.semesterId?.startDate ? offering.semesterId : await Semester.findById(offering.semesterId).lean();
   if (date.getUTCDay() !== schedule.day) return { code: 'NOT_A_CLASS_DAY', error: `This class meets on ${DAY_NAMES[schedule.day]}s`, schedule };
@@ -134,6 +153,33 @@ function meetingDates(schedule, semester, from, to) {
 /* ───────── Entries (for every report) ───────── */
 
 /**
+ * LMS courses whose code check-ins count for these offerings: Map courseId -> [offeringIds]. Each offering's own
+ * course, plus the combined course of every merged class (active or dissolved) the offering was taught in.
+ */
+async function lmsTargets(offeringIds) {
+  const ids = [...new Set(offeringIds.map(String))];
+  const out = new Map();
+  const add = (courseId, offeringId) => {
+    if (!courseId) return;
+    const k = String(courseId);
+    if (!out.has(k)) out.set(k, []);
+    if (!out.get(k).includes(String(offeringId))) out.get(k).push(String(offeringId));
+  };
+  if (!ids.length) return out;
+  const [own, classes] = await Promise.all([
+    CourseOffering.find({ _id: t({ $in: ids }), lmsCourseId: t({ $ne: null }) }).select('lmsCourseId').lean(),
+    MergedClass.find({ $or: [{ courseOfferingIds: t({ $in: ids }) }, { formerOfferingIds: t({ $in: ids }) }], lmsCourseId: t({ $ne: null }) })
+      .select('courseOfferingIds formerOfferingIds lmsCourseId').lean(),
+  ]);
+  for (const o of own) add(o.lmsCourseId, o._id);
+  const wanted = new Set(ids);
+  for (const m of classes) {
+    for (const o of [...m.courseOfferingIds, ...(m.formerOfferingIds || [])]) if (wanted.has(String(o))) add(m.lmsCourseId, o);
+  }
+  return out;
+}
+
+/**
  * Attendance entries of offerings: { offeringId, studentId, date, kind: regular|makeup|checkin, status }.
  * Options: studentIds (only these students), from / to (UTC-midnight dates, inclusive).
  */
@@ -149,7 +195,7 @@ async function entriesFor(offeringIds, { studentIds = null, from = null, to = nu
   const [sheets, makeups, linked] = await Promise.all([
     ClassAttendance.find({ offeringId: t({ $in: ids }), status: 'Submitted', ...dateQ }).select('offeringId date records.studentId records.status').lean(),
     MakeupSession.find({ offeringId: t({ $in: ids }), status: t({ $ne: 'Cancelled' }), attendanceTakenAt: t({ $ne: null }), ...dateQ }).select('offeringId date attendance').lean(),
-    CourseOffering.find({ _id: t({ $in: ids }), lmsCourseId: t({ $ne: null }) }).select('lmsCourseId').lean(),
+    lmsTargets(ids),
   ]);
   const out = [];
   for (const s of sheets) {
@@ -158,9 +204,8 @@ async function entriesFor(offeringIds, { studentIds = null, from = null, to = nu
   for (const m of makeups) {
     for (const r of m.attendance || []) if (keep(r.studentId)) out.push({ offeringId: String(m.offeringId), studentId: String(r.studentId), date: m.date, kind: 'makeup', status: r.status });
   }
-  if (linked.length) {
-    const offeringOfCourse = new Map(linked.map((o) => [String(o.lmsCourseId), String(o._id)]));
-    const lmsQ = { courseId: t({ $in: [...offeringOfCourse.keys()] }) };
+  if (linked.size) {
+    const lmsQ = { courseId: t({ $in: [...linked.keys()] }) };
     if (from || to) {
       const r = {};
       if (from) r.$gte = from;
@@ -168,10 +213,9 @@ async function entriesFor(offeringIds, { studentIds = null, from = null, to = nu
       lmsQ.sessionOpenedAt = t(r);
     }
     const registered = new Set(sheets.map((s) => `${s.offeringId}|${isoDay(s.date)}`));
-    const sessions = (await Attendance.find(lmsQ).select('courseId sessionOpenedAt presentStudents.studentId').lean())
-      .filter((s) => !registered.has(`${offeringOfCourse.get(String(s.courseId))}|${isoDay(s.sessionOpenedAt)}`));
+    const sessions = await Attendance.find(lmsQ).select('courseId sessionOpenedAt presentStudents.studentId').lean();
     if (sessions.length) {
-      const offs = [...new Set(sessions.map((s) => offeringOfCourse.get(String(s.courseId))))];
+      const offs = [...new Set(sessions.flatMap((s) => linked.get(String(s.courseId)) || []))];
       const enr = await CourseEnrollment.find({ offeringId: t({ $in: offs }), status: t({ $in: ['Enrolled', 'Completed'] }) }).select('offeringId studentId').lean();
       const studentsOf = new Map();
       for (const e of enr) {
@@ -183,12 +227,15 @@ async function entriesFor(offeringIds, { studentIds = null, from = null, to = nu
       const allStudents = [...new Set(enr.map((e) => String(e.studentId)))].filter(keep);
       const leaveOn = leaveIndex(await approvedLeaves(allStudents, from, to));
       for (const s of sessions) {
-        const offeringId = offeringOfCourse.get(String(s.courseId));
         const date = dayDate(s.sessionOpenedAt);
         const present = new Set(s.presentStudents.map((p) => String(p.studentId)));
-        for (const sid of studentsOf.get(offeringId) || []) {
-          const status = present.has(sid) ? 'Present' : leaveOn(sid, date) ? 'Approved Leave' : 'Absent';
-          out.push({ offeringId, studentId: sid, date, kind: 'checkin', status });
+        // A combined (merged class) course's check-in counts for each student against their own offering.
+        for (const offeringId of linked.get(String(s.courseId)) || []) {
+          if (registered.has(`${offeringId}|${isoDay(date)}`)) continue;
+          for (const sid of studentsOf.get(offeringId) || []) {
+            const status = present.has(sid) ? 'Present' : leaveOn(sid, date) ? 'Approved Leave' : 'Absent';
+            out.push({ offeringId, studentId: sid, date, kind: 'checkin', status });
+          }
         }
       }
     }
@@ -233,9 +280,11 @@ async function applyApprovedLeave(app) {
   const offeringIds = await CourseEnrollment.distinct('offeringId', { studentId: app.studentId, status: 'Enrolled' });
   if (!offeringIds.length) return { classes: 0, makeups: 0, teacherIds: [], courses: [] };
   const offerings = await CourseOffering.find({ _id: t({ $in: offeringIds }), status: t({ $in: LIVE_OFFERING }) })
-    .select('teacherId semesterId catalogCourseId').populate('semesterId').populate('catalogCourseId', 'code title').lean();
-  const schedules = await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }), ...ClassSchedule.visible() }).lean();
-  const scheduleOf = new Map(schedules.map((s) => [String(s.offeringId), s]));
+    .select('teacherId semesterId catalogCourseId mergedClassId').populate('semesterId').populate('catalogCourseId', 'code title').lean();
+  const owners = await scheduleOwners(offerings);
+  const schedules = await ClassSchedule.find({ offeringId: t({ $in: [...new Set(owners.values())] }), ...ClassSchedule.visible() }).lean();
+  const byOwner = new Map(schedules.map((s) => [String(s.offeringId), s]));
+  const scheduleOf = new Map(offerings.map((o) => [String(o._id), byOwner.get(owners.get(String(o._id)))]).filter(([, s]) => s));
   const teachers = new Set();
   const courses = new Set();
   let classes = 0;
@@ -271,6 +320,6 @@ module.exports = {
   ATTENDANCE_LIVE_OFFERING: LIVE_OFFERING,
   policy, policyOf, emptyCounts, addStatus, ratioOf, percentOf, withPercent, summarize,
   approvedLeaves, leaveIndex, leaveInfo,
-  rosterOf, meetingOn, meetingDates, entriesFor,
+  rosterOf, meetingOn, meetingDates, entriesFor, scheduleOwners, lmsTargets,
   markLeaveOnSheet, applyApprovedLeave,
 };

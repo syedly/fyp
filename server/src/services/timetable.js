@@ -5,6 +5,8 @@
  * { kind, id, offeringId, teacherId, sectionIds, roomId, day, date, startMin, endMin, label }.
  * A new class is free only when, for every overlapping booking, it shares neither the teacher, nor a class section,
  * nor an enrolled student, nor the classroom; and the room seats the class.
+ * A merged (cross-listed) class has one timetable entry on its host offering; its bookings carry every section and
+ * teacher of the class, and its context counts every member offering's students.
  */
 const mongoose = require('mongoose');
 const ClassSchedule = require('../models/ClassSchedule');
@@ -14,6 +16,8 @@ const CourseEnrollment = require('../models/CourseEnrollment');
 const Classroom = require('../models/Classroom');
 const Semester = require('../models/Semester');
 const User = require('../models/User');
+const MergedClass = require('../models/MergedClass');
+const ClassSection = require('../models/ClassSection');
 const { SHIFTS, DAY_NAMES, clock, overlaps, makeupBlocks } = require('../constants/timetable');
 
 const t = mongoose.trusted;
@@ -29,7 +33,10 @@ function dayDate(v) {
 }
 const isoDay = (d) => new Date(d).toISOString().slice(0, 10);
 const todayUTC = () => dayDate(new Date());
-const sectionIdsOf = (o) => [...new Set([o?.sectionId, ...(o?.sectionIds || [])].filter(Boolean).map((s) => String(s._id || s)))];
+/** Active merged class populated on an offering (OFFERING_POP), else null. */
+const mergeOn = (o) => (o?.mergedClassId && o.mergedClassId.status === 'Active' ? o.mergedClassId : null);
+const sectionIdsOf = (o) => [...new Set([o?.sectionId, ...(o?.sectionIds || []), ...(mergeOn(o)?.sectionIds || [])].filter(Boolean).map((s) => String(s._id || s)))];
+const teacherIdsOf = (o) => [...new Set([o?.teacherId, ...(mergeOn(o)?.teacherIds || [])].filter(Boolean).map((s) => String(s._id || s)))];
 const timeText = (b) => `${b.date ? isoDay(b.date) : DAY_NAMES[b.day]} ${clock(b.startMin)}–${clock(b.endMin)}`;
 
 /** Holiday or exam-preparation day of a semester on this date (or null). */
@@ -64,17 +71,25 @@ async function offeringContext(offeringId) {
     .populate('programId', 'name code departmentId')
     .lean();
   if (!offering) return null;
-  const sections = [offering.sectionId, ...(offering.sectionIds || [])].filter((s) => s && s._id)
-    .filter((s, i, all) => all.findIndex((x) => String(x._id) === String(s._id)) === i);
+  let sections = [offering.sectionId, ...(offering.sectionIds || [])].filter((s) => s && s._id);
+  // A merged class is timetabled once (on its host offering) for every member offering.
+  const merged = offering.mergedClassId ? await MergedClass.findOne({ _id: offering.mergedClassId, status: 'Active' }).lean() : null;
+  const memberIds = merged ? merged.courseOfferingIds.map(String) : [String(offering._id)];
+  if (merged) sections = [...sections, ...(await ClassSection.find({ _id: t({ $in: merged.sectionIds }) }).select('name shift semesterNumber programId').lean())];
+  sections = sections.filter((s, i, all) => all.findIndex((x) => String(x._id) === String(s._id)) === i);
   const sectionIds = sections.map((s) => String(s._id));
   const [enrolled, inSections] = await Promise.all([
-    CourseEnrollment.countDocuments({ offeringId: offering._id, status: 'Enrolled' }),
+    CourseEnrollment.distinct('studentId', { offeringId: t({ $in: memberIds }), status: 'Enrolled' }).then((ids) => ids.length),
     sectionIds.length ? User.countDocuments({ role: 'Student', status: 'Active', sectionId: t({ $in: sectionIds }) }) : 0,
   ]);
   return {
     offering,
     sections,
     sectionIds,
+    merged,
+    memberIds,
+    hostOfferingId: merged ? String(merged.hostOfferingId) : String(offering._id),
+    teacherIds: [...new Set([offering.teacherId?._id, ...(merged?.teacherIds || [])].filter(Boolean).map(String))],
     teacherId: offering.teacherId ? String(offering.teacherId._id) : null,
     semester: offering.semesterId,
     shift: sections[0]?.shift || 'Regular',
@@ -87,8 +102,8 @@ async function offeringContext(offeringId) {
 function bookingFromRegular(s) {
   const o = s.offeringId;
   return {
-    kind: 'regular', id: String(s._id), offeringId: String(o._id), teacherId: o.teacherId ? String(o.teacherId._id || o.teacherId) : null,
-    sectionIds: sectionIdsOf(o), roomId: String(s.roomId?._id || s.roomId), room: s.roomId?.roomNumber || '', day: s.day, date: null,
+    kind: 'regular', id: String(s._id), offeringId: String(o._id), teacherId: o.teacherId ? String(o.teacherId._id || o.teacherId) : null, teacherIds: teacherIdsOf(o),
+    memberIds: (mergeOn(o)?.courseOfferingIds || []).map(String), sectionIds: sectionIdsOf(o), roomId: String(s.roomId?._id || s.roomId), room: s.roomId?.roomNumber || '', day: s.day, date: null,
     startMin: s.startMin, endMin: s.endMin, semesterId: String(s.semesterId), slotKey: s.slotKey,
     label: `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim(),
   };
@@ -96,13 +111,16 @@ function bookingFromRegular(s) {
 function bookingFromMakeup(m) {
   const o = m.offeringId;
   return {
-    kind: 'makeup', id: String(m._id), offeringId: String(o._id), teacherId: o.teacherId ? String(o.teacherId._id || o.teacherId) : null,
-    sectionIds: sectionIdsOf(o), roomId: String(m.roomId?._id || m.roomId), room: m.roomId?.roomNumber || '', day: new Date(m.date).getUTCDay(), date: m.date,
+    kind: 'makeup', id: String(m._id), offeringId: String(o._id), teacherId: o.teacherId ? String(o.teacherId._id || o.teacherId) : null, teacherIds: teacherIdsOf(o),
+    memberIds: (mergeOn(o)?.courseOfferingIds || []).map(String), sectionIds: sectionIdsOf(o), roomId: String(m.roomId?._id || m.roomId), room: m.roomId?.roomNumber || '', day: new Date(m.date).getUTCDay(), date: m.date,
     startMin: m.startMin, endMin: m.endMin, requestId: String(m.requestId), status: m.status,
     label: `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim(),
   };
 }
-const OFFERING_POP = { path: 'offeringId', select: 'teacherId sectionId sectionIds catalogCourseId status', populate: { path: 'catalogCourseId', select: 'code title' } };
+const OFFERING_POP = {
+  path: 'offeringId', select: 'teacherId sectionId sectionIds catalogCourseId status mergedClassId',
+  populate: [{ path: 'catalogCourseId', select: 'code title' }, { path: 'mergedClassId', select: 'status sectionIds teacherIds courseOfferingIds mergedClassCode label' }],
+};
 
 /** Regular classes of the given semesters (live offerings only). */
 async function regularBookings(semesterIds) {
@@ -147,15 +165,17 @@ async function studentsOf(ctx, offeringIds) {
  */
 async function conflictsFor(ctx, bookings, { startMin, endMin, roomId = null, ignore = () => false }) {
   const own = String(ctx.offering._id);
+  const members = ctx.memberIds || [own];
   const hits = bookings.filter((b) => !ignore(b) && overlaps(startMin, endMin, b.startMin, b.endMin));
-  const studentsFor = await studentsOf(ctx, [...new Set([own, ...hits.map((b) => b.offeringId)])]);
-  const mine = studentsFor(own);
+  const studentsFor = await studentsOf(ctx, [...new Set([...members, ...hits.map((b) => b.offeringId)])]);
+  const mine = new Set(members.flatMap((m) => [...studentsFor(m)]));
+  const teachers = ctx.teacherIds || (ctx.teacherId ? [ctx.teacherId] : []);
   const out = [];
   for (const b of hits) {
     const what = `${b.label} (${b.kind === 'makeup' ? 'makeup' : 'regular'}, ${timeText(b)}${b.room ? `, room ${b.room}` : ''})`;
-    if (ctx.teacherId && b.teacherId === ctx.teacherId) out.push({ type: 'teacher', message: `Teacher already teaches ${what}` });
+    if ((b.teacherIds || [b.teacherId]).some((x) => x && teachers.includes(x))) out.push({ type: 'teacher', message: `Teacher already teaches ${what}` });
     if (b.sectionIds.some((s) => ctx.sectionIds.includes(s))) out.push({ type: 'section', message: `Section already has ${what}` });
-    else if (b.offeringId !== own) {
+    else if (!members.includes(b.offeringId)) {
       const theirs = studentsFor(b.offeringId);
       const shared = [...mine].filter((s) => theirs.has(s)).length;
       if (shared) out.push({ type: 'students', message: `${shared} enrolled student(s) also attend ${what}` });
@@ -262,5 +282,5 @@ function recurrenceDates({ recurrence, startDate, count = 1, weekdays = [], date
 module.exports = {
   dayDate, isoDay, todayUTC, closedDay, weekOf, offeringContext, regularBookings, weeklyBookings, bookingsOn,
   conflictsFor, freeRooms, activeRooms, weeklyGrid, dateGrid, checkMakeup, dateProblems, recurrenceDates, sectionIdsOf, timeText,
-  bookingFromRegular, bookingFromMakeup, OFFERING_POP, LIVE_OFFERING, DAY_MS,
+  bookingFromRegular, bookingFromMakeup, OFFERING_POP, LIVE_OFFERING, DAY_MS, teacherIdsOf, mergeOn,
 };

@@ -5,6 +5,8 @@ import { apiJSON, friendlyError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { PageNav, ErrorState, LoadingState } from '../components/ui';
 import { useAiFeatures } from '../lib/aiStore';
+import { TargetPicker } from '../components/course/Coursework';
+import { fetchClass, groupLabel } from '../lib/mergedClassStore';
 
 const MAX_PDF_BYTES = 20 * 1024 * 1024;
 
@@ -59,6 +61,23 @@ export default function QuizCreate() {
 
   useEffect(() => () => clearInterval(timer.current), []);
 
+  // Combined class course: the quiz can go to every student or only to chosen programs/sections.
+  const [groups, setGroups] = useState(null);
+  const [targets, setTargets] = useState([]);
+  const chosenCourse = courses.find((c) => String(c._id) === String(courseId));
+  const mergedId = chosenCourse?.mergedClassId || null;
+  useEffect(() => {
+    setTargets([]);
+    setGroups(null);
+    if (!mergedId) return undefined;
+    let live = true;
+    fetchClass(mergedId)
+      .then((d) => { if (live) setGroups(d.item.offerings.map((o) => ({ offeringId: o._id, label: groupLabel(o), students: o.students }))); })
+      .catch(() => { if (live) setGroups(null); });
+    return () => { live = false; };
+  }, [mergedId]);
+  const targetJson = JSON.stringify(targets);
+
   function startBusy() {
     setBusy(true);
     setElapsed(0);
@@ -102,6 +121,7 @@ export default function QuizCreate() {
       body.append('difficulty', difficulty);
       body.append('numQuestions', String(n));
       if (isTeacher) body.append('courseId', courseId);
+      if (isTeacher && groups) body.append('targetOfferingIds', targetJson);
     } else {
       const fields = { prompt: { prompt }, url: { url }, youtube: { youtubeUrl } }[tab];
       body = JSON.stringify({
@@ -110,6 +130,7 @@ export default function QuizCreate() {
         difficulty,
         numQuestions: n,
         ...(isTeacher ? { courseId } : {}),
+        ...(isTeacher && groups ? { targetOfferingIds: targets } : {}),
       });
     }
 
@@ -146,6 +167,7 @@ export default function QuizCreate() {
         body: JSON.stringify({
           title,
           courseId,
+          ...(groups ? { targetOfferingIds: targets } : {}),
           questions: questions.map((q) => ({
             questionText: q.questionText.trim(),
             options: q.options.map((o) => o.trim()),
@@ -166,6 +188,7 @@ export default function QuizCreate() {
   const tabs = isTeacher ? [...aiTabs, { key: 'manual', label: 'Write manually', icon: PenLine }] : aiTabs;
 
   const courseSelect = isTeacher && (
+    <>
     <label className="block">
       <span className="feham-label">Course</span>
       {coursesLoading ? (
@@ -177,12 +200,14 @@ export default function QuizCreate() {
           <option value="">Choose a course…</option>
           {courses.map((c) => (
             <option key={c._id} value={c._id}>
-              {c.title}
+              {c.title}{c.archivedAt ? ' (unmerged — records only)' : ''}
             </option>
           ))}
         </select>
       )}
     </label>
+    {groups?.length > 1 && <TargetPicker groups={groups} value={targets} onChange={setTargets} />}
+    </>
   );
 
   return (

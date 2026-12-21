@@ -49,11 +49,13 @@ async function currentSemesters() {
 
 /** Adds/removes a student on an offering's LMS teaching course (lectures, quizzes, attendance). */
 async function lmsJoin(offering, studentId) {
+  await require('./mergedClasses').syncStudent(offering, studentId, true);
   if (!offering.lmsCourseId) return;
   await Course.updateOne({ _id: offering.lmsCourseId }, { $addToSet: { enrolledStudents: studentId } });
   await User.updateOne({ _id: studentId }, { $addToSet: { enrolledCourses: offering.lmsCourseId } });
 }
 async function lmsLeave(offering, studentId) {
+  await require('./mergedClasses').syncStudent(offering, studentId, false);
   if (!offering.lmsCourseId) return;
   await Course.updateOne({ _id: offering.lmsCourseId }, { $pull: { enrolledStudents: studentId } });
   await User.updateOne({ _id: studentId }, { $pull: { enrolledCourses: offering.lmsCourseId } });
@@ -162,6 +164,10 @@ async function syncOffering(offeringOrId, by = null) {
     }
   }
   // Everyone enrolled (manual rows too) belongs on the LMS course, e.g. after a teacher is allocated later.
+  if (offering.mergedClassId) {
+    const ids = await CourseEnrollment.find({ offeringId: offering._id, status: 'Enrolled' }).distinct('studentId');
+    for (const id of ids) await require('./mergedClasses').syncStudent(offering, id, true);
+  }
   if (offering.lmsCourseId) {
     const ids = await CourseEnrollment.find({ offeringId: offering._id, status: 'Enrolled' }).distinct('studentId');
     if (ids.length) {

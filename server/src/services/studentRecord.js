@@ -30,7 +30,10 @@ async function studentRecord(studentId) {
   const offerings = await CourseOffering.find({ _id: t({ $in: enr.map((e) => e.offeringId) }) })
     .populate('catalogCourseId', 'code title creditHours').populate('semesterId', 'name startDate').populate('programId', 'name code').lean();
   const ids = offerings.map((o) => o._id);
-  const lmsIds = offerings.map((o) => o.lmsCourseId).filter(Boolean);
+  // Each offering's own LMS course plus the combined course of any merged class it was taught in.
+  const targets = await ca.lmsTargets(ids);
+  const lmsIds = [...targets.keys()];
+  const coursesOf = (offeringId) => new Set([...targets].filter(([, offs]) => offs.includes(String(offeringId))).map(([c]) => c));
 
   const [entries, policy, exams, marks, results, quizzes, subs, transcript, program] = await Promise.all([
     ca.entriesFor(ids, { studentIds: [sid] }), ca.policy(),
@@ -38,7 +41,7 @@ async function studentRecord(studentId) {
     ExamMark.find({ studentId: sid }).select('examId marks absent').lean(),
     CourseResult.find({ studentId: sid }).select('offeringId percentage grade gradePoints passed').lean(),
     Quiz.find({ courseId: t({ $in: lmsIds }), mode: 'teacher-led' }).select('_id courseId').lean(),
-    Submission.find({ studentId: sid, status: 'Graded', courseId: t({ $in: lmsIds }) }).select('assignmentId courseId marks').lean(),
+    Submission.find({ studentId: sid, status: 'Graded', courseId: t({ $in: lmsIds }) }).select('assignmentId courseId marks offeringId').lean(),
     transcriptFor(sid),
     user.programId ? DegreeProgram.findById(user.programId).select('name code').lean() : null,
   ]);
@@ -59,9 +62,9 @@ async function studentRecord(studentId) {
     const myExams = exams.filter((e) => String(e.offeringId) === key);
     let got = 0; let total = 0;
     for (const e of myExams) { const m = markOf.get(String(e._id)); if (m) { got += m.absent ? 0 : (m.marks || 0); total += e.totalMarks; } }
-    const lms = o.lmsCourseId ? String(o.lmsCourseId) : null;
-    const quizScores = lms ? quizSubs.filter((q) => quizCourse.get(String(q.quizId)) === lms).map((q) => q.score) : [];
-    const asg = lms ? subs.filter((s) => String(s.courseId) === lms && totalOf.get(String(s.assignmentId))).map((s) => (s.marks / totalOf.get(String(s.assignmentId))) * 100) : [];
+    const lms = coursesOf(o._id);
+    const quizScores = quizSubs.filter((q) => lms.has(quizCourse.get(String(q.quizId)))).map((q) => q.score);
+    const asg = subs.filter((s) => lms.has(String(s.courseId)) && (!s.offeringId || String(s.offeringId) === key) && totalOf.get(String(s.assignmentId))).map((s) => (s.marks / totalOf.get(String(s.assignmentId))) * 100);
     const r = resultOf.get(key);
     return {
       offeringId: o._id, code: o.catalogCourseId?.code || '', subject: o.catalogCourseId?.title || 'Course', semester: o.semesterId?.name || '',
@@ -122,19 +125,19 @@ async function classPerformance(offeringId) {
   if (!o) return null;
   const roster = await ca.rosterOf(o._id);
   const ids = roster.map((s) => String(s._id));
-  const lms = o.lmsCourseId || null;
+  const lms = [...(await ca.lmsTargets([o._id])).keys()];
   const [entries, policy, exams, results, quizzes, assignments, enr] = await Promise.all([
     ca.entriesFor([o._id], { studentIds: ids }), ca.policy(),
     Exam.find({ offeringId: o._id, marksStatus: 'Published' }).select('_id totalMarks').lean(),
     CourseResult.find({ offeringId: o._id }).select('studentId percentage grade passed').lean(),
-    lms ? Quiz.find({ courseId: lms, mode: 'teacher-led' }).select('_id').lean() : [],
-    lms ? Assignment.find({ courseId: lms }).select('_id totalMarks').lean() : [],
+    lms.length ? Quiz.find({ courseId: t({ $in: lms }), mode: 'teacher-led' }).select('_id').lean() : [],
+    lms.length ? Assignment.find({ courseId: t({ $in: lms }) }).select('_id totalMarks').lean() : [],
     CourseEnrollment.find({ offeringId: o._id, status: t({ $in: ['Enrolled', 'Completed'] }) }).populate('sectionId', 'name').select('studentId sectionId').lean(),
   ]);
   const [marks, quizSubs, subs] = await Promise.all([
     ExamMark.find({ examId: t({ $in: exams.map((e) => e._id) }), studentId: t({ $in: ids }) }).select('examId studentId marks absent').lean(),
     QuizSubmission.find({ quizId: t({ $in: quizzes.map((q) => q._id) }), studentId: t({ $in: ids }) }).select('studentId score').lean(),
-    lms ? Submission.find({ courseId: lms, status: 'Graded', studentId: t({ $in: ids }) }).select('studentId assignmentId marks').lean() : [],
+    lms.length ? Submission.find({ courseId: t({ $in: lms }), status: 'Graded', studentId: t({ $in: ids }), offeringId: t({ $in: [o._id, null] }) }).select('studentId assignmentId marks').lean() : [],
   ]);
   const att = ca.summarize(entries, (e) => e.studentId);
   const totalOf = new Map(assignments.map((a) => [String(a._id), a.totalMarks]));

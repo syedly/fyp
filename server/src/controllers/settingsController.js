@@ -8,7 +8,7 @@ const PUBLIC_FIELDS = ['universityName', 'universityShortName', 'address', 'cont
 const EDITABLE_FIELDS = [
   'universityName', 'universityShortName', 'address', 'contactEmail', 'contactPhone', 'attendanceThreshold',
   'attendanceLateWeight', 'attendanceLeavePolicy', 'passwordPolicy', 'academicCalendar', 'libraryLoanDays', 'libraryFinePerDay', 'libraryMaxBooks', 'admissionsOpen',
-  'maxTeachingCreditHours', 'allowWorkloadOverride',
+  'maxTeachingCreditHours', 'allowWorkloadOverride', 'mergedWorkloadPolicy',
 ];
 
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));

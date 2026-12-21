@@ -21,6 +21,7 @@ const Semester = require('../models/Semester');
 const TimetableSlot = require('../models/TimetableSlot');
 const ClassSchedule = require('../models/ClassSchedule');
 const MakeupSession = require('../models/MakeupSession');
+const MergedClass = require('../models/MergedClass');
 const { clock } = require('../constants/timetable');
 const Exam = require('../models/Exam');
 const Assignment = require('../models/Assignment');
@@ -65,7 +66,11 @@ const OFFERING_POPULATE = [
   { path: 'semesterId', select: 'name' },
   { path: 'sectionId', select: 'name' },
   { path: 'sectionIds', select: 'name' },
+  { path: 'mergedClassId', select: 'mergedClassCode title label status lmsCourseId hostOfferingId courseOfferingIds teacherIds' },
 ];
+/** Active merged class populated on an offering, else null. */
+const mergeOf = (o) => (o?.mergedClassId?.status === 'Active' ? o.mergedClassId : null);
+const combinedTag = (o) => { const m = mergeOf(o); return m ? { _id: m._id, code: m.mergedClassCode, title: m.title, label: m.label } : null; };
 
 function examItem(e, offeringsById) {
   const o = offeringsById[String(e.offeringId)];
@@ -109,17 +114,24 @@ async function student(req, res, next) {
       TimetableSlot.find({ courseId: t({ $in: courseIds }) }).populate('teacherId', 'name').sort({ day: 1, time: 1 }).lean(),
       Exam.find({ offeringId: t({ $in: current.map((e) => e.offeringId) }), endsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
       Assignment.find({ courseId: t({ $in: courseIds }), dueAt: t({ $gte: now }) }).select('title dueAt courseId').sort({ dueAt: 1 }).limit(20).lean(),
-      ClassSchedule.find({ offeringId: t({ $in: currentIds }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean(),
+      ClassSchedule.find({ offeringId: t({ $in: [...currentIds, ...(await hostsFor(currentIds))] }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean(),
       MakeupSession.find({ offeringId: t({ $in: currentIds }), status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
     ]);
     const dept = department || (program?.departmentId ? await Department.findById(program.departmentId).select('name code').lean() : null);
     const offeringsById = Object.fromEntries(offerings.map((o) => [String(o._id), o]));
+    // A merged class's shared slot sits on its host offering; show it as the student's own course.
+    for (const o of offerings) {
+      const m = mergeOf(o);
+      if (m && !offeringsById[String(m.hostOfferingId)]) offeringsById[String(m.hostOfferingId)] = o;
+    }
+    // While a class is merged, its lectures, materials, assignments and quizzes are in the combined course.
+    const courseOf = (o) => mergeOf(o)?.lmsCourseId || o.lmsCourseId || null;
 
     // Courses: academic offerings first, then any LMS course the student joined directly.
-    const lmsOfOffering = new Set(offerings.map((o) => String(o.lmsCourseId || '')));
+    const lmsOfOffering = new Set(offerings.flatMap((o) => [String(o.lmsCourseId || ''), String(mergeOf(o)?.lmsCourseId || '')]));
     const courses = current.map((e) => offeringsById[String(e.offeringId)]).filter(Boolean).map((o) => ({
       offeringId: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '', creditHours: o.catalogCourseId?.creditHours ?? null,
-      teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null, courseId: o.lmsCourseId || null,
+      teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null, courseId: courseOf(o), combined: combinedTag(o),
       onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '', semester: o.semesterId?.name || '', sections: sectionNames(o),
     }));
     lmsCourses.filter((c) => !lmsOfOffering.has(String(c._id))).forEach((c) => courses.push({
@@ -134,7 +146,7 @@ async function student(req, res, next) {
     const perOffering = classAtt.summarize(entries, (e) => e.offeringId);
     const attendance = current.map((e) => offeringsById[String(e.offeringId)]).filter(Boolean).map((o) => {
       const c = perOffering.get(String(o._id)) || classAtt.emptyCounts();
-      return { courseId: o.lmsCourseId || null, offeringId: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || 'Course', ...classAtt.withPercent(c, policy), makeupHeld: entries.filter((x) => x.kind === 'makeup' && x.offeringId === String(o._id)).length };
+      return { courseId: courseOf(o), offeringId: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || 'Course', ...classAtt.withPercent(c, policy), makeupHeld: entries.filter((x) => x.kind === 'makeup' && x.offeringId === String(o._id)).length };
     });
     lmsCourses.filter((c) => !lmsOfOffering.has(String(c._id))).forEach((c) => attendance.push({ courseId: c._id, title: c.title, ...row(counts[String(c._id)], sid, limit) }));
     const overallCounts = entries.reduce((c, e) => classAtt.addStatus(c, e.status), classAtt.emptyCounts());
@@ -184,6 +196,39 @@ async function student(req, res, next) {
 
 /* ───────── Teacher ───────── */
 
+/** Host offerings of the active merged classes these offerings belong to (their shared timetable slot). */
+async function hostsFor(offeringIds) {
+  if (!offeringIds.length) return [];
+  return MergedClass.find({ courseOfferingIds: t({ $in: offeringIds }), status: 'Active' }).distinct('hostOfferingId');
+}
+
+/** The teacher's active merged classes as dashboard cards. */
+async function combinedForTeacher(me, offerings) {
+  const classes = await MergedClass.find({ teacherIds: me, status: 'Active' }).lean();
+  if (!classes.length) return [];
+  const ids = classes.flatMap((m) => m.courseOfferingIds);
+  const [members, counts, teachers] = await Promise.all([
+    CourseOffering.find({ _id: t({ $in: ids }) }).populate(OFFERING_POPULATE).populate('programId', 'code').lean(),
+    CourseEnrollment.find({ offeringId: t({ $in: ids }), status: 'Enrolled' }).select('offeringId studentId').lean(),
+    User.find({ _id: t({ $in: classes.flatMap((m) => m.teacherIds) }) }).select('name').lean(),
+  ]);
+  const byId = new Map(members.map((o) => [String(o._id), o]));
+  const nameOf = new Map(teachers.map((u) => [String(u._id), u.name]));
+  return classes.map((m) => {
+    const os = m.courseOfferingIds.map((id) => byId.get(String(id))).filter(Boolean);
+    const students = new Set(counts.filter((e) => m.courseOfferingIds.some((id) => String(id) === String(e.offeringId))).map((e) => String(e.studentId)));
+    const first = os[0] || {};
+    return {
+      _id: m._id, code: m.mergedClassCode, title: m.title, label: m.label, course: courseName(first), creditHours: first.catalogCourseId?.creditHours ?? null,
+      semester: first.semesterId?.name || '', teachers: m.teacherIds.map((id) => nameOf.get(String(id))).filter(Boolean),
+      programs: [...new Set(os.map((o) => o.programId?.code).filter(Boolean))],
+      groups: os.map((o) => ({ offeringId: o._id, program: o.programId?.code || '', sections: sectionNames(o), students: counts.filter((e) => String(e.offeringId) === String(o._id)).length })),
+      students: students.size, courseId: m.lmsCourseId, hostOfferingId: m.hostOfferingId,
+      owner: offerings.some((o) => String(o._id) === String(m.hostOfferingId)),
+    };
+  });
+}
+
 /** Today's official classes of these offerings: regular ones (unless today is a holiday of their semester) + makeup sessions. */
 async function officialToday(offeringIds, offeringsById, now) {
   const { closedDay, todayUTC } = require('../services/timetable');
@@ -205,6 +250,7 @@ async function teacher(req, res, next) {
     const now = new Date();
     const offerings = await CourseOffering.find({ teacherId: me, status: t({ $in: OPEN_OFFERING }) }).populate(OFFERING_POPULATE).lean();
     const offeringIds = offerings.map((o) => o._id);
+    const combined = await combinedForTeacher(me, offerings);
     const offeringsById = Object.fromEntries(offerings.map((o) => [String(o._id), o]));
     const courses = await Course.find({ teacherId: me }).select('title enrolledStudents').lean();
     const courseIds = courses.map((c) => c._id);
@@ -227,7 +273,12 @@ async function teacher(req, res, next) {
     const nOf = Object.fromEntries(enrolCounts.map((r) => [String(r._id), r.n]));
     const titleOf = Object.fromEntries(courses.map((c) => [String(c._id), c.title]));
     const assignments = await Assignment.find({ _id: t({ $in: pendingRows.map((r) => r._id) }) }).select('title').lean();
-    const todayList = [...(await officialToday(offeringIds, offeringsById, now)), ...slots.map((s) => ({ _id: s._id, kind: 'personal', time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '' }))];
+    for (const o of offerings) {
+      const m = mergeOf(o);
+      if (m && !offeringsById[String(m.hostOfferingId)]) offeringsById[String(m.hostOfferingId)] = o;
+    }
+    const todayIds = [...offeringIds, ...combined.map((c) => c.hostOfferingId)];
+    const todayList = [...(await officialToday(todayIds, offeringsById, now)), ...slots.map((s) => ({ _id: s._id, kind: 'personal', time: s.time, room: s.room, title: s.title, course: titleOf[String(s.courseId)] || '' }))];
     const aTitle = Object.fromEntries(assignments.map((a) => [String(a._id), a.title]));
 
     res.json({
@@ -244,7 +295,10 @@ async function teacher(req, res, next) {
         _id: o._id, offeringId: o.offeringId, course: courseName(o), creditHours: o.catalogCourseId?.creditHours ?? null,
         semester: o.semesterId?.name || '', sections: sectionNames(o), students: nOf[String(o._id)] || 0, status: o.status,
         courseId: o.lmsCourseId || null, onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '',
+        combined: combinedTag(o),
       })),
+      // One card per merged class (its member offerings are listed inside it, not as separate cards).
+      combined,
       today: todayList,
       grading: pendingRows.map((r) => ({ assignmentId: r._id, title: aTitle[String(r._id)] || 'Assignment', courseId: r.courseId, course: titleOf[String(r.courseId)] || '', pending: r.pending }))
         .sort((a, b) => b.pending - a.pending).slice(0, 6),

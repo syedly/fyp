@@ -12,6 +12,8 @@ const Semester = require('../models/Semester');
 const { notify } = require('../services/notify');
 const tt = require('../services/timetable');
 const ProgramCourse = require('../models/ProgramCourse');
+const MergedClass = require('../models/MergedClass');
+const mergedClasses = require('../services/mergedClasses');
 const { SHIFTS, DAY_NAMES, DAY_START, DAY_END, clock, slotOf, overlaps, makeupBlocks } = require('../constants/timetable');
 
 const t = mongoose.trusted;
@@ -37,22 +39,31 @@ async function currentSemesters() {
   return next ? [next] : [];
 }
 
+/** Combined-class label of a populated offering (null when it is not in an active merged class). */
+function combinedOf(o) {
+  const m = tt.mergeOn(o);
+  return m ? { _id: m._id, code: m.mergedClassCode, label: m.label, offerings: (m.courseOfferingIds || []).length } : null;
+}
+
 function scheduleView(s) {
   const o = s.offeringId || {};
+  const combined = combinedOf(o);
   return {
+    combined,
     _id: s._id, offeringId: o._id, semesterId: s.semesterId, shift: s.shift, day: s.day, dayName: DAY_NAMES[s.day], slotKey: s.slotKey,
     startMin: s.startMin, endMin: s.endMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, kind: 'regular',
     duration: s.endMin - s.startMin, published: s.published !== false,
     room: s.roomId ? { _id: s.roomId._id, roomNumber: s.roomId.roomNumber, capacity: s.roomId.capacity, status: s.roomId.status } : null,
     course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' },
     teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
-    sections: [o.sectionId, ...(o.sectionIds || [])].filter((x) => x && x.name).map((x) => x.name).filter((n, i, a) => a.indexOf(n) === i),
+    sections: combined ? combined.label.split(' + ') : [o.sectionId, ...(o.sectionIds || [])].filter((x) => x && x.name).map((x) => x.name).filter((n, i, a) => a.indexOf(n) === i),
   };
 }
 const SCHEDULE_POP = [
-  { path: 'offeringId', select: 'catalogCourseId teacherId sectionId sectionIds programId status', populate: [
+  { path: 'offeringId', select: 'catalogCourseId teacherId sectionId sectionIds programId status mergedClassId', populate: [
     { path: 'catalogCourseId', select: 'code title departmentId' }, { path: 'teacherId', select: 'name' },
     { path: 'sectionId', select: 'name' }, { path: 'sectionIds', select: 'name' }, { path: 'programId', select: 'departmentId' },
+    { path: 'mergedClassId', select: 'status sectionIds teacherIds courseOfferingIds mergedClassCode label' },
   ] },
   { path: 'roomId', select: 'roomNumber capacity status' },
 ];
@@ -74,10 +85,13 @@ function makeupView(m, me = null) {
 /** Tells the teacher and the enrolled students that a class changed. */
 async function tellClass(req, offering, title, body) {
   const io = req.app.get('io');
-  const students = await CourseEnrollment.find({ offeringId: offering._id, status: 'Enrolled' }).distinct('studentId');
-  const teacher = offering.teacherId?._id || offering.teacherId;
+  // A merged class tells the students and teachers of every member offering.
+  const merged = offering.mergedClassId ? await MergedClass.findOne({ _id: offering.mergedClassId._id || offering.mergedClassId, status: 'Active' }).select('courseOfferingIds teacherIds').lean() : null;
+  const members = merged ? merged.courseOfferingIds : [offering._id];
+  const students = await CourseEnrollment.find({ offeringId: t({ $in: members }), status: 'Enrolled' }).distinct('studentId');
+  const teachers = [...new Set([offering.teacherId?._id || offering.teacherId, ...(merged?.teacherIds || [])].filter(Boolean).map(String))];
   await Promise.all([
-    teacher ? notify(io, [teacher], { type: 'timetable', title, body, link: '/teacher/timetable' }) : null,
+    teachers.length ? notify(io, teachers, { type: 'timetable', title, body, link: '/teacher/timetable' }) : null,
     notify(io, students, { type: 'timetable', title, body, link: '/student/timetable' }),
   ]);
 }
@@ -182,7 +196,8 @@ async function schedulableOfferings(req, res, next) {
     const q = { semesterId: t({ $in: sems.map((s) => s._id) }), status: t({ $in: tt.LIVE_OFFERING }) };
     if (req.query.sectionId) q.$or = [{ sectionId: req.query.sectionId }, { sectionIds: req.query.sectionId }];
     const offerings = (await CourseOffering.find(q).populate('catalogCourseId', 'code title departmentId').populate('teacherId', 'name')
-      .populate('sectionId', 'name shift').populate('sectionIds', 'name shift').populate('programId', 'code departmentId').lean()).filter((o) => inScope(req, o));
+      .populate('sectionId', 'name shift').populate('sectionIds', 'name shift').populate('programId', 'code departmentId')
+      .populate('mergedClassId', 'status sectionIds teacherIds courseOfferingIds mergedClassCode label hostOfferingId').lean()).filter((o) => inScope(req, o));
     const schedules = await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }) }).populate('roomId', 'roomNumber').lean();
     const byOffering = Object.fromEntries(schedules.map((s) => [String(s.offeringId), s]));
     res.json({
@@ -192,6 +207,7 @@ async function schedulableOfferings(req, res, next) {
         return {
           _id: o._id, course: { code: o.catalogCourseId?.code, title: o.catalogCourseId?.title }, teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
           sections: [...new Set(sections.map((x) => x.name))], shift: sections[0]?.shift || 'Regular', program: o.programId?.code || '',
+          combined: combinedOf(o) ? { ...combinedOf(o), host: String(o.mergedClassId.hostOfferingId) === String(o._id), hostOfferingId: o.mergedClassId.hostOfferingId } : null,
           schedule: s ? { _id: s._id, day: s.day, dayName: DAY_NAMES[s.day], slotKey: s.slotKey, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', published: s.published !== false } : null,
         };
       }),
@@ -292,6 +308,9 @@ async function createSchedule(req, res, next) {
     if (!ctx) return fail(res, 400, 'Offering not found', 'VALIDATION_ERROR');
     if (!tt.LIVE_OFFERING.includes(ctx.offering.status)) return fail(res, 400, 'Only planned or active offerings can be timetabled', 'VALIDATION_ERROR');
     if (!inScope(req, ctx.offering)) return fail(res, 403, 'This offering is outside your department', 'FORBIDDEN');
+    if (ctx.merged && ctx.hostOfferingId !== String(offeringId)) {
+      return fail(res, 409, `This offering is taught in merged class ${ctx.merged.mergedClassCode} (${ctx.merged.label}); schedule the class once, on its host offering.`, 'MERGED_MEMBER', { hostOfferingId: ctx.hostOfferingId });
+    }
     if (await ClassSchedule.exists({ offeringId })) return fail(res, 409, 'This subject already has its regular class this week (one regular class per subject per week). Move the existing class instead, or request a makeup class.', 'ALREADY_SCHEDULED');
     const check = await checkRegular(ctx, { day, slotKey, roomId, startTime, duration });
     if (check.error) return fail(res, ...check.error);
@@ -301,6 +320,7 @@ async function createSchedule(req, res, next) {
       offeringId, semesterId: ctx.semester._id, shift: ctx.shift, day: Number(day), slotKey: check.slot.key, startMin: check.slot.start, endMin: check.slot.end, roomId,
       createdBy: req.user.sub, published: publishNow, publishedAt: publishNow ? new Date() : null,
     });
+    await mergedClasses.syncSchedule(offeringId);
     if (publishNow) await tellClass(req, ctx.offering, `Timetable: ${ctx.label}`, `${DAY_NAMES[day]} ${clock(check.slot.start)}–${clock(check.slot.end)}, room ${check.room.roomNumber}`);
     const full = await ClassSchedule.findById(item._id).populate(SCHEDULE_POP).lean();
     res.status(201).json({ item: scheduleView(full) });
@@ -329,6 +349,7 @@ async function updateSchedule(req, res, next) {
     if (check.error) return fail(res, ...check.error);
     Object.assign(item, { day: Number(next_.day), slotKey: check.slot.key, roomId: next_.roomId, startMin: check.slot.start, endMin: check.slot.end, shift: ctx.shift });
     await item.save();
+    await mergedClasses.syncSchedule(item.offeringId);
     if (item.published !== false) await tellClass(req, ctx.offering, `Timetable changed: ${ctx.label}`, `Now ${DAY_NAMES[item.day]} ${clock(item.startMin)}–${clock(item.endMin)}, room ${check.room.roomNumber}`);
     const full = await ClassSchedule.findById(item._id).populate(SCHEDULE_POP).lean();
     res.json({ item: scheduleView(full) });
@@ -342,6 +363,7 @@ async function deleteSchedule(req, res, next) {
     const ctx = await tt.offeringContext(item.offeringId);
     if (ctx && !inScope(req, ctx.offering)) return fail(res, 403, 'This offering is outside your department', 'FORBIDDEN');
     await item.deleteOne();
+    await mergedClasses.syncSchedule(item.offeringId);
     if (ctx && item.published !== false) await tellClass(req, ctx.offering, `Timetable: ${ctx.label} removed`, `The ${DAY_NAMES[item.day]} class was removed from the timetable`);
     res.json({ ok: true });
   } catch (err) { next(err); }
@@ -364,14 +386,17 @@ async function publishSchedule(req, res, next) {
     const io = req.app.get('io');
     const lines = new Map();
     const add = (id, line) => { if (!id) return; const k = String(id); if (!lines.has(k)) lines.set(k, []); lines.get(k).push(line); };
-    const enrolled = await CourseEnrollment.find({ offeringId: t({ $in: drafts.map((d) => d.offeringId._id) }), status: 'Enrolled' }).select('offeringId studentId').lean();
+    // A merged class's entry reaches the students and teachers of every member offering.
+    const membersOf = (d) => (tt.mergeOn(d.offeringId)?.courseOfferingIds || [d.offeringId._id]).map(String);
+    const enrolled = await CourseEnrollment.find({ offeringId: t({ $in: drafts.flatMap(membersOf) }), status: 'Enrolled' }).select('offeringId studentId').lean();
     for (const d of drafts) {
       const v = scheduleView(d);
       const line = `${v.course.code} ${v.dayName} ${v.time}, room ${v.room?.roomNumber || '-'}`;
-      add(d.offeringId.teacherId?._id, line);
-      for (const e of enrolled) if (String(e.offeringId) === String(d.offeringId._id)) add(e.studentId, line);
+      for (const id of tt.teacherIdsOf(d.offeringId)) add(id, line);
+      const members = new Set(membersOf(d));
+      for (const e of enrolled) if (members.has(String(e.offeringId))) add(e.studentId, line);
     }
-    const teacherIds = new Set(drafts.map((d) => String(d.offeringId.teacherId?._id || '')).filter(Boolean));
+    const teacherIds = new Set(drafts.flatMap((d) => tt.teacherIdsOf(d.offeringId)));
     await Promise.all([...lines.entries()].map(([id, l]) => notify(io, [id], {
       type: 'timetable', title: 'Timetable published', body: l.slice(0, 8).join(' · ') + (l.length > 8 ? ` · and ${l.length - 8} more` : ''),
       link: teacherIds.has(id) ? '/teacher/timetable' : '/student/timetable',
@@ -451,6 +476,10 @@ async function my(req, res, next) {
     } else {
       offeringIds = await CourseEnrollment.find({ studentId: me, status: 'Enrolled', semesterId: t({ $in: semIds }) }).distinct('offeringId');
     }
+    // Merged classes meet on their host offering's slot (the student's or teacher's own offering may not be the host).
+    const hosts = await MergedClass.find({ courseOfferingIds: t({ $in: offeringIds }), status: 'Active' }).distinct('hostOfferingId');
+    const coTaught = req.user.role === 'Teacher' ? await MergedClass.find({ teacherIds: me, status: 'Active' }).distinct('hostOfferingId') : [];
+    offeringIds = [...new Set([...offeringIds, ...hosts, ...coTaught].map(String))];
     const from = new Date(tt.todayUTC().getTime() - 14 * tt.DAY_MS);
     const [schedules, makeups] = await Promise.all([
       ClassSchedule.find({ offeringId: t({ $in: offeringIds }), ...ClassSchedule.visible() }).populate(SCHEDULE_POP).lean(),

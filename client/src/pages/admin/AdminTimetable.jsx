@@ -484,7 +484,7 @@ export function AdminTimetablePage() {
               rows={offerings}
               empty={<p className="text-sm tdash-muted">No courses for this section yet. Add courses to semester {section?.semesterNumber || 1} of the program on the Curriculum page: they are offered to the section automatically.</p>}
               columns={[
-                { key: 'course', label: 'Course', render: (o) => <><strong>{o.course.code}</strong> {o.course.title}</> },
+                { key: 'course', label: 'Course', render: (o) => <><strong>{o.course.code}</strong> {o.course.title}{o.combined && <span className="mrg-badge ml-1" title={`Combined: ${o.combined.label}`}>Combined · {o.combined.code}</span>}</> },
                 {
                   key: 'teacher', label: 'Teacher', render: (o) => (o.teacher?.name ? o.teacher.name : canAllocate ? (
                     <select className="feham-field" aria-label={`Teacher for ${o.course.code}`} defaultValue="" disabled={busy} onChange={(e) => assignTeacher(o, e.target.value)}>
@@ -499,7 +499,7 @@ export function AdminTimetablePage() {
                   ) : <span className="tdash-muted">Not timetabled</span>),
                 },
                 {
-                  key: 'a', label: 'Actions', render: (o) => (canManage ? (
+                  key: 'a', label: 'Actions', render: (o) => (o.combined && !o.combined.host ? <span className="tdash-muted text-xs">Scheduled with the combined class</span> : canManage ? (
                     <RowActions>
                       <button type="button" className="afac-view" disabled={!o.teacher} title={o.teacher ? '' : 'Assign a teacher first'} onClick={() => setPicking({ offeringId: o._id, current: o.schedule ? entries.find((x) => x._id === o.schedule._id) : null })}>
                         {o.schedule ? 'Move' : 'Schedule'}

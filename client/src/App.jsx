@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
-import { SocketProvider } from './context/SocketContext';
 
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -96,6 +95,8 @@ import AdminApplicationsPage from './pages/admin/AdminApplications';
 import AnnouncementsPage from './pages/comm/AnnouncementsPage';
 import CalendarPage from './pages/CalendarPage';
 import AdminTeacherAssignmentPage from './pages/admin/AdminTeacherAssignment';
+import AdminMergedClassesPage, { AdminMergedClassDetailPage } from './pages/admin/AdminMergedClasses';
+import TeacherMergedClassPage from './pages/TeacherMergedClass';
 import MessagesPage from './pages/comm/MessagesPage';
 import StudentApplicationsPage from './pages/StudentApplications';
 import ChangePassword from './pages/ChangePassword';
@@ -122,22 +123,23 @@ const PAGE_TITLES = [
   [/^\/marketplace\/cancelled$/, 'Purchase cancelled'],
   [/^\/marketplace$/, 'Marketplace'],
   [/^\/purchases$/, 'My purchases'],
-  [/^\/grades$/, 'My grades'],
+  [/^\/grades$/, 'Course Gradebook'],
   [/^\/leaderboard$/, 'Leaderboard'],
   [/^\/gradebook\/[^/]+$/, 'Gradebook'],
   [/^\/teacher\/classes$/, 'My classes'],
   [/^\/teacher\/students$/, 'Students & Roster'],
   [/^\/teacher\/attendance$/, 'Attendance'],
   [/^\/teacher\/lessons$/, 'Lesson plans'],
-  [/^\/teacher\/gradebook$/, 'Gradebook'],
+  [/^\/teacher\/gradebook$/, 'Course Gradebooks'],
   [/^\/teacher\/timetable$/, 'Timetable'],
   [/^\/teacher\/leave$/, 'Leave'],
   [/^\/teacher\/attendance\/checkin$/, 'Live Check-in'],
   [/^\/student\/attendance$/, 'My Attendance'],
   [/^\/student\/leave$/, 'Leave Application'],
-  [/^\/student\/reports$/, 'My Reports'],
+  [/^\/student\/reports$/, 'Progress Report'],
   [/^\/teacher\/ai$/, 'AI Assistant'],
   [/^\/teacher\/exams$/, 'Exams & Marks'],
+  [/^\/teacher\/merged-classes(\/[^/]+)?$/, 'Combined Classes'],
   [/^\/student\/exams$/, 'Exams & Results'],
   [/^\/student\/fees$/, 'Fee Records'],
   [/^\/student\/applications$/, 'Applications'],
@@ -148,10 +150,11 @@ const PAGE_TITLES = [
   [/^\/library$/, 'Library'],
   [/^\/support$/, 'IT support'],
   [/^\/hr\/me$/, 'My HR record'],
-  [/^\/teacher\/reports$/, 'Reports'],
+  [/^\/teacher\/reports$/, 'Teaching Analytics'],
   [/^\/teacher\/settings$/, 'Settings'],
   [/^\/admin\/teachers$/, 'Teachers'],
   [/^\/admin\/teacher-assignment$/, 'Teacher Course Assignment'],
+  [/^\/admin\/merged-classes(\/[^/]+)?$/, 'Merged Classes'],
   [/^\/admin\/teachers\/add$/, 'Add Faculty'],
   [/^\/admin\/students$/, 'Students'],
   [/^\/admin\/users$/, 'All Users'],
@@ -260,6 +263,8 @@ function AppRoutes() {
         <Route path="/teacher/makeup" element={<ProtectedRoute roles={['Teacher']}><TeacherMakeupPage /></ProtectedRoute>} />
         <Route path="/teacher/leave" element={<ProtectedRoute roles={['Teacher']}><TeacherLeavePage /></ProtectedRoute>} />
         <Route path="/teacher/exams" element={<ProtectedRoute roles={['Teacher']}><TeacherExamsPage /></ProtectedRoute>} />
+        <Route path="/teacher/merged-classes" element={<ProtectedRoute roles={['Teacher']}><TeacherMergedClassPage /></ProtectedRoute>} />
+        <Route path="/teacher/merged-classes/:id" element={<ProtectedRoute roles={['Teacher']}><TeacherMergedClassPage /></ProtectedRoute>} />
         <Route path="/student/exams" element={<ProtectedRoute roles={['Student']}><StudentExamsPage /></ProtectedRoute>} />
         <Route path="/student/timetable" element={<ProtectedRoute roles={['Student']}><StudentTimetablePage /></ProtectedRoute>} />
         <Route path="/student/syllabus" element={<ProtectedRoute roles={['Student']}><StudentSyllabusPage /></ProtectedRoute>} />
@@ -295,6 +300,8 @@ function AppRoutes() {
         <Route path="/admin/offerings" element={<AdminRoute path="/admin/offerings"><AdminOfferingsPage /></AdminRoute>} />
         <Route path="/admin/allocation" element={<AdminRoute path="/admin/allocation"><AdminAllocationPage /></AdminRoute>} />
         <Route path="/admin/teacher-assignment" element={<AdminRoute path="/admin/teacher-assignment"><AdminTeacherAssignmentPage /></AdminRoute>} />
+        <Route path="/admin/merged-classes" element={<AdminRoute path="/admin/merged-classes"><AdminMergedClassesPage /></AdminRoute>} />
+        <Route path="/admin/merged-classes/:id" element={<AdminRoute path="/admin/merged-classes"><AdminMergedClassDetailPage /></AdminRoute>} />
         <Route path="/admin/enrollment" element={<AdminRoute path="/admin/enrollment"><AdminEnrollmentPage /></AdminRoute>} />
         <Route path="/admin/users" element={<AdminRoute path="/admin/users"><AdminUsersManagePage /></AdminRoute>} />
         <Route path="/admin/roles" element={<AdminRoute path="/admin/roles"><AdminRolesPermissionsPage /></AdminRoute>} />
@@ -325,9 +332,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <SocketProvider>
-          <AppRoutes />
-        </SocketProvider>
+        <AppRoutes />
       </AuthProvider>
     </BrowserRouter>
   );

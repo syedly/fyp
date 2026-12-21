@@ -29,6 +29,7 @@ import {
   ListChecks,
   Wand2,
   FileSpreadsheet,
+  Combine,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
@@ -340,35 +341,50 @@ export default function TeacherDashLayout({
     return list.slice(0, 4);
   }, [remindersProp, extras.pendingLeaves, extras.stats, schedule]);
 
-  const nav = [
-    { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-    { to: '/teacher/classes', label: 'My Classes', icon: GraduationCap },
-    { to: '/teacher/students', label: 'Students & Roster', icon: Users },
-    { to: '/teacher/attendance', label: 'Attendance', icon: ClipboardList },
-    { to: '/teacher/lessons', label: 'Lesson Plans', icon: BookOpen },
-    { to: '/quiz/create', label: 'Live Quizzes & AI Quiz Builder', icon: Sparkles },
-    { to: '/teacher/ai', label: 'AI Teaching Assistant', icon: Wand2 },
-    { to: '/quizzes', label: 'Assignments', icon: FileText },
-    { to: '/teacher/gradebook', label: 'Gradebook & Results', icon: BarChart3 },
-    { to: '/teacher/class-reports', label: 'Class Reports', icon: FileSpreadsheet },
-    { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
-    { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
-    { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
-    { to: '/teacher/syllabus', label: 'Course Syllabus', icon: ListChecks },
-    { to: '/teacher/makeup', label: 'Makeup Class Requests', icon: CalendarPlus },
-    { to: '/teacher/leave', label: 'Leave Management', icon: Plane },
-    { to: '/messages', label: 'Messages', icon: MessageSquare },
-    { to: '/announcements', label: 'Announcements', icon: Bell },
-    { to: '/library', label: 'Library', icon: BookOpen },
-    { to: '/hr/me', label: 'My HR & Leave', icon: Users },
-    { to: '/support', label: 'IT Support', icon: Settings },
-    { to: '/teacher/reports', label: 'Reports & Analytics', icon: Trophy },
-    { to: '/teacher/settings', label: 'Settings', icon: Settings },
+  // Grouped like the admin sidebar; the course list sits under Dashboard.
+  const navGroups = [
+    { title: 'Teaching', items: [
+      { to: '/teacher/classes', label: 'My Classes', icon: GraduationCap },
+      { to: '/teacher/merged-classes', label: 'Combined Classes', icon: Combine },
+      { to: '/teacher/lessons', label: 'Lesson Plans', icon: BookOpen },
+      { to: '/teacher/syllabus', label: 'Course Syllabus', icon: ListChecks },
+      { to: '/teacher/students', label: 'Students & Roster', icon: Users },
+      { to: '/teacher/ai', label: 'AI Teaching Assistant', icon: Wand2 },
+    ] },
+    { title: 'Attendance & Schedule', items: [
+      { to: '/teacher/attendance', label: 'Attendance', icon: ClipboardList },
+      { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
+      { to: '/teacher/makeup', label: 'Makeup Class Requests', icon: CalendarPlus },
+      { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
+      { to: '/teacher/leave', label: 'Leave Management', icon: Plane },
+    ] },
+    { title: 'Assessment & Grading', items: [
+      { to: '/quiz/create', label: 'Quiz Builder (live & AI)', icon: Sparkles },
+      { to: '/quizzes', label: 'My Quizzes', icon: FileText },
+      { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
+      { to: '/teacher/gradebook', label: 'Course Gradebooks', icon: BarChart3 },
+      { to: '/teacher/class-reports', label: 'Class Reports', icon: FileSpreadsheet },
+      { to: '/teacher/reports', label: 'Teaching Analytics', icon: Trophy },
+    ] },
+    { title: 'Communication', items: [
+      { to: '/announcements', label: 'Announcements', icon: Bell },
+      { to: '/messages', label: 'Messages', icon: MessageSquare },
+      { to: '/library', label: 'Library', icon: BookOpen },
+      { to: '/hr/me', label: 'My HR & Leave', icon: Users },
+      { to: '/support', label: 'IT Support', icon: Settings },
+    ] },
+    { title: 'Account', items: [{ to: '/teacher/settings', label: 'Settings', icon: Settings }] },
   ];
+  const navLink = ({ to, label, icon: Icon, exact }) => (
+    <Link key={to} to={to} className={`tdash-side-link ${isActive(to, exact) ? 'is-active' : ''}`} aria-current={isActive(to, exact) ? 'page' : undefined}>
+      <Icon className="w-4 h-4 shrink-0" />
+      <span>{label}</span>
+    </Link>
+  );
 
   function isActive(to, exact) {
     if (exact) return pathname === to;
-    if (to === '/quiz/create') return pathname.startsWith('/quiz');
+    if (to === '/quiz/create') return pathname.startsWith('/quiz/');
     return pathname === to || pathname.startsWith(`${to}/`);
   }
 
@@ -391,12 +407,7 @@ export default function TeacherDashLayout({
       </div>
 
       <nav className="tdash-side-nav" aria-label="Teacher">
-        {nav.slice(0, 1).map(({ to, label, icon: Icon, exact }) => (
-          <Link key={to} to={to} className={`tdash-side-link ${isActive(to, exact) ? 'is-active' : ''}`} aria-current={isActive(to, exact) ? 'page' : undefined}>
-            <Icon className="w-4 h-4 shrink-0" />
-            <span>{label}</span>
-          </Link>
-        ))}
+        {navLink({ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true })}
 
         <button type="button" className={`tdash-side-link tdash-side-toggle ${coursesOpen ? 'is-open' : ''}`} onClick={() => setCoursesOpen((v) => !v)} aria-expanded={coursesOpen}>
           <GraduationCap className="w-4 h-4 shrink-0" />
@@ -423,11 +434,11 @@ export default function TeacherDashLayout({
           </div>
         )}
 
-        {nav.slice(1).map(({ to, label, icon: Icon, exact }) => (
-          <Link key={to} to={to} className={`tdash-side-link ${isActive(to, exact) ? 'is-active' : ''}`} aria-current={isActive(to, exact) ? 'page' : undefined}>
-            <Icon className="w-4 h-4 shrink-0" />
-            <span>{label}</span>
-          </Link>
+        {navGroups.map((g) => (
+          <div key={g.title} className="adash-nav-section">
+            <p className="adash-nav-label">{g.title}</p>
+            {g.items.map(navLink)}
+          </div>
         ))}
       </nav>
 

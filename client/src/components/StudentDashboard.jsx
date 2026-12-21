@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   AlertTriangle, BookOpen, CalendarDays, ClipboardCheck, Clock, Compass, FileText, Flame, GraduationCap, Inbox, Megaphone,
   MessageSquare, Sparkles, Trophy, UserRound, Video, Wallet, Zap,
+  Combine,
 } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
@@ -143,6 +144,7 @@ export default function StudentDashboard() {
                     <article key={c.offeringId || c.courseId} className="tdash-course-row flex-wrap">
                       <div className="min-w-0">
                         <h3 className="tdash-course-title">{c.code && <span className="tdash-muted">{c.code} · </span>}{c.title}</h3>
+                        {c.combined && <span className="mrg-badge" title={`Taught together with ${c.combined.label}`}><Combine className="w-3 h-3" aria-hidden="true" /> Combined class · {c.combined.label}</span>}
                         <p className="tdash-muted text-sm flex items-center gap-1 flex-wrap">
                           <UserRound className="w-3.5 h-3.5" /> {c.teacher ? c.teacher.name : 'Teacher not assigned'}
                           {c.creditHours != null && ` · ${c.creditHours} credit hours`}

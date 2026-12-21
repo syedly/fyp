@@ -51,9 +51,12 @@ async function findClash({ examId, offering, startsAt, endsAt, room }) {
     _id: t({ $ne: examId || new mongoose.Types.ObjectId() }),
     startsAt: t({ $lt: endsAt }),
     endsAt: t({ $gt: startsAt }),
-  }).populate('offeringId', 'offeringId sectionId sectionIds').lean();
+  }).populate('offeringId', 'offeringId sectionId sectionIds mergedClassId').lean();
   const mySections = sectionsOf(offering);
+  const myMerge = offering.mergedClassId ? String(offering.mergedClassId._id || offering.mergedClassId) : null;
   for (const e of overlapping) {
+    // Offerings of one merged class sit their paper together (same room, same time).
+    if (myMerge && String(e.offeringId?.mergedClassId || '') === myMerge && String(e.offeringId?._id) !== String(offering._id)) continue;
     if (room && e.room && e.room.trim().toLowerCase() === room.trim().toLowerCase()) {
       return { code: 'ROOM_CLASH', error: `Room ${room} already has "${e.title}" (${e.offeringId?.offeringId}) at that time` };
     }

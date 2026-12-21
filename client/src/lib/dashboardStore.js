@@ -11,7 +11,6 @@ export function studentDashboard(userId, { fresh = false } = {}) {
   promise.catch(() => { if (studentCache?.promise === promise) studentCache = null; });
   return promise;
 }
-export const clearStudentDashboard = () => { studentCache = null; };
 export const teacherDashboard = () => apiJSON('/dashboard/teacher');
 export const adminDashboard = () => apiJSON('/dashboard/admin');
 export const setOnlineClass = (offeringId, url) => apiJSON(`/dashboard/teacher/offerings/${offeringId}/online-class`, {

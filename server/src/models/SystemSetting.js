@@ -46,6 +46,9 @@ const systemSettingSchema = new Schema(
     maxTeachingCreditHours: { type: Number, default: 12, min: 1, max: 60 },
     // Whether staff with admin.workload.override may assign past the limit (with a reason, kept on the assignment).
     allowWorkloadOverride: { type: Boolean, default: true },
+    // Merged (cross-listed) classes: 'once' counts the class once in the teacher's workload (its largest credit
+    // hours), 'each' counts every merged offering as a separate course.
+    mergedWorkloadPolicy: { type: String, enum: ['once', 'each'], default: 'once' },
     // Shared list of teacher specialties offered in the teacher form (teachers' own entries are added automatically).
     specialtyCatalog: { type: [{ type: String, trim: true, maxlength: 60 }], default: undefined },
     // Online admission form open to the public.

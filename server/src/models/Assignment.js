@@ -17,6 +17,8 @@ const assignmentSchema = new Schema(
       size: Number,
     },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+    // Combined course of a merged class: only students of these original offerings get it (empty = everyone).
+    targetOfferingIds: { type: [{ type: Schema.Types.ObjectId, ref: 'CourseOffering' }], default: [] },
   },
   { timestamps: true },
 );

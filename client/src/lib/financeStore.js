@@ -20,8 +20,6 @@ export const voucherPdf = (id, no) => apiDownload(`/finance/vouchers/${id}/pdf`,
 export const addPayment = (id, b) => apiJSON(`/finance/vouchers/${id}/payments`, json('POST', b));
 export const financeSummary = (p) => apiJSON(`/finance/summary${qs(p)}`);
 export const defaulters = () => apiJSON('/finance/defaulters');
-export const studentFeeRecord = (id) => apiJSON(`/finance/students/${id}`);
-
 export const myFees = () => apiJSON('/finance/my');
 export const myVoucherPdf = (id, no) => apiDownload(`/finance/my/vouchers/${id}/pdf`, `voucher-${no}.pdf`);
 export const payOnline = (id, scope = 'all') => apiJSON(`/finance/my/vouchers/${id}/pay`, json('POST', { scope }));
