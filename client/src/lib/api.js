@@ -60,12 +60,26 @@ export async function apiFetch(path, options = {}) {
 }
 
 export async function apiJSON(path, options = {}) {
-  const res = await apiFetch(path, options);
+  let res;
+  try {
+    res = await apiFetch(path, options);
+  } catch (e) {
+    const err = new Error(
+      e?.message === 'Failed to fetch'
+        ? 'Could not reach the Feham server. Make sure the API is running, then try again.'
+        : (e?.message || 'Network error'),
+    );
+    err.code = 'NETWORK_ERROR';
+    throw err;
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const err = new Error(data.error || `Request failed (HTTP ${res.status})`);
     err.code = data.code;
     err.status = res.status;
+    err.data = data; // e.g. clash lists on 409 TIMETABLE_CLASH / MAKEUP_CONFLICTS
+    // An admin reset this password while the user was logged in: AuthContext reloads the user and redirects.
+    if (data.code === 'PASSWORD_CHANGE_REQUIRED') window.dispatchEvent(new Event('feham:password-change-required'));
     throw err;
   }
   return data;
@@ -117,9 +131,7 @@ const FRIENDLY_MESSAGES = {
   NO_TEXT: "We couldn't read any text from that source.",
   INVALID_PDF: "We couldn't read that PDF. Try another file.",
   RATE_LIMITED: "You're sending messages too quickly. Please wait a minute and try again.",
-  PURCHASE_REQUIRED: 'This course is sold in the marketplace. Buy access to join it.',
-  NOT_PURCHASED: 'Buy this product to download it.',
-  PAYMENTS_NOT_CONFIGURED: 'Payments are not set up yet. Please try again later.',
+  ENROLLMENT_REQUIRED: 'This course belongs to a class section. The university enrolls you through your section.',
   COMPOSIO_NOT_CONFIGURED: 'Add COMPOSIO_API_KEY to ai-engine/.env, then restart the AI service.',
   COMPOSIO_AUTH_FAILED: 'Composio rejected its API key. Check COMPOSIO_API_KEY in ai-engine/.env.',
   COMPOSIO_UNAVAILABLE: 'Composio is temporarily unavailable. Please try again.',
@@ -148,16 +160,12 @@ const FRIENDLY_MESSAGES = {
   ATTACHMENTS_TOO_LARGE: 'All chat attachments together must be 20 MB or smaller.',
   QUIZ_ATTACHMENT_BLOCKED: 'Attachments are disabled while a quiz is active.',
   LOCATION_REQUIRED: 'This class checks your location. Allow location access and try again.',
+  MISSING_PERMISSION: "Your account doesn't have permission for this. Ask the Super Admin if you need it.",
+  SUPER_ADMIN_ONLY: 'Only the Super Admin can do this.',
+  ACCOUNT_INACTIVE: 'This account is deactivated. Please contact the administration.',
+  PASSWORD_CHANGE_REQUIRED: 'Please choose a new password first.',
+  REGISTRATION_CLOSED: 'Accounts are created by the university. Please contact the Admission office.',
 };
-
-// Starts a purchase: our server returns a Stripe Checkout URL (or the demo checkout page in development).
-export async function startCheckout(productId) {
-  const { checkoutUrl } = await apiJSON('/payments/checkout-session', {
-    method: 'POST',
-    body: JSON.stringify({ productId }),
-  });
-  window.location.href = checkoutUrl;
-}
 
 // Downloads a protected file (needs the Authorization header, so a plain link won't do).
 export async function apiDownload(path, fallbackName = 'download') {
@@ -177,10 +185,6 @@ export async function apiDownload(path, fallbackName = 'download') {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
-}
-
-export function formatPrice(cents, currency = 'usd') {
-  return new Intl.NumberFormat(undefined, { style: 'currency', currency: (currency || 'usd').toUpperCase() }).format((cents || 0) / 100);
 }
 
 // Turns an error from apiJSON into a message for the user: our error codes first, then the server's message.

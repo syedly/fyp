@@ -1,25 +1,29 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, Copy, Inbox, Loader2 } from 'lucide-react';
+import BrandMark from './BrandMark';
 
 // Same nav bar as the other inner pages: back link on the left, optional title/actions on the right.
-export function PageNav({ back = '/dashboard', backLabel = 'Dashboard', children }) {
+export function PageNav({ back = '/dashboard', backLabel = 'Dashboard', children, title }) {
   return (
-    <nav className="bg-white shadow px-4 sm:px-6 py-3 flex flex-wrap gap-x-4 gap-y-2 justify-between items-center">
-      <Link to={back} className="font-bold text-blue-700">← {backLabel}</Link>
-      <div className="flex flex-wrap gap-x-4 gap-y-2 items-center">
-        <Link to="/workspace" className="text-sm text-gray-600 hover:text-blue-600">Workspace</Link>
-        <Link to="/schedules" className="text-sm text-gray-600 hover:text-blue-600">Schedules</Link>
-        {children}
+    <nav className="feham-nav" aria-label="Page">
+      <div className="feham-nav-inner">
+        <div className="flex items-center gap-3 min-w-0">
+          <BrandMark size="sm" variant="light" className="rounded-lg" to="/dashboard" />
+          <Link to={back} className="feham-nav-link">← {backLabel}</Link>
+          {title && <span className="hidden md:inline text-sm font-semibold text-gray-600 truncate">{title}</span>}
+        </div>
+        <div className="flex flex-wrap gap-2 items-center">{children}</div>
       </div>
     </nav>
   );
 }
 
-export function LoadingState({ text = 'Loading...' }) {
+export function LoadingState({ text = 'Loading…' }) {
   return (
-    <div className="flex items-center justify-center gap-2 text-gray-500 py-12">
-      <Loader2 className="w-5 h-5 animate-spin" /> {text}
+    <div className="flex flex-col items-center justify-center gap-3 text-gray-500 py-16" role="status" aria-live="polite">
+      <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
+      <p className="text-sm font-medium">{text}</p>
     </div>
   );
 }
@@ -27,19 +31,27 @@ export function LoadingState({ text = 'Loading...' }) {
 export function ErrorState({ message, onRetry }) {
   if (!message) return null;
   return (
-    <div className="bg-red-50 border border-red-200 text-red-700 rounded-xl p-4 flex items-start gap-3 mb-4" role="alert">
-      <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
-      <div className="flex-1">{message}</div>
-      {onRetry && <button onClick={onRetry} className="text-sm underline hover:no-underline">Try again</button>}
+    <div className="feham-alert feham-alert-error" role="alert">
+      <AlertTriangle className="w-5 h-5 shrink-0" />
+      <div className="flex-1 text-sm font-medium">{message}</div>
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="feham-btn-ghost px-3 py-1.5 text-sm font-bold rounded-lg">
+          Try again
+        </button>
+      )}
     </div>
   );
 }
 
-export function EmptyState({ children }) {
+export function EmptyState({ title, children, action }) {
   return (
-    <div className="text-gray-500 text-center py-8 flex flex-col items-center gap-2">
-      <Inbox className="w-8 h-8 text-gray-300" />
-      <div>{children}</div>
+    <div className="feham-empty feham-panel">
+      <div className="feham-empty-icon" aria-hidden="true">
+        <Inbox className="w-5 h-5" />
+      </div>
+      {title && <p className="font-display font-bold text-gray-700 mb-1">{title}</p>}
+      <div className="text-sm">{children}</div>
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
     </div>
   );
 }
@@ -56,7 +68,7 @@ export function CopyButton({ text, label = 'Copy' }) {
     }
   }
   return (
-    <button type="button" onClick={copy} className="inline-flex items-center gap-1 border px-3 py-1 rounded text-sm hover:bg-gray-50">
+    <button type="button" onClick={copy} className="feham-action feham-action-navy">
       {copied ? <Check className="w-4 h-4 text-green-600" /> : <Copy className="w-4 h-4" />}
       {copied ? 'Copied' : label}
     </button>
@@ -65,7 +77,7 @@ export function CopyButton({ text, label = 'Copy' }) {
 
 export function LiveBadge() {
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-semibold bg-red-100 text-red-700 px-2 py-0.5 rounded">
+    <span className="inline-flex items-center gap-1.5 text-xs font-bold bg-red-50 text-red-700 border border-red-200 px-2.5 py-1 rounded-full">
       <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" /> LIVE
     </span>
   );
@@ -75,4 +87,10 @@ export function formatDate(value) {
   return value ? new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
 }
 
-export const SOURCE_LABELS = { prompt: 'AI · topic', url: 'AI · web page', youtube: 'AI · YouTube', pdf: 'AI · PDF', manual: 'Manual' };
+export const SOURCE_LABELS = {
+  prompt: 'AI · topic',
+  url: 'AI · web page',
+  youtube: 'AI · YouTube',
+  pdf: 'AI · PDF',
+  manual: 'Manual',
+};

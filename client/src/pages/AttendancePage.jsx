@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { apiJSON, friendlyError } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import { getSocket } from '../lib/socket';
+import { ErrorState, LoadingState, PageNav } from '../components/ui';
 
 export default function AttendancePage() {
   const { id } = useParams();
@@ -21,16 +22,19 @@ export default function AttendancePage() {
   const [radius, setRadius] = useState(100);
   const [opening, setOpening] = useState(false);
 
-  // Teacher: open attendance (optionally only for students near the teacher's current location)
   async function openSession() {
     setError('');
     const r = Number(radius);
-    if (useGeofence && (!Number.isInteger(r) || r < 20 || r > 1000)) return setError('The radius must be a whole number from 20 to 1000 metres.');
+    if (useGeofence && (!Number.isInteger(r) || r < 20 || r > 1000)) {
+      return setError('The radius must be a whole number from 20 to 1000 metres.');
+    }
     setOpening(true);
     try {
       const body = { durationMinutes: 15 };
       if (useGeofence) {
-        const { lat, lng } = await getLocation('Location access was denied. Allow it in your browser to limit check-in to the classroom, or untick "Students must be in the classroom".');
+        const { lat, lng } = await getLocation(
+          'Location access was denied. Allow it in your browser to limit check-in to the classroom, or untick "Students must be in the classroom".',
+        );
         body.geoFence = { enabled: true, centerLat: lat, centerLng: lng, radiusMeters: r };
       }
       const { attendance } = await apiJSON(`/courses/${id}/attendance/open`, {
@@ -44,11 +48,13 @@ export default function AttendancePage() {
         socket.emit('join-attendance-room', attendance._id);
         socket.on('checkin-update', ({ totalCheckedIn }) => setCheckedIn(totalCheckedIn));
       }
-    } catch (err) { setError(friendlyError(err)); }
-    finally { setOpening(false); }
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setOpening(false);
+    }
   }
 
-  // Student: find the open session for this course (id + expiry only; the code comes from the teacher)
   async function loadActiveSession() {
     setError('');
     setLoadingSession(true);
@@ -72,28 +78,41 @@ export default function AttendancePage() {
       if (!navigator.geolocation) return reject(new Error('Your browser cannot share its location.'));
       navigator.geolocation.getCurrentPosition(
         (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-        (err) => reject(new Error(err.code === err.PERMISSION_DENIED
-          ? deniedMessage
-          : 'Could not get your location. Please try again.')),
+        (err) =>
+          reject(
+            new Error(
+              err.code === err.PERMISSION_DENIED
+                ? deniedMessage
+                : 'Could not get your location. Please try again.',
+            ),
+          ),
         { enableHighAccuracy: true, timeout: 15000 },
       );
     });
   }
 
-  // Student: check in with the session id and the code the teacher shows
   async function checkIn(e) {
     e.preventDefault();
     setError('');
     setMessage('');
     try {
       const body = { sessionCode: code.trim() };
-      if (session.geoFenceEnabled) Object.assign(body, await getLocation('Location access was denied. This class requires your location to check in; allow it in your browser and try again.'));
+      if (session.geoFenceEnabled) {
+        Object.assign(
+          body,
+          await getLocation(
+            'Location access was denied. This class requires your location to check in; allow it in your browser and try again.',
+          ),
+        );
+      }
       await apiJSON(`/attendance/${session._id}/checkin`, {
         method: 'POST',
         body: JSON.stringify(body),
       });
       setMessage('Checked in successfully!');
-    } catch (err) { setError(friendlyError(err)); }
+    } catch (err) {
+      setError(friendlyError(err));
+    }
   }
 
   useEffect(() => {
@@ -109,77 +128,120 @@ export default function AttendancePage() {
     return () => clearInterval(interval);
   }, [session]);
 
-  return (
-    <div className="min-h-screen bg-gray-50">
-      <nav className="bg-white shadow px-6 py-3">
-        <Link to="/dashboard" className="font-bold text-blue-700">← Dashboard</Link>
-      </nav>
+  const timerLabel = `${Math.floor(timeLeft / 60)}:${String(timeLeft % 60).padStart(2, '0')}`;
 
-      <div className="max-w-xl mx-auto p-6">
-        <h2 className="text-2xl font-bold mb-6">{isTeacher ? 'Manage Attendance' : 'Check In'}</h2>
-        {error && <p className="text-red-500 mb-4">{error}</p>}
-        {message && <p className="text-green-600 mb-4">{message}</p>}
+  return (
+    <div className="feham-shell">
+      <PageNav back={`/courses/${id}`} backLabel="Course" />
+      <div className="feham-page max-w-xl" data-enter>
+        <div className="feham-hero">
+          <p className="feham-kicker">{isTeacher ? 'Teacher tools' : 'Student'}</p>
+          <h1 className="feham-title">{isTeacher ? 'Attendance' : 'Check in'}</h1>
+          <p className="feham-subtitle">
+            {isTeacher
+              ? 'Open a short window, show the code, and watch check-ins arrive live.'
+              : 'Enter the 4-digit code your teacher shows in class.'}
+          </p>
+        </div>
+
+        <ErrorState message={error} />
+        {message && (
+          <div className="feham-alert mb-4" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#047857' }} role="status">
+            {message}
+          </div>
+        )}
 
         {isTeacher ? (
-          <>
-            {!session ? (
-              <div className="bg-white rounded-xl shadow p-6 space-y-4">
-                <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={useGeofence} onChange={e => setUseGeofence(e.target.checked)} disabled={opening} />
-                  <span className="font-medium">Students must be in the classroom</span>
-                </label>
-                {useGeofence && (
-                  <div className="text-sm text-gray-600 space-y-2">
-                    <p>Uses your current location as the classroom. Students further away than the radius can't check in.</p>
-                    <label className="flex items-center gap-2">
-                      Radius
-                      <input type="number" min={20} max={1000} step={10} value={radius} onChange={e => setRadius(e.target.value)}
-                        className="border rounded px-2 py-1 w-24" disabled={opening} /> metres (20–1000)
-                    </label>
-                  </div>
-                )}
-                <button onClick={openSession} disabled={opening} className="w-full bg-blue-600 text-white py-3 rounded-xl text-lg hover:bg-blue-700 disabled:opacity-50">
-                  {opening ? 'Opening...' : 'Open Attendance Window (15 min)'}
-                </button>
-              </div>
-            ) : (
-              <div className="bg-white rounded-xl shadow p-6 text-center">
-                <p className="text-gray-500 text-sm mb-2">Session Code</p>
-                <p className="text-6xl font-mono font-bold tracking-widest text-blue-600">{session.sessionCode}</p>
-                <p className="text-gray-500 mt-4 text-sm">
-                  Expires in: <span className="font-semibold text-orange-500">{Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, '0')}</span>
-                </p>
-                <p className="text-2xl font-bold mt-6 text-green-600">{checkedIn} checked in</p>
-              </div>
-            )}
-          </>
+          !session ? (
+            <div className="feham-panel space-y-4">
+              <label className="flex items-start gap-3 cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={useGeofence}
+                  onChange={(e) => setUseGeofence(e.target.checked)}
+                  disabled={opening}
+                />
+                <span>
+                  <span className="font-semibold text-gray-700 block">Students must be in the classroom</span>
+                  <span className="text-sm text-gray-500">Optional location check using your current position.</span>
+                </span>
+              </label>
+              {useGeofence && (
+                <div className="rounded-xl bg-gray-50 border border-gray-100 p-4 space-y-2 text-sm text-gray-600">
+                  <p>Uses your current location as the classroom centre.</p>
+                  <label className="flex flex-wrap items-center gap-2">
+                    <span className="feham-label mb-0">Radius</span>
+                    <input
+                      type="number"
+                      min={20}
+                      max={1000}
+                      step={10}
+                      value={radius}
+                      onChange={(e) => setRadius(e.target.value)}
+                      className="feham-field w-24"
+                      disabled={opening}
+                    />
+                    <span>metres (20–1000)</span>
+                  </label>
+                </div>
+              )}
+              <button type="button" onClick={openSession} disabled={opening} className="feham-btn w-full text-lg py-3">
+                {opening ? 'Opening…' : 'Open attendance (15 min)'}
+              </button>
+            </div>
+          ) : (
+            <div className="feham-panel text-center space-y-3">
+              <p className="feham-label">Session code — show this clearly</p>
+              <p className="font-display text-6xl font-extrabold tracking-widest text-blue-600 leading-none">{session.sessionCode}</p>
+              <p className="text-gray-500 text-sm">
+                Closes in <span className="font-semibold text-orange-500">{timerLabel}</span>
+              </p>
+              <p className="feham-stat-value text-green-600 pt-2">{checkedIn}</p>
+              <p className="feham-stat-label">checked in</p>
+            </div>
+          )
         ) : loadingSession ? (
-          <p className="text-gray-500">Looking for an open attendance session...</p>
+          <LoadingState text="Looking for an open session…" />
         ) : !session ? (
-          <div className="bg-white rounded-xl shadow p-6 text-center space-y-4">
-            <p className="text-gray-600">There is no open attendance session for this course right now.</p>
-            <button onClick={loadActiveSession} className="border px-4 py-2 rounded hover:bg-gray-50">Check again</button>
+          <div className="feham-panel text-center space-y-4">
+            <p className="text-gray-600">No open attendance session for this course right now.</p>
+            <button type="button" onClick={loadActiveSession} className="feham-btn-ghost feham-btn px-4">
+              Check again
+            </button>
           </div>
         ) : timeLeft === 0 ? (
-          <div className="bg-white rounded-xl shadow p-6 text-center space-y-4">
+          <div className="feham-panel text-center space-y-4">
             <p className="text-gray-600">This attendance session has closed.</p>
-            <button onClick={loadActiveSession} className="border px-4 py-2 rounded hover:bg-gray-50">Check again</button>
+            <button type="button" onClick={loadActiveSession} className="feham-btn-ghost feham-btn px-4">
+              Check again
+            </button>
           </div>
         ) : (
-          <form onSubmit={checkIn} className="bg-white rounded-xl shadow p-6 space-y-4">
-            <p className="text-gray-500 text-sm text-center">
-              Closes in: <span className="font-semibold text-orange-500">{Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, '0')}</span>
+          <form onSubmit={checkIn} className="feham-panel space-y-4">
+            <p className="text-center text-sm text-gray-500">
+              Closes in <span className="font-semibold text-orange-500">{timerLabel}</span>
             </p>
-            <p className="text-gray-600">Enter the 4-digit code your teacher provided.</p>
+            <label className="block">
+              <span className="feham-label">4-digit code</span>
+              <input
+                className="feham-field mt-1 text-center text-3xl tracking-widest font-mono"
+                maxLength={4}
+                inputMode="numeric"
+                placeholder="0000"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+                aria-describedby={session.geoFenceEnabled ? 'geo-hint' : undefined}
+              />
+            </label>
             {session.geoFenceEnabled && (
-              <p className="text-sm text-blue-700 bg-blue-50 rounded px-3 py-2">
+              <p id="geo-hint" className="text-sm text-blue-800 bg-blue-50 border border-blue-100 rounded-xl px-3 py-2">
                 This class checks your location. Your browser will ask to share it when you check in.
               </p>
             )}
-            <input className="w-full border rounded px-3 py-2 text-center text-2xl tracking-widest font-mono"
-              maxLength={4} inputMode="numeric" placeholder="0000" value={code} onChange={e => setCode(e.target.value)} required />
-            <button className="w-full bg-green-600 text-white py-2 rounded hover:bg-green-700 disabled:opacity-50" type="submit" disabled={!!message}>
-              Check In
+            <button className="feham-btn w-full" type="submit" disabled={!!message}>
+              Check in
             </button>
           </form>
         )}

@@ -21,3 +21,13 @@ if (process.env.SCHEDULES_ENABLED === 'true') {
 }
 
 server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+
+// Ended Fall/Spring sessions move their students to the next semester (checked hourly).
+if (process.env.NODE_ENV !== 'test') require('./services/sessionRollover').startScheduler(app);
+
+// Make sure every active teacher assignment is also on its offering (students and teachers read it from there).
+if (process.env.NODE_ENV !== 'test') {
+  require('./services/teacherAcademics').reconcileAssignments()
+    .then((n) => { if (n) console.log(`Repaired ${n} teacher assignment(s) on their offerings`); })
+    .catch((e) => console.error('Assignment repair skipped:', e.message));
+}

@@ -9,7 +9,7 @@ from ..schemas.quiz import GeneratedQuiz
 from .chunker import needs_chunking, chunk_text, count_tokens
 from .provider_ai import generate_text
 
-log = logging.getLogger("edupulse.ai")
+log = logging.getLogger("feham.ai")
 
 RESPONSE_SCHEMA = {
     "type": "object",

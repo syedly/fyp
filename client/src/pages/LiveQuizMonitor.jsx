@@ -61,7 +61,7 @@ export default function LiveQuizMonitor() {
   }, [id]);
 
   return (
-    <div className="min-h-screen bg-gray-50">
+    <div className="feham-shell">
       <PageNav back={`/quiz/${id}/manage`} backLabel="Manage quiz" />
       <div className="max-w-3xl mx-auto p-6">
         <h2 className="text-2xl font-bold mb-2">Live Quiz Monitor</h2>

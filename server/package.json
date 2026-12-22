@@ -4,12 +4,22 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "dev": "nodemon src/index.js",
+    "dev": "node --watch-path=./src --watch-path=./.env src/index.js",
+    "dev:nodemon": "nodemon src/index.js",
     "start": "node src/index.js",
     "seed": "node src/scripts/seed.js",
+    "seed:admin": "node src/scripts/seed-admin.js",
     "seed:demo": "node src/scripts/seed-demo.js",
     "test": "node --test tests/*.test.js",
-    "verify": "node scripts/verify-all.js"
+    "seed:ums": "node src/scripts/seed-ums.js",
+    "clear-db": "node src/scripts/clear-db.js",
+    "verify": "node scripts/verify-all.js",
+    "verify:legacy": "node scripts/verify-legacy.js",
+    "seed:structure": "node src/scripts/seed-structure.js",
+    "seed:teachers": "node src/scripts/seed-teachers.js",
+    "seed:rooms": "node src/scripts/seed-rooms.js",
+    "migrate:terms": "node src/scripts/migrate-terms-rolls.js",
+    "reset:db": "node src/scripts/reset-db.js"
   },
   "keywords": [],
   "author": "",
@@ -23,6 +33,7 @@
     "cors": "^2.8.6",
     "cron-parser": "^5.10.7",
     "dotenv": "^17.4.2",
+    "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.5.2",
     "express-validator": "^7.3.2",
@@ -32,8 +43,8 @@
     "multer": "^2.2.0",
     "node-cron": "^4.6.0",
     "nodemailer": "^9.0.1",
-    "socket.io": "^4.8.3",
-    "stripe": "^22.2.1"
+    "pdfkit": "^0.17.2",
+    "socket.io": "^4.8.3"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"

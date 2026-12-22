@@ -3,7 +3,10 @@ const mongoose = require('mongoose');
 const Quiz = require('../models/Quiz');
 const Attendance = require('../models/Attendance');
 const Course = require('../models/Course');
+const User = require('../models/User');
 const { verifyAccessToken } = require('../middleware/auth');
+
+const userRoom = (id) => `user:${id}`;
 const { monitorRoom, canManage, quizAccess, loadAccessUser } = require('../services/quizAccess');
 
 // Runs a room-join check; joins only when it passes and answers the optional ack with { ok }.
@@ -28,9 +31,13 @@ function initSockets(httpServer) {
     cors: { origin: process.env.CLIENT_URL, credentials: true },
   });
 
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
       socket.user = verifyAccessToken(socket.handshake.auth?.token); // refresh tokens are rejected
+      const user = await User.findById(socket.user.sub).select('status role').lean();
+      if (!user || user.role !== socket.user.role || (user.status && user.status !== 'Active')) {
+        return next(new Error('unauthorized'));
+      }
       next();
     } catch {
       next(new Error('unauthorized'));
@@ -39,6 +46,8 @@ function initSockets(httpServer) {
 
   io.on('connection', (socket) => {
     const uid = socket.user.sub;
+    // Personal room: notifications later, and disconnectUser() when an account is deactivated.
+    socket.join(userRoom(uid));
 
     // Quiz room (quiz-ended): creator, course owner, enrolled students (teacher-led) or invited emails (peer-to-peer).
     guardedJoin(socket, 'join-quiz-room', async (quizId) => {
@@ -64,4 +73,12 @@ function initSockets(httpServer) {
   return io;
 }
 
+/** Drops every live socket of a user (used when an account is deactivated or its sessions are revoked). */
+function disconnectUser(io, userId) {
+  if (!io || !userId) return;
+  io.in(userRoom(String(userId))).disconnectSockets(true);
+}
+
 module.exports = initSockets;
+module.exports.disconnectUser = disconnectUser;
+module.exports.userRoom = userRoom;

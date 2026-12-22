@@ -5,7 +5,7 @@ import jwt
 import pytest
 from fastapi import HTTPException
 
-from app.core.auth import verify_token
+from app.core.auth import require_ai, verify_token
 from app.core.config import settings
 from app.core.errors import AIError
 from app.core.rate_limit import RateLimiter
@@ -68,3 +68,28 @@ def test_access_token_accepted_refresh_token_rejected():
         with pytest.raises(HTTPException) as exc:
             verify_token(bad)
         assert exc.value.status_code == 401
+
+
+def _ai_token(feature, kind="ai"):
+    return jwt.encode({"sub": "u1", "role": "Teacher", "type": kind, "ai": feature}, settings.JWT_SECRET, algorithm="HS256")
+
+
+def test_require_ai_accepts_only_ai_tokens_for_the_named_feature():
+    check = require_ai("assistant")
+    assert check(f"Bearer {_ai_token('assistant')}")["ai"] == "assistant"
+    # An ordinary access or refresh token cannot reach the AI features: the server must issue an AI token.
+    for bad in (f"Bearer {_token('access')}", f"Bearer {_token('refresh')}", f"Bearer {_ai_token('assistant', 'access')}"):
+        with pytest.raises(HTTPException) as exc:
+            check(bad)
+        assert exc.value.status_code == 401
+    # A token for another feature (for example chat) is refused with AI_DISABLED.
+    with pytest.raises(HTTPException) as exc:
+        check(f"Bearer {_ai_token('chat')}")
+    assert exc.value.status_code == 403 and exc.value.detail["code"] == "AI_DISABLED"
+
+
+def test_require_ai_with_several_features():
+    check = require_ai("quiz", "practice")
+    assert check(f"Bearer {_ai_token('practice')}")["ai"] == "practice"
+    with pytest.raises(HTTPException):
+        check(f"Bearer {_ai_token('reports')}")

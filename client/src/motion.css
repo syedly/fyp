@@ -1,0 +1,142 @@
+/*
+ * Feham motion + responsive polish. Loaded after index.css; it only adds entrance animation, depth (3D tilt, floating
+ * art, pop-in dialogs) and small-screen safety to the existing admin/teacher/student dashboards. Nothing here changes
+ * a layout on desktop. Everything animated is switched off for people who ask for reduced motion, and the pointer tilt
+ * only runs with a mouse (lib/motion.js).
+ */
+:root {
+  --m-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --m-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --m-shadow: 0 18px 38px -18px rgba(13, 70, 80, 0.38);
+}
+
+/* ───────── Responsive safety (all screens) ───────── */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { overflow-x: clip; }
+.tdash-main > *, .tdash-body > *, .afac-head-copy { min-width: 0; }
+.tdash-main { overflow-wrap: break-word; }
+.tdash-page-head { flex-wrap: wrap; row-gap: 0.6rem; }
+.tdash-page-actions { flex-wrap: wrap; gap: 0.5rem; }
+.afac-table-wrap, .afac-table-card { -webkit-overflow-scrolling: touch; max-width: 100%; }
+table { max-width: 100%; }
+select, input, textarea { max-width: 100%; }
+
+@media (max-width: 1023px) {
+  .tdash-btn-primary, .tdash-btn-ghost, .feham-btn, .feham-tab { min-height: 2.5rem; } /* comfortable touch targets */
+  .feham-tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .feham-tabs::-webkit-scrollbar { display: none; }
+  .feham-tab { flex: 0 0 auto; white-space: nowrap; }
+}
+@media (max-width: 640px) {
+  /* dialogs become bottom sheets */
+  .afac-modal-backdrop { align-items: end; padding: 0; }
+  .afac-modal { width: 100%; max-height: 92dvh; border-radius: 1.1rem 1.1rem 0 0; }
+  .afac-modal-foot { position: sticky; bottom: 0; background: #fff; }
+  .tdash-page-actions { width: 100%; }
+  .tdash-page-actions > * { flex: 1 1 auto; justify-content: center; }
+  .tdash-page-title { font-size: 1.35rem; }
+  .afac-toast { left: 0.75rem; right: 0.75rem; max-width: none; }
+}
+@media (max-width: 380px) {
+  .tdash-main { gap: 0.75rem; }
+  .tdash-hero-title { font-size: 1.35rem; }
+}
+
+/* ───────── Entrance: content rises in, one after another ───────── */
+.tdash-main > * { animation: m-rise 520ms var(--m-ease) both; }
+.tdash-main > :nth-child(2) { animation-delay: 60ms; }
+.tdash-main > :nth-child(3) { animation-delay: 110ms; }
+.tdash-main > :nth-child(4) { animation-delay: 160ms; }
+.tdash-main > :nth-child(5) { animation-delay: 200ms; }
+.tdash-main > :nth-child(n + 6) { animation-delay: 240ms; }
+@keyframes m-rise { from { opacity: 0; transform: translate3d(0, 14px, 0); } to { opacity: 1; transform: none; } }
+
+/* grids of cards / stats pop in with a small stagger */
+.feham-stat, .stu-courses-stats > *, .tcourse-stats > *, .mrg-stats > *, .tdash-course-card, .stu-course-card {
+  animation: m-pop 480ms var(--m-spring) backwards; /* backwards: the tilt transform is free once it has appeared */
+}
+:is(.feham-stat, .stu-courses-stats > *, .tcourse-stats > *, .mrg-stats > *):nth-child(2) { animation-delay: 70ms; }
+:is(.feham-stat, .stu-courses-stats > *, .tcourse-stats > *, .mrg-stats > *):nth-child(3) { animation-delay: 140ms; }
+:is(.feham-stat, .stu-courses-stats > *, .tcourse-stats > *, .mrg-stats > *):nth-child(4) { animation-delay: 210ms; }
+@keyframes m-pop { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.96); } to { opacity: 1; transform: none; } }
+
+/* table rows slide in (first rows only, so long tables stay instant) */
+.afac-table tbody tr { animation: m-row 380ms var(--m-ease) both; }
+.afac-table tbody tr:nth-child(2) { animation-delay: 30ms; } .afac-table tbody tr:nth-child(3) { animation-delay: 60ms; }
+.afac-table tbody tr:nth-child(4) { animation-delay: 90ms; } .afac-table tbody tr:nth-child(5) { animation-delay: 120ms; }
+.afac-table tbody tr:nth-child(6) { animation-delay: 150ms; } .afac-table tbody tr:nth-child(n + 7) { animation-delay: 180ms; }
+@keyframes m-row { from { opacity: 0; transform: translate3d(-8px, 0, 0); } to { opacity: 1; transform: none; } }
+
+/* ───────── Depth: cards lift, buttons press, links slide ───────── */
+.tdash-card, .feham-card, .feham-stat, .afac-table-card {
+  transition: transform 260ms var(--m-ease), box-shadow 260ms var(--m-ease), border-color 200ms ease;
+}
+@media (hover: hover) {
+  .feham-stat:hover, .tdash-card:hover, .feham-card:hover { box-shadow: var(--m-shadow); }
+}
+.tdash-btn-primary, .feham-btn, .tdash-btn-ghost, .afac-view {
+  transition: transform 160ms var(--m-ease), box-shadow 200ms ease, background-color 160ms ease, color 160ms ease;
+}
+@media (hover: hover) {
+  .tdash-btn-primary:hover, .feham-btn:hover { transform: translateY(-2px); box-shadow: 0 10px 22px -10px rgba(13, 143, 132, 0.7); }
+  .tdash-btn-ghost:hover, .afac-view:hover { transform: translateY(-1px); }
+}
+.tdash-btn-primary:active, .feham-btn:active, .tdash-btn-ghost:active, .afac-view:active { transform: translateY(0) scale(0.97); }
+.tdash-btn-primary, .feham-btn { position: relative; overflow: hidden; }
+.tdash-btn-primary::after, .feham-btn::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%) skewX(-18deg);
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), transparent);
+}
+@media (hover: hover) { .tdash-btn-primary:hover::after, .feham-btn:hover::after { transition: transform 700ms var(--m-ease); transform: translateX(120%) skewX(-18deg); } }
+
+/* sidebar links */
+.tdash-nav a, .tdash-side a, .tdash-side button, .tdash-nav-link { transition: transform 200ms var(--m-ease), background-color 160ms ease, color 160ms ease; }
+@media (hover: hover) { .tdash-nav a:hover, .tdash-side a:hover, .tdash-nav-link:hover { transform: translateX(3px); } }
+
+/* ───────── 3D: pointer tilt (set by lib/motion.js), floating hero art, pop-in dialogs ───────── */
+[data-tilt] { --rx: 0deg; --ry: 0deg; --mx: 50%; --my: 50%; }
+[data-tilt].is-tilting { transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry)); will-change: transform; }
+[data-tilt].is-tilting { transition: transform 80ms linear, box-shadow 200ms ease; box-shadow: 0 24px 46px -20px rgba(13, 70, 80, 0.45); }
+[data-tilt]:not(.is-tilting) { transition: transform 420ms var(--m-ease), box-shadow 300ms ease; }
+[data-tilt]::before {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 250ms ease;
+  background: radial-gradient(260px circle at var(--mx) var(--my), rgba(255, 255, 255, 0.55), transparent 60%);
+}
+[data-tilt].is-tilting::before { opacity: 1; }
+[data-tilt] { position: relative; }
+
+.tdash-hero { perspective: 1100px; }
+.tdash-hero-img { animation: m-float 6s ease-in-out infinite; transform-origin: 50% 80%; filter: drop-shadow(0 22px 28px rgba(13, 60, 70, 0.28)); }
+@keyframes m-float { 0%, 100% { transform: translate3d(0, 0, 0) rotateY(-3deg) rotateX(1deg); } 50% { transform: translate3d(0, -9px, 0) rotateY(3deg) rotateX(-1deg); } }
+.tdash-hero::after {
+  content: ''; position: absolute; width: 14rem; height: 14rem; right: -4rem; top: -5rem; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(46, 191, 176, 0.35), transparent 65%); animation: m-drift 9s ease-in-out infinite alternate;
+}
+.tdash-hero { position: relative; overflow: hidden; }
+@keyframes m-drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(-24px, 18px, 0) scale(1.15); } }
+
+.afac-modal-backdrop { animation: m-fade 200ms ease both; perspective: 1200px; }
+.afac-modal { animation: m-dialog 380ms var(--m-spring) both; transform-origin: 50% 0%; }
+@keyframes m-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-dialog { from { opacity: 0; transform: translate3d(0, 24px, 0) rotateX(10deg) scale(0.96); } to { opacity: 1; transform: none; } }
+@media (max-width: 640px) {
+  .afac-modal { transform-origin: 50% 100%; animation-name: m-sheet; }
+  @keyframes m-sheet { from { transform: translate3d(0, 100%, 0); } to { transform: none; } }
+}
+.afac-toast { animation: m-toast 380ms var(--m-spring) both; }
+@keyframes m-toast { from { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.96); } to { opacity: 1; transform: none; } }
+
+/* status dots / live badges breathe */
+.afac-status.is-active { position: relative; }
+.afac-status.is-active::before { content: ''; display: inline-block; width: 0.42rem; height: 0.42rem; margin-right: 0.35rem; border-radius: 50%; background: currentColor; animation: m-breathe 2.2s ease-in-out infinite; vertical-align: middle; }
+@keyframes m-breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.7); } }
+
+/* loading: a soft shimmer wherever a loading line is shown */
+.tdash-muted:where([class*="Loading"], .is-loading) { animation: m-pulse 1.4s ease-in-out infinite; }
+@keyframes m-pulse { 50% { opacity: 0.45; } }
+
+/* ───────── No motion for people who ask for none ───────── */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+  [data-tilt].is-tilting { transform: none !important; }
+}

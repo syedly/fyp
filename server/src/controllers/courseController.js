@@ -1,10 +1,15 @@
 const mongoose = require('mongoose');
 const Course = require('../models/Course');
 const User = require('../models/User');
-const Product = require('../models/Product');
+const CourseOffering = require('../models/CourseOffering');
 const Attendance = require('../models/Attendance');
 const GradebookEntry = require('../models/GradebookEntry');
 const { courseAccess } = require('../services/quizAccess');
+
+/** LMS courses that belong to an official course offering. */
+async function officialCourseIds() {
+  return new Set((await CourseOffering.distinct('lmsCourseId', { lmsCourseId: mongoose.trusted({ $ne: null }) })).map(String));
+}
 
 // Fields a teacher may change with PATCH /courses/:id (never teacherId, enrolledStudents, lectures).
 const EDITABLE_COURSE_FIELDS = ['title', 'description'];
@@ -36,14 +41,12 @@ async function getCourses(req, res, next) {
 // Student course catalogue: every course, whether I'm enrolled, and the product if it's sold in the marketplace.
 async function getCatalog(req, res, next) {
   try {
-    const [courses, products] = await Promise.all([
-      Course.find().select('title description teacherId lectures enrolledStudents createdAt').populate('teacherId', 'name').sort({ createdAt: -1 }).lean(),
-      Product.find({ type: 'course-access', courseAccessGranted: mongoose.trusted({ $ne: null }) }).select('courseAccessGranted priceCents currency').lean(),
+    const [courses, official] = await Promise.all([
+      Course.find({ archivedAt: null }).select('title description teacherId lectures enrolledStudents mergedClassId createdAt').populate('teacherId', 'name').sort({ createdAt: -1 }).lean(),
+      officialCourseIds(),
     ]);
-    const productByCourse = new Map(products.map((p) => [p.courseAccessGranted.toString(), p]));
     res.json({
       courses: courses.map((c) => {
-        const product = productByCourse.get(c._id.toString());
         return {
           _id: c._id,
           title: c.title,
@@ -51,10 +54,8 @@ async function getCatalog(req, res, next) {
           teacherName: c.teacherId?.name || 'Unknown',
           lectureCount: c.lectures.length,
           isEnrolled: c.enrolledStudents.some((s) => s.toString() === req.user.sub),
-          sold: !!product,
-          productId: product?._id ?? null,
-          priceCents: product?.priceCents ?? null,
-          currency: product?.currency ?? null,
+          // Section and combined-class courses are joined through enrollment, not from the catalog.
+          official: !!c.mergedClassId || official.has(String(c._id)),
         };
       }),
     });
@@ -98,12 +99,12 @@ async function deleteCourse(req, res, next) {
 
 async function enrollCourse(req, res, next) {
   try {
-    const course = await Course.findById(req.params.id).select('enrolledStudents');
+    const course = await Course.findById(req.params.id).select('enrolledStudents mergedClassId archivedAt');
     if (!course) return res.status(404).json({ error: 'Course not found' });
     if (course.enrolledStudents.some((s) => s.toString() === req.user.sub)) return res.json({ success: true });
-    // Courses sold in the marketplace are only joined by buying them (the Stripe webhook enrols the buyer).
-    if (await Product.exists({ courseAccessGranted: course._id })) {
-      return res.status(403).json({ error: 'This course is sold in the marketplace. Buy it there to get access.', code: 'PURCHASE_REQUIRED' });
+    // A section's course (or a combined class) is joined through course enrollment, never from the catalog.
+    if (course.mergedClassId || course.archivedAt || await CourseOffering.exists({ lmsCourseId: course._id })) {
+      return res.status(403).json({ error: 'Students join this course through their section enrollment', code: 'ENROLLMENT_REQUIRED' });
     }
     await Course.findByIdAndUpdate(req.params.id, { $addToSet: { enrolledStudents: req.user.sub } });
     await User.findByIdAndUpdate(req.user.sub, { $addToSet: { enrolledCourses: req.params.id } });
@@ -140,4 +141,34 @@ async function getRoster(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { createCourse, getCourses, getCatalog, getCourse, updateCourse, deleteCourse, enrollCourse, getRoster };
+// Teacher: enrol an existing student account into this course by email.
+async function enrollStudentByTeacher(req, res, next) {
+  try {
+    const course = await Course.findById(req.params.id);
+    if (!course) return res.status(404).json({ error: 'Course not found' });
+    if (course.teacherId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your course' });
+
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const student = await User.findOne({ email, role: 'Student' }).select('_id name email');
+    if (!student) return res.status(404).json({ error: 'No student account found with that email' });
+
+    const already = course.enrolledStudents.some((id) => id.toString() === student._id.toString());
+    if (already) return res.json({ success: true, alreadyEnrolled: true, student });
+
+    await Course.findByIdAndUpdate(course._id, { $addToSet: { enrolledStudents: student._id } });
+    await User.findByIdAndUpdate(student._id, { $addToSet: { enrolledCourses: course._id } });
+    res.status(201).json({ success: true, alreadyEnrolled: false, student });
+  } catch (err) { next(err); }
+}
+
+module.exports = {
+  createCourse,
+  getCourses,
+  getCatalog,
+  getCourse,
+  updateCourse,
+  deleteCourse,
+  enrollCourse,
+  getRoster,
+  enrollStudentByTeacher,
+};

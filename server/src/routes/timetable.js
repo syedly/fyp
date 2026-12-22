@@ -1,0 +1,52 @@
+/** Official timetable + classrooms (spec v2 Phase 9). Mounted at /api/timetable. */
+const router = require('express').Router();
+const requireAuth = require('../middleware/auth');
+const requireRole = require('../middleware/rbac');
+const { requirePermission } = require('../middleware/requirePermission');
+const { validate, body, query, idParam, oneOf, intIn } = require('../middleware/validate');
+const { plainQuery, str, strs, num, id } = require('../middleware/fieldRules');
+const c = require('../controllers/timetableController');
+
+const VIEW = ['admin.timetable.view', 'admin.timetable.manage', 'dept.timetable.view'];
+const ROOMS_VIEW = ['admin.classrooms.view', 'admin.classrooms.manage', ...VIEW];
+const optId = (f) => query(f).optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id');
+
+router.use(requireAuth, plainQuery);
+
+// Everyone signed in
+router.get('/slots', c.slots);
+router.get('/calendar', validate(optId('semesterId')), c.calendar);
+router.get('/my', requireRole('Teacher', 'Student'), c.my);
+
+// Classrooms
+const roomRules = [str('roomNumber', 20), str('building', 80), num('floor', 0, 50), num('capacity', 25, 50), ...strs('facilities', 60, 20), oneOf('status', ['Active', 'Inactive'], { optional: true })];
+router.get('/classrooms', requirePermission(...ROOMS_VIEW), validate(oneOf('status', ['Active', 'Inactive'], { optional: true, location: query }), query('floor').optional({ values: 'falsy' }).isInt({ min: 0, max: 50 }), query('minCapacity').optional({ values: 'falsy' }).isInt({ min: 1, max: 50 }), query('search').optional().isString().isLength({ max: 20 })), c.listClassrooms);
+router.post('/classrooms', requirePermission('admin.classrooms.manage'), validate(body('roomNumber').isString().trim().notEmpty().isLength({ max: 20 }).withMessage('is required'), body('capacity').isInt({ min: 25, max: 50 }).withMessage('must be 25 to 50 seats'), ...roomRules), c.createClassroom);
+router.patch('/classrooms/:id', requirePermission('admin.classrooms.manage'), validate(idParam(), ...roomRules), c.updateClassroom);
+router.get('/classrooms/:id/schedule', requirePermission(...ROOMS_VIEW), validate(idParam()), c.classroomSchedule);
+
+// Regular weekly classes
+router.get('/schedule', requirePermission(...VIEW), validate(optId('semesterId'), optId('sectionId'), optId('teacherId'), optId('roomId')), c.listSchedule);
+router.get('/offerings', requirePermission(...VIEW), validate(optId('semesterId'), optId('sectionId')), c.schedulableOfferings);
+router.get('/grid', requirePermission(...VIEW, 'admin.makeup.schedule', 'dept.makeup.review'), validate(query('offeringId').isMongoId().withMessage('must be a valid id'), query('weekOf').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date')), c.grid);
+const timeRules = [
+  body('startTime').optional({ values: 'falsy' }).matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'),
+  body('duration').optional({ values: 'falsy' }).isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
+  body('publish').optional().isBoolean().withMessage('must be true or false'),
+];
+const scheduleRules = [intIn('day', 0, 6, { optional: true }), str('slotKey', 8), id('roomId'), ...timeRules];
+router.get('/check-time', requirePermission(...VIEW), validate(
+  query('offeringId').isMongoId().withMessage('must be a valid id'), query('day').isInt({ min: 0, max: 6 }).withMessage('must be 0-6'),
+  query('startTime').matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'), query('duration').isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
+), c.checkTime);
+router.post('/publish', requirePermission('admin.timetable.manage'), validate(id('semesterId'), id('sectionId')), c.publishSchedule);
+// Places every unscheduled class of a term (or one section) in a clash-free slot and a room that seats it (as drafts).
+router.post('/auto-schedule', requirePermission('admin.timetable.manage'), validate(body('semesterId').isMongoId().withMessage('must be a valid id'), id('sectionId')), c.autoSchedule);
+router.post('/schedule', requirePermission('admin.timetable.manage'), validate(
+  body('offeringId').isMongoId().withMessage('must be a valid id'), intIn('day', 0, 6), body('slotKey').isString().notEmpty().withMessage('is required'),
+  body('roomId').isMongoId().withMessage('must be a valid id'), ...scheduleRules,
+), c.createSchedule);
+router.patch('/schedule/:id', requirePermission('admin.timetable.manage'), validate(idParam(), ...scheduleRules), c.updateSchedule);
+router.delete('/schedule/:id', requirePermission('admin.timetable.manage'), validate(idParam()), c.deleteSchedule);
+
+module.exports = router;
