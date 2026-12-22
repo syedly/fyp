@@ -6,13 +6,14 @@ const GradebookEntry = require('../models/GradebookEntry');
 const User = require('../models/User');
 const { scoreSubmission } = require('../services/scoring');
 const { nextStreak } = require('../services/streak');
-const { monitorRoom, canManage, quizAccess } = require('../services/quizAccess');
-const { recordQuizOutcomeMemory } = require('../services/userMemory');
+const { monitorRoom, canManage, quizAccess, studentQuizOffering } = require('../services/quizAccess');
+const mergedClasses = require('../services/mergedClasses');
 
 // Simple shape check (something@something.tld); real delivery is up to SMTP.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const { generateQuiz } = require('../services/aiEngineClient');
-const { sendQuizShareEmail } = require('../services/email');
+const { aiToken, logAi, currentPolicy } = require('../services/aiPolicy');
+const { sendQuizShareEmail, isEmailConfigured } = require('../services/email');
 
 const BLUR_FLAG_THRESHOLD = 3;
 
@@ -50,6 +51,14 @@ async function ownedCourseId(courseId, userId) {
   if (!course) throw httpError(404, 'Course not found');
   if (course.teacherId.toString() !== userId) throw httpError(403, 'You can only create quizzes for your own courses');
   return course._id;
+}
+
+// Merged class: the programs/sections (original offerings) a course quiz is for; [] = every student.
+async function quizTargets(courseId, raw) {
+  if (!courseId) return [];
+  const course = await Course.findById(courseId).select('mergedClassId archivedAt').lean();
+  if (course?.archivedAt) throw httpError(409, 'This combined class was unmerged; its course is kept for records only');
+  return (await mergedClasses.parseTargets(course, raw)) || [];
 }
 
 function stripAnswers(quiz) {
@@ -99,14 +108,25 @@ async function generateQuizFromAI(req, res, next) {
     // Mode comes from the role only, never from the request body (doc 06).
     const isTeacher = req.user.role === 'Teacher';
     const courseId = isTeacher ? await ownedCourseId(body.courseId, req.user.sub) : null;
+    const targets = isTeacher ? await quizTargets(courseId, body.targetOfferingIds) : [];
 
     const aiBody = { difficulty, num_questions: numQuestions };
     if (sourceType === 'url') aiBody.url = input;
     if (sourceType === 'youtube') aiBody.youtube_url = input;
     if (sourceType === 'prompt') aiBody.prompt = input;
 
-    const accessToken = req.headers.authorization?.split(' ')[1];
-    const aiResult = await generateQuiz({ sourceType, accessToken, userId: req.user.sub, body: aiBody, file: req.file });
+    // A token for this one AI feature (checked by requireAi on the route), not the user's own access token.
+    const accessToken = aiToken(req.authUser, req.aiFeature);
+    const started = Date.now();
+    let aiResult;
+    try {
+      aiResult = await generateQuiz({ sourceType, accessToken, body: aiBody, file: req.file });
+    } catch (err) {
+      await logAi(req.authUser, req.aiFeature, `Quiz from ${sourceType}`, { status: 'error', ms: Date.now() - started, error: err.message });
+      throw err;
+    }
+    // Spec v2 Phase 13: with the "review" AI setting a teacher's AI quiz must be approved before it goes live or is shared.
+    const review = isTeacher && (await currentPolicy()).publish === 'review';
 
     const quiz = await Quiz.create({
       title: aiResult.quizTitle,
@@ -115,17 +135,15 @@ async function generateQuizFromAI(req, res, next) {
       creatorRole: req.user.role,
       mode: isTeacher ? 'teacher-led' : 'peer-to-peer',
       courseId,
+      targetOfferingIds: targets,
       sourceType,
       aiModel: aiResult.model || null,
       questions: aiResult.questions,
+      aiReview: review ? { required: true, approvedAt: null } : undefined,
     });
+    await logAi(req.authUser, req.aiFeature, `Quiz from ${sourceType} (${numQuestions} questions)`, { model: aiResult.model || null, ms: Date.now() - started, refId: quiz._id });
     res.status(201).json({ quiz });
   } catch (err) { next(err); }
-}
-
-function createQuizFromAssistant(req, res, next) {
-  req.body = { ...(req.body || {}), sourceType: 'prompt', prompt: req.body?.topic };
-  return generateQuizFromAI(req, res, next);
 }
 
 async function createQuizManual(req, res, next) {
@@ -135,6 +153,7 @@ async function createQuizManual(req, res, next) {
     if (typeof title !== 'string' || !title.trim()) return res.status(400).json({ error: 'title is required' });
     const problem = questionsError(questions);
     if (problem) return res.status(400).json({ error: problem });
+    const ownCourse = await ownedCourseId(courseId, req.user.sub);
 
     const quiz = await Quiz.create({
       title: title.trim(),
@@ -142,7 +161,8 @@ async function createQuizManual(req, res, next) {
       creatorId: req.user.sub,
       creatorRole: req.user.role,
       mode: 'teacher-led',
-      courseId: await ownedCourseId(courseId, req.user.sub),
+      courseId: ownCourse,
+      targetOfferingIds: await quizTargets(ownCourse, req.body.targetOfferingIds),
       sourceType: 'manual',
       questions: questions.map(({ questionText, options, correctOptionIndex, explanation }) =>
         ({ questionText: questionText.trim(), options, correctOptionIndex, explanation })),
@@ -179,6 +199,7 @@ async function joinQuiz(req, res, next) {
     if (!quiz) return res.status(404).json({ error: 'No live quiz with that code' });
     const enrolled = quiz.courseId && (await Course.exists({ _id: quiz.courseId, enrolledStudents: req.user.sub }));
     if (!enrolled) return res.status(403).json({ error: 'You are not enrolled in the course for this quiz' });
+    if (!(await studentQuizOffering(quiz, req.user.sub)).allowed) return res.status(403).json({ error: 'This quiz is not for your program/section', code: 'NOT_TARGETED' });
     res.json({ quizId: quiz._id });
   } catch (err) { next(err); }
 }
@@ -203,7 +224,7 @@ async function shareQuiz(req, res, next) {
     // The link works without email; email is only sent when SMTP is configured.
     const shareLink = `${process.env.CLIENT_URL}/quiz/${quiz._id}/take`;
     let emailSent = false;
-    if (process.env.SMTP_HOST) {
+    if (isEmailConfigured()) {
       try {
         const sender = await User.findById(req.user.sub).select('name');
         await sendQuizShareEmail(emails, quiz._id, sender?.name || 'A classmate');
@@ -270,13 +291,18 @@ async function listSharedWithMe(req, res, next) {
 async function listCourseQuizzes(req, res, next) {
   try {
     if (!mongoose.isValidObjectId(req.params.courseId)) return res.status(404).json({ error: 'Course not found' });
-    const course = await Course.findById(req.params.courseId).select('teacherId enrolledStudents');
+    const course = await Course.findById(req.params.courseId).select('teacherId enrolledStudents mergedClassId');
     if (!course) return res.status(404).json({ error: 'Course not found' });
     const isOwner = course.teacherId.toString() === req.user.sub;
     const isEnrolled = course.enrolledStudents.some((s) => s.toString() === req.user.sub);
     if (!isOwner && !isEnrolled) return res.status(403).json({ error: 'You do not have access to this course' });
 
-    const quizzes = await Quiz.find({ courseId: course._id, mode: 'teacher-led' }).sort({ createdAt: -1 }).lean();
+    let quizzes = await Quiz.find({ courseId: course._id, mode: 'teacher-led' }).sort({ createdAt: -1 }).lean();
+    if (!isOwner && course.mergedClassId) {
+      const ctx = await mergedClasses.combinedContext(course);
+      const mine = ctx?.offeringOf(req.user.sub) || null;
+      quizzes = quizzes.filter((q) => mergedClasses.isTargeted(q, mine));
+    }
     if (isOwner) {
       const counts = await submissionCounts(quizzes.map((q) => q._id));
       return res.json({
@@ -288,6 +314,7 @@ async function listCourseQuizzes(req, res, next) {
           accessCode: q.accessCode,
           questionCount: q.questions.length,
           submissionCount: counts.get(q._id.toString()) || 0,
+          targetOfferingIds: q.targetOfferingIds || [],
           createdAt: q.createdAt,
         })),
       });
@@ -342,11 +369,15 @@ async function submitQuiz(req, res, next) {
     const durationSeconds = Math.min(MAX_QUIZ_SECONDS, Math.max(0, Number.isInteger(req.body.durationSeconds) ? req.body.durationSeconds : 0));
 
     // Who may submit.
+    let submissionOffering = null;
     if (quiz.mode === 'teacher-led') {
       const inGrace = quiz.endedAt && Date.now() - quiz.endedAt.getTime() <= END_GRACE_MS;
       if (!quiz.isLive && !inGrace) return res.status(403).json({ error: 'This quiz is not live' });
       const enrolled = quiz.courseId && (await Course.exists({ _id: quiz.courseId, enrolledStudents: user._id }));
       if (!enrolled) return res.status(403).json({ error: 'You are not enrolled in the course for this quiz' });
+      const target = await studentQuizOffering(quiz, user._id);
+      if (!target.allowed) return res.status(403).json({ error: 'This quiz is not for your program/section', code: 'NOT_TARGETED' });
+      submissionOffering = target.offeringId;
     } else {
       const isCreator = quiz.creatorId.toString() === req.user.sub;
       const invited = quiz.sharedWithEmails.map((e) => e.toLowerCase()).includes(user.email);
@@ -361,6 +392,7 @@ async function submitQuiz(req, res, next) {
       submission = await QuizSubmission.create({
         quizId: quiz._id,
         studentId: req.user.sub,
+        offeringId: submissionOffering,
         answers: answers.map(({ questionIndex, selectedOptionIndex }) => ({ questionIndex, selectedOptionIndex })),
         score,
         flaggedForCheating,
@@ -394,12 +426,6 @@ async function submitQuiz(req, res, next) {
     const studyMinutesAdded = Math.round(durationSeconds / 60);
     user.totalStudyMinutes = (user.totalStudyMinutes || 0) + studyMinutesAdded;
     await user.save();
-
-    try {
-      await recordQuizOutcomeMemory(user._id, quiz, score);
-    } catch (memoryError) {
-      console.error('Automatic quiz memory update failed:', memoryError.message);
-    }
 
     // Live monitor updates go to the monitor room only (creator / course owner), never to other students.
     const io = req.app.get('io');
@@ -453,6 +479,41 @@ async function getResults(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/** Teacher edits their quiz's title / questions while it is not live and nobody has answered it (spec v2 Phase 13). */
+async function updateQuiz(req, res, next) {
+  try {
+    const quiz = await Quiz.findById(req.params.id);
+    if (!quiz) return res.status(404).json({ error: 'Quiz not found' });
+    if (quiz.creatorId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your quiz' });
+    if (quiz.isLive) return res.status(409).json({ error: 'End the live quiz before editing it', code: 'QUIZ_LIVE' });
+    if (await QuizSubmission.exists({ quizId: quiz._id })) return res.status(409).json({ error: 'Students have already answered this quiz', code: 'HAS_SUBMISSIONS' });
+    if (req.body.title !== undefined) {
+      if (typeof req.body.title !== 'string' || !req.body.title.trim()) return res.status(400).json({ error: 'title is required' });
+      quiz.title = req.body.title.trim().slice(0, 200);
+    }
+    if (req.body.questions !== undefined) {
+      const problem = questionsError(req.body.questions);
+      if (problem) return res.status(400).json({ error: problem });
+      quiz.questions = req.body.questions.map((q) => ({ questionText: q.questionText.trim(), options: q.options.map((o) => o.trim()), correctOptionIndex: q.correctOptionIndex, explanation: q.explanation || '' }));
+    }
+    await quiz.save();
+    res.json({ quiz });
+  } catch (err) { next(err); }
+}
+
+/** Teacher approves their AI-generated quiz after reviewing it, so it can go live. */
+async function approveQuiz(req, res, next) {
+  try {
+    const quiz = await Quiz.findById(req.params.id);
+    if (!quiz) return res.status(404).json({ error: 'Quiz not found' });
+    if (quiz.creatorId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your quiz' });
+    if (!quiz.aiReview?.required) return res.status(400).json({ error: 'This quiz does not need approval' });
+    quiz.aiReview = { required: true, approvedAt: quiz.aiReview.approvedAt || new Date() };
+    await quiz.save();
+    res.json({ quiz });
+  } catch (err) { next(err); }
+}
+
 async function goLive(req, res, next) {
   try {
     const quiz = await Quiz.findById(req.params.id);
@@ -461,6 +522,9 @@ async function goLive(req, res, next) {
     if (quiz.mode !== 'teacher-led' || !quiz.courseId)
       return res.status(400).json({ error: 'Only teacher-led quizzes that belong to a course can go live' });
     if (quiz.questions.length === 0) return res.status(400).json({ error: 'This quiz has no questions' });
+    if (quiz.aiReview?.required && !quiz.aiReview.approvedAt) {
+      return res.status(409).json({ error: 'Review and approve this AI-generated quiz before it goes live', code: 'AI_REVIEW_REQUIRED' });
+    }
     quiz.isLive = true;
     quiz.endedAt = null;
     await quiz.save();
@@ -485,6 +549,6 @@ async function endQuiz(req, res, next) {
 }
 
 module.exports = {
-  generateQuizFromAI, createQuizFromAssistant, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz,
+  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz, uniqueAccessCode,
   listMyQuizzes, listSharedWithMe, listCourseQuizzes,
 };

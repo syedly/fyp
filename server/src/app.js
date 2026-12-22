@@ -19,7 +19,6 @@ const quizRoutes = require('./routes/quizzes');
 const gradebookRoutes = require('./routes/gradebook');
 
 // AI assistant stack
-const assignmentRoutes = require('./routes/assignments');
 const aiRoutes = require('./routes/ai');
 const skillRoutes = require('./routes/skills');
 const scheduleRoutes = require('./routes/schedules');
@@ -88,7 +87,6 @@ app.use('/api/gradebook', gradebookRoutes);
 app.use('/api/courses', gradebookRoutes);
 
 // AI assistant stack
-app.use('/api', assignmentRoutes);
 app.use('/api/ai', aiRoutes);
 app.use('/api/skills', skillRoutes);
 app.use('/api/schedules', scheduleRoutes);
