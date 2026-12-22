@@ -233,7 +233,7 @@ function Scheduler({ request, onDone }) {
         <>
           <h3 className="font-semibold text-sm mt-3 mb-2">3 · Review and book ({rows.length} session{rows.length === 1 ? '' : 's'})</h3>
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="afac-table w-full">
               <thead><tr className="text-left tdash-muted border-b"><th className="py-1">Date</th><th>Start</th><th>End</th><th>Room</th><th>Check</th></tr></thead>
               <tbody>
                 {rows.map((r, i) => (
@@ -269,7 +269,7 @@ function SessionTable({ rows, flash, onChanged }) {
   return (
     <>
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="afac-table w-full">
           <thead><tr className="text-left tdash-muted border-b"><th className="py-1">Date</th><th>Time</th><th>Course</th><th>Room</th><th>Status</th><th>Attendance</th><th /></tr></thead>
           <tbody>
             {rows.map((s) => (

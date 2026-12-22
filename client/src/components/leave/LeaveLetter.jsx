@@ -23,7 +23,7 @@ export default function LeaveLetter({ university, student, date, subject, body, 
   }, []);
   const days = daysBetween(fromDate, toDate);
   const rows = [
-    ['Student name', student?.name], ['Registration No.', student?.registrationNo], ['Program', student?.program], ['Department', student?.department],
+    ['Student name', student?.name], ['Roll No.', student?.registrationNo], ['Program', student?.program], ['Department', student?.department],
     ['Semester', student?.semester], ['Section', student?.section], ['Leave type', leaveType], ['Reason', reason],
     ['From', fmtLetterDate(fromDate)], ['To', fmtLetterDate(toDate)], ['Total days', days > 0 ? days : '—'],
   ];

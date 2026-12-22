@@ -128,6 +128,7 @@ export function AdminUsersManagePage() {
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
   const [creds, setCreds] = useState(null);
+  const [plan, setPlan] = useState({ key: '', courses: [], credits: 0, loading: false });
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -153,11 +154,52 @@ export function AdminUsersManagePage() {
   const canTouch = (row) => superAdmin || row.role !== 'Admin';
   const isSelf = (row) => String(row._id) === String(me?._id);
 
+  // Faculty and department of a degree program (the student form picks Faculty → Department → Program).
+  function structureOf(programId) {
+    const prog = (lookups.programs || []).find((x) => x._id === programId);
+    const depId = prog ? String(selectValue(prog.departmentId)) : '';
+    const dep = (lookups.departments || []).find((x) => x._id === depId);
+    return { stuDepartmentId: depId, stuFacultyId: dep ? String(selectValue(dep.facultyId)) : '' };
+  }
+
+  // The courses a student of the chosen program semester is enrolled in (its curriculum), shown before saving.
+  const planKey = editing && form.role === 'Student' && form.programId ? `${form.programId}:${form.currentSemester || 1}` : '';
+  useEffect(() => {
+    if (!planKey) return undefined;
+    let live = true;
+    const [programId, sem] = planKey.split(':');
+    setPlan({ key: planKey, courses: [], credits: 0, loading: true });
+    api.getCurriculum(programId)
+      .then((d) => {
+        if (!live) return;
+        const s = (d.semesters || []).find((x) => x.number === Number(sem));
+        setPlan({ key: planKey, courses: (s?.courses || []).filter((c) => c.status === 'Active'), credits: s?.credits || 0, loading: false });
+      })
+      .catch(() => live && setPlan({ key: planKey, courses: [], credits: 0, loading: false }));
+    return () => { live = false; };
+  }, [planKey]);
+
+  // Teachers and students get an official email made from their name (middle.first@feham.edu, students on
+  // student.feham.edu). This is a preview: the server fixes the address (adding a number if taken) on save.
+  const [officialEmail, setOfficialEmail] = useState('');
+  const autoEmail = editing === 'new' && form.role !== 'Admin';
+  useEffect(() => {
+    if (!autoEmail || !form.firstName?.trim()) { setOfficialEmail(''); return undefined; }
+    let live = true;
+    const t = setTimeout(() => {
+      api.suggestEmail({ role: form.role, firstName: form.firstName, middleName: form.middleName, lastName: form.lastName })
+        .then((d) => live && setOfficialEmail(d.email || ''))
+        .catch(() => live && setOfficialEmail(''));
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [autoEmail, form.role, form.firstName, form.middleName, form.lastName]);
+
   function openCreate() {
     setEditing('new');
     setForm({
-      name: '', email: '', password: '', role: 'Student', adminType: 'SubAdmin', subAdminOffice: catalog.offices?.[0] || '',
+      name: '', firstName: '', middleName: '', lastName: '', email: '', personalEmail: '', password: '', role: 'Student', adminType: 'SubAdmin', subAdminOffice: catalog.offices?.[0] || '',
       permissions: [], departmentId: '', programId: '', sectionId: '', currentSemester: 1, academicStatus: 'Active', status: 'Active', mustChangePassword: true,
+      stuFacultyId: '', stuDepartmentId: '',
     });
   }
 
@@ -171,7 +213,7 @@ export function AdminUsersManagePage() {
     autoOpened.current = true;
     openCreate();
     if (roleOptions.includes(want)) setForm((f) => ({ ...f, role: want }));
-    setSearchParams({}, { replace: true });
+    setSearchParams((p) => { const n = new URLSearchParams(p); n.delete('create'); return n; }, { replace: true });
   }, [searchParams, catalog, roleOptions]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openEdit(row) {
@@ -179,6 +221,7 @@ export function AdminUsersManagePage() {
     setForm({
       name: row.name || '',
       email: row.email || '',
+      personalEmail: row.personalEmail || '',
       password: '',
       role: row.role,
       adminType: row.adminType === 'AdminStaff' ? 'SubAdmin' : (row.adminType || 'SubAdmin'),
@@ -187,6 +230,7 @@ export function AdminUsersManagePage() {
       departmentId: selectValue(row.departmentId),
       programId: selectValue(row.programId),
       sectionId: selectValue(row.sectionId),
+      ...structureOf(selectValue(row.programId)),
       currentSemester: row.currentSemester || 1,
       academicStatus: row.academicStatus || 'Active',
       registrationNo: row.registrationNo || '',
@@ -229,9 +273,13 @@ export function AdminUsersManagePage() {
     setSaving(true);
     try {
       const isAdmin = form.role === 'Admin';
+      const creating = editing === 'new';
       const payload = {
-        name: form.name,
-        email: form.email,
+        ...(creating
+          ? { firstName: form.firstName, middleName: form.middleName, lastName: form.lastName }
+          : { name: form.name }),
+        ...(isAdmin || !creating ? { email: form.email } : {}),
+        ...(!isAdmin ? { personalEmail: form.personalEmail || '' } : {}),
         role: form.role,
         status: form.status,
         departmentId: (isAdmin && form.adminType === 'DepartmentCoordinator') || form.role === 'Teacher' ? form.departmentId || null : null,
@@ -369,12 +417,37 @@ export function AdminUsersManagePage() {
         >
           <form onSubmit={save}>
             <FormGrid>
-              <Field label="Full name" required>
-                <input className="feham-field" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={100} />
-              </Field>
-              <Field label="Email" required>
-                <input className="feham-field" type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
-              </Field>
+              {editing === 'new' ? (
+                <>
+                  <Field label="First name" required>
+                    <input className="feham-field" value={form.firstName || ''} onChange={(e) => setForm({ ...form, firstName: e.target.value })} required maxLength={60} placeholder="e.g. Syed" />
+                  </Field>
+                  <Field label="Middle name">
+                    <input className="feham-field" value={form.middleName || ''} onChange={(e) => setForm({ ...form, middleName: e.target.value })} maxLength={60} placeholder="e.g. Hassnain" />
+                  </Field>
+                  <Field label="Last name">
+                    <input className="feham-field" value={form.lastName || ''} onChange={(e) => setForm({ ...form, lastName: e.target.value })} maxLength={60} placeholder="e.g. Khalid" />
+                  </Field>
+                </>
+              ) : (
+                <Field label="Full name" required>
+                  <input className="feham-field" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={100} />
+                </Field>
+              )}
+              {autoEmail ? (
+                <Field label={`Official ${form.role === 'Teacher' ? 'teacher' : 'student'} email (automatic)`}>
+                  <input className="feham-field bg-[#f6f8fb]" value={officialEmail} readOnly placeholder="Made from the name: middle.first@…" aria-readonly="true" />
+                </Field>
+              ) : (
+                <Field label={form.role === 'Admin' ? 'Email' : 'Official email (login)'} required>
+                  <input className="feham-field" type="email" value={form.email || ''} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
+                </Field>
+              )}
+              {form.role !== 'Admin' && (
+                <Field label="Personal email (optional)">
+                  <input className="feham-field" type="email" value={form.personalEmail || ''} onChange={(e) => setForm({ ...form, personalEmail: e.target.value })} placeholder="e.g. name123@gmail.com" />
+                </Field>
+              )}
               <Field label={editing === 'new' ? 'Password (leave blank to generate a one-time password)' : 'New password (leave blank to keep)'}>
                 <input
                   className="feham-field"
@@ -415,20 +488,47 @@ export function AdminUsersManagePage() {
                 </Field>
               )}
               {form.role === 'Student' && (
-                <Field label="Degree program">
-                  <select
-                    className="feham-field"
-                    value={form.programId || ''}
-                    onChange={(e) => {
-                      const sec = (lookups.sections || []).find((x) => x._id === form.sectionId);
-                      const keep = sec && selectValue(sec.programId) === e.target.value;
-                      setForm({ ...form, programId: e.target.value, sectionId: keep ? form.sectionId : '' });
-                    }}
-                  >
-                    <option value="">Not enrolled in a program</option>
-                    {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-                  </select>
-                </Field>
+                <>
+                  <Field label="Faculty" required>
+                    <select
+                      className="feham-field"
+                      value={form.stuFacultyId || ''}
+                      required
+                      onChange={(e) => setForm({ ...form, stuFacultyId: e.target.value, stuDepartmentId: '', programId: '', sectionId: '' })}
+                    >
+                      <option value="">Select</option>
+                      {(lookups.faculties || []).map((f) => <option key={f._id} value={f._id}>{f.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Department" required>
+                    <select
+                      className="feham-field"
+                      value={form.stuDepartmentId || ''}
+                      required
+                      disabled={!form.stuFacultyId}
+                      onChange={(e) => setForm({ ...form, stuDepartmentId: e.target.value, programId: '', sectionId: '' })}
+                    >
+                      <option value="">{form.stuFacultyId ? 'Select' : 'Choose a faculty first'}</option>
+                      {(lookups.departments || []).filter((d) => String(selectValue(d.facultyId)) === form.stuFacultyId).map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Degree program" required>
+                    <select
+                      className="feham-field"
+                      value={form.programId || ''}
+                      required
+                      disabled={!form.stuDepartmentId}
+                      onChange={(e) => {
+                        const sec = (lookups.sections || []).find((x) => x._id === form.sectionId);
+                        const keep = sec && selectValue(sec.programId) === e.target.value;
+                        setForm({ ...form, programId: e.target.value, sectionId: keep ? form.sectionId : '' });
+                      }}
+                    >
+                      <option value="">{form.stuDepartmentId ? 'Select' : 'Choose a department first'}</option>
+                      {(lookups.programs || []).filter((p) => String(selectValue(p.departmentId)) === form.stuDepartmentId).map((p) => <option key={p._id} value={p._id}>{p.code ? `${p.code} — ${p.name}` : p.name}</option>)}
+                    </select>
+                  </Field>
+                </>
               )}
               {form.role === 'Student' && (
                 <>
@@ -457,17 +557,29 @@ export function AdminUsersManagePage() {
                         setForm({ ...form, currentSemester: Number(e.target.value), sectionId: keep ? form.sectionId : '' });
                       }}
                     >
-                      {Array.from({ length: Math.max(8, Number(form.currentSemester) || 1) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Semester {n}</option>)}
+                      {Array.from({ length: Math.max(Number((lookups.programs || []).find((p) => p._id === form.programId)?.totalSemesters) || 8, Number(form.currentSemester) || 1) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Semester {n}</option>)}
                     </select>
                   </Field>
                   {form.programId && (
-                    <p className="sm:col-span-2 text-xs tdash-muted -mt-1">
-                      All courses of this program semester are assigned automatically (with their teachers, timetable and rooms). No manual enrollment needed.
-                    </p>
+                    <div className="sm:col-span-2 afac-modal-span stu-plan">
+                      <p className="text-xs tdash-muted">
+                        On save the student joins a section of this program semester and is enrolled in all of its courses (with their teachers, timetable and rooms). No manual enrollment needed.
+                      </p>
+                      {plan.key === planKey && (plan.loading ? <p className="text-xs tdash-muted mt-1">Loading courses…</p> : plan.courses.length === 0 ? (
+                        <p className="text-xs text-amber-700 mt-1">Semester {form.currentSemester || 1} of this program has no curriculum courses yet: add them under University Structure → Curriculum.</p>
+                      ) : (
+                        <>
+                          <p className="text-xs font-semibold mt-2">Semester {form.currentSemester || 1} courses · {plan.credits} credit hours</p>
+                          <ul className="stu-plan-list">
+                            {plan.courses.map((c) => <li key={c._id}><b>{c.course.code}</b> {c.course.title} <span>{c.course.creditHours} CH</span></li>)}
+                          </ul>
+                        </>
+                      ))}
+                    </div>
                   )}
                   {editing !== 'new' && (
                     <>
-                      <Field label="Registration no.">
+                      <Field label="Roll no.">
                         <input className="feham-field" value={form.registrationNo || 'Assigned on save'} readOnly />
                       </Field>
                       <Field label="Academic status">

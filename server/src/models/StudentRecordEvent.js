@@ -6,7 +6,7 @@
  */
 const { Schema, model } = require('mongoose');
 
-const TYPES = ['Admitted', 'Promoted', 'SemesterChanged', 'SectionChanged', 'ProgramChanged', 'StatusChanged', 'Graduated'];
+const TYPES = ['Admitted', 'Promoted', 'SemesterChanged', 'SectionChanged', 'ProgramChanged', 'StatusChanged', 'Graduated', 'RollNumberChanged'];
 
 const snapshot = new Schema({
   semester: { type: Number, default: null },

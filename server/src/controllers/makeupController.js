@@ -14,7 +14,6 @@ const SyllabusProgress = require('../models/SyllabusProgress');
 const User = require('../models/User');
 const Department = require('../models/Department');
 const FacultyMember = require('../models/FacultyMember');
-const StaffMember = require('../models/StaffMember');
 const { notify } = require('../services/notify');
 const { sendCsv } = require('../services/csv');
 const Counter = require('../models/Counter');
@@ -84,13 +83,12 @@ async function loadRequest(id) {
 
 /** Teacher name, ID, faculty and department for the auto-filled part of the form. */
 async function teacherProfile(user) {
-  const [fm, sm, dept] = await Promise.all([
+  const [fm, dept] = await Promise.all([
     FacultyMember.findOne({ userId: user._id }).select('employeeId').lean(),
-    StaffMember.findOne({ userId: user._id }).select('staffId').lean(),
     user.departmentId ? Department.findById(user.departmentId).populate('facultyId', 'name code').select('name code facultyId').lean() : null,
   ]);
   return {
-    name: user.name, email: user.email, teacherId: fm?.employeeId || sm?.staffId || `T-${String(user._id).slice(-6).toUpperCase()}`,
+    name: user.name, email: user.email, teacherId: fm?.employeeId || `T-${String(user._id).slice(-6).toUpperCase()}`,
     department: dept ? dept.name : '', faculty: dept?.facultyId?.name || '',
   };
 }

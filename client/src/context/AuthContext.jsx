@@ -34,10 +34,11 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('feham:password-change-required', onPasswordChangeRequired);
   }, []);
 
-  async function login(email, password) {
+  // email: university email or student registration number; remember: "Keep me signed in on this device".
+  async function login(email, password, remember = true) {
     const { accessToken, user } = await apiJSON('/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email, password, remember }),
     });
     setAccessToken(accessToken);
     setUser(user);

@@ -14,8 +14,11 @@ import * as att from '../../lib/attendanceStore';
 import * as tt from '../../lib/timetableStore';
 import * as ums from '../../lib/umsStore';
 import ExportButtons from '../../components/ExportButtons';
+import TeacherPresence from '../../components/attendance/TeacherPresence';
+import { useAuth } from '../../context/AuthContext';
 
-const TABS = [['daily', 'Daily'], ['subject', 'Subject-wise'], ['monthly', 'Monthly'], ['semester', 'Semester'], ['teachers', 'Teacher registers'], ['shortage', 'Short attendance']];
+const TABS = [['daily', 'Daily'], ['subject', 'Subject-wise'], ['monthly', 'Monthly'], ['semester', 'Semester'], ['teachers', 'Teacher registers'], ['shortage', 'Short attendance'], ['presence', 'Teacher presence']];
+const PRESENCE_PERMS = ['admin.teacher_attendance.view', 'admin.teacher_attendance.manage'];
 const Counts = ({ c }) => (
   <span className="att-mini">{['Present', 'Late', 'Absent', 'Approved Leave'].map((k) => <span key={k} className={att.STATUS_STYLE[k]} title={k}>{c[k] || 0}</span>)}</span>
 );
@@ -24,7 +27,9 @@ const studentCell = (s) => <span>{s.name}<span className="block text-xs text-gra
 
 export default function AdminAttendancePage() {
   const [params, setParams] = useSearchParams();
-  const view = params.get('tab') || 'daily';
+  const { can } = useAuth();
+  const tabs = TABS.filter(([k]) => k !== 'presence' || can(PRESENCE_PERMS));
+  const view = params.get('view') || 'daily';
   const [opts, setOpts] = useState(null);
   const [f, setF] = useState({ date: tt.isoToday(), month: att.thisMonth(), semesterId: '', offeringId: '' });
   const [data, setData] = useState(null);
@@ -50,6 +55,7 @@ export default function AdminAttendancePage() {
 
   const load = useCallback(() => {
     setErr(''); setData(null);
+    if (view === 'presence') return undefined;
     if (view === 'shortage') return latest(ums.attendanceShortage()).then((d) => setData({ view, ...d })).catch((e) => setErr(friendlyError(e)));
     if ((view === 'subject' || view === 'semester') && !opts) return undefined;
     return latest(att.report(query)).then(setData).catch((e) => setErr(friendlyError(e)));
@@ -116,15 +122,18 @@ export default function AdminAttendancePage() {
     semester: ready && data.label ? `Attendance of every student in ${data.label}.` : 'Attendance of every student in a semester.',
     teachers: 'Did each teacher submit the register of every class held so far this month?',
     shortage: ready ? `${rows.length} student-course pair(s) below the ${data.threshold}% threshold.` : 'Students below the attendance threshold.',
+    presence: 'Daily presence of every teacher (check-in, check-out, leave) and the monthly report.',
   }[view];
 
   return (
     <AcademicShell>
       <PageHead title="Attendance" subtitle={subtitle}
-        actions={view !== 'shortage' && query && <ExportButtons onExport={(type) => att.reportCsv(query, type).catch((e) => setErr(friendlyError(e)))} />} />
+        actions={!['shortage', 'presence'].includes(view) && query && <ExportButtons onExport={(type) => att.reportCsv(query, type).catch((e) => setErr(friendlyError(e)))} />} />
       <div className="feham-tabs mb-3" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} className="feham-tab" onClick={() => setParams(k === 'daily' ? {} : { tab: k })}>{l}</button>)}
+        {tabs.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} className="feham-tab" onClick={() => setParams((p) => { const n = new URLSearchParams(p); if (k === 'daily') n.delete('view'); else n.set('view', k); return n; })}>{l}</button>)}
       </div>
+      {view === 'presence' ? <TeacherPresence /> : (
+      <>
       <div className="flex flex-wrap gap-2 mb-3 items-end">
         {view === 'daily' && <label className="text-xs font-semibold">Date<input type="date" className="feham-field" value={f.date} onChange={(e) => e.target.value && setF({ ...f, date: e.target.value })} /></label>}
         {(view === 'monthly' || view === 'teachers') && <label className="text-xs font-semibold">Month<input type="month" className="feham-field" value={f.month} onChange={(e) => e.target.value && setF({ ...f, month: e.target.value })} /></label>}
@@ -148,6 +157,8 @@ export default function AdminAttendancePage() {
       {opts?.policy && <p className="text-xs text-gray-500 mb-2">{att.policyText(opts.policy)} Change the policy in System Settings.</p>}
       <ErrorState message={err} onRetry={load} />
       <DataTable columns={columns} rows={ready ? rows : []} loading={!ready && !err} empty={view === 'daily' ? 'No classes on this date.' : 'Nothing to show.'} />
+      </>
+      )}
       {open && (
         <Modal title={`Register · ${open.label}`} subtitle={opts?.canOverride ? 'As Super Admin you can override any row; the reason is kept in the activity log.' : 'Read only.'} onClose={() => setOpen(null)} wide>
           <RegisterSheet offeringId={open.offeringId} date={open.date} onSaved={load} />

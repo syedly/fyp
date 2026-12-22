@@ -30,6 +30,7 @@ export function AdminFacultiesManagePage() {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({ name: '', code: '', description: '', deanName: '', status: 'Active' });
   const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState(null);
 
   const loader = useCallback(
     () => api.listFaculties({ search, status }),
@@ -119,8 +120,9 @@ export function AdminFacultiesManagePage() {
             label: 'Actions',
             render: (r) => (
               <RowActions>
-                <button type="button" className="afac-view" aria-label={`Edit faculty ${r.name}`} onClick={() => openEdit(r)}>Edit Faculty</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Delete faculty ${r.name}`} onClick={() => remove(r)}>Delete Faculty</button>
+                <button type="button" className="afac-view" aria-label={`View faculty ${r.name}`} onClick={() => setViewing(r)}>View</button>
+                <button type="button" className="tdash-btn-ghost" aria-label={`Edit faculty ${r.name}`} onClick={() => openEdit(r)}>Edit</button>
+                <button type="button" className="tdash-btn-ghost" aria-label={`Delete faculty ${r.name}`} onClick={() => remove(r)}>Delete</button>
               </RowActions>
             ),
           },
@@ -154,6 +156,7 @@ export function AdminFacultiesManagePage() {
           </form>
         </Modal>
       )}
+      {viewing && <StructureDetail kind="faculty" row={viewing} onClose={() => setViewing(null)} />}
     </AcademicShell>
   );
 }
@@ -169,6 +172,7 @@ export function AdminDepartmentsPage() {
     name: '', code: '', facultyId: '', description: '', coordinatorId: '', status: 'Active',
   });
   const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState(null);
 
   useEffect(() => {
     api.fetchLookups().then(setLookups).catch(() => {});
@@ -260,8 +264,9 @@ export function AdminDepartmentsPage() {
             label: 'Actions',
             render: (r) => (
               <RowActions>
-                <button type="button" className="afac-view" aria-label={`Edit department ${r.name}`} onClick={() => openEdit(r)}>Edit Department</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Delete department ${r.name}`} onClick={() => remove(r)}>Delete Department</button>
+                <button type="button" className="afac-view" aria-label={`View department ${r.name}`} onClick={() => setViewing(r)}>View</button>
+                <button type="button" className="tdash-btn-ghost" aria-label={`Edit department ${r.name}`} onClick={() => openEdit(r)}>Edit</button>
+                <button type="button" className="tdash-btn-ghost" aria-label={`Delete department ${r.name}`} onClick={() => remove(r)}>Delete</button>
               </RowActions>
             ),
           },
@@ -304,6 +309,7 @@ export function AdminDepartmentsPage() {
           </form>
         </Modal>
       )}
+      {viewing && <StructureDetail kind="department" row={viewing} onClose={() => setViewing(null)} />}
     </AcademicShell>
   );
 }
@@ -319,6 +325,7 @@ export function AdminProgramsManagePage() {
     name: '', code: '', departmentId: '', degreeLevel: 'BS', durationYears: 4, totalSemesters: 8, description: '', status: 'Active',
   });
   const [saving, setSaving] = useState(false);
+  const [viewing, setViewing] = useState(null);
 
   useEffect(() => {
     api.fetchLookups().then(setLookups).catch(() => {});
@@ -413,8 +420,9 @@ export function AdminProgramsManagePage() {
             label: 'Actions',
             render: (r) => (
               <RowActions>
-                <button type="button" className="afac-view" onClick={() => openEdit(r)}>Edit</button>
-                <button type="button" className="tdash-btn-ghost" onClick={() => remove(r)}>Delete</button>
+                <button type="button" className="afac-view" aria-label={`View program ${r.name}`} onClick={() => setViewing(r)}>View</button>
+                <button type="button" className="tdash-btn-ghost" aria-label={`Edit program ${r.name}`} onClick={() => openEdit(r)}>Edit</button>
+                <button type="button" className="tdash-btn-ghost" aria-label={`Delete program ${r.name}`} onClick={() => remove(r)}>Delete</button>
               </RowActions>
             ),
           },
@@ -467,6 +475,90 @@ export function AdminProgramsManagePage() {
           </form>
         </Modal>
       )}
+      {viewing && <StructureDetail kind="program" row={viewing} onClose={() => setViewing(null)} />}
     </AcademicShell>
+  );
+}
+
+/* ───── Details (read) for a faculty, department or program ───── */
+function StructureDetail({ kind, row, onClose }) {
+  const [look, setLook] = useState(null);
+  const [plan, setPlan] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api.fetchLookups().then(setLook).catch((e) => setError(e.message));
+    if (kind === 'program') api.getCurriculum(row._id).then(setPlan).catch((e) => setError(e.message));
+  }, [kind, row._id]);
+
+  const id = (v) => String(selectValue(v) || '');
+  const depts = (look?.departments || []).filter((d) => kind !== 'faculty' || id(d.facultyId) === String(row._id));
+  const deptIds = new Set(kind === 'department' ? [String(row._id)] : depts.map((d) => String(d._id)));
+  const programs = (look?.programs || []).filter((p) => deptIds.has(id(p.departmentId)));
+  const courses = (look?.courses || []).filter((c) => deptIds.has(id(c.departmentId)));
+  const info = {
+    faculty: [['Faculty ID', row.facultyId], ['Code', row.code], ['Dean', row.deanName || '—'], ['Status', row.status]],
+    department: [['Department ID', row.departmentId], ['Code', row.code], ['Faculty', labelOf(row.facultyId)], ['Coordinator', labelOf(row.coordinatorId)], ['Status', row.status]],
+    program: [['Program ID', row.programId], ['Code', row.code], ['Department', labelOf(row.departmentId)], ['Level', row.degreeLevel], ['Semesters', row.totalSemesters], ['Status', row.status]],
+  }[kind];
+
+  return (
+    <Modal title={row.name} subtitle={row.description || undefined} onClose={onClose} wide>
+      <dl className="struct-facts">
+        {info.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || '—'}</dd></div>)}
+        {kind !== 'program' && look && (
+          <>
+            {kind === 'faculty' && <div><dt>Departments</dt><dd>{depts.length}</dd></div>}
+            <div><dt>Degree programs</dt><dd>{programs.length}</dd></div>
+            <div><dt>Catalog courses</dt><dd>{courses.length}</dd></div>
+          </>
+        )}
+        {kind === 'program' && plan && <div><dt>Total credit hours</dt><dd>{plan.totalCredits}</dd></div>}
+      </dl>
+      {error && <ErrorState message={error} />}
+      {!look && !error && <p className="text-sm text-gray-500">Loading…</p>}
+
+      {look && kind === 'faculty' && (
+        <section className="struct-block">
+          <h3>Departments</h3>
+          {depts.length === 0 ? <p className="text-sm text-gray-500">No departments yet.</p> : (
+            <ul className="struct-list">
+              {depts.map((d) => {
+                const progs = programs.filter((p) => id(p.departmentId) === String(d._id));
+                return <li key={d._id}><strong>{d.name}</strong> <span>{d.code}</span><em>{progs.map((p) => p.code || p.name).join(', ') || 'No programs'}</em></li>;
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+      {look && kind === 'department' && (
+        <>
+          <section className="struct-block">
+            <h3>Degree programs</h3>
+            {programs.length === 0 ? <p className="text-sm text-gray-500">No programs yet.</p> : (
+              <ul className="struct-list">{programs.map((p) => <li key={p._id}><strong>{p.code}</strong> <span>{p.name}</span></li>)}</ul>
+            )}
+          </section>
+          <section className="struct-block">
+            <h3>Courses owned ({courses.length})</h3>
+            <ul className="struct-chips">{courses.map((c) => <li key={c._id} title={c.title}>{c.code} · {c.title}</li>)}</ul>
+          </section>
+        </>
+      )}
+      {kind === 'program' && plan && (
+        <section className="struct-block">
+          <h3>Curriculum</h3>
+          <div className="struct-sems">
+            {plan.semesters.map((s) => (
+              <div key={s.number} className="struct-sem">
+                <h4>Semester {s.number} <span>{s.credits} CH</span></h4>
+                {s.courses.length === 0 ? <p className="text-xs text-gray-500">No courses</p> : (
+                  <ul>{s.courses.map((c) => <li key={c._id}><b>{c.course.code}</b> {c.course.title} <span>{c.course.creditHours}</span></li>)}</ul>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </Modal>
   );
 }

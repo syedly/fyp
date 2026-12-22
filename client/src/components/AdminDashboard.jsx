@@ -18,13 +18,11 @@ import AdminDashLayout from './AdminDashLayout';
 import { ErrorState, LoadingState } from './ui';
 
 const OPS = [
-  ['/admin/faculties', 'Faculties'], ['/admin/departments', 'Departments'], ['/admin/programs', 'Degree programs'],
-  ['/admin/courses', 'Catalog courses'], ['/admin/offerings', 'Course offerings'], ['/admin/allocation', 'Teacher allocation'],
-  ['/admin/enrollment', 'Enrollment'], ['/admin/teachers', 'Teachers'], ['/admin/students', 'Students'],
-  ['/admin/sessions', 'Sessions'], ['/admin/reports', 'Analytics'], ['/admin/exams', 'Examinations'],
-  ['/admin/admissions', 'Admissions'], ['/admin/fees', 'Fees & finance'], ['/admin/applications', 'Applications'],
-  ['/admin/library', 'Library'], ['/admin/hr', 'Human resources'], ['/admin/it', 'IT office'], ['/admin/settings', 'System settings'],
-  ['/admin/users', 'Users'], ['/admin/audit-logs', 'Audit logs'],
+  ['/admin/structure', 'University structure'], ['/admin/sessions', 'Sessions & sections'], ['/admin/offerings', 'Course offerings'],
+  ['/admin/enrollment', 'Enrollment'], ['/admin/timetable', 'Timetable & rooms'], ['/admin/teachers', 'Teachers'],
+  ['/admin/students', 'Students'], ['/admin/admissions', 'Admissions'], ['/admin/attendance', 'Attendance'],
+  ['/admin/exams', 'Examinations'], ['/admin/applications', 'Applications'], ['/admin/reports', 'Analytics'],
+  ['/admin/users', 'Users & roles'], ['/admin/settings', 'System settings'], ['/admin/audit-logs', 'Audit logs'],
 ];
 
 function formatCount(n) {
@@ -69,9 +67,9 @@ export default function AdminDashboard() {
     {
       key: 'faculty',
       icon: GraduationCap,
-      label: 'Teachers & Staff',
+      label: 'Teachers',
       value: formatCount(stats?.teachers),
-      hint: `${formatCount(stats?.staff)} staff records · ${formatCount(stats?.departments)} departments`,
+      hint: `${formatCount(stats?.departments)} departments`,
     },
     {
       key: 'courses',

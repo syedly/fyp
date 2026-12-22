@@ -4,6 +4,8 @@
  *
  *   npm run reset:db -- --yes            backup + wipe
  *   npm run reset:db                     dry run: shows what would be deleted, changes nothing
+ *   npm run reset:db -- --keep-structure [--yes]   also keeps the university structure (faculties, departments,
+ *                                        degree programs, course catalog, curriculum)
  *
  * Backup: every collection is written as Extended JSON to server/backups/<timestamp>/<collection>.json, and the
  * uploaded files in server/storage/ are copied to (then removed from server/storage/) server/backups/<timestamp>/storage/. The backups folder is git-ignored.
@@ -19,7 +21,8 @@ const { EJSON } = require('bson');
 const SERVER_ROOT = path.join(__dirname, '..', '..');
 const KEEP_USERS = { role: 'Admin', adminType: 'SuperAdmin' };
 // System settings are configuration (grading scale, attendance policy), not records: they are kept.
-const KEEP_COLLECTIONS = ['systemsettings'];
+const STRUCTURE = ['academicfaculties', 'departments', 'degreeprograms', 'catalogcourses', 'programcourses'];
+const KEEP_COLLECTIONS = ['systemsettings', ...(process.argv.includes('--keep-structure') ? STRUCTURE : [])];
 const confirmed = process.argv.includes('--yes');
 
 async function main() {
@@ -81,7 +84,9 @@ async function main() {
   }
   // The Super Admin's own references to deleted records (sessions, notification state) are cleared too.
   await db.collection('users').updateMany({ _id: { $in: keepIds } }, { $unset: { departmentId: '', programId: '', facultyId: '' } });
-  console.log('Done. Only the Super Admin remains. Next: npm run seed:structure');
+  console.log(KEEP_COLLECTIONS.length > 1
+    ? 'Done. The Super Admin and the university structure remain.'
+    : 'Done. Only the Super Admin remains. Next: npm run seed:structure');
 }
 
 main()

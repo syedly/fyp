@@ -1,31 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Trash2 } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import TeacherDashLayout, { useTeacherCourses } from '../components/TeacherDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import {
-  createLeave,
-  createTimetableSlot,
-  deleteTimetableSlot,
-  fetchLeaves,
-  fetchTimetable,
   fetchTeacherProfile,
   getSettings,
   saveSettings,
-  updateLeaveStatus,
 } from '../lib/teacherStore';
-
-const DAYS = [
-  { v: 1, l: 'Mon' },
-  { v: 2, l: 'Tue' },
-  { v: 3, l: 'Wed' },
-  { v: 4, l: 'Thu' },
-  { v: 5, l: 'Fri' },
-  { v: 6, l: 'Sat' },
-  { v: 0, l: 'Sun' },
-];
 
 function Shell({ children, courses }) {
   return <TeacherDashLayout courses={courses}>{children}</TeacherDashLayout>;
@@ -151,217 +134,6 @@ export function TeacherGradebookHubPage() {
   );
 }
 
-export function TeacherTimetablePage() {
-  const { courses } = useTeacherCourses();
-  const [rows, setRows] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [form, setForm] = useState({ courseId: '', time: '09:30 AM', room: 'Room 204', day: 1 });
-
-  useEffect(() => {
-    setBusy(true);
-    fetchTimetable()
-      .then(setRows)
-      .catch((e) => setError(e.message))
-      .finally(() => setBusy(false));
-  }, []);
-
-  useEffect(() => {
-    if (!form.courseId && courses[0]) setForm((f) => ({ ...f, courseId: courses[0]._id }));
-  }, [courses, form.courseId]);
-
-  async function addSlot(e) {
-    e.preventDefault();
-    const course = courses.find((c) => c._id === form.courseId);
-    if (!course) return;
-    setError('');
-    try {
-      const row = await createTimetableSlot({
-        courseId: course._id,
-        title: course.title,
-        time: form.time,
-        room: form.room,
-        day: Number(form.day),
-      });
-      setRows((prev) => [...prev, row]);
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function remove(id) {
-    setError('');
-    try {
-      await deleteTimetableSlot(id);
-      setRows((prev) => prev.filter((r) => r.id !== id && r._id !== id));
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  return (
-    <Shell courses={courses}>
-      <PageHead title="Timetable" subtitle="Build today’s schedule — it appears on your dashboard calendar panel." />
-      {error && <ErrorState message={error} />}
-      <form onSubmit={addSlot} className="tdash-card grid gap-3 sm:grid-cols-2 lg:grid-cols-5 mb-4">
-        <label className="feham-label">
-          Course
-          <select className="feham-field mt-1" value={form.courseId} onChange={(e) => setForm((f) => ({ ...f, courseId: e.target.value }))} required>
-            {courses.map((c) => <option key={c._id} value={c._id}>{c.title}</option>)}
-          </select>
-        </label>
-        <label className="feham-label">
-          Day
-          <select className="feham-field mt-1" value={form.day} onChange={(e) => setForm((f) => ({ ...f, day: e.target.value }))}>
-            {DAYS.map((d) => <option key={d.v} value={d.v}>{d.l}</option>)}
-          </select>
-        </label>
-        <label className="feham-label">
-          Time
-          <input className="feham-field mt-1" value={form.time} onChange={(e) => setForm((f) => ({ ...f, time: e.target.value }))} placeholder="09:30 AM" required />
-        </label>
-        <label className="feham-label">
-          Room
-          <input className="feham-field mt-1" value={form.room} onChange={(e) => setForm((f) => ({ ...f, room: e.target.value }))} />
-        </label>
-        <div className="flex items-end">
-          <button type="submit" className="tdash-btn-primary w-full" disabled={!courses.length}>
-            <Plus className="w-4 h-4" /> Add slot
-          </button>
-        </div>
-      </form>
-
-      <div className="tdash-course-list">
-        {busy ? (
-          <LoadingState text="Loading timetable…" />
-        ) : rows.length === 0 ? (
-          <EmptyState title="No timetable slots">Add your weekly classes above.</EmptyState>
-        ) : (
-          rows
-            .slice()
-            .sort((a, b) => a.day - b.day || String(a.time).localeCompare(String(b.time)))
-            .map((r) => (
-              <article key={r.id || r._id} className="tdash-course-row">
-                <div>
-                  <h3 className="tdash-course-title">{r.title}</h3>
-                  <p className="tdash-muted text-sm">
-                    {DAYS.find((d) => d.v === Number(r.day))?.l || 'Day'} · {r.time} · {r.room}
-                  </p>
-                </div>
-                <button type="button" className="tdash-pill navy inline-flex items-center gap-1" onClick={() => remove(r.id || r._id)}>
-                  <Trash2 className="w-3.5 h-3.5" /> Remove
-                </button>
-              </article>
-            ))
-        )}
-      </div>
-    </Shell>
-  );
-}
-
-export function TeacherLeavePage() {
-  const { courses } = useTeacherCourses();
-  const [rows, setRows] = useState([]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [form, setForm] = useState({ studentName: '', courseTitle: '', reason: '', from: '', to: '' });
-
-  useEffect(() => {
-    setBusy(true);
-    fetchLeaves()
-      .then(setRows)
-      .catch((e) => setError(e.message))
-      .finally(() => setBusy(false));
-  }, []);
-
-  useEffect(() => {
-    if (!form.courseTitle && courses[0]) setForm((f) => ({ ...f, courseTitle: courses[0].title }));
-  }, [courses, form.courseTitle]);
-
-  async function add(e) {
-    e.preventDefault();
-    setError('');
-    try {
-      const row = await createLeave(form);
-      setRows((prev) => [row, ...prev]);
-      setForm((f) => ({ ...f, studentName: '', reason: '', from: '', to: '' }));
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function setStatus(id, status) {
-    setError('');
-    try {
-      const updated = await updateLeaveStatus(id, status);
-      setRows((prev) => prev.map((r) => ((r.id === id || r._id === id) ? updated : r)));
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  return (
-    <Shell courses={courses}>
-      <PageHead title="Leave Management" subtitle="Log and approve student leave requests." />
-      {error && <ErrorState message={error} />}
-      <form onSubmit={add} className="tdash-card grid gap-3 sm:grid-cols-2 mb-4">
-        <label className="feham-label">
-          Student name
-          <input className="feham-field mt-1" value={form.studentName} onChange={(e) => setForm((f) => ({ ...f, studentName: e.target.value }))} required />
-        </label>
-        <label className="feham-label">
-          Course
-          <select className="feham-field mt-1" value={form.courseTitle} onChange={(e) => setForm((f) => ({ ...f, courseTitle: e.target.value }))}>
-            {courses.map((c) => <option key={c._id}>{c.title}</option>)}
-            {!courses.length && <option>General</option>}
-          </select>
-        </label>
-        <label className="feham-label">
-          From
-          <input type="date" className="feham-field mt-1" value={form.from} onChange={(e) => setForm((f) => ({ ...f, from: e.target.value }))} required />
-        </label>
-        <label className="feham-label">
-          To
-          <input type="date" className="feham-field mt-1" value={form.to} onChange={(e) => setForm((f) => ({ ...f, to: e.target.value }))} required />
-        </label>
-        <label className="feham-label sm:col-span-2">
-          Reason
-          <input className="feham-field mt-1" value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))} required />
-        </label>
-        <button type="submit" className="tdash-btn-primary sm:col-span-2">Add leave request</button>
-      </form>
-
-      <div className="tdash-course-list">
-        {busy ? (
-          <LoadingState text="Loading leave requests…" />
-        ) : rows.length === 0 ? (
-          <EmptyState title="No leave requests">New requests show here for approval.</EmptyState>
-        ) : (
-          rows.map((r) => (
-            <article key={r.id || r._id} className="tdash-course-row">
-              <div>
-                <h3 className="tdash-course-title">{r.studentName}</h3>
-                <p className="tdash-muted text-sm">
-                  {r.courseTitle} · {r.from} → {r.to} · {r.reason}
-                </p>
-                <span className={`tdash-pill ${r.status === 'approved' ? 'green' : r.status === 'rejected' ? 'navy' : 'teal'} mt-2 inline-flex`}>
-                  {r.status}
-                </span>
-              </div>
-              {r.status === 'pending' && (
-                <div className="tdash-course-actions">
-                  <button type="button" className="tdash-btn-primary" onClick={() => setStatus(r.id || r._id, 'approved')}>Approve</button>
-                  <button type="button" className="tdash-btn-ghost" onClick={() => setStatus(r.id || r._id, 'rejected')}>Reject</button>
-                </div>
-              )}
-            </article>
-          ))
-        )}
-      </div>
-    </Shell>
-  );
-}
-
 export function TeacherReportsPage() {
   const { courses, loading } = useTeacherCourses();
   const [quizzes, setQuizzes] = useState([]);
@@ -389,7 +161,7 @@ export function TeacherReportsPage() {
             <article className="tdash-metric"><p className="tdash-metric-label">Submissions</p><p className="tdash-metric-value">{stats.submissions}</p></article>
           </section>
           <div className="tdash-card mt-4">
-            <div className="tdash-card-head"><h2>Quiz activity</h2><Link to="/leaderboard" className="tdash-pill teal">Leaderboard</Link></div>
+            <div className="tdash-card-head"><h2>Quiz activity</h2><Link to="/quizzes" className="tdash-pill teal">My quizzes</Link></div>
             {quizzes.length === 0 ? <p className="tdash-muted text-sm">No quizzes yet.</p> : (
               <ul className="tdash-activity">
                 {quizzes.slice(0, 10).map((q) => (

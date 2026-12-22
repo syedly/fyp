@@ -23,7 +23,6 @@ import {
   Users,
   BarChart3,
   Clock,
-  Plane,
   X,
   CalendarPlus,
   ListChecks,
@@ -222,10 +221,8 @@ export default function TeacherDashLayout({
   const [faculty, setFaculty] = useState(null);
   const [extras, setExtras] = useState({
     timetable: [],
-    leaves: [],
     todaySchedule: [],
     markedDays: [],
-    pendingLeaves: 0,
     stats: {},
   });
 
@@ -251,10 +248,8 @@ export default function TeacherDashLayout({
           if (!alive) return;
           setExtras({
             timetable: d.timetable || [],
-            leaves: d.leaves || [],
             todaySchedule: d.todaySchedule || [],
             markedDays: d.markedDays || [],
-            pendingLeaves: d.pendingLeaves || 0,
             stats: d.stats || {},
           });
         })
@@ -308,14 +303,6 @@ export default function TeacherDashLayout({
   const reminders = useMemo(() => {
     if (remindersProp?.length) return remindersProp;
     const list = [];
-    if (extras.pendingLeaves > 0) {
-      list.push({
-        id: 'leave',
-        tone: 'amber',
-        title: 'Pending leave requests',
-        detail: `${extras.pendingLeaves} waiting for your decision`,
-      });
-    }
     if (schedule[0]) {
       list.push({
         id: 'lec',
@@ -339,7 +326,7 @@ export default function TeacherDashLayout({
       detail: 'Review quiz results and gradebook',
     });
     return list.slice(0, 4);
-  }, [remindersProp, extras.pendingLeaves, extras.stats, schedule]);
+  }, [remindersProp, extras.stats, schedule]);
 
   // Grouped like the admin sidebar; the course list sits under Dashboard.
   const navGroups = [
@@ -356,7 +343,6 @@ export default function TeacherDashLayout({
       { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
       { to: '/teacher/makeup', label: 'Makeup Class Requests', icon: CalendarPlus },
       { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
-      { to: '/teacher/leave', label: 'Leave Management', icon: Plane },
     ] },
     { title: 'Assessment & Grading', items: [
       { to: '/quiz/create', label: 'Quiz Builder (live & AI)', icon: Sparkles },
@@ -369,9 +355,6 @@ export default function TeacherDashLayout({
     { title: 'Communication', items: [
       { to: '/announcements', label: 'Announcements', icon: Bell },
       { to: '/messages', label: 'Messages', icon: MessageSquare },
-      { to: '/library', label: 'Library', icon: BookOpen },
-      { to: '/hr/me', label: 'My HR & Leave', icon: Users },
-      { to: '/support', label: 'IT Support', icon: Settings },
     ] },
     { title: 'Account', items: [{ to: '/teacher/settings', label: 'Settings', icon: Settings }] },
   ];
@@ -394,7 +377,6 @@ export default function TeacherDashLayout({
       ? [new Date().getDate()]
       : [];
 
-  const pendingBell = extras.pendingLeaves > 0 || extras.leaves.some((l) => l.status === 'pending');
 
   const sidebar = (
     <>
@@ -478,7 +460,7 @@ export default function TeacherDashLayout({
           </form>
 
           <div className="tdash-top-actions">
-            <NotificationBell alert={{ active: pendingBell, to: '/teacher/leave', label: 'You have leave requests waiting' }} />
+            <NotificationBell />
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>
@@ -516,15 +498,12 @@ export default function TeacherDashLayout({
                   <div className="tdash-card-head">
                     <h3>Today&apos;s Schedule</h3>
                     <Link to="/teacher/timetable" className="tdash-muted text-xs font-bold hover:text-[#0d8f84]">
-                      Edit
+                      Full timetable
                     </Link>
                   </div>
                   {schedule.length === 0 ? (
                     <p className="tdash-muted text-sm py-2">
-                      No classes today.{' '}
-                      <Link to="/teacher/timetable" className="text-[#0d8f84] font-bold">
-                        Add timetable
-                      </Link>
+                      No classes today.
                     </p>
                   ) : (
                     <ul className="tdash-timeline">

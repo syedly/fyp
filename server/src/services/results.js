@@ -109,12 +109,22 @@ const gpaOf = (rows) => {
 
 /** A student's transcript: published results grouped by semester with GPA, and CGPA. */
 async function transcriptFor(studentId) {
-  const [student, results, settings] = await Promise.all([
-    User.findById(studentId).select('name email role').lean(),
+  const [student, rawResults, settings, requests] = await Promise.all([
+    User.findById(studentId).select('name email role rollNumber').lean(),
     CourseResult.find({ studentId }).lean(),
     getSettings(),
+    require('../models/ImprovementRequest').find({ studentId, status: 'Completed' }).lean(),
   ]);
   if (!student || student.role !== 'Student') return null;
+  // Improvement exams: the original result is kept; the counted one follows the university policy (best / latest).
+  const imp = require('./improvements');
+  const policy = imp.policyOf(settings);
+  const results = rawResults.map((r) => {
+    const attempts = imp.attemptsOf(r, requests.filter((q) => String(q.resultId) === String(r._id)));
+    if (attempts.length === 1) return r;
+    const used = imp.countedAttempt(attempts, policy.resultPolicy);
+    return { ...r, percentage: used.percentage, grade: used.grade, gradePoints: used.gradePoints, passed: used.passed, attempts, improved: used.attempt > 0, countedAttempt: used.attempt };
+  });
   const semesters = await Semester.find({ _id: mongoose.trusted({ $in: [...new Set(results.map((r) => String(r.semesterId)))] }) })
     .select('name startDate').lean();
   const semById = Object.fromEntries(semesters.map((s) => [String(s._id), s]));
@@ -137,6 +147,7 @@ async function transcriptFor(studentId) {
       courses: rows.sort((a, b) => String(a.courseCode).localeCompare(String(b.courseCode))).map((r) => ({
         offeringId: r.offeringId, code: r.courseCode, title: r.courseTitle, creditHours: r.creditHours, percentage: r.percentage,
         grade: r.grade, gradePoints: r.gradePoints, passed: r.passed, publishedAt: r.publishedAt,
+        ...(r.attempts ? { attempts: r.attempts, improved: r.improved, countedAttempt: r.countedAttempt } : {}),
       })),
       creditsAttempted: rows.reduce((n, r) => n + r.creditHours, 0),
       creditsEarned: rows.filter((r) => r.passed).reduce((n, r) => n + r.creditHours, 0),
@@ -146,7 +157,8 @@ async function transcriptFor(studentId) {
   });
 
   return {
-    student: { _id: student._id, name: student.name, email: student.email },
+    student: { _id: student._id, name: student.name, email: student.email, rollNumber: student.rollNumber || '' },
+    improvementPolicy: { resultPolicy: policy.resultPolicy },
     university: { name: settings.universityName, shortName: settings.universityShortName, address: settings.address },
     gradingScale: settings.gradingScale,
     semesters: semesterRows,

@@ -5,6 +5,7 @@ import {
   ErrorState,
 } from '../../components/admin/AcademicUI';
 import * as api from '../../lib/academicStore';
+import * as ta from '../../lib/teacherAssignmentStore';
 import { useAuth } from '../../context/AuthContext';
 
 function useCrudList(loader) {
@@ -41,85 +42,140 @@ function dateInput(v) {
   return d.toISOString().slice(0, 10);
 }
 
-/* Sessions + Semesters combined page */
+/* Terms (sessions): one Fall or Spring term. Fall 2027 = F27 (Sep–Jan), Spring 2028 = S28 (Feb–Jun); the same academic year
+   2027–2028. Every program semester 1–8 runs inside it, so there is no separate semester step. */
+const LETTER = { Fall: 'F', Spring: 'S' };
+function seasonPreview(season, year) {
+  const y = Number(year);
+  if (!LETTER[season] || !y) return { id: '', name: '', academic: '' };
+  const start = season === 'Fall' ? y : y - 1;
+  return { id: `${LETTER[season]}${String(y % 100).padStart(2, '0')}`, name: `${season} ${y}`, academic: `${start}–${start + 1}` };
+}
+/** Standard dates (the Super Admin can change the months in Term calendar): Fall Sep–Jan, Spring Feb–Jun. */
+function defaultDates(season, year) {
+  const y = Number(year);
+  return season === 'Spring'
+    ? { startDate: `${y}-02-01`, endDate: `${y}-06-30` }
+    : { startDate: `${y}-09-01`, endDate: `${y + 1}-01-31` };
+}
+function termYears(extra) {
+  const now = new Date().getFullYear();
+  const list = [];
+  for (let y = now - 2; y <= now + 5; y += 1) list.push(y);
+  if (extra && !list.includes(Number(extra))) list.push(Number(extra));
+  return list.sort();
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
 export function AdminSessionsManagePage() {
   const { toast, flash } = useFlash();
-  const [tab, setTab] = useState('sessions');
-  const [lookups, setLookups] = useState({ sessions: [] });
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
-
-  const sessionLoader = useCallback(() => api.listSessions(), []);
-  const semesterLoader = useCallback(() => api.listSemesters(), []);
-  const sessions = useCrudList(sessionLoader);
-  const semesters = useCrudList(semesterLoader);
-
-  useEffect(() => {
-    api.fetchLookups().then(setLookups).catch(() => {});
-  }, []);
-
-  function openSession(row) {
-    setEditing(row ? { type: 'session', row } : { type: 'session', row: 'new' });
-    setForm(row && row !== 'new'
-      ? { name: row.name, startDate: dateInput(row.startDate), endDate: dateInput(row.endDate), status: row.status }
-      : { name: '', startDate: '', endDate: '', status: 'Upcoming' });
+  const loader = useCallback(() => api.listSessions(), []);
+  const { items, loading, error, load } = useCrudList(loader);
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  const { can } = useAuth();
+  const [generating, setGenerating] = useState(false);
+  const [cal, setCal] = useState(null); // term-calendar settings modal
+  async function generate() {
+    setGenerating(true);
+    try {
+      const r = await api.generateTerms(2);
+      flash(r.items.length ? `Created ${r.items.map((x) => x.name).join(', ')} (Upcoming — review and activate them)` : 'Those terms already exist');
+      load();
+    } catch (err) { flash(err.message); } finally { setGenerating(false); }
   }
-  function openSemester(row) {
-    setEditing(row ? { type: 'semester', row } : { type: 'semester', row: 'new' });
-    setForm(row && row !== 'new'
-      ? {
-        name: row.name,
-        sessionId: selectValue(row.sessionId),
-        semesterNumber: row.semesterNumber || 1,
+  async function act(row, action, extra) {
+    try { await api.sessionAction(row._id, action, extra); flash('Done'); load(); } catch (err) { flash(err.message); }
+  }
+  async function openCalendar() {
+    try {
+      const { settings } = await api.getSystemSettings();
+      const c = settings.termCalendar || {};
+      setCal({
+        fall: { startMonth: 9, startDay: 1, endMonth: 1, endDay: 31, ...(c.fall || {}) }, spring: { startMonth: 2, startDay: 1, endMonth: 6, endDay: 30, ...(c.spring || {}) },
+        autoGenerate: !!c.autoGenerate, generateAhead: c.generateAhead || 2,
+        improvement: { enabled: true, maxAttempts: 1, resultPolicy: 'best', maxEligibleGradePoints: 3.5, ...(settings.improvementPolicy || {}) },
+      });
+    } catch (err) { flash(err.message); }
+  }
+  async function saveCalendar(e) {
+    e.preventDefault();
+    try {
+      const { improvement, ...termCalendar } = cal;
+      await api.saveSystemSettings({ termCalendar, improvementPolicy: improvement });
+      flash('Saved'); setCal(null);
+    } catch (err) { flash(err.message); }
+  }
+  // End of session: preview → confirm → result (students move to the next semester of the next session).
+  const [ending, setEnding] = useState(null); // { row, preview?, result?, busy?, error? }
+
+  async function openEnd(row) {
+    setEnding({ row, busy: true });
+    try {
+      const preview = await api.sessionRolloverPreview(row._id);
+      setEnding({ row, preview });
+    } catch (err) { setEnding({ row, error: err.message }); }
+  }
+  async function confirmEnd() {
+    setEnding((e) => ({ ...e, busy: true, error: '' }));
+    try {
+      const result = await api.rolloverSession(ending.row._id);
+      setEnding((e) => ({ ...e, busy: false, result }));
+      load();
+    } catch (err) { setEnding((e) => ({ ...e, busy: false, error: err.message })); }
+  }
+
+  function open(row) {
+    if (row) {
+      const t = row.term || {};
+      setEditing(row);
+      setForm({
+        season: row.season || (/spring/i.test(row.name) ? 'Spring' : 'Fall'),
+        year: row.year || (row.season === 'Spring' ? (row.startYear || 0) + 1 : row.startYear) || new Date(row.startDate).getFullYear(),
+        description: row.description || '',
+        admissionStatus: row.admissionStatus || 'Closed',
         startDate: dateInput(row.startDate),
         endDate: dateInput(row.endDate),
-        registrationStart: dateInput(row.registrationStart),
-        registrationEnd: dateInput(row.registrationEnd),
-        totalWeeks: row.totalWeeks || 14,
-        midtermEndWeek: row.midtermEndWeek || 7,
-        midtermExamStart: dateInput(row.midtermExamStart),
-        midtermExamEnd: dateInput(row.midtermExamEnd),
-        finalExamStart: dateInput(row.finalExamStart),
-        finalExamEnd: dateInput(row.finalExamEnd),
-        holidaysText: daysText(row.holidays),
-        prepText: daysText(row.prepDays),
         status: row.status,
-      }
-      : {
-        name: '',
-        sessionId: lookups.sessions[0]?._id || '',
-        semesterNumber: 1,
-        startDate: '',
-        endDate: '',
-        registrationStart: '',
-        registrationEnd: '',
-        totalWeeks: 14,
-        midtermEndWeek: 7,
-        holidaysText: '',
-        prepText: '',
-        status: 'Upcoming',
+        registrationStart: dateInput(t.registrationStart),
+        registrationEnd: dateInput(t.registrationEnd),
+        totalWeeks: t.totalWeeks || 14,
+        midtermEndWeek: t.midtermEndWeek || 7,
+        midtermExamStart: dateInput(t.midtermExamStart),
+        midtermExamEnd: dateInput(t.midtermExamEnd),
+        finalExamStart: dateInput(t.finalExamStart),
+        finalExamEnd: dateInput(t.finalExamEnd),
+        holidaysText: daysText(t.holidays),
+        prepText: daysText(t.prepDays),
       });
+      return;
+    }
+    const month = new Date().getMonth();
+    const season = month >= 1 && month <= 6 ? 'Spring' : 'Fall';
+    const year = new Date().getFullYear();
+    setEditing('new');
+    setForm({ season, year, description: '', admissionStatus: 'Closed', ...defaultDates(season, year), status: 'Upcoming', totalWeeks: 14, midtermEndWeek: 7, holidaysText: '', prepText: '' });
+  }
+
+  // Changing the season or year moves the dates to the usual ones while adding (editing keeps what was set).
+  function pick(patch) {
+    const next = { ...form, ...patch };
+    set(editing === 'new' ? { ...patch, ...defaultDates(next.season, next.year) } : patch);
   }
 
   async function save(e) {
     e.preventDefault();
     setSaving(true);
     try {
-      if (editing.type === 'session') {
-        if (editing.row === 'new') await api.createSession(form);
-        else await api.updateSession(editing.row._id, form);
-        sessions.load();
-      } else {
-        const { holidaysText, prepText, ...rest } = form;
-        const body = { ...rest, holidays: parseDays(holidaysText), prepDays: parseDays(prepText) };
-        if (editing.row === 'new') await api.createSemester(body);
-        else await api.updateSemester(editing.row._id, body);
-        semesters.load();
-      }
+      const { holidaysText, prepText, ...rest } = form;
+      const body = { ...rest, year: Number(rest.year), holidays: parseDays(holidaysText), prepDays: parseDays(prepText) };
+      if (editing === 'new') await api.createSession(body);
+      else await api.updateSession(editing._id, body);
       flash('Saved');
       setEditing(null);
-      api.fetchLookups().then(setLookups).catch(() => {});
+      load();
     } catch (err) {
       flash(err.message);
     } finally {
@@ -127,161 +183,237 @@ export function AdminSessionsManagePage() {
     }
   }
 
+  const preview = seasonPreview(form.season, form.year);
   return (
     <AcademicShell>
       <PageHead
-        title="Academic Sessions & Semesters"
-        subtitle="Define academic years and term calendars."
+        title="Academic Sessions"
+        subtitle="Each session is one Fall (F, Sep–Jan) or Spring (S, Feb–Jun) term, e.g. Fall 2027 = F27, Spring 2028 = S28. All program semesters (1–8) run inside it; set its weeks, exams and holidays here."
         actions={(
-          <PrimaryAdd
-            label={tab === 'sessions' ? 'Add Session' : 'Add Semester'}
-            onClick={() => (tab === 'sessions' ? openSession() : openSemester())}
-          />
+          <>
+            {can('admin.settings.edit') && <button type="button" className="tdash-btn-ghost" onClick={openCalendar}>Term calendar</button>}
+            <button type="button" className="tdash-btn-ghost" onClick={generate} disabled={generating}>{generating ? 'Generating…' : 'Generate next terms'}</button>
+            <PrimaryAdd label="Add Session" onClick={() => open()} />
+          </>
         )}
       />
       <Toast message={toast} />
-      <div className="afac-tabs mb-3">
-        <button type="button" className={`afac-tab ${tab === 'sessions' ? 'is-active' : ''}`} onClick={() => setTab('sessions')}>Sessions</button>
-        <button type="button" className={`afac-tab ${tab === 'semesters' ? 'is-active' : ''}`} onClick={() => setTab('semesters')}>Semesters</button>
-      </div>
-      {tab === 'sessions' && (
-        <>
-          {sessions.error && <ErrorState message={sessions.error} onRetry={sessions.load} />}
-          <DataTable
-            loading={sessions.loading}
-            rows={sessions.items}
-            columns={[
-              { key: 'sessionId', label: 'ID', render: (r) => <strong>{r.sessionId}</strong> },
-              { key: 'name', label: 'Session' },
-              { key: 'start', label: 'Start', render: (r) => dateInput(r.startDate) },
-              { key: 'end', label: 'End', render: (r) => dateInput(r.endDate) },
-              { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
-              {
-                key: 'a',
-                label: 'Actions',
-                render: (r) => (
-                  <RowActions>
-                    <button type="button" className="afac-view" onClick={() => openSession(r)}>Edit</button>
-                    <button
-                      type="button"
-                      className="tdash-btn-ghost"
-                      onClick={async () => {
-                        if (!window.confirm('Delete or archive this session?')) return;
-                        const res = await api.deleteSession(r._id);
-                        flash(res.archived ? res.message : 'Deleted');
-                        sessions.load();
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </RowActions>
-                ),
-              },
-            ]}
-          />
-        </>
+      {error && <ErrorState message={error} onRetry={load} />}
+      <DataTable
+        loading={loading}
+        rows={items}
+        empty={<p className="tdash-muted text-sm text-center py-8">No sessions yet. Add Fall or Spring, or generate the next terms.</p>}
+        columns={[
+          { key: 'sessionId', label: 'ID', render: (r) => <strong>{r.sessionId}</strong> },
+          { key: 'name', label: 'Session' },
+          { key: 'dates', label: 'Dates', render: (r) => `${dateInput(r.startDate)} → ${dateInput(r.endDate)}` },
+          { key: 'exams', label: 'Exams', render: (r) => (r.term?.finalExamStart ? `Mid ${dateInput(r.term.midtermExamStart) || '—'} · Final ${dateInput(r.term.finalExamStart)}` : <span className="tdash-muted">Not set</span>) },
+          { key: 'use', label: 'Sections / Offerings', render: (r) => (r.term ? `${r.term.sections} / ${r.term.offerings}` : '—') },
+          {
+            key: 'status',
+            label: 'Status',
+            render: (r) => (
+              <>
+                <StatusPill status={r.status} />
+                {r.generated && r.status === 'Upcoming' && <div className="tdash-muted text-xs mt-0.5">Generated — review, then activate</div>}
+                <div className="tdash-muted text-xs mt-0.5">Admissions {r.admissionStatus === 'Open' ? 'open' : 'closed'}</div>
+                {r.rolledOverAt && <div className="tdash-muted text-xs mt-0.5" title={r.rolloverSummary ? `${r.rolloverSummary.promoted} student(s) moved to ${r.rolloverSummary.next}` : ''}>Ended · students moved on</div>}
+                {!r.rolledOverAt && r.season && <div className="tdash-muted text-xs mt-0.5">Students move on after {dateInput(r.endDate)}</div>}
+              </>
+            ),
+          },
+          {
+            key: 'a',
+            label: 'Actions',
+            render: (r) => (
+              <RowActions>
+                <button type="button" className="afac-view" onClick={() => open(r)}>Edit</button>
+                {r.status === 'Upcoming' && <button type="button" className="tdash-btn-ghost" onClick={() => act(r, 'activate')}>Activate</button>}
+                {r.status === 'Upcoming' && <button type="button" className="tdash-btn-ghost" onClick={() => { const d = window.prompt('Postpone by how many days? (negative brings it forward)', '14'); if (d) act(r, 'postpone', { days: Number(d) }); }}>Postpone</button>}
+                {r.status === 'Active' && !r.rolledOverAt && <button type="button" className="tdash-btn-ghost" onClick={() => act(r, 'deactivate')}>Deactivate</button>}
+                {['Upcoming', 'Active'].includes(r.status) && <button type="button" className="tdash-btn-ghost" onClick={() => { if (window.confirm(`Cancel ${r.name}? It stays in the history.`)) act(r, 'cancel'); }}>Cancel term</button>}
+                {r.season && !r.rolledOverAt && (
+                  <button type="button" className="tdash-btn-ghost" onClick={() => openEnd(r)} title="End this session now and move its students to the next semester">End session</button>
+                )}
+                <button
+                  type="button"
+                  className="tdash-btn-ghost"
+                  onClick={async () => {
+                    if (!window.confirm(`Delete ${r.name}? A session that already has sections or offerings is archived instead.`)) return;
+                    try {
+                      const res = await api.deleteSession(r._id);
+                      flash(res.archived ? res.message : 'Deleted');
+                      load();
+                    } catch (err) { flash(err.message); }
+                  }}
+                >
+                  Delete
+                </button>
+              </RowActions>
+            ),
+          },
+        ]}
+      />
+      {cal && (
+        <Modal title="Term calendar & improvement rules" onClose={() => setCal(null)}>
+          <form onSubmit={saveCalendar}>
+            {['fall', 'spring'].map((k) => (
+              <div key={k} className="mb-3">
+                <p className="text-sm font-semibold mb-1">{k === 'fall' ? 'Fall (F)' : 'Spring (S)'} — standard months</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[['startMonth', 'Starts in'], ['endMonth', 'Ends in']].map(([f, label]) => (
+                    <label key={f} className="text-xs">{label}
+                      <select className="feham-field" value={cal[k][f]} onChange={(e) => setCal({ ...cal, [k]: { ...cal[k], [f]: Number(e.target.value) } })}>
+                        {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                  {[['startDay', 'Start day'], ['endDay', 'End day']].map(([f, label]) => (
+                    <label key={f} className="text-xs">{label}
+                      <input className="feham-field" type="number" min="1" max="31" value={cal[k][f]} onChange={(e) => setCal({ ...cal, [k]: { ...cal[k], [f]: Number(e.target.value) } })} />
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <label className="flex items-center gap-2 text-sm mb-1"><input type="checkbox" checked={cal.autoGenerate} onChange={(e) => setCal({ ...cal, autoGenerate: e.target.checked })} /> Create upcoming terms automatically (they stay Upcoming until you activate them)</label>
+            <label className="text-xs block mb-3">Keep this many future terms ready
+              <input className="feham-field" type="number" min="1" max="6" value={cal.generateAhead} onChange={(e) => setCal({ ...cal, generateAhead: Number(e.target.value) })} />
+            </label>
+            <p className="text-sm font-semibold mb-1">Improvement subjects</p>
+            <label className="flex items-center gap-2 text-sm mb-2"><input type="checkbox" checked={cal.improvement.enabled} onChange={(e) => setCal({ ...cal, improvement: { ...cal.improvement, enabled: e.target.checked } })} /> Students may improve a passed subject</label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <label className="text-xs">Max improvement attempts
+                <input className="feham-field" type="number" min="1" max="5" value={cal.improvement.maxAttempts} onChange={(e) => setCal({ ...cal, improvement: { ...cal.improvement, maxAttempts: Number(e.target.value) } })} />
+              </label>
+              <label className="text-xs">Result counted
+                <select className="feham-field" value={cal.improvement.resultPolicy} onChange={(e) => setCal({ ...cal, improvement: { ...cal.improvement, resultPolicy: e.target.value } })}>
+                  <option value="best">Best of all attempts</option>
+                  <option value="latest">Latest attempt</option>
+                </select>
+              </label>
+              <label className="text-xs">Eligible below grade points
+                <input className="feham-field" type="number" step="0.1" min="0" max="4" value={cal.improvement.maxEligibleGradePoints} onChange={(e) => setCal({ ...cal, improvement: { ...cal.improvement, maxEligibleGradePoints: Number(e.target.value) } })} />
+              </label>
+            </div>
+            <FormActions onCancel={() => setCal(null)} saving={false} />
+          </form>
+        </Modal>
       )}
-      {tab === 'semesters' && (
-        <>
-          {semesters.error && <ErrorState message={semesters.error} onRetry={semesters.load} />}
-          <DataTable
-            loading={semesters.loading}
-            rows={semesters.items}
-            columns={[
-              { key: 'semesterId', label: 'ID', render: (r) => <strong>{r.semesterId}</strong> },
-              { key: 'name', label: 'Semester' },
-              { key: 'session', label: 'Session', render: (r) => labelOf(r.sessionId) },
-              { key: 'num', label: '#', render: (r) => r.semesterNumber },
-              { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
-              {
-                key: 'a',
-                label: 'Actions',
-                render: (r) => (
-                  <RowActions>
-                    <button type="button" className="afac-view" onClick={() => openSemester(r)}>Edit</button>
-                    <button
-                      type="button"
-                      className="tdash-btn-ghost"
-                      onClick={async () => {
-                        if (!window.confirm('Delete or archive this semester?')) return;
-                        const res = await api.deleteSemester(r._id);
-                        flash(res.archived ? res.message : 'Deleted');
-                        semesters.load();
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </RowActions>
-                ),
-              },
-            ]}
-          />
-        </>
+      {ending && (
+        <Modal title={ending.result ? `${ending.row.name} ended` : `End ${ending.row.name}?`} onClose={() => setEnding(null)}>
+          {ending.error && <p className="text-sm text-red-700 mb-2">{ending.error}</p>}
+          {ending.busy && !ending.preview && <p className="tdash-muted text-sm">Checking the students…</p>}
+          {ending.preview && !ending.result && (
+            <>
+              <p className="text-sm mb-2">Every student of this session moves up one semester in <strong>{ending.preview.next.name}</strong> ({ending.preview.next.sessionId}) and gets that semester&apos;s courses. This also happens by itself after the end date ({dateInput(ending.row.endDate)}).</p>
+              <dl className="struct-facts">
+                <div><dt>Students</dt><dd>{ending.preview.students}</dd></div>
+                <div><dt>Move to next semester</dt><dd>{ending.preview.promote}</dd></div>
+                <div><dt>In final semester</dt><dd>{ending.preview.finalSemester}</dd></div>
+              </dl>
+              <p className="tdash-muted text-xs mb-3">Their current courses are kept as completed. Final-semester students stay for graduation (Students → Academic Records). {ending.preview.next.name} is created if it does not exist yet. This cannot be undone.</p>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="tdash-btn-ghost" onClick={() => setEnding(null)}>Cancel</button>
+                <button type="button" className="tdash-btn-primary" onClick={confirmEnd} disabled={ending.busy}>{ending.busy ? 'Moving students…' : 'End session & move students'}</button>
+              </div>
+            </>
+          )}
+          {ending.result && (
+            <>
+              <dl className="struct-facts">
+                <div><dt>Moved to next semester</dt><dd>{ending.result.promoted}</dd></div>
+                <div><dt>In final semester</dt><dd>{ending.result.finalSemester}</dd></div>
+                <div><dt>Now running</dt><dd>{ending.result.next}{ending.result.nextCreated ? ' (created)' : ''}</dd></div>
+              </dl>
+              {ending.result.items?.length > 0 && (
+                <ul className="struct-list mb-2">
+                  {ending.result.items.slice(0, 30).map((s) => <li key={s._id}>{s.name}<span>Semester {s.semester}</span><em>{s.section}</em></li>)}
+                </ul>
+              )}
+              {ending.result.problems?.length > 0 && (
+                <ul className="text-sm text-red-700 list-disc pl-5 mb-2">
+                  {ending.result.problems.map((pr) => <li key={pr.name}>{pr.name}: {pr.reason}</li>)}
+                </ul>
+              )}
+              <p className="tdash-muted text-xs mb-3">New course offerings have no teacher yet: assign them under Assign Teachers, then run Auto-schedule in Timetable.</p>
+              <div className="flex justify-end"><button type="button" className="tdash-btn-primary" onClick={() => setEnding(null)}>Done</button></div>
+            </>
+          )}
+        </Modal>
       )}
       {editing && (
-        <Modal title={editing.row === 'new' ? `Add ${editing.type}` : `Edit ${editing.type}`} onClose={() => setEditing(null)}>
+        <Modal title={editing === 'new' ? 'Add session' : `Edit ${editing.name}`} onClose={() => setEditing(null)}>
           <form onSubmit={save}>
             <FormGrid>
-              <Field label="Name" required>
-                <input className="feham-field" value={form.name || ''} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+              <Field label="Session" required>
+                <select className="feham-field" value={form.season} onChange={(e) => pick({ season: e.target.value })} required>
+                  <option value="Fall">Fall</option>
+                  <option value="Spring">Spring</option>
+                </select>
               </Field>
-              {editing.type === 'semester' && (
-                <>
-                  <Field label="Academic session" required>
-                    <select className="feham-field" value={form.sessionId || ''} onChange={(e) => setForm({ ...form, sessionId: e.target.value })} required>
-                      <option value="">Select</option>
-                      {(lookups.sessions || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-                      {sessions.items.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-                    </select>
-                  </Field>
-                  <Field label="Semester number">
-                    <input className="feham-field" type="number" min="1" value={form.semesterNumber || 1} onChange={(e) => setForm({ ...form, semesterNumber: e.target.value })} />
-                  </Field>
-                  <Field label="Registration start">
-                    <input className="feham-field" type="date" value={form.registrationStart || ''} onChange={(e) => setForm({ ...form, registrationStart: e.target.value })} />
-                  </Field>
-                  <Field label="Registration end">
-                    <input className="feham-field" type="date" value={form.registrationEnd || ''} onChange={(e) => setForm({ ...form, registrationEnd: e.target.value })} />
-                  </Field>
-                  <Field label="Academic weeks (default 14)">
-                    <input className="feham-field" type="number" min="1" max="30" value={form.totalWeeks || 14} onChange={(e) => setForm({ ...form, totalWeeks: e.target.value })} />
-                  </Field>
-                  <Field label="Midterm period ends after week">
-                    <input className="feham-field" type="number" min="1" max="29" value={form.midtermEndWeek || 7} onChange={(e) => setForm({ ...form, midtermEndWeek: e.target.value })} />
-                  </Field>
-                  <Field label="Midterm exams from">
-                    <input className="feham-field" type="date" value={form.midtermExamStart || ''} onChange={(e) => setForm({ ...form, midtermExamStart: e.target.value })} />
-                  </Field>
-                  <Field label="Midterm exams to">
-                    <input className="feham-field" type="date" value={form.midtermExamEnd || ''} onChange={(e) => setForm({ ...form, midtermExamEnd: e.target.value })} />
-                  </Field>
-                  <Field label="Final exams from">
-                    <input className="feham-field" type="date" value={form.finalExamStart || ''} onChange={(e) => setForm({ ...form, finalExamStart: e.target.value })} />
-                  </Field>
-                  <Field label="Final exams to">
-                    <input className="feham-field" type="date" value={form.finalExamEnd || ''} onChange={(e) => setForm({ ...form, finalExamEnd: e.target.value })} />
-                  </Field>
-                  <Field label="University holidays (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
-                    <textarea className="feham-field" rows={3} value={form.holidaysText || ''} onChange={(e) => setForm({ ...form, holidaysText: e.target.value })} placeholder="2027-03-23 Pakistan Day" />
-                  </Field>
-                  <Field label="Exam preparation days (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
-                    <textarea className="feham-field" rows={2} value={form.prepText || ''} onChange={(e) => setForm({ ...form, prepText: e.target.value })} placeholder="2027-02-20 Midterm preparation" />
-                  </Field>
-                </>
-              )}
+              <Field label="Year" required>
+                <select className="feham-field" value={form.year} onChange={(e) => pick({ year: Number(e.target.value) })} required>
+                  {termYears(form.year).map((y) => <option key={y} value={y}>{y}</option>)}
+                </select>
+              </Field>
+              <div className="sm:col-span-2 stu-plan">
+                <div className="flex flex-wrap justify-between items-center gap-2 text-sm"><strong className="text-[#1e2f4d]">{preview.name}</strong><span className="tdash-muted">Term code: <b className="text-[#0d8f84]">{preview.id}</b> · Academic year {preview.academic}</span></div>
+              </div>
+              <Field label="Admissions">
+                <select className="feham-field" value={form.admissionStatus || 'Closed'} onChange={(e) => set({ admissionStatus: e.target.value })}>
+                  <option value="Closed">Closed</option>
+                  <option value="Open">Open</option>
+                </select>
+              </Field>
+              <Field label="Description">
+                <input className="feham-field" maxLength={500} value={form.description || ''} onChange={(e) => set({ description: e.target.value })} placeholder="Optional note" />
+              </Field>
               <Field label="Start date" required>
-                <input className="feham-field" type="date" value={form.startDate || ''} onChange={(e) => setForm({ ...form, startDate: e.target.value })} required />
+                <input className="feham-field" type="date" value={form.startDate || ''} onChange={(e) => set({ startDate: e.target.value })} required />
               </Field>
               <Field label="End date" required>
-                <input className="feham-field" type="date" value={form.endDate || ''} onChange={(e) => setForm({ ...form, endDate: e.target.value })} required />
+                <input className="feham-field" type="date" value={form.endDate || ''} onChange={(e) => set({ endDate: e.target.value })} required />
               </Field>
               <Field label="Status">
-                <select className="feham-field" value={form.status || 'Upcoming'} onChange={(e) => setForm({ ...form, status: e.target.value })}>
+                <select className="feham-field" value={form.status || 'Upcoming'} onChange={(e) => set({ status: e.target.value })}>
                   <option>Upcoming</option>
                   <option>Active</option>
                   <option>Completed</option>
                   <option>Archived</option>
+                  <option>Cancelled</option>
                 </select>
+              </Field>
+              <Field label="Academic weeks (default 14)">
+                <input className="feham-field" type="number" min="1" max="30" value={form.totalWeeks || 14} onChange={(e) => set({ totalWeeks: e.target.value })} />
+              </Field>
+              <Field label="Registration start">
+                <input className="feham-field" type="date" value={form.registrationStart || ''} onChange={(e) => set({ registrationStart: e.target.value })} />
+              </Field>
+              <Field label="Registration end">
+                <input className="feham-field" type="date" value={form.registrationEnd || ''} onChange={(e) => set({ registrationEnd: e.target.value })} />
+              </Field>
+              <Field label="Midterm period ends after week">
+                <input className="feham-field" type="number" min="1" max="29" value={form.midtermEndWeek || 7} onChange={(e) => set({ midtermEndWeek: e.target.value })} />
+              </Field>
+              <div />
+              <Field label="Midterm exams from">
+                <input className="feham-field" type="date" value={form.midtermExamStart || ''} onChange={(e) => set({ midtermExamStart: e.target.value })} />
+              </Field>
+              <Field label="Midterm exams to">
+                <input className="feham-field" type="date" value={form.midtermExamEnd || ''} onChange={(e) => set({ midtermExamEnd: e.target.value })} />
+              </Field>
+              <Field label="Final exams from">
+                <input className="feham-field" type="date" value={form.finalExamStart || ''} onChange={(e) => set({ finalExamStart: e.target.value })} />
+              </Field>
+              <Field label="Final exams to">
+                <input className="feham-field" type="date" value={form.finalExamEnd || ''} onChange={(e) => set({ finalExamEnd: e.target.value })} />
+              </Field>
+              <Field label="University holidays (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
+                <textarea className="feham-field" rows={3} value={form.holidaysText || ''} onChange={(e) => set({ holidaysText: e.target.value })} placeholder="2027-03-23 Pakistan Day" />
+              </Field>
+              <Field label="Exam preparation days (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
+                <textarea className="feham-field" rows={2} value={form.prepText || ''} onChange={(e) => set({ prepText: e.target.value })} placeholder="2027-02-20 Midterm preparation" />
               </Field>
             </FormGrid>
             <FormActions onCancel={() => setEditing(null)} saving={saving} />
@@ -320,7 +452,7 @@ export function AdminSectionsPage() {
       : {
         name: 'A',
         programId: lookups.programs?.[0]?._id || '',
-        sessionId: lookups.sessions?.[0]?._id || '',
+        sessionId: lookups.semesters?.[0]?.sessionId || '',
         semesterId: lookups.semesters?.[0]?._id || '',
         semesterNumber: 1,
         shift: 'Regular',
@@ -357,8 +489,7 @@ export function AdminSectionsPage() {
           { key: 'sectionId', label: 'ID', render: (r) => <strong>{r.sectionId}</strong> },
           { key: 'name', label: 'Section' },
           { key: 'program', label: 'Program', render: (r) => labelOf(r.programId) },
-          { key: 'session', label: 'Session', render: (r) => labelOf(r.sessionId) },
-          { key: 'semester', label: 'Term', render: (r) => labelOf(r.semesterId) },
+          { key: 'session', label: 'Session', render: (r) => labelOf(r.semesterId) || labelOf(r.sessionId) },
           { key: 'level', label: 'Program semester', render: (r) => r.semesterNumber || 1 },
           { key: 'shift', label: 'Shift', render: (r) => r.shift || 'Regular' },
           { key: 'cap', label: 'Capacity', render: (r) => r.maxCapacity },
@@ -417,10 +548,19 @@ export function AdminSectionsPage() {
                   {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
                 </select>
               </Field>
-              <Field label="Academic session" required>
-                <select className="feham-field" value={form.sessionId || ''} onChange={(e) => setForm({ ...form, sessionId: e.target.value })} required>
+              {/* A session (Fall/Spring of a year) has one term: choosing it sets both. */}
+              <Field label="Session" required>
+                <select
+                  className="feham-field"
+                  value={form.semesterId || ''}
+                  onChange={(e) => {
+                    const term = (lookups.semesters || []).find((s) => s._id === e.target.value);
+                    setForm({ ...form, semesterId: e.target.value, sessionId: term?.sessionId || '' });
+                  }}
+                  required
+                >
                   <option value="">Select</option>
-                  {(lookups.sessions || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+                  {(lookups.semesters || []).map((s) => <option key={s._id} value={s._id}>{s.name} · {s.semesterId}</option>)}
                 </select>
               </Field>
               <Field label="Program semester (1–8)" required>
@@ -430,12 +570,6 @@ export function AdminSectionsPage() {
                 <select className="feham-field" value={form.shift || 'Regular'} onChange={(e) => setForm({ ...form, shift: e.target.value })}>
                   <option value="Regular">Regular (Mon–Sat)</option>
                   <option value="Weekend">Weekend (Sat–Sun)</option>
-                </select>
-              </Field>
-              <Field label="Term" required>
-                <select className="feham-field" value={form.semesterId || ''} onChange={(e) => setForm({ ...form, semesterId: e.target.value })} required>
-                  <option value="">Select</option>
-                  {(lookups.semesters || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
                 </select>
               </Field>
               <Field label="Status">
@@ -454,81 +588,95 @@ export function AdminSectionsPage() {
   );
 }
 
+/* ───────── Course Offerings: Faculty → Department → Program → Semester → Course → Sections → Teacher ───────── */
+
+const offeringSections = (r) => (r.sectionIds?.length ? r.sectionIds : [r.sectionId]).filter(Boolean);
+const offeringSemNo = (r) => offeringSections(r)[0]?.semesterNumber || null;
+const semNumbers = (program) => Array.from({ length: Number(program?.totalSemesters) || 8 }, (_, i) => i + 1);
+const idOf = (v) => String(selectValue(v) || '');
+
+/** Faculty / department / program / semester-number cascade shared by the list filters and the form. */
+function useStructure(opts, sel) {
+  const depFaculty = new Map((opts.departments || []).map((d) => [String(d._id), String(d.facultyId)]));
+  const departments = (opts.departments || []).filter((d) => !sel.facultyId || String(d.facultyId) === sel.facultyId);
+  const programs = (opts.programs || []).filter((p) => (!sel.departmentId || String(p.departmentId) === sel.departmentId)
+    && (!sel.facultyId || String(p.facultyId) === sel.facultyId));
+  const program = (opts.programs || []).find((p) => String(p._id) === sel.programId) || null;
+  return { depFaculty, departments, programs, program };
+}
+
 export function AdminOfferingsPage() {
   const { toast, flash } = useFlash();
-  const [lookups, setLookups] = useState({});
+  const [opts, setOpts] = useState({ terms: [], faculties: [], departments: [], programs: [] });
+  const [filters, setFilters] = useState({ semesterId: '', facultyId: '', departmentId: '', programId: '', semesterNumber: '', status: '' });
+  const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({});
-  const [saving, setSaving] = useState(false);
-  const loader = useCallback(() => api.listOfferings(), []);
+  const loader = useCallback(() => api.listOfferings(filters.semesterId ? { semesterId: filters.semesterId } : {}), [filters.semesterId]);
   const { items, loading, error, load } = useCrudList(loader);
-  useEffect(() => { api.fetchLookups().then(setLookups).catch(() => {}); }, []);
+  useEffect(() => { ta.fetchOptions().then(setOpts).catch((e) => flash(e.message)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function open(row) {
-    setEditing(row || 'new');
-    setForm(row && row !== 'new'
-      ? {
-        catalogCourseId: selectValue(row.catalogCourseId),
-        sessionId: selectValue(row.sessionId),
-        semesterId: selectValue(row.semesterId),
-        programId: selectValue(row.programId),
-        sectionId: selectValue(row.sectionId),
-        sectionIds: (row.sectionIds?.length ? row.sectionIds : [row.sectionId]).filter(Boolean).map(selectValue),
-        teacherId: selectValue(row.teacherId),
-        teachingType: row.teachingType || 'Theory',
-        scheduleNote: row.scheduleNote || '',
-        status: row.status || 'Planned',
-      }
-      : {
-        catalogCourseId: lookups.courses?.[0]?._id || '',
-        sessionId: lookups.sessions?.[0]?._id || '',
-        semesterId: lookups.semesters?.[0]?._id || '',
-        programId: '',
-        sectionId: '',
-        sectionIds: [],
-        teacherId: '',
-        teachingType: 'Theory',
-        scheduleNote: '',
-        status: 'Planned',
-      });
-  }
-
-  async function save(e) {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const payload = {
-        ...form,
-        programId: form.programId || null,
-        // Merged class: every ticked section shares this offering; the first one is the primary section.
-        sectionIds: form.sectionIds || [],
-        sectionId: form.sectionIds?.[0] || null,
-        teacherId: form.teacherId || null,
-      };
-      if (editing === 'new') await api.createOffering(payload);
-      else await api.updateOffering(editing._id, payload);
-      flash('Offering saved');
-      setEditing(null);
-      load();
-    } catch (err) {
-      flash(err.message);
-    } finally {
-      setSaving(false);
-    }
-  }
+  const { depFaculty, departments, programs, program } = useStructure(opts, filters);
+  const setF = (patch) => setFilters((f) => ({ ...f, ...patch }));
+  const needle = search.trim().toLowerCase();
+  const rows = items.filter((r) => {
+    const c = r.catalogCourseId || {};
+    const dep = String(r.programId?.departmentId || c.departmentId || '');
+    const fac = depFaculty.get(dep) || String(c.facultyId || '');
+    if (filters.facultyId && fac !== filters.facultyId) return false;
+    if (filters.departmentId && dep !== filters.departmentId) return false;
+    if (filters.programId && idOf(r.programId) !== filters.programId) return false;
+    if (filters.semesterNumber && String(offeringSemNo(r)) !== filters.semesterNumber) return false;
+    if (filters.status && r.status !== filters.status) return false;
+    if (needle && ![r.offeringId, c.code, c.title, r.teacherId?.name].some((x) => String(x || '').toLowerCase().includes(needle))) return false;
+    return true;
+  });
 
   return (
     <AcademicShell>
       <PageHead
         title="Course Offerings"
-        subtitle="Deliver a catalog course in a session, semester, and section."
-        actions={<PrimaryAdd label="Add Offering" onClick={() => open()} />}
+        subtitle="Offer a program's curriculum course to its sections in a term. Only teachers of the course's faculty and department are listed."
+        actions={<PrimaryAdd label="Add Offering" onClick={() => setEditing('new')} />}
       />
       <Toast message={toast} />
+      <Toolbar
+        search={search}
+        setSearch={setSearch}
+        searchPlaceholder="Search code, title, teacher…"
+        filters={(
+          <>
+            <select className="feham-field" value={filters.semesterId} onChange={(e) => setF({ semesterId: e.target.value })} aria-label="Session">
+              <option value="">All sessions</option>
+              {(opts.terms || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+            </select>
+            <select className="feham-field" value={filters.facultyId} onChange={(e) => setF({ facultyId: e.target.value, departmentId: '', programId: '', semesterNumber: '' })} aria-label="Faculty">
+              <option value="">All faculties</option>
+              {(opts.faculties || []).map((f) => <option key={f._id} value={f._id}>{f.name}</option>)}
+            </select>
+            <select className="feham-field" value={filters.departmentId} onChange={(e) => setF({ departmentId: e.target.value, programId: '', semesterNumber: '' })} aria-label="Department">
+              <option value="">All departments</option>
+              {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
+            </select>
+            <select className="feham-field" value={filters.programId} onChange={(e) => setF({ programId: e.target.value, semesterNumber: '' })} aria-label="Program">
+              <option value="">All programs</option>
+              {programs.map((p) => <option key={p._id} value={p._id}>{p.code || p.name}</option>)}
+            </select>
+            <select className="feham-field" value={filters.semesterNumber} onChange={(e) => setF({ semesterNumber: e.target.value })} aria-label="Semester">
+              <option value="">All semesters</option>
+              {semNumbers(program).map((n) => <option key={n} value={n}>Semester {n}</option>)}
+            </select>
+            <select className="feham-field" value={filters.status} onChange={(e) => setF({ status: e.target.value })} aria-label="Status">
+              <option value="">Any status</option>
+              {['Planned', 'Active', 'Completed', 'Cancelled', 'Archived'].map((s) => <option key={s}>{s}</option>)}
+            </select>
+          </>
+        )}
+      />
       {error && <ErrorState message={error} onRetry={load} />}
       <DataTable
         loading={loading}
-        rows={items}
+        rows={rows}
+        empty={items.length ? 'No offerings match these filters.' : 'No offerings yet.'}
         columns={[
           { key: 'offeringId', label: 'ID', render: (r) => <strong>{r.offeringId}</strong> },
           {
@@ -536,7 +684,11 @@ export function AdminOfferingsPage() {
             label: 'Course',
             render: (r) => (r.catalogCourseId ? `${r.catalogCourseId.code} — ${r.catalogCourseId.title}` : '—'),
           },
-          { key: 'sem', label: 'Semester', render: (r) => labelOf(r.semesterId) },
+          {
+            key: 'prog',
+            label: 'Program',
+            render: (r) => (r.programId ? `${r.programId.code || r.programId.name}${offeringSemNo(r) ? ` · Sem ${offeringSemNo(r)}` : ''}` : '—'),
+          },
           {
             key: 'sec',
             label: 'Section',
@@ -544,22 +696,27 @@ export function AdminOfferingsPage() {
               ? <span>{r.sectionIds.map(labelOf).join(', ')} <span className="feham-chip ml-1">merged</span></span>
               : labelOf(r.sectionId)),
           },
-          { key: 'teacher', label: 'Teacher', render: (r) => labelOf(r.teacherId) },
+          { key: 'sem', label: 'Session', render: (r) => labelOf(r.semesterId) },
+          { key: 'teacher', label: 'Teacher', render: (r) => labelOf(r.teacherId, 'Not assigned') },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
           {
             key: 'a',
             label: 'Actions',
             render: (r) => (
               <RowActions>
-                <button type="button" className="afac-view" onClick={() => open(r)}>Edit</button>
+                <button type="button" className="afac-view" onClick={() => setEditing(r)}>Edit</button>
                 <button
                   type="button"
                   className="tdash-btn-ghost"
                   onClick={async () => {
                     if (!window.confirm('Delete or archive offering?')) return;
-                    const res = await api.deleteOffering(r._id);
-                    flash(res.archived ? res.message : 'Deleted');
-                    load();
+                    try {
+                      const res = await api.deleteOffering(r._id);
+                      flash(res.archived ? res.message : 'Deleted');
+                      load();
+                    } catch (err) {
+                      flash(err.message);
+                    }
                   }}
                 >
                   Delete
@@ -570,122 +727,282 @@ export function AdminOfferingsPage() {
         ]}
       />
       {editing && (
-        <Modal title={editing === 'new' ? 'Add Course Offering' : 'Edit Offering'} onClose={() => setEditing(null)} wide>
-          <form onSubmit={save}>
-            <FormGrid>
-              <Field label="Catalog course" required>
-                <select className="feham-field" value={form.catalogCourseId || ''} onChange={(e) => setForm({ ...form, catalogCourseId: e.target.value })} required>
-                  <option value="">Select</option>
-                  {(lookups.courses || []).map((c) => <option key={c._id} value={c._id}>{c.code} — {c.title}</option>)}
-                </select>
-              </Field>
-              <Field label="Session" required>
-                <select className="feham-field" value={form.sessionId || ''} onChange={(e) => setForm({ ...form, sessionId: e.target.value })} required>
-                  {(lookups.sessions || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Semester" required>
-                <select className="feham-field" value={form.semesterId || ''} onChange={(e) => setForm({ ...form, semesterId: e.target.value })} required>
-                  {(lookups.semesters || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Program">
-                <select className="feham-field" value={form.programId || ''} onChange={(e) => setForm({ ...form, programId: e.target.value })}>
-                  <option value="">Optional</option>
-                  {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Sections (tick two or more for a merged class)" className="afac-modal-span">
-                <div className="feham-field max-h-40 overflow-y-auto grid sm:grid-cols-2 gap-1">
-                  {(lookups.sections || []).length === 0 && <span className="text-sm text-gray-500">No sections yet</span>}
-                  {(lookups.sections || []).map((s) => {
-                    const ticked = (form.sectionIds || []).includes(s._id);
-                    return (
-                      <label key={s._id} className="text-sm flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          checked={ticked}
-                          onChange={() => setForm({ ...form, sectionIds: ticked ? form.sectionIds.filter((x) => x !== s._id) : [...(form.sectionIds || []), s._id] })}
-                        />
-                        {s.name}
-                        {ticked && form.sectionIds[0] === s._id && form.sectionIds.length > 1 && <span className="text-xs text-gray-400">(primary)</span>}
-                      </label>
-                    );
-                  })}
-                </div>
-              </Field>
-              <Field label="Teacher">
-                <select className="feham-field" value={form.teacherId || ''} onChange={(e) => setForm({ ...form, teacherId: e.target.value })}>
-                  <option value="">Assign later</option>
-                  {(lookups.teachers || []).map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Teaching type">
-                <select className="feham-field" value={form.teachingType || 'Theory'} onChange={(e) => setForm({ ...form, teachingType: e.target.value })}>
-                  <option>Theory</option>
-                  <option>Lab</option>
-                  <option>Both</option>
-                </select>
-              </Field>
-              <Field label="Status">
-                <select className="feham-field" value={form.status || 'Planned'} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                  <option>Planned</option>
-                  <option>Active</option>
-                  <option>Completed</option>
-                  <option>Cancelled</option>
-                  <option>Archived</option>
-                </select>
-              </Field>
-              <Field label="Schedule note" className="afac-modal-span">
-                <input className="feham-field" value={form.scheduleNote || ''} onChange={(e) => setForm({ ...form, scheduleNote: e.target.value })} />
-              </Field>
-            </FormGrid>
-            <FormActions onCancel={() => setEditing(null)} saving={saving} />
-          </form>
-        </Modal>
+        <OfferingForm
+          opts={opts}
+          row={editing === 'new' ? null : editing}
+          defaults={filters}
+          onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); flash('Offering saved'); load(); }}
+        />
       )}
     </AcademicShell>
   );
 }
 
-export function AdminAllocationPage() {
-  const { toast, flash } = useFlash();
-  const [lookups, setLookups] = useState({});
-  const [offerings, setOfferings] = useState([]);
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ offeringId: '', teacherId: '', teachingType: 'Theory', scheduleNote: '' });
+function OfferingForm({ opts, row, defaults, onClose, onSaved }) {
+  const depFacultyOf = (dep) => String((opts.departments || []).find((d) => String(d._id) === dep)?.facultyId || '');
+  const [form, setForm] = useState(() => {
+    if (row) {
+      const dep = String(row.programId?.departmentId || row.catalogCourseId?.departmentId || '');
+      return {
+        semesterId: idOf(row.semesterId),
+        facultyId: depFacultyOf(dep) || String(row.catalogCourseId?.facultyId || ''),
+        departmentId: dep,
+        programId: idOf(row.programId),
+        semesterNumber: String(offeringSemNo(row) || ''),
+        catalogCourseId: idOf(row.catalogCourseId),
+        sectionIds: offeringSections(row).map(idOf),
+        teacherId: idOf(row.teacherId),
+        teachingType: row.teachingType || 'Theory',
+        scheduleNote: row.scheduleNote || '',
+        status: row.status || 'Planned',
+      };
+    }
+    return {
+      semesterId: defaults.semesterId || opts.terms?.[0]?._id || '',
+      facultyId: defaults.facultyId || '',
+      departmentId: defaults.departmentId || '',
+      programId: defaults.programId || '',
+      semesterNumber: defaults.semesterNumber || '',
+      catalogCourseId: '',
+      sectionIds: [],
+      teacherId: '',
+      teachingType: 'Theory',
+      scheduleNote: '',
+      status: 'Planned',
+    };
+  });
+  const [plan, setPlan] = useState({ courses: [], sections: [], loading: false, error: '' });
+  const [teachers, setTeachers] = useState({ items: [], loading: false, error: '' });
+  const [teacherQ, setTeacherQ] = useState('');
+  const [override, setOverride] = useState({ on: false, reason: '' });
   const [saving, setSaving] = useState(false);
-  const loader = useCallback(() => api.listAllocations(), []);
-  const { items, loading, error, load } = useCrudList(loader);
+  const [err, setErr] = useState('');
+  const { departments, programs, program } = useStructure(opts, form);
+  const set = (patch) => setForm((f) => ({ ...f, ...patch }));
+  // Changing a step clears every step after it.
+  const AFTER_PROGRAM = { catalogCourseId: '', sectionIds: [], teacherId: '' };
 
+  // Curriculum courses and sections of the chosen program semester in the term.
   useEffect(() => {
-    Promise.all([api.fetchLookups(), api.listOfferings()]).then(([l, o]) => {
-      setLookups(l);
-      setOfferings(o.items || []);
-    }).catch(() => {});
-  }, []);
+    const { semesterId, programId, semesterNumber } = form;
+    if (!semesterId || !programId || !semesterNumber) { setPlan({ courses: [], sections: [], loading: false, error: '' }); return undefined; }
+    let live = true;
+    setPlan((p) => ({ ...p, loading: true, error: '' }));
+    ta.fetchCourses({ semesterId, programId, semesterNumber })
+      .then((d) => live && setPlan({ courses: d.courses || [], sections: d.sections || [], loading: false, error: '' }))
+      .catch((e) => live && setPlan({ courses: [], sections: [], loading: false, error: e.message }));
+    return () => { live = false; };
+  }, [form.semesterId, form.programId, form.semesterNumber]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Teachers associated with the course's faculty and department, ranked by specialty match and workload.
+  useEffect(() => {
+    if (!form.catalogCourseId) { setTeachers({ items: [], loading: false, error: '' }); return undefined; }
+    let live = true;
+    setTeachers((x) => ({ ...x, loading: true, error: '' }));
+    const timer = setTimeout(() => {
+      ta.fetchTeachers({ catalogCourseId: form.catalogCourseId, q: teacherQ.trim(), limit: 50 })
+        .then((d) => live && setTeachers({ items: d.items || [], loading: false, error: '' }))
+        .catch((e) => live && setTeachers({ items: [], loading: false, error: e.message }));
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [form.catalogCourseId, teacherQ]);
+
+  const course = plan.courses.find((c) => String(c._id) === form.catalogCourseId) || null;
+  // Sections that already run this course in the term (other than the offering being edited).
+  const takenBy = (sectionId) => {
+    const s = course?.sections?.find((x) => String(x.sectionId) === String(sectionId));
+    return s?.offering && (!row || String(s.offering._id) !== String(row._id)) ? s.offering.offeringId : null;
+  };
+  const chosenTeacher = teachers.items.find((x) => String(x._id) === form.teacherId) || null;
+  const keepCurrentTeacher = row?.teacherId && form.teacherId === idOf(row.teacherId) && !chosenTeacher;
+  const keepCurrentCourse = row && form.catalogCourseId === idOf(row.catalogCourseId) && !course;
+  const needsOverride = chosenTeacher && chosenTeacher.available === false;
 
   async function save(e) {
     e.preventDefault();
+    setErr('');
+    const term = (opts.terms || []).find((s) => String(s._id) === form.semesterId);
+    if (!form.sectionIds.length) { setErr('Tick at least one section.'); return; }
     setSaving(true);
     try {
-      await api.createAllocation(form);
-      flash('Teacher allocated');
-      setOpen(false);
-      load();
-    } catch (err) {
-      flash(err.message);
+      const payload = {
+        catalogCourseId: form.catalogCourseId,
+        sessionId: idOf(term?.sessionId) || idOf(row?.sessionId),
+        semesterId: form.semesterId,
+        programId: form.programId || null,
+        // Merged class: every ticked section shares this offering; the first one is the primary section.
+        sectionIds: form.sectionIds,
+        sectionId: form.sectionIds[0],
+        teacherId: form.teacherId || null,
+        teachingType: form.teachingType,
+        scheduleNote: form.scheduleNote,
+        status: form.status,
+        ...(needsOverride && override.on ? { overrideWorkload: true, overrideReason: override.reason } : {}),
+      };
+      if (row) await api.updateOffering(row._id, payload);
+      else await api.createOffering(payload);
+      onSaved();
+    } catch (error) {
+      setErr(error.message);
     } finally {
       setSaving(false);
     }
   }
 
   return (
+    <Modal title={row ? `Edit Offering ${row.offeringId}` : 'Add Course Offering'} subtitle="Pick the class first; courses, sections and teachers follow from it." onClose={onClose} wide>
+      <form onSubmit={save}>
+        <FormGrid>
+          <Field label="Session" required>
+            <select className="feham-field" value={form.semesterId} onChange={(e) => set({ semesterId: e.target.value, ...AFTER_PROGRAM })} required>
+              <option value="">Select</option>
+              {(opts.terms || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Faculty" required>
+            <select className="feham-field" value={form.facultyId} onChange={(e) => set({ facultyId: e.target.value, departmentId: '', programId: '', semesterNumber: '', ...AFTER_PROGRAM })} required>
+              <option value="">Select</option>
+              {(opts.faculties || []).map((f) => <option key={f._id} value={f._id}>{f.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Department" required>
+            <select className="feham-field" value={form.departmentId} onChange={(e) => set({ departmentId: e.target.value, programId: '', semesterNumber: '', ...AFTER_PROGRAM })} required disabled={!form.facultyId}>
+              <option value="">{form.facultyId ? 'Select' : 'Choose a faculty first'}</option>
+              {departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Degree program" required>
+            <select className="feham-field" value={form.programId} onChange={(e) => set({ programId: e.target.value, semesterNumber: '', ...AFTER_PROGRAM })} required disabled={!form.departmentId}>
+              <option value="">{form.departmentId ? 'Select' : 'Choose a department first'}</option>
+              {programs.map((p) => <option key={p._id} value={p._id}>{p.code ? `${p.code} — ${p.name}` : p.name}</option>)}
+            </select>
+          </Field>
+          <Field label="Semester" required>
+            <select className="feham-field" value={form.semesterNumber} onChange={(e) => set({ semesterNumber: e.target.value, ...AFTER_PROGRAM })} required disabled={!form.programId}>
+              <option value="">{form.programId ? 'Select' : 'Choose a program first'}</option>
+              {semNumbers(program).map((n) => <option key={n} value={n}>Semester {n}</option>)}
+            </select>
+          </Field>
+          <Field label="Course (from the curriculum)" required>
+            <select className="feham-field" value={form.catalogCourseId} onChange={(e) => set({ catalogCourseId: e.target.value, sectionIds: row ? form.sectionIds : [], teacherId: '' })} required disabled={!form.semesterNumber || plan.loading}>
+              <option value="">{plan.loading ? 'Loading…' : form.semesterNumber ? (plan.courses.length ? 'Select' : 'No courses in this semester') : 'Choose a semester first'}</option>
+              {keepCurrentCourse && <option value={form.catalogCourseId}>{row.catalogCourseId?.code} — {row.catalogCourseId?.title} (current)</option>}
+              {plan.courses.map((c) => {
+                const offered = c.sections.filter((s) => s.offering).length;
+                return (
+                  <option key={c._id} value={c._id}>
+                    {c.code} — {c.title} · {ta.creditText(c.credits)} CH{offered ? ` · offered in ${offered}/${c.sections.length}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </Field>
+          {plan.error && <p className="afac-modal-span text-sm text-red-600">{plan.error}</p>}
+          {form.semesterNumber && !plan.loading && !plan.error && !plan.courses.length && (
+            <p className="afac-modal-span text-sm text-gray-500">This semester has no curriculum courses yet. Add them under Curriculum first.</p>
+          )}
+
+          <Field label="Sections (tick two or more for a merged class)" className="afac-modal-span">
+            <div className="feham-field max-h-40 overflow-y-auto grid sm:grid-cols-2 gap-1">
+              {!form.semesterNumber && <span className="text-sm text-gray-500">Choose the program semester first</span>}
+              {form.semesterNumber && !plan.loading && plan.sections.length === 0 && (
+                <span className="text-sm text-gray-500">No sections of this program semester in the term. Add one under Sections.</span>
+              )}
+              {plan.sections.map((s) => {
+                const ticked = form.sectionIds.includes(String(s._id));
+                const taken = form.catalogCourseId ? takenBy(s._id) : null;
+                return (
+                  <label key={s._id} className={`text-sm flex items-center gap-2 ${taken ? 'opacity-60' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={ticked}
+                      disabled={!!taken && !ticked}
+                      onChange={() => set({ sectionIds: ticked ? form.sectionIds.filter((x) => x !== String(s._id)) : [...form.sectionIds, String(s._id)] })}
+                    />
+                    {s.name}{s.shift === 'Weekend' ? ' (weekend)' : ''}
+                    {taken && <span className="text-xs text-gray-400">already in {taken}</span>}
+                    {ticked && form.sectionIds[0] === String(s._id) && form.sectionIds.length > 1 && <span className="text-xs text-gray-400">(primary)</span>}
+                  </label>
+                );
+              })}
+            </div>
+          </Field>
+
+          <Field label={course ? `Teacher — ${course.department?.name || 'department'} staff` : 'Teacher'} className="afac-modal-span">
+            {form.catalogCourseId && (
+              <input
+                className="feham-field mb-2"
+                value={teacherQ}
+                onChange={(e) => setTeacherQ(e.target.value)}
+                placeholder="Search name, employee ID, specialty…"
+                aria-label="Search teachers"
+              />
+            )}
+            <select className="feham-field" value={form.teacherId} onChange={(e) => { set({ teacherId: e.target.value }); setOverride({ on: false, reason: '' }); }} disabled={!form.catalogCourseId}>
+              <option value="">{form.catalogCourseId ? (teachers.loading ? 'Loading…' : 'Assign later') : 'Choose a course first'}</option>
+              {keepCurrentTeacher && <option value={form.teacherId}>{row.teacherId?.name} (current)</option>}
+              {teachers.items.map((x) => (
+                <option key={x._id} value={x._id}>
+                  {x.name}{x.designation ? ` · ${x.designation}` : ''} · {x.workload}/{x.limit} CH{x.matchedSpecialties?.length ? ` · ★ ${x.matchedSpecialties.join(', ')}` : ''}{x.available ? '' : ' · limit reached'}
+                </option>
+              ))}
+            </select>
+            {form.catalogCourseId && !teachers.loading && !teachers.error && teachers.items.length === 0 && (
+              <p className="text-sm text-gray-500 mt-1">No active teacher is associated with this course's department. Link teachers to it in their profile (Teachers → Academics).</p>
+            )}
+            {teachers.error && <p className="text-sm text-red-600 mt-1">{teachers.error}</p>}
+            {chosenTeacher && (
+              <p className="text-xs text-gray-500 mt-1">
+                {chosenTeacher.departments?.join(', ')} · workload after this course {chosenTeacher.workloadAfter}/{chosenTeacher.limit} CH
+              </p>
+            )}
+          </Field>
+          {needsOverride && (
+            <Field label="Workload limit" className="afac-modal-span">
+              <label className="text-sm flex items-center gap-2">
+                <input type="checkbox" checked={override.on} onChange={(e) => setOverride({ ...override, on: e.target.checked })} />
+                Override the limit for this teacher
+              </label>
+              {override.on && (
+                <input className="feham-field mt-2" value={override.reason} onChange={(e) => setOverride({ ...override, reason: e.target.value })} placeholder="Reason (required)" maxLength={300} />
+              )}
+            </Field>
+          )}
+
+          <Field label="Teaching type">
+            <select className="feham-field" value={form.teachingType} onChange={(e) => set({ teachingType: e.target.value })}>
+              <option>Theory</option>
+              <option>Lab</option>
+              <option>Both</option>
+            </select>
+          </Field>
+          <Field label="Status">
+            <select className="feham-field" value={form.status} onChange={(e) => set({ status: e.target.value })}>
+              {['Planned', 'Active', 'Completed', 'Cancelled', 'Archived'].map((s) => <option key={s}>{s}</option>)}
+            </select>
+          </Field>
+          <Field label="Schedule note" className="afac-modal-span">
+            <input className="feham-field" value={form.scheduleNote} onChange={(e) => set({ scheduleNote: e.target.value })} maxLength={300} />
+          </Field>
+        </FormGrid>
+        {err && <p className="text-sm text-red-600 mt-2" role="alert">{err}</p>}
+        <FormActions onCancel={onClose} saving={saving} />
+      </form>
+    </Modal>
+  );
+}
+
+export function AdminAllocationPage() {
+  const { toast, flash } = useFlash();
+  const loader = useCallback(() => api.listAllocations(), []);
+  const { items, loading, error, load } = useCrudList(loader);
+
+  return (
     <AcademicShell>
       <PageHead
         title="Allocation History"
-        subtitle="Every teacher assignment, including replaced and cancelled ones. Use Teacher Course Assignment to assign by program semester with specialties and workload."
-        actions={<PrimaryAdd label="Allocate Teacher" onClick={() => setOpen(true)} />}
+        subtitle="Read-only log of every teacher assignment, including replaced and cancelled ones. Assign teachers in the Offerings or Assign Teachers tab."
       />
       <Toast message={toast} />
       {error && <ErrorState message={error} onRetry={load} />}
@@ -739,41 +1056,6 @@ export function AdminAllocationPage() {
           },
         ]}
       />
-      {open && (
-        <Modal title="Allocate Teacher" onClose={() => setOpen(false)}>
-          <form onSubmit={save}>
-            <FormGrid>
-              <Field label="Course offering" required className="afac-modal-span">
-                <select className="feham-field" value={form.offeringId} onChange={(e) => setForm({ ...form, offeringId: e.target.value })} required>
-                  <option value="">Select</option>
-                  {offerings.map((o) => (
-                    <option key={o._id} value={o._id}>
-                      {o.offeringId} · {o.catalogCourseId?.code} · {labelOf(o.semesterId)} · {labelOf(o.sectionId)}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Teacher" required>
-                <select className="feham-field" value={form.teacherId} onChange={(e) => setForm({ ...form, teacherId: e.target.value })} required>
-                  <option value="">Select</option>
-                  {(lookups.teachers || []).map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
-                </select>
-              </Field>
-              <Field label="Teaching type">
-                <select className="feham-field" value={form.teachingType} onChange={(e) => setForm({ ...form, teachingType: e.target.value })}>
-                  <option>Theory</option>
-                  <option>Lab</option>
-                  <option>Both</option>
-                </select>
-              </Field>
-              <Field label="Schedule" className="afac-modal-span">
-                <input className="feham-field" value={form.scheduleNote} onChange={(e) => setForm({ ...form, scheduleNote: e.target.value })} placeholder="Mon 10:00 Room CS-1" />
-              </Field>
-            </FormGrid>
-            <FormActions onCancel={() => setOpen(false)} saving={saving} submitLabel="Allocate" />
-          </form>
-        </Modal>
-      )}
     </AcademicShell>
   );
 }

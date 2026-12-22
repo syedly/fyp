@@ -25,6 +25,7 @@ export const updateSchedule = (id, b) => apiJSON(`/timetable/schedule/${id}`, se
 export const deleteSchedule = (id) => apiJSON(`/timetable/schedule/${id}`, { method: 'DELETE' });
 export const checkTime = (p) => apiJSON(`/timetable/check-time${qs(p)}`);
 export const publishSchedule = (b) => apiJSON('/timetable/publish', send('POST', b));
+export const autoSchedule = (b) => apiJSON('/timetable/auto-schedule', send('POST', b));
 
 // Syllabus
 export const courseSyllabus = (courseId) => apiJSON(`/academic/courses/${courseId}/syllabus`);

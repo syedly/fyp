@@ -20,7 +20,7 @@ const semesterSchema = new Schema(
     // University holidays and exam preparation days: no regular classes; makeup classes cannot be booked on them.
     holidays: [{ _id: false, date: { type: Date, required: true }, name: { type: String, trim: true, maxlength: 120, default: 'Holiday' } }],
     prepDays: [{ _id: false, date: { type: Date, required: true }, name: { type: String, trim: true, maxlength: 120, default: 'Exam preparation' } }],
-    status: { type: String, enum: ['Upcoming', 'Active', 'Completed', 'Archived'], default: 'Upcoming', index: true },
+    status: { type: String, enum: ['Upcoming', 'Active', 'Completed', 'Cancelled', 'Archived'], default: 'Upcoming', index: true },
   },
   { timestamps: true },
 );

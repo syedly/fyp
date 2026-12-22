@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import AdminDashLayout from '../components/AdminDashLayout';
 import { createFaculty } from '../lib/adminStore';
-import { fetchLookups } from '../lib/academicStore';
+import { fetchLookups, suggestEmail } from '../lib/academicStore';
 import { Modal } from '../components/admin/AcademicUI';
 import { CopyButton } from '../components/ui';
 import TeacherAcademicFields, { emptyAcademics, academicsPayload, academicsProblem } from '../components/admin/TeacherAcademicFields';
@@ -62,6 +62,10 @@ const emptyProfessional = () => ({
   department: '',
   designation: '',
   empType: 'Permanent',
+  // Pay from the university: monthly for Permanent / Full-time, per lecture for Visiting / Adjunct (can be changed).
+  salaryBasis: 'Monthly',
+  salaryBasisChosen: false,
+  salaryAmount: '',
   joiningDate: '',
   experience: '0',
   specialization: '',
@@ -70,6 +74,8 @@ const emptyProfessional = () => ({
   office: '',
   history: '',
 });
+
+const withoutSalary = ({ salaryBasis, salaryBasisChosen, salaryAmount, ...rest }) => rest; // eslint-disable-line no-unused-vars
 
 const emptyAcademic = () => ({
   facultyId: '',
@@ -167,6 +173,7 @@ export default function AdminAddFaculty() {
   const [academic, setAcademic] = useState(draft?.academic || emptyAcademic());
   // Official associations (one or many faculties → their departments), specialties and workload limit.
   const { can } = useAuth();
+  const canSetSalary = can('admin.teachers.manage', 'hr.staff.manage');
   const [acad, setAcadState] = useState(draft?.acad || emptyAcademics());
   const [specialtyOptions, setSpecialtyOptions] = useState([]);
   const [defaultLimit, setDefaultLimit] = useState(12);
@@ -297,7 +304,6 @@ export default function AdminAddFaculty() {
   function validateStep() {
     if (step === 0) {
       if (!personal.firstName.trim() || !personal.lastName.trim()) return 'First and last name are required';
-      if (!personal.officialEmail.trim()) return 'Official university email is required';
       if (!personal.mobile.trim()) return 'Mobile number is required';
     }
     if (step === 1) {
@@ -381,8 +387,11 @@ export default function AdminAddFaculty() {
         departmentId: professional.departmentId || academic.departmentId || undefined,
         programId: academic.programIds?.[0] || undefined,
         personal,
+        ...(canSetSalary && professional.salaryAmount !== '' && professional.salaryAmount != null
+          ? { salary: { basis: professional.salaryBasis || 'Monthly', amount: Number(professional.salaryAmount) } }
+          : {}),
         professional: {
-          ...professional,
+          ...withoutSalary(professional),
           faculty: professional.faculty || labelById(lookups.faculties, professional.facultyId),
           department: professional.department || labelById(lookups.departments, professional.departmentId),
           experience: Number(professional.experience) || 0,
@@ -428,11 +437,29 @@ export default function AdminAddFaculty() {
     }
   }
 
+  // Official email = middle.first@feham.edu (first.last@ without a middle name), made from the name; the server
+  // fixes the final address on save, adding a number if it is taken.
+  useEffect(() => {
+    if (!personal.firstName?.trim()) { setPersonal((p) => (p.officialEmail ? { ...p, officialEmail: '' } : p)); return undefined; }
+    let live = true;
+    const t = setTimeout(() => {
+      suggestEmail({ role: 'Teacher', firstName: personal.firstName, middleName: personal.middleName, lastName: personal.lastName })
+        .then((d) => live && setPersonal((p) => ({ ...p, officialEmail: d.email || '' })))
+        .catch(() => {});
+    }, 300);
+    return () => { live = false; clearTimeout(t); };
+  }, [personal.firstName, personal.middleName, personal.lastName]);
+
   function setP(key, value) {
     setPersonal((p) => ({ ...p, [key]: value }));
   }
   function setPro(key, value) {
-    setProfessional((p) => ({ ...p, [key]: value }));
+    setProfessional((p) => {
+      const next = { ...p, [key]: value };
+      if (key === 'empType' && !p.salaryBasisChosen) next.salaryBasis = /visiting|adjunct/i.test(value) ? 'PerLecture' : 'Monthly';
+      if (key === 'salaryBasis') next.salaryBasisChosen = true;
+      return next;
+    });
   }
   function setRes(key, value) {
     setResearch((p) => ({ ...p, [key]: value }));
@@ -648,8 +675,8 @@ export default function AdminAddFaculty() {
                 <Field label="CNIC / Passport">
                   <input className="feham-field" value={personal.cnic} onChange={(e) => setP('cnic', e.target.value)} placeholder="42101-XXXXXXX-X" />
                 </Field>
-                <Field label="Official University Email" required>
-                  <input className="feham-field" type="email" value={personal.officialEmail} onChange={(e) => setP('officialEmail', e.target.value)} placeholder="e.g. ali.khan@feham.edu" />
+                <Field label="Official University Email (automatic)">
+                  <input className="feham-field bg-[#f6f8fb]" type="email" value={personal.officialEmail} readOnly aria-readonly="true" placeholder="Made from the name: middle.first@feham.edu" />
                 </Field>
 
                 <Field label="Personal Email">
@@ -725,6 +752,27 @@ export default function AdminAddFaculty() {
                     <option>Adjunct</option>
                   </select>
                 </Field>
+                {canSetSalary && (
+                  <>
+                    <Field label="Salary basis">
+                      <select className="feham-field" value={professional.salaryBasis || 'Monthly'} onChange={(e) => setPro('salaryBasis', e.target.value)}>
+                        <option value="Monthly">Monthly salary</option>
+                        <option value="PerLecture">Per lecture</option>
+                      </select>
+                    </Field>
+                    <Field label={professional.salaryBasis === 'PerLecture' ? 'Pay per lecture (PKR)' : 'Monthly salary (PKR)'}>
+                      <input
+                        className="feham-field"
+                        type="number"
+                        min="0"
+                        step="500"
+                        value={professional.salaryAmount ?? ''}
+                        onChange={(e) => setPro('salaryAmount', e.target.value)}
+                        placeholder={professional.salaryBasis === 'PerLecture' ? 'e.g. 3000' : 'e.g. 150000'}
+                      />
+                    </Field>
+                  </>
+                )}
                 <Field label="Joining Date" required>
                   <input className="feham-field" type="date" value={professional.joiningDate} onChange={(e) => setPro('joiningDate', e.target.value)} />
                 </Field>

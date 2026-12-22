@@ -7,6 +7,7 @@ const { plainQuery, str, id, ids, strs, num, date, bool, status } = require('../
 const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
 const ac = require('../controllers/academicController');
 const um = require('../controllers/userManagementController');
+const bc = require('../controllers/batchController');
 
 const router = express.Router();
 
@@ -15,7 +16,7 @@ router.use(requireAuth, requireRole('Admin'), plainQuery);
 const withId = (...chains) => validate(idParam('id'), ...chains);
 
 const ACTIVE = ['Active', 'Inactive', 'Archived'];
-const TERM = ['Upcoming', 'Active', 'Completed', 'Archived'];
+const TERM = ['Upcoming', 'Active', 'Completed', 'Archived', 'Cancelled'];
 
 const facultyRules = [str('name', 120), str('code', 20), str('description', 2000), str('deanName', 120), status(ACTIVE)];
 const departmentRules = [str('name', 120), str('code', 20), id('facultyId'), str('description', 2000), id('coordinatorId'), status(ACTIVE)];
@@ -34,14 +35,17 @@ const courseRules = [
   str('objectives', 4000), str('recommendedBooks', 4000), str('referenceMaterials', 4000),
   status(['Active', 'Inactive', 'Archived']),
 ];
-const sessionRules = [str('name', 120), date('startDate'), date('endDate'), status(TERM)];
-const semesterRules = [
-  str('name', 120), id('sessionId'), num('semesterNumber', 1, 20), date('startDate'), date('endDate'),
-  date('registrationStart'), date('registrationEnd'), status(TERM),
+const termCalendarRules = [
+  date('registrationStart'), date('registrationEnd'),
   num('totalWeeks', 1, 30), num('midtermEndWeek', 1, 29), date('midtermExamStart'), date('midtermExamEnd'), date('finalExamStart'), date('finalExamEnd'),
   body('holidays').optional().isArray({ max: 100 }).withMessage('must be a list'), body('holidays.*.date').isISO8601().withMessage('must be a date'), str('holidays.*.name', 120),
   body('prepDays').optional().isArray({ max: 100 }).withMessage('must be a list'), body('prepDays.*.date').isISO8601().withMessage('must be a date'), str('prepDays.*.name', 120),
 ];
+const sessionRules = [
+  str('name', 120), oneOf('season', ['Fall', 'Spring'], { optional: true }), num('startYear', 2000, 2100), num('year', 2000, 2100), str('description', 500), oneOf('admissionStatus', ['Open', 'Closed'], { optional: true }),
+  date('startDate'), date('endDate'), status(TERM), ...termCalendarRules,
+];
+const semesterRules = [str('name', 120), id('sessionId'), num('semesterNumber', 1, 20), date('startDate'), date('endDate'), status(TERM), ...termCalendarRules];
 const sectionRules = [str('name', 60), id('programId'), id('sessionId'), id('semesterId'), num('maxCapacity', 1, 1000), num('semesterNumber', 1, 20), oneOf('shift', ['Regular', 'Weekend'], { optional: true }), status(ACTIVE)];
 const offeringRules = [
   id('catalogCourseId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId'), ...ids('sectionIds', 20), id('teacherId'),
@@ -56,10 +60,12 @@ const allocationRules = [
 const enrollmentRules = [id('studentId'), id('offeringId'), id('sessionId'), id('semesterId'), id('programId'), id('sectionId')];
 
 const USER_STATUS = ['Active', 'Inactive', 'Suspended'];
+// Teachers and students get an official email made from their name, so only admin accounts send one when created.
+const emailRule = (field) => body(field).optional({ values: 'falsy' }).isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 254 });
 const userRules = (creating) => [
-  creating ? body('name').isString().withMessage('is required').bail().trim().isLength({ min: 1, max: 100 }).withMessage('must be 1–100 characters') : str('name', 100),
-  (creating ? body('email').exists().withMessage('is required') : body('email').optional())
-    .isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 254 }),
+  id('admissionSessionId'),
+  str('name', 100), str('firstName', 60), str('middleName', 60), str('lastName', 60),
+  emailRule('email'), emailRule('personalEmail'),
   body('password').optional({ values: 'falsy' }).isString().withMessage('must be text').bail()
     .isLength({ max: 128 }).withMessage('must be at most 128 characters'), // policy checked in the controller
   oneOf('role', ['Admin', 'Teacher', 'Student'], { optional: !creating }),
@@ -111,11 +117,23 @@ router.post('/courses/:id/archive', requirePermission('admin.courses.edit'), wit
 router.post('/courses/:id/duplicate', requirePermission('admin.courses.create'), withId(), ac.duplicateCatalogCourse);
 router.delete('/courses/:id', requirePermission('admin.courses.delete'), withId(), ac.deleteCatalogCourse);
 
+/* Admission batches and roll numbers */
+router.get('/batches', requirePermission('admin.batches.view'), validate(id('programId'), id('sessionId'), id('facultyId')), bc.listBatches);
+router.get('/batches/:id/students', requirePermission('admin.batches.view'), withId(), bc.batchStudents);
+router.get('/roll-numbers/find', requirePermission('admin.batches.view'), bc.findByRoll);
+// Super Admin only (checked in the controller as well): a roll number is permanent, so a correction needs a reason and is logged.
+router.post('/students/:id/roll-number', requirePermission('admin.batches.manage'), withId(str('rollNumber', 30), str('reason', 300)), bc.correctRoll);
+
 /* Sessions */
 router.get('/sessions', requirePermission('admin.sessions.view'), ac.listSessions);
+router.post('/sessions/generate', requirePermission('admin.sessions.create'), validate(num('count', 1, 6)), ac.generateTerms);
+router.post('/sessions/:id/status', requirePermission('admin.sessions.edit'), withId(oneOf('action', ['activate', 'deactivate', 'cancel', 'postpone', 'open-admissions', 'close-admissions']), num('days', -366, 366)), ac.sessionAction);
 router.post('/sessions', requirePermission('admin.sessions.create'), validate(...sessionRules), ac.createSession);
 router.patch('/sessions/:id', requirePermission('admin.sessions.edit'), withId(...sessionRules), ac.updateSession);
 router.delete('/sessions/:id', requirePermission('admin.sessions.delete'), withId(), ac.deleteSession);
+// End a session now: its students move to the next semester of the next session (also runs by itself after the end date).
+router.get('/sessions/:id/rollover', requirePermission('admin.sessions.edit'), withId(), ac.rolloverPreview);
+router.post('/sessions/:id/rollover', requirePermission('admin.sessions.edit'), withId(), ac.rolloverNow);
 
 /* Semesters */
 router.get('/semesters', requirePermission('admin.semesters.view', 'admin.sessions.view'), ac.listSemesters);
@@ -168,6 +186,10 @@ router.get('/reports/attendance-shortage', requirePermission('dept.attendance.vi
 
 /* Users (only the Super Admin can create or change admin accounts — enforced in the controller) */
 router.get('/users', requirePermission('admin.users.view', 'admin.teachers.view', 'admin.students.view'), um.listUsers);
+router.get('/users/suggest-email', requirePermission('admin.users.create', 'admin.teachers.manage'), validate(
+  oneOf('role', ['Teacher', 'Student'], { location: query }), query('firstName').optional().isString().isLength({ max: 60 }),
+  query('middleName').optional().isString().isLength({ max: 60 }), query('lastName').optional().isString().isLength({ max: 60 }),
+), um.suggestEmail);
 router.post('/users', requirePermission('admin.users.create'), validate(...userRules(true)), um.createUser);
 router.patch('/users/:id', requirePermission('admin.users.edit'), withId(...userRules(false)), um.updateUser);
 router.patch('/users/:id/status', requirePermission('admin.users.status', 'admin.users.edit'), withId(

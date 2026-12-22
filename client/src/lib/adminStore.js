@@ -25,3 +25,8 @@ export function updateFaculty(id, payload) {
 export function deleteFaculty(id) {
   return apiJSON(`/admin/faculty/${id}`, { method: 'DELETE' });
 }
+
+/** Summary cards above an admin hub (hub = structure | academics | people | teaching | communication | system). */
+export function fetchHubStats(hub) {
+  return apiJSON(`/admin/hub-stats?hub=${encodeURIComponent(hub)}`).then((d) => d.stats || []);
+}

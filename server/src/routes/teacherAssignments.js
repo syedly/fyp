@@ -10,17 +10,19 @@ const c = require('../controllers/teacherAssignmentController');
 router.use(requireAuth, plainQuery);
 
 const VIEW = ['admin.allocation.view', 'admin.allocation.manage'];
+// The Course Offerings form uses the same faculty-aware lookups (structure, curriculum courses, eligible teachers).
+const LOOKUP = [...VIEW, 'admin.offerings.view', 'admin.offerings.create', 'admin.offerings.edit'];
 const mongoQ = (f) => query(f).isMongoId().withMessage('must be a valid id');
 
 // A teacher reads their own assignments; nobody else's.
 router.get('/my', requireRole('Teacher'), c.mine);
 
-router.get('/options', requirePermission(...VIEW), c.options);
-router.get('/courses', requirePermission(...VIEW), validate(
+router.get('/options', requirePermission(...LOOKUP), c.options);
+router.get('/courses', requirePermission(...LOOKUP), validate(
   mongoQ('semesterId'), mongoQ('programId'),
   query('semesterNumber').isInt({ min: 1, max: 20 }).withMessage('must be a whole number from 1 to 20').toInt(),
 ), c.courses);
-router.get('/teachers', requirePermission(...VIEW), validate(
+router.get('/teachers', requirePermission(...LOOKUP), validate(
   mongoQ('catalogCourseId'),
   query('q').optional().isString().isLength({ max: 80 }).withMessage('must be at most 80 characters'),
   query('page').optional().isInt({ min: 1, max: 1000 }).withMessage('must be a page number').toInt(),

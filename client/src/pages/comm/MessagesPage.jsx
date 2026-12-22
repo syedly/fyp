@@ -169,7 +169,7 @@ export default function MessagesPage() {
   useSocketEvent('message', () => load());
 
   const select = (id) => setParams((p) => { const n = new URLSearchParams(p); n.set('c', id); return n; });
-  const setBox = (b) => setParams(b === 'office' ? { box: 'office' } : {});
+  const setBox = (b) => setParams((p) => { const n = new URLSearchParams(p); n.delete('c'); if (b === 'office') n.set('box', 'office'); else n.delete('box'); return n; });
 
   return (
     <RoleLayout

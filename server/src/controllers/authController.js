@@ -6,6 +6,7 @@ const QuizSubmission = require('../models/QuizSubmission');
 const { effectivePermissions } = require('../constants/permissions');
 const { writeAuditLog, clientIp } = require('../middleware/audit');
 const { passwordProblem, currentPolicy } = require('../services/passwords');
+const { getSettings } = require('../services/settings');
 
 const COOKIE_OPTS = {
   httpOnly: true,
@@ -18,8 +19,15 @@ function signAccess(user) {
   return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'access' }, process.env.JWT_SECRET, { expiresIn: '15m' });
 }
 
-function signRefresh(user) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'refresh' }, process.env.JWT_SECRET, { expiresIn: '7d' });
+// remember = "Keep me signed in": a 7-day cookie. Otherwise the cookie ends with the browser session (and the token after 12h).
+function signRefresh(user, remember = true) {
+  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'refresh', rem: remember }, process.env.JWT_SECRET, { expiresIn: remember ? '7d' : '12h' });
+}
+
+/** The "Keep me signed in" choice of the current session (default: yes). */
+function rememberOf(req) {
+  const p = req.cookies?.refreshToken ? jwt.decode(req.cookies.refreshToken) : null;
+  return p?.rem !== false;
 }
 
 function hashToken(token) {
@@ -74,17 +82,34 @@ function authAudit(req, user, action, success, extra = {}) {
   });
 }
 
-async function startSession(res, user) {
+async function startSession(res, user, remember = true) {
   const accessToken = signAccess(user);
-  const refreshToken = signRefresh(user);
+  const refreshToken = signRefresh(user, remember);
   user.refreshTokenHash = hashToken(refreshToken);
   await user.save();
-  res.cookie('refreshToken', refreshToken, COOKIE_OPTS);
+  const { maxAge, ...sessionOpts } = COOKIE_OPTS;
+  res.cookie('refreshToken', refreshToken, remember ? COOKIE_OPTS : sessionOpts);
   return accessToken;
 }
 
-function config(req, res) {
-  res.json({ selfRegistration: selfRegistrationOpen() });
+// Public: what the login page needs (no account data). The academic calendar is meant for everyone.
+async function config(req, res) {
+  const out = { selfRegistration: selfRegistrationOpen() };
+  try {
+    const s = await getSettings();
+    out.university = {
+      name: s.universityName, shortName: s.universityShortName,
+      contactEmail: s.contactEmail || '', contactPhone: s.contactPhone || '', address: s.address || '',
+    };
+    out.admissionsOpen = s.admissionsOpen !== false;
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    out.calendar = (s.academicCalendar || [])
+      .filter((e) => (e.endDate || e.startDate) >= today)
+      .sort((a, b) => a.startDate - b.startDate)
+      .slice(0, 8)
+      .map((e) => ({ title: e.title, type: e.type, startDate: e.startDate, endDate: e.endDate || null }));
+  } catch { /* the login page works without these */ }
+  res.json(out);
 }
 
 async function register(req, res, next) {
@@ -113,10 +138,12 @@ async function register(req, res, next) {
 
 async function login(req, res, next) {
   try {
-    const { email, password } = req.body;
-    const user = await User.findOne({ email });
+    const { email: id, password } = req.body;
+    // An "@" means a university email; anything else is a student registration number.
+    const email = id.includes('@') ? id.toLowerCase() : undefined;
+    const user = email ? await User.findOne({ email }) : await User.findOne({ registrationNo: id.toUpperCase(), role: 'Student' });
     if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
-      authAudit(req, user, 'login-failed', false, { email, reason: user ? 'wrong password' : 'unknown email' });
+      authAudit(req, user, 'login-failed', false, { email: email || id, reason: user ? 'wrong password' : (email ? 'unknown email' : 'unknown student ID') });
       return res.status(401).json({ error: 'Invalid credentials' });
     }
     if (user.status && user.status !== 'Active') {
@@ -125,7 +152,7 @@ async function login(req, res, next) {
     }
 
     user.lastLoginAt = new Date();
-    const accessToken = await startSession(res, user);
+    const accessToken = await startSession(res, user, req.body.remember !== false);
     authAudit(req, user, 'login', true);
     res.json({ accessToken, user: sessionUser(user) });
   } catch (err) { next(err); }
@@ -154,7 +181,7 @@ async function refresh(req, res, next) {
       return res.status(401).json({ error: `Account is ${user.status.toLowerCase()}`, code: 'ACCOUNT_INACTIVE' });
     }
 
-    const accessToken = await startSession(res, user);
+    const accessToken = await startSession(res, user, payload.rem !== false);
     res.json({ accessToken });
   } catch (err) { next(err); }
 }
@@ -194,7 +221,7 @@ async function changePassword(req, res, next) {
 
     user.passwordHash = await bcrypt.hash(newPassword, 12);
     user.mustChangePassword = false;
-    const accessToken = await startSession(res, user); // rotates the refresh token, so other devices are logged out
+    const accessToken = await startSession(res, user, rememberOf(req)); // rotates the refresh token, so other devices are logged out
     authAudit(req, user, 'change-password', true);
     res.json({ accessToken, user: sessionUser(user) });
   } catch (err) { next(err); }

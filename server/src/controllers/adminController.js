@@ -3,7 +3,10 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const Course = require('../models/Course');
 const Quiz = require('../models/Quiz');
-const LeaveRequest = require('../models/LeaveRequest');
+const Application = require('../models/Application');
+
+// Student leave applications still waiting for a decision (the one leave system; see architecture/13).
+const OPEN_LEAVES = { type: 'Leave', status: mongoose.trusted({ $in: ['Submitted', 'InReview'] }) };
 const FacultyMember = require('../models/FacultyMember');
 const AdminAgenda = require('../models/AdminAgenda');
 const AcademicFaculty = require('../models/AcademicFaculty');
@@ -13,6 +16,7 @@ const CatalogCourse = require('../models/CatalogCourse');
 const CourseOffering = require('../models/CourseOffering');
 const CourseEnrollment = require('../models/CourseEnrollment');
 const { syncAssignedCourses } = require('../services/facultyCourseSync');
+const { officialEmailFor } = require('../services/officialEmail');
 const { generateTempPassword } = require('../services/passwords');
 const teacherAcademics = require('../services/teacherAcademics');
 const SystemSetting = require('../models/SystemSetting');
@@ -20,6 +24,22 @@ const { getSettings } = require('../services/settings');
 const { hasPermission } = require('../constants/permissions');
 
 const ACADEMIC_FIELDS = ['facultyDepartmentAssignments', 'specialties', 'maxCreditHours'];
+// Salary is private: only admins who manage teacher profiles see or set it.
+const canSeeSalary = (user) => hasPermission(user, 'admin.teachers.manage', 'hr.staff.manage');
+const SALARY_FIELDS = '+salary';
+/** Visiting / Adjunct teachers are paid per lecture, everyone else monthly (unless the form says otherwise). */
+function defaultSalaryBasis(empType) {
+  return /visiting|adjunct|part/i.test(empType || '') ? 'PerLecture' : 'Monthly';
+}
+/** body.salary → { basis, amount, currency } | null (no amount = not set). */
+function readSalary(raw, empType) {
+  if (!raw || raw.amount === '' || raw.amount == null) return null;
+  const amount = Number(raw.amount);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const basis = ['Monthly', 'PerLecture'].includes(raw.basis) ? raw.basis : defaultSalaryBasis(empType);
+  return { basis, amount: Math.round(amount), currency: 'PKR' };
+}
+
 const canEditAcademics = (user) => hasPermission(user, 'admin.teachers.manage', 'admin.teachers.academics');
 
 /**
@@ -109,8 +129,41 @@ function mapCourse(c = {}) {
   };
 }
 
-function toListItem(doc) {
-  const courses = (doc.academic?.courses || []).map(mapCourse);
+/** What each teacher teaches right now, from the live course offerings (primary) and allocations (assistant). */
+async function liveCoursesByUser(userIds) {
+  const ids = userIds.filter(Boolean);
+  const out = new Map();
+  if (!ids.length) return out;
+  const add = (uid, o, role) => {
+    const c = o?.catalogCourseId;
+    if (!c) return;
+    const list = out.get(String(uid)) || [];
+    const key = `${c.code}|${o.sectionId?.name || ''}`;
+    if (list.some((x) => x.key === key)) return;
+    list.push({
+      key, code: c.code, title: c.title, name: `${c.code} ${c.title}`, type: o.teachingType || 'Theory', credits: Number(c.creditHours) || 0,
+      section: [o.sectionId?.name, o.semesterId?.name].filter(Boolean).join(' · '), role,
+    });
+    out.set(String(uid), list);
+  };
+  const populate = [
+    { path: 'catalogCourseId', select: 'code title creditHours' },
+    { path: 'sectionId', select: 'name' },
+    { path: 'semesterId', select: 'name' },
+  ];
+  const live = mongoose.trusted({ $in: ['Planned', 'Active'] });
+  const offerings = await CourseOffering.find({ teacherId: mongoose.trusted({ $in: ids }), status: live }).populate(populate).lean();
+  offerings.forEach((o) => add(o.teacherId, o, 'Primary'));
+  const CourseAllocation = require('../models/CourseAllocation');
+  const assists = await CourseAllocation.find({ teacherId: mongoose.trusted({ $in: ids }), status: 'Active', instructorRole: 'Assistant' })
+    .populate({ path: 'offeringId', populate }).lean();
+  assists.forEach((a) => { if (a.offeringId && ['Planned', 'Active'].includes(a.offeringId.status)) add(a.teacherId, a.offeringId, 'Assistant'); });
+  return out;
+}
+
+function toListItem(doc, { withSalary = false, live = [] } = {}) {
+  const liveKeys = new Set(live.map((c) => c.code));
+  const courses = [...live.map(mapCourse), ...(doc.academic?.courses || []).filter((c) => !liveKeys.has(c.code)).map(mapCourse)];
   const credits = courses.reduce((n, c) => n + (Number(c.credits) || 0), 0);
   const roles = [];
   if (doc.academic?.academicAdvisor) roles.push('Academic Advisor');
@@ -158,6 +211,7 @@ function toListItem(doc) {
     facultyDepartmentAssignments: doc.facultyDepartmentAssignments || [],
     specialties: doc.specialties || [],
     maxCreditHours: doc.maxCreditHours ?? null,
+    ...(withSalary ? { salary: doc.salary || null } : {}),
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
@@ -216,7 +270,7 @@ async function getAdminStats(req, res, next) {
       CourseOffering.countDocuments({ status: mongoose.trusted({ $in: ['Planned', 'Active'] }) }),
       CourseEnrollment.countDocuments({ status: 'Enrolled' }),
       Quiz.countDocuments(),
-      LeaveRequest.countDocuments({ status: 'pending' }),
+      Application.countDocuments(OPEN_LEAVES),
       User.countDocuments({ role: 'Student', createdAt: mongoose.trusted({ $gte: since30d }) }),
     ]);
 
@@ -270,8 +324,8 @@ async function getDashboardExtras(req, res, next) {
       unassignedOfferings,
     ] = await Promise.all([
       AdminAgenda.find().sort({ time: 1 }).limit(40).lean(),
-      LeaveRequest.countDocuments({ status: 'pending' }),
-      LeaveRequest.find({ status: 'pending' }).sort({ createdAt: -1 }).limit(5).lean(),
+      Application.countDocuments(OPEN_LEAVES),
+      Application.find(OPEN_LEAVES).sort({ createdAt: -1 }).limit(5).populate('studentId', 'name').select('studentId leaveType fromDate toDate subject').lean(),
       FacultyMember.countDocuments(),
       User.countDocuments({ role: 'Student' }),
       AcademicFaculty.countDocuments({ status: 'Active' }),
@@ -315,8 +369,8 @@ async function getDashboardExtras(req, res, next) {
       reminders.push({
         id: 'leaves',
         tone: 'amber',
-        title: 'Pending leave requests',
-        detail: `${pendingLeaves} request${pendingLeaves === 1 ? '' : 's'} waiting for review`,
+        title: 'Pending student leave',
+        detail: `${pendingLeaves} application${pendingLeaves === 1 ? '' : 's'} waiting for review`,
       });
     }
     if (unassignedOfferings > 0) {
@@ -363,8 +417,8 @@ async function getDashboardExtras(req, res, next) {
       reminders.push({
         id: `leave-${l._id}`,
         tone: 'amber',
-        title: `Leave: ${l.studentName}`,
-        detail: `${l.courseTitle || 'General'} · ${l.from} → ${l.to}`,
+        title: `Leave: ${l.studentId?.name || 'Student'}`,
+        detail: l.subject || l.leaveType || 'Leave application',
       });
     });
 
@@ -381,8 +435,10 @@ async function getDashboardExtras(req, res, next) {
 
 async function listFaculty(req, res, next) {
   try {
-    const docs = await FacultyMember.find().sort({ createdAt: -1 }).lean();
-    res.json({ faculty: docs.map(toListItem) });
+    const withSalary = canSeeSalary(req.authUser);
+    const docs = await FacultyMember.find().select(withSalary ? SALARY_FIELDS : '').sort({ createdAt: -1 }).lean();
+    const live = await liveCoursesByUser(docs.map((d) => d.userId));
+    res.json({ faculty: docs.map((d) => toListItem(d, { withSalary, live: live.get(String(d.userId)) || [] })) });
   } catch (err) {
     next(err);
   }
@@ -390,9 +446,11 @@ async function listFaculty(req, res, next) {
 
 async function getFaculty(req, res, next) {
   try {
-    const doc = await FacultyMember.findById(req.params.id).lean();
+    const withSalary = canSeeSalary(req.authUser);
+    const doc = await FacultyMember.findById(req.params.id).select(withSalary ? SALARY_FIELDS : '').lean();
     if (!doc) return res.status(404).json({ error: 'Faculty member not found' });
-    res.json({ faculty: toListItem(doc) });
+    const live = await liveCoursesByUser([doc.userId]);
+    res.json({ faculty: toListItem(doc, { withSalary, live: live.get(String(doc.userId)) || [] }) });
   } catch (err) {
     next(err);
   }
@@ -407,10 +465,12 @@ async function createFaculty(req, res, next) {
     const research = body.research || {};
     const qualifications = Array.isArray(body.qualifications) ? body.qualifications : [];
 
-    const officialEmail = String(personal.officialEmail || '').trim().toLowerCase();
-    if (!personal.firstName || !personal.lastName || !officialEmail) {
-      return res.status(400).json({ error: 'First name, last name, and official email are required' });
+    if (!personal.firstName || !personal.lastName) {
+      return res.status(400).json({ error: 'First name and last name are required' });
     }
+    // The official email is always made from the name (middle.first@feham.edu), never typed.
+    const officialEmail = await officialEmailFor('Teacher', personal);
+    personal.officialEmail = officialEmail;
     if (ACADEMIC_FIELDS.some((f) => body[f] !== undefined) && !canEditAcademics(req.authUser)) {
       return res.status(403).json({ error: 'You do not have permission to set faculty / department associations or specialties', code: 'MISSING_PERMISSION' });
     }
@@ -461,6 +521,7 @@ async function createFaculty(req, res, next) {
       user = await User.create({
         name: displayName.replace(/^(Dr\.|Engr\.)\s+/i, ''),
         email: officialEmail,
+        personalEmail: String(personal.personalEmail || '').trim().toLowerCase(),
         passwordHash,
         mustChangePassword: true,
         role: 'Teacher',
@@ -489,6 +550,7 @@ async function createFaculty(req, res, next) {
         statusActive: professional.statusActive !== false,
       },
       qualifications,
+      salary: canSeeSalary(req.authUser) ? readSalary(body.salary, professional.empType) : null,
       ...(academics.facultyDepartmentAssignments ? { facultyDepartmentAssignments: academics.facultyDepartmentAssignments } : {}),
       ...(academics.specialties ? { specialties: academics.specialties } : {}),
       ...(academics.maxCreditHours !== undefined ? { maxCreditHours: academics.maxCreditHours } : {}),
@@ -521,7 +583,7 @@ async function createFaculty(req, res, next) {
     await syncAssignedCourses(user._id, courses);
 
     res.status(201).json({
-      faculty: toListItem(doc.toObject()),
+      faculty: toListItem(doc.toObject(), { withSalary: canSeeSalary(req.authUser) }),
       temporaryPassword: loginPassword,
       loginEmail: officialEmail,
       message: `Faculty created. Teacher login — Email: ${officialEmail} · One-time password: ${loginPassword} (must be changed at first login)`,
@@ -537,10 +599,12 @@ async function createFaculty(req, res, next) {
 
 async function updateFaculty(req, res, next) {
   try {
-    const doc = await FacultyMember.findById(req.params.id);
+    const withSalary = canSeeSalary(req.authUser);
+    const doc = await FacultyMember.findById(req.params.id).select(withSalary ? SALARY_FIELDS : '');
     if (!doc) return res.status(404).json({ error: 'Faculty member not found' });
 
     const body = req.body || {};
+    if (withSalary && body.salary !== undefined) doc.salary = readSalary(body.salary, body.professional?.empType || doc.professional?.empType);
     let labels = null;
     if (ACADEMIC_FIELDS.some((f) => body[f] !== undefined)) {
       if (!canEditAcademics(req.authUser)) {
@@ -617,7 +681,8 @@ async function updateFaculty(req, res, next) {
       await syncAssignedCourses(doc.userId, doc.academic.courses);
     }
 
-    res.json({ faculty: toListItem(doc.toObject()) });
+    const live = await liveCoursesByUser([doc.userId]);
+    res.json({ faculty: toListItem(doc.toObject(), { withSalary, live: live.get(String(doc.userId)) || [] }) });
   } catch (err) {
     if (academicError(res, err)) return;
     next(err);
@@ -679,7 +744,8 @@ async function listTeachers(req, res, next) {
 async function listStudents(req, res, next) {
   try {
     const students = await User.find({ role: 'Student' })
-      .select('name email enrolledCourses createdAt streak')
+      .select('name email enrolledCourses createdAt streak rollNumber programId currentSemester status')
+      .populate('programId', 'name code')
       .sort({ createdAt: -1 })
       .lean();
     res.json({ students });

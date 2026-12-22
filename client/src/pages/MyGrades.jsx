@@ -50,8 +50,8 @@ export default function MyGrades() {
           <EmptyState
             title="Not enrolled yet"
             action={
-              <Link to="/courses/browse" className="feham-btn text-sm">
-                Browse courses
+              <Link to="/student/courses" className="feham-btn text-sm">
+                My courses
               </Link>
             }
           >

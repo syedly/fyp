@@ -22,14 +22,15 @@ export function adminTitle(user) {
   return 'Admin';
 }
 
-/** Which permissions open each admin page (any one is enough). Shared by the sidebar and the route guards. */
-export const ADMIN_PAGE_PERMS = {
+/** Which permissions open each single admin screen (any one is enough). Hub tabs are gated with these. */
+export const TAB_PERMS = {
   '/admin/faculties': ['admin.faculties.view', 'dept.courses.view'],
   '/admin/departments': ['admin.departments.view', 'dept.dashboard.view'],
   '/admin/programs': ['admin.programs.view', 'dept.courses.view'],
   '/admin/courses': ['admin.courses.view', 'dept.courses.view'],
   '/admin/curriculum': ['admin.programs.view', 'admin.courses.view', 'dept.courses.view'],
   '/admin/sessions': ['admin.sessions.view', 'admin.semesters.view'],
+  '/admin/batches': ['admin.batches.view'],
   '/admin/sections': ['admin.sections.view'],
   '/admin/timetable': ['admin.timetable.view', 'admin.timetable.manage', 'dept.timetable.view'],
   '/admin/classrooms': ['admin.classrooms.view', 'admin.classrooms.manage'],
@@ -40,23 +41,88 @@ export const ADMIN_PAGE_PERMS = {
   '/admin/merged-classes': ['admin.merged.view', 'admin.merged.manage'],
   '/admin/enrollment': ['admin.enrollment.view'],
   '/admin/users': ['admin.users.view'],
-  '/admin/teachers': ['admin.teachers.view', 'hr.staff.view'],
-  '/admin/teachers/add': ['admin.teachers.manage', 'hr.staff.manage'],
-  '/admin/students': ['admin.students.view'],
   '/admin/roles': ['admin.users.view'],
+  '/admin/teachers': ['admin.teachers.view'],
+  '/admin/teachers/add': ['admin.teachers.manage'],
+  '/admin/students': ['admin.students.view'],
+  '/admin/records': ['admin.students.view', 'admin.students.manage'],
   '/admin/audit-logs': ['audit.logs.view'],
-  '/admin/attendance': ['dept.attendance.view', 'admin.reports.view', 'admin.attendance.view'],
-  '/admin/fees': ['finance.fees.view', 'finance.fees.manage', 'finance.vouchers.manage', 'finance.payments.record', 'finance.reports.view'],
+  '/admin/attendance': ['dept.attendance.view', 'admin.reports.view', 'admin.attendance.view', 'admin.teacher_attendance.view', 'admin.teacher_attendance.manage'],
   '/admin/exams': ['exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review', 'exam.results.publish', 'exam.grading.manage', 'exam.transcripts.view'],
   '/admin/announcements': ['announcements.university.publish', 'announcements.department.publish', 'admin.announcements.manage', 'dept.announcements.publish'],
+  '/announcements': [],
+  '/messages': [],
+  '/calendar': [],
   // Any Sub Admin (own office) and the Super Admin; the server decides which offices each one sees.
   '/admin/applications': [],
   '/admin/admissions': ['admission.applications.view', 'admission.applications.review'],
-  '/admin/library': ['library.books.view', 'library.books.manage', 'library.issue.manage', 'library.fines.manage'],
-  '/admin/hr': ['hr.staff.view', 'hr.staff.manage', 'hr.leave.review', 'hr.attendance.view', 'hr.attendance.manage'],
-  '/admin/it': ['it.tickets.view', 'it.tickets.manage', 'it.accounts.reset'],
-  '/admin/reports': ['admin.reports.view', 'dept.reports.view', 'finance.reports.view'],
+  '/admin/reports': ['admin.reports.view', 'dept.reports.view'],
   '/admin/settings': ['admin.settings.view'],
   '/admin/ai': ['admin.ai.manage', 'admin.ai.usage'],
-  '/admin/records': ['admin.students.view', 'admin.students.manage'],
+};
+
+/** Admin pages that group several screens as tabs: hub path → [tab key, label, TAB_PERMS key]. */
+export const ADMIN_HUBS = {
+  '/admin/structure': [
+    ['faculties', 'Faculties', '/admin/faculties'],
+    ['departments', 'Departments', '/admin/departments'],
+    ['programs', 'Degree Programs', '/admin/programs'],
+    ['courses', 'Courses', '/admin/courses'],
+    ['curriculum', 'Curriculum', '/admin/curriculum'],
+  ],
+  // Workflow order; the 4th item groups the tabs under a step heading.
+  '/admin/academics': [
+    ['sessions', 'Terms (Fall / Spring)', '/admin/sessions', '1 · Terms'],
+    ['batches', 'Admission Batches', '/admin/batches', '1 · Terms'],
+    ['sections', 'Class Sections', '/admin/sections', '1 · Terms'],
+    ['offerings', 'Course Offerings', '/admin/offerings', '2 · Courses'],
+    ['assign', 'Assign Teachers', '/admin/teacher-assignment', '2 · Courses'],
+    ['merged', 'Merged Classes', '/admin/merged-classes', '2 · Courses'],
+    ['enrollment', 'Enrollment', '/admin/enrollment', '2 · Courses'],
+    ['timetable', 'Timetable', '/admin/timetable', '3 · Schedule'],
+    ['classrooms', 'Rooms', '/admin/classrooms', '3 · Schedule'],
+    ['makeup', 'Makeup Classes', '/admin/makeup', '3 · Schedule'],
+    ['calendar', 'University Calendar', '/calendar', '3 · Schedule'],
+    ['history', 'Allocation History', '/admin/allocation', '4 · Records'],
+  ],
+  '/admin/people': [
+    ['users', 'All Users', '/admin/users', 'Accounts'],
+    ['roles', 'Roles & Permissions', '/admin/roles', 'Accounts'],
+    ['teachers', 'Teachers', '/admin/teachers', 'Teachers'],
+    ['students', 'Students', '/admin/students', 'Students'],
+    ['records', 'Academic Records', '/admin/records', 'Students'],
+    ['admissions', 'Admissions', '/admin/admissions', 'Students'],
+  ],
+  '/admin/teaching': [
+    ['attendance', 'Attendance', '/admin/attendance'],
+    ['exams', 'Examinations', '/admin/exams'],
+  ],
+  '/admin/communication': [
+    ['announcements', 'Announcements', '/admin/announcements', 'Notices'],
+    ['board', 'Notice Board', '/announcements', 'Notices'],
+    ['messages', 'Messages', '/messages', 'Inbox'],
+    ['applications', 'Student Applications', '/admin/applications', 'Inbox'],
+  ],
+  '/admin/system': [
+    ['reports', 'Reports & Analytics', '/admin/reports'],
+    ['audit', 'Audit Logs', '/admin/audit-logs'],
+    ['settings', 'System Settings', '/admin/settings'],
+    ['ai', 'AI Settings & Usage', '/admin/ai'],
+  ],
+};
+
+/** Old single-screen URLs that now open a hub tab (bookmarks and in-app links keep working). */
+export const HUB_REDIRECTS = Object.fromEntries(Object.entries(ADMIN_HUBS).flatMap(([hub, tabs]) => tabs
+  .filter(([, , perm]) => perm !== hub && perm.startsWith('/admin/'))
+  .map(([key, , perm]) => [perm, `${hub}?tab=${key}`])));
+
+const union = (keys) => {
+  const lists = keys.map((k) => TAB_PERMS[k] || []);
+  return lists.some((l) => !l.length) ? [] : [...new Set(lists.flat())];
+};
+
+/** Which permissions open each admin page (sidebar and route guards): a hub opens with any of its tabs' permissions. */
+export const ADMIN_PAGE_PERMS = {
+  ...TAB_PERMS,
+  ...Object.fromEntries(Object.entries(ADMIN_HUBS).map(([hub, tabs]) => [hub, union(tabs.map((t) => t[2]))])),
 };

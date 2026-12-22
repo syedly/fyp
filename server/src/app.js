@@ -17,9 +17,6 @@ const lectureRoutes = require('./routes/lectures');
 const attendanceRoutes = require('./routes/attendance');
 const quizRoutes = require('./routes/quizzes');
 const gradebookRoutes = require('./routes/gradebook');
-const marketplaceRoutes = require('./routes/marketplace');
-const paymentRoutes = require('./routes/payments');
-const leaderboardRoutes = require('./routes/leaderboard');
 const teacherRoutes = require('./routes/teacher');
 const adminRoutes = require('./routes/admin');
 const academicRoutes = require('./routes/academic');
@@ -27,12 +24,8 @@ const auditRoutes = require('./routes/audit');
 const courseworkRoutes = require('./routes/coursework');
 const settingsRoutes = require('./routes/settings');
 const examRoutes = require('./routes/exams');
-const financeRoutes = require('./routes/finance');
 const communicationRoutes = require('./routes/communication');
 const admissionRoutes = require('./routes/admissions');
-const libraryRoutes = require('./routes/library');
-const hrRoutes = require('./routes/hr');
-const itRoutes = require('./routes/it');
 const reportRoutes = require('./routes/reports');
 const dashboardRoutes = require('./routes/dashboard');
 const timetableRoutes = require('./routes/timetable');
@@ -43,6 +36,10 @@ const classAttendanceRoutes = require('./routes/classAttendance');
 const app = express();
 
 connectDB();
+// One-time move of the old System Settings event list into the University Calendar (no-op once done).
+require('mongoose').connection.once('open', () => {
+  require('./services/calendarImport').importSettingsCalendar().catch((e) => console.error('Calendar import failed:', e.message));
+});
 
 app.disable('x-powered-by');
 app.use(helmet({
@@ -57,9 +54,6 @@ app.use(helmet({
 }));
 app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
 app.use(cookieParser());
-
-// Raw body for Stripe webhook must come before express.json()
-app.use('/api/payments/webhook', express.raw({ type: 'application/json', limit: '1mb' }));
 
 app.use(express.json({ limit: '1mb' }));
 
@@ -77,29 +71,25 @@ app.use('/api/attendance', attendanceRoutes);
 app.use('/api/quizzes', quizRoutes);
 app.use('/api/gradebook', gradebookRoutes);
 app.use('/api/courses', gradebookRoutes);
-app.use('/api/marketplace', marketplaceRoutes);
-app.use('/api/payments', paymentRoutes);
-app.use('/api/leaderboard', leaderboardRoutes);
 app.use('/api/teacher', teacherRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/academic', academicRoutes);
 app.use('/api/audit-logs', auditRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/exams', examRoutes);
-app.use('/api/finance', financeRoutes);
 app.use('/api/admissions', admissionRoutes);
-app.use('/api/library', libraryRoutes);
-app.use('/api/hr', hrRoutes);
-app.use('/api/it', itRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/timetable', timetableRoutes);
 app.use('/api/calendar', require('./routes/calendar'));
+app.use('/api/exam-schedules', require('./routes/examSchedules'));
+app.use('/api/improvements', require('./routes/improvements'));
 app.use('/api/teacher-assignments', require('./routes/teacherAssignments'));
 app.use('/api/merged-classes', require('./routes/mergedClasses'));
 app.use('/api/makeup', makeupRoutes);
 app.use('/api/syllabus', syllabusRoutes);
 app.use('/api/class-attendance', classAttendanceRoutes);
+app.use('/api/teacher-attendance', require('./routes/teacherAttendance'));
 app.use('/api/ai', require('./routes/ai'));
 app.use('/api/records', require('./routes/records'));
 app.use('/api', courseworkRoutes);

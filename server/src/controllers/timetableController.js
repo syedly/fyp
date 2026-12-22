@@ -373,6 +373,76 @@ async function deleteSchedule(req, res, next) {
  * Publishes the draft classes of a semester (optionally one section): they appear on the teachers' and students'
  * timetables and each of them is notified once. Returns how many classes were published.
  */
+/**
+ * Auto-timetable: every live offering of a term (or of one section) that has a teacher but no weekly class yet gets
+ * the first standard slot with no teacher / section / student clash, spread over the week (days on which its
+ * sections have the fewest classes first), in the smallest free room that seats all its students. Classes are
+ * created as drafts: the admin reviews them in the grid and publishes. Returns what was placed and what was skipped.
+ */
+async function autoSchedule(req, res, next) {
+  try {
+    const { semesterId, sectionId } = req.body;
+    const semester = await Semester.findById(semesterId).lean();
+    if (!semester) return fail(res, 404, 'Term not found', 'NOT_FOUND');
+    const q = { semesterId, status: t({ $in: tt.LIVE_OFFERING }) };
+    if (sectionId) q.$or = [{ sectionId }, { sectionIds: sectionId }];
+    const offerings = (await CourseOffering.find(q).populate('catalogCourseId', 'code departmentId').populate('programId', 'departmentId')
+      .populate('sectionId', 'name').sort({ sectionId: 1, createdAt: 1 }).lean()).filter((o) => inScope(req, o));
+    const done = new Set((await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }) }).select('offeringId').lean()).map((s) => String(s.offeringId)));
+    const [rooms, existing] = await Promise.all([tt.activeRooms(), tt.weeklyBookings(semester)]);
+    const bookings = [...existing];
+    const scheduled = [];
+    const skipped = [];
+
+    for (const o of offerings) {
+      if (done.has(String(o._id))) continue;
+      const ctx = await tt.offeringContext(o._id);
+      if (!ctx || (ctx.merged && ctx.hostOfferingId !== String(o._id))) continue; // a merged class is placed once, on its host
+      const sections = ctx.sections.map((s) => s.name).join(' + ');
+      const skip = (reason) => skipped.push({ offeringId: o._id, label: ctx.label, sections, reason });
+      if (!ctx.teacherId) { skip('No teacher assigned yet'); continue; }
+      const notInCurriculum = await curriculumProblem(ctx);
+      if (notInCurriculum) { skip(notInCurriculum[1]); continue; }
+      if (!rooms.some((r) => r.capacity >= ctx.size)) { skip(`No active room seats ${ctx.size} students`); continue; }
+
+      const shift = SHIFTS[ctx.shift];
+      const load = (day) => bookings.filter((b) => b.day === day && b.sectionIds.some((s) => ctx.sectionIds.includes(s))).length;
+      const days = [...shift.days].sort((a, b) => load(a) - load(b) || shift.days.indexOf(a) - shift.days.indexOf(b));
+      let placed = null;
+      for (const day of days) {
+        const sameDay = bookings.filter((b) => b.day === day);
+        for (const slot of shift.slots) {
+          const conflicts = await tt.conflictsFor(ctx, sameDay, { startMin: slot.start, endMin: slot.end });
+          if (conflicts.length) continue;
+          const room = tt.freeRooms(rooms, sameDay, ctx.size, slot.start, slot.end)[0];
+          if (room) { placed = { day, slot, room }; break; }
+        }
+        if (placed) break;
+      }
+      if (!placed) { skip('No free slot this week without a clash (teacher, section or room)'); continue; }
+
+      const item = await ClassSchedule.create({
+        offeringId: o._id, semesterId: semester._id, shift: ctx.shift, day: placed.day, slotKey: placed.slot.key,
+        startMin: placed.slot.start, endMin: placed.slot.end, roomId: placed.room._id, createdBy: req.user.sub, published: false, publishedAt: null,
+      });
+      await mergedClasses.syncSchedule(o._id);
+      bookings.push({
+        kind: 'regular', id: String(item._id), offeringId: String(o._id), teacherId: ctx.teacherId, teacherIds: ctx.teacherIds, memberIds: ctx.memberIds,
+        sectionIds: ctx.sectionIds, roomId: String(placed.room._id), room: placed.room.roomNumber, day: placed.day, date: null,
+        startMin: placed.slot.start, endMin: placed.slot.end, semesterId: String(semester._id), slotKey: placed.slot.key, label: ctx.label,
+      });
+      scheduled.push({
+        offeringId: o._id, label: ctx.label, sections, teacher: ctx.offering.teacherId?.name || '', students: ctx.size,
+        day: DAY_NAMES[placed.day], time: `${clock(placed.slot.start)}–${clock(placed.slot.end)}`, room: placed.room.roomNumber, capacity: placed.room.capacity,
+      });
+    }
+    res.json({ scheduled, skipped, alreadyScheduled: done.size });
+  } catch (err) {
+    if (err.code === 11000) return fail(res, 409, 'A class was scheduled by someone else at the same time. Run it again.', 'ALREADY_SCHEDULED');
+    next(err);
+  }
+}
+
 async function publishSchedule(req, res, next) {
   try {
     const sems = req.body.semesterId ? [{ _id: req.body.semesterId }] : await currentSemesters();
@@ -513,6 +583,6 @@ function slots(req, res) {
 
 module.exports = {
   listClassrooms, createClassroom, updateClassroom, classroomSchedule,
-  listSchedule, schedulableOfferings, grid, createSchedule, updateSchedule, deleteSchedule, publishSchedule, checkTime,
+  listSchedule, schedulableOfferings, grid, createSchedule, updateSchedule, deleteSchedule, publishSchedule, checkTime, autoSchedule,
   calendar, my, slots, currentSemesters, inScope, scheduleView, makeupView, tellClass, SCHEDULE_POP,
 };

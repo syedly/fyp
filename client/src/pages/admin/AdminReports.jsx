@@ -46,7 +46,7 @@ function StudentDetail({ id, onClose }) {
 
 export default function AdminReportsPage() {
   const [params, setParams] = useSearchParams();
-  const kind = ['departments', 'teachers', 'students'].includes(params.get('tab')) ? params.get('tab') : 'departments';
+  const kind = ['departments', 'teachers', 'students'].includes(params.get('view')) ? params.get('view') : 'departments';
   const [filters, setFilters] = useState({ departmentId: '', programId: '' });
   const [opts, setOpts] = useState({ departments: [], programs: [] });
   const [data, setData] = useState(null);
@@ -106,7 +106,7 @@ export default function AdminReportsPage() {
           <button type="button" className="tdash-btn-primary" onClick={() => download('pdf')}><FileDown className="w-4 h-4" /> PDF</button>
         </>} />
       <div className="feham-tabs mb-4" role="tablist">
-        {[['departments', 'Departments'], ['teachers', 'Teachers'], ['students', 'Students']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={kind === k} className="feham-tab" onClick={() => setParams(k === 'departments' ? {} : { tab: k })}>{l}</button>)}
+        {[['departments', 'Departments'], ['teachers', 'Teachers'], ['students', 'Students']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={kind === k} className="feham-tab" onClick={() => setParams((p) => { const n = new URLSearchParams(p); if (k === 'departments') n.delete('view'); else n.set('view', k); return n; })}>{l}</button>)}
       </div>
       <div className="flex flex-wrap gap-2 mb-3">
         <input className="feham-field max-w-xs" placeholder="Filter by name" value={q} onChange={(e) => setQ(e.target.value)} />

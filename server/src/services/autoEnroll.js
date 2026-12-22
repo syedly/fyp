@@ -24,6 +24,8 @@ const { nextSimpleId } = require('./idGen');
 
 const t = mongoose.trusted;
 const LIVE = ['Planned', 'Active'];
+// A loaded document (not a bare id: a Mongoose ObjectId also has an `_id` getter that returns itself).
+const isDoc = (x) => !!x && typeof x === 'object' && !(x instanceof mongoose.Types.ObjectId) && !!x._id;
 const DEFAULT_SECTION_SIZE = 50;
 
 const sectionsOfOffering = (o) => [o.sectionId, ...(o.sectionIds || [])].filter(Boolean).map((x) => String(x._id || x))
@@ -84,7 +86,7 @@ async function enrollOne(offering, student, by, source = 'Auto') {
  * Returns { created, total } (total = active curriculum courses of that semester).
  */
 async function offerSectionCurriculum(sectionOrId, semesterId = null) {
-  const section = sectionOrId?._id ? sectionOrId : await ClassSection.findById(sectionOrId).lean();
+  const section = isDoc(sectionOrId) ? sectionOrId : await ClassSection.findById(sectionOrId).lean();
   if (!section || section.status !== 'Active') return { created: 0, total: 0 };
   const term = semesterId || section.semesterId;
   const rows = await ProgramCourse.find({ programId: section.programId, semesterNumber: section.semesterNumber || 1, status: 'Active' }).sort({ sortOrder: 1 }).lean();
@@ -142,7 +144,7 @@ async function syncStudent(studentId, by = null) {
 
 /** Enrolls every active student of an offering's sections; drops auto-enrollments of students who left them. */
 async function syncOffering(offeringOrId, by = null) {
-  const offering = offeringOrId?._id ? offeringOrId : await CourseOffering.findById(offeringOrId).lean();
+  const offering = isDoc(offeringOrId) ? offeringOrId : await CourseOffering.findById(offeringOrId).lean();
   if (!offering) return { added: 0, dropped: 0 };
   const sections = sectionsOfOffering(offering);
   let added = 0;
@@ -180,7 +182,7 @@ async function syncOffering(offeringOrId, by = null) {
 
 /** Offers the curriculum to a section and enrolls all its students (used after structure changes). */
 async function syncSection(sectionOrId, by = null) {
-  const section = sectionOrId?._id ? sectionOrId : await ClassSection.findById(sectionOrId).lean();
+  const section = isDoc(sectionOrId) ? sectionOrId : await ClassSection.findById(sectionOrId).lean();
   if (!section) return { created: 0, added: 0 };
   const { created } = await offerSectionCurriculum(section);
   const offerings = await CourseOffering.find({ $or: [{ sectionId: section._id }, { sectionIds: section._id }], status: t({ $in: LIVE }) }).lean();
@@ -212,13 +214,14 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
  * fewest students that still has a free seat; when every one is full (or none exists) a new section is created in
  * the current term. Returns { section, created } or { error }.
  */
-async function placeStudent(programId, semesterNumber, { ignoreStudentId = null } = {}) {
+async function placeStudent(programId, semesterNumber, { ignoreStudentId = null, terms: forcedTerms = null } = {}) {
   const program = await DegreeProgram.findById(programId).select('code name totalSemesters status').lean();
   if (!program) return { error: 'Program not found' };
   const semNo = Number(semesterNumber) || 1;
   if (semNo > (program.totalSemesters || 8)) return { error: `${program.code} has ${program.totalSemesters || 8} semesters` };
-  const terms = await currentSemesters();
-  if (!terms.length) return { error: 'There is no active or upcoming semester. Create one under Semesters first.' };
+  // forcedTerms: place into a given term (the next session at a rollover) instead of the running one.
+  const terms = forcedTerms || await currentSemesters();
+  if (!terms.length) return { error: 'There is no active or upcoming session. Add one under Academics → Sessions first.' };
   const termIds = terms.map((s) => s._id);
   const sections = await ClassSection.find({ programId, semesterNumber: semNo, status: 'Active', semesterId: t({ $in: termIds }) }).sort({ name: 1 }).lean();
   let best = null;

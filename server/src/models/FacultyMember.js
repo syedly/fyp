@@ -82,6 +82,17 @@ const facultyMemberSchema = new Schema(
     },
     // Areas of expertise (Python, Databases, Mathematics, ...); used to recommend teachers for a course.
     specialties: { type: [{ type: String, trim: true, maxlength: 60 }], default: [] },
+    // Pay from the university: a monthly salary (Permanent / Full-time) or an amount per lecture (Visiting / Adjunct).
+    // Private: never loaded unless asked for (select '+salary'); shown only to admins who manage teachers.
+    salary: {
+      type: new Schema({
+        basis: { type: String, enum: ['Monthly', 'PerLecture'], required: true },
+        amount: { type: Number, min: 0, max: 10000000, required: true },
+        currency: { type: String, trim: true, default: 'PKR' },
+      }, { _id: false }),
+      default: null,
+      select: false,
+    },
     // Personal teaching-load limit in credit hours; null = the university default (SystemSetting.maxTeachingCreditHours).
     maxCreditHours: { type: Number, min: 1, max: 60, default: null },
 

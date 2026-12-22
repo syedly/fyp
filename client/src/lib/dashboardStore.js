@@ -11,6 +11,7 @@ export function studentDashboard(userId, { fresh = false } = {}) {
   promise.catch(() => { if (studentCache?.promise === promise) studentCache = null; });
   return promise;
 }
+export const studentCourse = (offeringId) => apiJSON(`/dashboard/student/courses/${offeringId}`);
 export const teacherDashboard = () => apiJSON('/dashboard/teacher');
 export const adminDashboard = () => apiJSON('/dashboard/admin');
 export const setOnlineClass = (offeringId, url) => apiJSON(`/dashboard/teacher/offerings/${offeringId}/online-class`, {
@@ -20,4 +21,3 @@ export const setOnlineClass = (offeringId, url) => apiJSON(`/dashboard/teacher/o
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const shortDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 export const dateTime = (d) => (d ? new Date(d).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
-export const money = (n) => `Rs ${Number(n || 0).toLocaleString('en-US')}`;

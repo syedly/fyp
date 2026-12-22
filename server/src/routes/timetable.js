@@ -40,6 +40,8 @@ router.get('/check-time', requirePermission(...VIEW), validate(
   query('startTime').matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'), query('duration').isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
 ), c.checkTime);
 router.post('/publish', requirePermission('admin.timetable.manage'), validate(id('semesterId'), id('sectionId')), c.publishSchedule);
+// Places every unscheduled class of a term (or one section) in a clash-free slot and a room that seats it (as drafts).
+router.post('/auto-schedule', requirePermission('admin.timetable.manage'), validate(body('semesterId').isMongoId().withMessage('must be a valid id'), id('sectionId')), c.autoSchedule);
 router.post('/schedule', requirePermission('admin.timetable.manage'), validate(
   body('offeringId').isMongoId().withMessage('must be a valid id'), intIn('day', 0, 6), body('slotKey').isString().notEmpty().withMessage('is required'),
   body('roomId').isMongoId().withMessage('must be a valid id'), ...scheduleRules,

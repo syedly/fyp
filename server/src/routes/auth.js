@@ -18,8 +18,15 @@ router.post('/register', authLimiter, validate(
   newPassword('password'),
   oneOf('role', ['Student', 'Teacher']),
 ), register);
+// Sign in with the university email or the student registration number (e.g. FU-2026-BSCS-0001).
+// Either way the value is a plain string, so it can never act as a query operator.
+const loginId = () => body('email').isString().withMessage('is required').bail().trim()
+  .isLength({ min: 3, max: 254 }).withMessage('is required')
+  .custom((v) => (v.includes('@') ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) : /^[A-Za-z0-9-]{3,40}$/.test(v)))
+  .withMessage('must be a university email or student ID');
 router.post('/login', authLimiter, validate(
-  email(),
+  loginId(),
+  body('remember').optional().isBoolean().withMessage('must be true or false'),
   body('password').isString().withMessage('is required').bail().isLength({ min: 1, max: 128 }).withMessage('is required'),
 ), login);
 router.post('/refresh', refresh);

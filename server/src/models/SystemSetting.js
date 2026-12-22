@@ -24,6 +24,14 @@ const systemSettingSchema = new Schema(
       default: undefined,
     },
     passingPercent: { type: Number, default: 50, min: 0, max: 100 },
+    // The university's two semesters. Fall = F, Spring = S; the Super Admin can move the standard months.
+    // autoGenerate: the server keeps `generateAhead` terms ahead of today created as Upcoming (never activated by itself).
+    termCalendar: {
+      fall: { startMonth: { type: Number, default: 9, min: 1, max: 12 }, startDay: { type: Number, default: 1, min: 1, max: 31 }, endMonth: { type: Number, default: 1, min: 1, max: 12 }, endDay: { type: Number, default: 31, min: 1, max: 31 } },
+      spring: { startMonth: { type: Number, default: 2, min: 1, max: 12 }, startDay: { type: Number, default: 1, min: 1, max: 31 }, endMonth: { type: Number, default: 6, min: 1, max: 12 }, endDay: { type: Number, default: 30, min: 1, max: 31 } },
+      autoGenerate: { type: Boolean, default: false },
+      generateAhead: { type: Number, default: 2, min: 1, max: 6 },
+    },
     // Applies to every new password (sign-in accounts); a letter is always required.
     passwordPolicy: {
       minLength: { type: Number, default: 8, min: 6, max: 64 },
@@ -31,17 +39,14 @@ const systemSettingSchema = new Schema(
       requireNumber: { type: Boolean, default: true },
       requireSymbol: { type: Boolean, default: false },
     },
-    // Academic calendar shown to everyone (semester dates, exams, holidays, deadlines).
+    // Old event list, moved once into the University Calendar (services/calendarImport); kept for existing data, no longer edited.
     academicCalendar: [{
       title: { type: String, required: true, trim: true, maxlength: 200 },
       type: { type: String, enum: ['Semester', 'Exam', 'Holiday', 'Event', 'Deadline'], default: 'Event' },
       startDate: { type: Date, required: true },
       endDate: { type: Date },
     }],
-    // Library rules.
-    libraryLoanDays: { type: Number, default: 14, min: 1, max: 180 },
-    libraryFinePerDay: { type: Number, default: 20, min: 0, max: 10000 },
-    libraryMaxBooks: { type: Number, default: 3, min: 1, max: 50 },
+    academicCalendarImportedAt: { type: Date, default: null },
     // Teaching workload: default limit per teacher (credit hours of active assignments); a teacher profile may set its own.
     maxTeachingCreditHours: { type: Number, default: 12, min: 1, max: 60 },
     // Whether staff with admin.workload.override may assign past the limit (with a reason, kept on the assignment).
@@ -60,6 +65,15 @@ const systemSettingSchema = new Schema(
       Student: { enabled: { type: Boolean, default: true }, features: { type: [String], default: undefined } },
       SubAdmin: { enabled: { type: Boolean, default: false }, features: { type: [String], default: undefined } },
       publish: { type: String, enum: ['review', 'direct'], default: 'review' },
+    },
+    // Improvement subjects (a passed subject taken again to raise the result).
+    // resultPolicy: 'best' = the higher result counts toward GPA/CGPA, 'latest' = the newest one always counts.
+    improvementPolicy: {
+      enabled: { type: Boolean, default: true },
+      maxAttempts: { type: Number, default: 1, min: 1, max: 5 },
+      resultPolicy: { type: String, enum: ['best', 'latest'], default: 'best' },
+      // A subject is eligible only when its grade points are below this (4 = every passed subject may be improved).
+      maxEligibleGradePoints: { type: Number, default: 3.5, min: 0, max: 4.01 },
     },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },

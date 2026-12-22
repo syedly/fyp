@@ -227,9 +227,9 @@ function CreateModal({ opts, onClose, onCreated }) {
       <form onSubmit={submit} className="mrg-create">
         <div className="mrg-steps">
           <label className="mrg-step">
-            <span>1 · Academic year and term</span>
+            <span>1 · Session</span>
             <select className="feham-field" value={semesterId} onChange={(e) => { setSemesterId(e.target.value); setChosen([]); }}>
-              {opts.semesters.map((s) => <option key={s._id} value={s._id}>{s.session?.name ? `${s.session.name} · ` : ''}{s.name}{s.status === 'Active' ? ' (active)' : ''}</option>)}
+              {opts.semesters.map((s) => <option key={s._id} value={s._id}>{s.session?.name && s.session.name !== s.name ? `${s.session.name} · ` : ''}{s.name}{s.status === 'Active' ? ' (active)' : ''}</option>)}
             </select>
           </label>
           <div className="mrg-step">
@@ -298,7 +298,7 @@ export default function AdminMergedClassesPage() {
         </div>
         <div className="acad-filters">
           <select className="feham-field" value={filters.semesterId} onChange={(e) => setFilters({ ...filters, semesterId: e.target.value })} aria-label="Term">
-            <option value="">All terms</option>
+            <option value="">All sessions</option>
             {(opts?.semesters || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
           </select>
           <select className="feham-field" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} aria-label="Status">
@@ -493,7 +493,7 @@ export function AdminMergedClassDetailPage() {
     <AcademicShell>
       <PageHead
         title={item.title}
-        subtitle={`${item.mergedClassCode} · ${item.course?.code} ${item.course?.title} · ${item.session?.name || ''} ${item.term?.name || ''}`}
+        subtitle={`${item.mergedClassCode} · ${item.course?.code} ${item.course?.title} · ${item.term?.name || item.session?.name || ''}`}
         actions={(
           <>
             <Link to="/admin/merged-classes" className="tdash-btn-ghost">All merged classes</Link>

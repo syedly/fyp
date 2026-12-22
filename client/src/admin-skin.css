@@ -1,0 +1,211 @@
+/* Admin pages: the unified "admin dashboard" look — pill tab bar, summary cards, header+table cards, row menus.
+   Loaded after index.css and motion.css (plain CSS, so it deliberately wins over the older admin rules). */
+
+/* ── Hub tab bar ── */
+.hub-tabs-wrap {
+  background: #fff;
+  border: 1px solid #e3ecf2;
+  border-radius: 14px;
+  padding: 0.3rem;
+  margin: 0 0 1rem;
+  box-shadow: 0 1px 2px rgba(30, 47, 77, 0.04);
+  min-width: 0;
+}
+.hub-tabs-wrap .hub-tabs {
+  display: flex;
+  align-items: center;
+  gap: 0.2rem;
+  margin: 0;
+  border: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.hub-tabs-wrap .hub-tabs::-webkit-scrollbar { display: none; }
+.hub-tabs-wrap .hub-tab {
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  padding: 0.5rem 0.95rem;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #33475b;
+  background: transparent;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.hub-tabs-wrap .hub-tab:hover { background: #eef6f5; color: #0b726b; }
+.hub-tabs-wrap .hub-tab.is-active {
+  background: linear-gradient(135deg, #14a89a, #0d8f84);
+  color: #fff;
+  box-shadow: 0 6px 14px -6px rgba(13, 143, 132, 0.7);
+}
+.hub-tabs-wrap .hub-tab:focus-visible { outline: 2px solid #0d8f84; outline-offset: 1px; border-radius: 10px; }
+.hub-tabs-wrap .hub-tab-group {
+  margin: 0 0.25rem 0 0.55rem;
+  padding: 0.22rem 0.6rem;
+  font-size: 0.66rem;
+  letter-spacing: 0.07em;
+  color: #0b726b;
+  background: #e3f4f1;
+}
+.hub-tabs-wrap .hub-tab-item:first-child .hub-tab-group { margin-left: 0.2rem; }
+
+/* ── Summary cards ── */
+.hub-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.85rem;
+  margin: 0 0 1.1rem;
+}
+@media (max-width: 1100px) { .hub-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .hub-stats { grid-template-columns: 1fr; } }
+.hub-stat {
+  background: #fff;
+  border: 1px solid #e3ecf2;
+  border-radius: 14px;
+  padding: 0.9rem 1.05rem;
+  min-width: 0;
+  box-shadow: 0 1px 2px rgba(30, 47, 77, 0.04);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.hub-stat:hover { border-color: rgba(13, 143, 132, 0.35); box-shadow: 0 12px 24px -16px rgba(13, 143, 132, 0.5); }
+.hub-stat p { margin: 0; }
+.hub-stat-label { display: flex; align-items: center; gap: 0.45rem; font-size: 0.82rem; font-weight: 500; color: #5a6b7d; }
+.hub-stat-label svg { color: #7a8a9b; flex-shrink: 0; }
+.hub-stat-value { display: flex; align-items: center; flex-wrap: wrap; gap: 0.45rem; margin-top: 0.3rem !important; }
+.hub-stat-value strong { font-family: var(--font-display); font-size: 1.65rem; line-height: 1.1; font-weight: 700; color: #1e2f4d; }
+.hub-stat-suffix { font-size: 1.15rem; font-weight: 600; color: #1e2f4d; }
+.hub-stat-pill { font-size: 0.72rem; font-weight: 700; color: #0b726b; background: #e3f4f1; border-radius: 999px; padding: 0.15rem 0.55rem; }
+.hub-stat-hint { margin-top: 0.15rem !important; font-size: 0.74rem; color: #6b7a8c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hub-stat.is-skeleton { min-height: 5.1rem; display: flex; flex-direction: column; gap: 0.6rem; }
+.hub-stat.is-skeleton span, .hub-stat.is-skeleton strong {
+  display: block; border-radius: 6px;
+  background: linear-gradient(90deg, #eef2f6 25%, #f7f9fb 50%, #eef2f6 75%); background-size: 200% 100%;
+  animation: hub-shimmer 1.3s linear infinite;
+}
+.hub-stat.is-skeleton span { width: 55%; height: 0.75rem; }
+.hub-stat.is-skeleton strong { width: 30%; height: 1.5rem; }
+@keyframes hub-shimmer { to { background-position: -200% 0; } }
+
+/* ── A tab's heading + table become one card ── */
+.acad-embedded > .afac-head {
+  background: #fff;
+  border: 1px solid #e3ecf2;
+  border-radius: 14px;
+  padding: 1.05rem 1.3rem;
+  margin: 0 0 1rem;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.acad-embedded > .afac-head .tdash-page-title { font-size: 1.12rem; font-weight: 700; color: #1e2f4d; }
+.acad-embedded > .afac-head .tdash-lead { font-size: 0.84rem; color: #5a6b7d; margin-top: 0.3rem; max-width: 46rem; }
+.acad-embedded > .afac-head:has(+ .afac-table-card) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; margin-bottom: 0; }
+.acad-embedded > .afac-head + .afac-table-card {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  margin-top: 0;
+  box-shadow: none;
+}
+.acad-embedded > .afac-head + .afac-table-card .afac-table thead th { border-top: 1px solid #e3ecf2; }
+.afac-table-card { border-color: #e3ecf2; border-radius: 14px; }
+
+/* ── Tables ── */
+.afac-table th {
+  background: #fff;
+  color: #6b7a8c;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid #e3ecf2;
+}
+.afac-table td { padding: 0.95rem 1rem; border-bottom: 1px solid #eef2f6; font-size: 0.86rem; }
+.afac-table tbody tr:last-child td { border-bottom: 0; }
+
+/* Status: a dot in front of the label */
+.afac-status::before {
+  content: '';
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 999px;
+  background: currentColor;
+  margin-right: 0.35rem;
+  opacity: 0.85;
+}
+
+/* Row actions: tonal main button and a "…" menu for the rest */
+.afac-view {
+  background: #e7f7f5;
+  border: 1px solid transparent;
+  color: #0b726b;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.42rem 0.9rem;
+  border-radius: 0.6rem;
+}
+.afac-view:hover { background: #d6f0ed; }
+.afac-more {
+  width: 2rem; height: 2rem; display: inline-grid; place-items: center;
+  border: 0; border-radius: 0.6rem; background: transparent; color: #5a6b7d; cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.afac-more:hover, .afac-more[aria-expanded='true'] { background: #eef2f6; color: #1e2f4d; }
+.afac-rowmenu-scrim { position: fixed; inset: 0; z-index: 1190; }
+.afac-rowmenu {
+  position: fixed; z-index: 1200; width: 200px; padding: 0.3rem;
+  background: #fff; border: 1px solid #e3ecf2; border-radius: 12px;
+  box-shadow: 0 18px 40px -12px rgba(30, 47, 77, 0.28);
+  display: flex; flex-direction: column; gap: 0.1rem;
+  animation: afac-menu-in 0.14s ease-out;
+}
+@keyframes afac-menu-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.afac-rowmenu > button, .afac-rowmenu > a {
+  display: block; width: 100%; text-align: left; border: 0; border-radius: 8px;
+  background: transparent; box-shadow: none; transform: none;
+  padding: 0.5rem 0.65rem; font-size: 0.82rem; font-weight: 600; color: #1e2f4d; min-height: 0; cursor: pointer;
+  text-decoration: none;
+}
+.afac-rowmenu > button:hover, .afac-rowmenu > a:hover { background: #eef6f5; color: #0b726b; }
+.afac-rowmenu > button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+@media (max-width: 640px) {
+  .acad-embedded > .afac-head { padding: 0.9rem 1rem; flex-direction: column; }
+  .acad-embedded > .afac-head .tdash-page-actions { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-stat.is-skeleton span, .hub-stat.is-skeleton strong, .afac-rowmenu { animation: none; }
+}
+
+/* ── Pages that wrap their own `.afac` block inside a hub tab (Teachers & Faculty) ── */
+.acad-embedded > .afac > .afac-head {
+  background: #fff;
+  border: 1px solid #e3ecf2;
+  border-radius: 14px;
+  padding: 1.05rem 1.3rem;
+  margin: 0 0 1rem;
+  align-items: flex-start;
+  gap: 1rem;
+}
+.acad-embedded > .afac > .afac-head .tdash-page-title { font-size: 1.12rem; font-weight: 700; color: #1e2f4d; }
+.acad-embedded > .afac > .afac-head .tdash-lead { font-size: 0.84rem; color: #5a6b7d; margin-top: 0.3rem; max-width: 46rem; }
+.afac-metrics article { border-color: #e3ecf2; border-radius: 14px; padding: 0.9rem 1.05rem; box-shadow: 0 1px 2px rgba(30, 47, 77, 0.04); }
+.afac-metrics .label { text-transform: none; letter-spacing: 0; font-size: 0.82rem; font-weight: 500; }
+.afac-metrics .value { font-size: 1.55rem; font-weight: 700; }
+.afac-metric-icon { background: transparent; color: #7a8a9b; width: auto; height: auto; }
+.afac-tab { border-color: #e3ecf2; font-weight: 600; }
+.afac-toolbar .afac-search, .afac-toolbar select { border-color: #e3ecf2; border-radius: 10px; background: #fff; }
+.afac-table-card { box-shadow: 0 1px 2px rgba(30, 47, 77, 0.04); }
+
+/* ── Profile drawer (a page's right-hand panel, opened from a hub tab) ── */
+.afac-drawer-scrim { position: fixed; inset: 0; z-index: 1090; background: rgba(15, 30, 50, 0.35); animation: afac-scrim-in 0.2s ease-out; }
+.afac-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 1100;
+  width: min(26rem, 100vw); overflow-y: auto; overscroll-behavior: contain;
+  background: #f7fafb; padding: 1rem; box-shadow: -24px 0 60px -20px rgba(30, 47, 77, 0.35);
+  animation: afac-drawer-in 0.26s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.afac-drawer > .afac-profile, .afac-drawer > .afac-empty-panel { max-height: none; }
+@keyframes afac-drawer-in { from { transform: translateX(100%); } }
+@keyframes afac-scrim-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .afac-drawer, .afac-drawer-scrim { animation: none; } }

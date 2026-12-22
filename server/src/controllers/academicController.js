@@ -447,6 +447,19 @@ async function deleteCatalogCourse(req, res, next) {
 
 /* ───────── Sessions / Semesters / Sections ───────── */
 
+// Fall / Spring terms: the ID (F27) and name (Fall 2027) come from the season and the calendar year (services/academicTerms).
+const terms = require('../services/academicTerms');
+const termGen = require('../services/termGenerator');
+const SEASON_CODE = { Fall: 'F', Spring: 'S' };
+
+/** Term (Semester record) fields that follow a Fall/Spring session. */
+function termFieldsFrom(body) {
+  const out = calendarFields(body);
+  if (body.registrationStart !== undefined) out.registrationStart = body.registrationStart ? new Date(body.registrationStart) : null;
+  if (body.registrationEnd !== undefined) out.registrationEnd = body.registrationEnd ? new Date(body.registrationEnd) : null;
+  return out;
+}
+
 async function listSessions(req, res, next) {
   try {
     const q = {};
@@ -456,12 +469,87 @@ async function listSessions(req, res, next) {
       q.$or = mongoose.trusted([{ name: r }, { sessionId: r }]);
     }
     const items = await AcademicSession.find(q).sort({ startDate: -1 }).lean();
+    // Each Fall/Spring session carries its term (calendar, exams, holidays) and how much uses it.
+    const terms = await Semester.find({ sessionId: mongoose.trusted({ $in: items.map((s) => s._id) }) }).sort({ startDate: 1 }).lean();
+    const termIds = terms.map((t) => t._id);
+    const [sections, offerings] = await Promise.all([
+      ClassSection.aggregate([{ $match: { semesterId: { $in: termIds } } }, { $group: { _id: '$semesterId', n: { $sum: 1 } } }]),
+      CourseOffering.aggregate([{ $match: { semesterId: { $in: termIds } } }, { $group: { _id: '$semesterId', n: { $sum: 1 } } }]),
+    ]);
+    const count = (list, idv) => list.find((x) => String(x._id) === String(idv))?.n || 0;
+    for (const s of items) {
+      const term = terms.find((t) => String(t.sessionId) === String(s._id));
+      s.term = term ? { ...term, sections: count(sections, term._id), offerings: count(offerings, term._id) } : null;
+    }
     res.json({ items });
+  } catch (err) { next(err); }
+}
+
+async function createSeasonSession(req, res) {
+  const body = req.body || {};
+  const { season, status } = body;
+  const year = body.year || (body.startYear ? terms.yearFromAcademic(season, body.startYear) : null);
+  if (!SEASON_CODE[season] || !year) return res.status(400).json({ error: 'Choose Fall or Spring and the year', code: 'VALIDATION_ERROR' });
+  const cal = termFieldsFrom(body);
+  if ((cal.midtermEndWeek || 7) >= (cal.totalWeeks || 14)) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
+  try {
+    const { session, term } = await termGen.createTerm({
+      season, year, startDate: body.startDate, endDate: body.endDate, status: status || 'Upcoming',
+      description: body.description || '', admissionStatus: body.admissionStatus || 'Closed', calendar: cal,
+    });
+    calendarChanged(req);
+    return res.status(201).json({ item: { ...session.toObject(), term: term.toObject() } });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message, code: err.code });
+    throw err;
+  }
+}
+
+/** Generate the next terms (Upcoming, never activated automatically) — Super Admin / sessions.create. */
+async function generateTerms(req, res, next) {
+  try {
+    const { created, skipped } = await termGen.generateTerms(req.body?.count || 1);
+    calendarChanged(req);
+    res.status(201).json({ items: created, skipped });
+  } catch (err) { next(err); }
+}
+
+/** Activate / deactivate / cancel / postpone one term. History is kept: a term is never overwritten. */
+async function sessionAction(req, res, next) {
+  try {
+    const item = await AcademicSession.findById(req.params.id);
+    if (!item) return res.status(404).json({ error: 'Session not found' });
+    const action = req.body?.action;
+    const setStatus = async (status) => {
+      item.status = status;
+      if (status === 'Active') item.activatedAt = new Date();
+      await item.save();
+      await Semester.updateMany({ sessionId: item._id }, { status });
+    };
+    if (action === 'activate') {
+      if (['Completed', 'Archived', 'Cancelled'].includes(item.status)) return res.status(409).json({ error: `A ${item.status.toLowerCase()} term cannot be activated`, code: 'INVALID_STATE' });
+      await setStatus('Active');
+    } else if (action === 'deactivate') {
+      if (item.status !== 'Active') return res.status(409).json({ error: 'Only an active term can be deactivated', code: 'INVALID_STATE' });
+      await setStatus('Upcoming');
+    } else if (action === 'cancel') {
+      if (['Completed', 'Archived'].includes(item.status)) return res.status(409).json({ error: 'A finished term is kept in the history and cannot be cancelled', code: 'INVALID_STATE' });
+      await setStatus('Cancelled');
+    } else if (action === 'postpone') {
+      try { await termGen.postponeTerm(item, req.body?.days); } catch (err) { if (err.status) return res.status(err.status).json({ error: err.message, code: err.code }); throw err; }
+    } else if (action === 'open-admissions' || action === 'close-admissions') {
+      item.admissionStatus = action === 'open-admissions' ? 'Open' : 'Closed';
+      await item.save();
+    } else return res.status(400).json({ error: 'Unknown action', code: 'VALIDATION_ERROR' });
+    calendarChanged(req);
+    const term = await Semester.findOne({ sessionId: item._id }).sort({ startDate: 1 }).lean();
+    res.json({ item: { ...item.toObject(), term } });
   } catch (err) { next(err); }
 }
 
 async function createSession(req, res, next) {
   try {
+    if (req.body?.season) return await createSeasonSession(req, res);
     const { name, startDate, endDate, status } = req.body || {};
     if (!name?.trim() || !startDate || !endDate) {
       return res.status(400).json({ error: 'Name, start date, and end date are required' });
@@ -478,10 +566,42 @@ async function createSession(req, res, next) {
   } catch (err) { next(err); }
 }
 
+async function updateSeasonSession(req, res, item) {
+  const body = req.body || {};
+  const season = body.season || item.season;
+  const year = body.year || (body.startYear ? terms.yearFromAcademic(season, body.startYear) : item.year || terms.yearFromAcademic(season, item.startYear));
+  if (!SEASON_CODE[season] || !year) return res.status(400).json({ error: 'Choose Fall or Spring and the year', code: 'VALIDATION_ERROR' });
+  const { sessionId, name, startYear } = terms.identity(season, year);
+  if (sessionId !== item.sessionId && (await AcademicSession.exists({ sessionId, _id: mongoose.trusted({ $ne: item._id }) }))) {
+    return res.status(409).json({ error: `${name} already exists (${sessionId})`, code: 'DUPLICATE' });
+  }
+  // A term that has produced roll numbers keeps its identity: its code is part of every student's ID.
+  if (sessionId !== item.sessionId && await User.exists({ admissionSessionId: item._id })) {
+    return res.status(409).json({ error: 'Students were admitted in this term — its code cannot change', code: 'TERM_IN_USE' });
+  }
+  let term = await Semester.findOne({ sessionId: item._id }).sort({ startDate: 1 });
+  if (!term) term = new Semester({ sessionId: item._id, semesterNumber: 1 });
+  Object.assign(item, { season, year: Number(year), startYear, sessionId, name });
+  if (body.startDate) item.startDate = new Date(body.startDate);
+  if (body.endDate) item.endDate = new Date(body.endDate);
+  if (body.status) item.status = body.status;
+  if (body.description !== undefined) item.description = body.description;
+  if (body.admissionStatus) item.admissionStatus = body.admissionStatus;
+  if (item.endDate < item.startDate) return res.status(400).json({ error: 'The session must end after it starts', code: 'VALIDATION_ERROR' });
+  Object.assign(term, { semesterId: sessionId, name, startDate: item.startDate, endDate: item.endDate, status: item.status }, termFieldsFrom(body));
+  if (term.midtermEndWeek >= term.totalWeeks) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
+  await term.save();
+  await item.save();
+  calendarChanged(req);
+  return res.json({ item: { ...item.toObject(), term: term.toObject() } });
+}
+
 async function updateSession(req, res, next) {
   try {
     const item = await AcademicSession.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Session not found' });
+    // Fall/Spring sessions, and older free-named ones being given a season (they are upgraded in place).
+    if (item.season || req.body?.season) return await updateSeasonSession(req, res, item);
     const { name, startDate, endDate, status } = req.body || {};
     if (name != null) item.name = name.trim();
     if (startDate) item.startDate = new Date(startDate);
@@ -496,6 +616,23 @@ async function deleteSession(req, res, next) {
   try {
     const item = await AcademicSession.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Session not found' });
+    if (item.season) {
+      // A Fall/Spring session and its term go together: archived when sections or offerings use them.
+      const terms = await Semester.find({ sessionId: item._id }).select('_id').lean();
+      const termIds = mongoose.trusted({ $in: terms.map((t) => t._id) });
+      const used = await ClassSection.countDocuments({ semesterId: termIds }) + await CourseOffering.countDocuments({ semesterId: termIds });
+      if (used > 0) {
+        item.status = 'Archived';
+        await item.save();
+        await Semester.updateMany({ sessionId: item._id }, { status: 'Archived' });
+        calendarChanged(req);
+        return res.json({ item, archived: true, message: 'Session has sections or offerings — archived' });
+      }
+      await Semester.deleteMany({ sessionId: item._id });
+      await item.deleteOne();
+      calendarChanged(req);
+      return res.json({ success: true });
+    }
     const semis = await Semester.countDocuments({ sessionId: item._id });
     if (semis > 0) {
       item.status = 'Archived';
@@ -504,6 +641,34 @@ async function deleteSession(req, res, next) {
     }
     await item.deleteOne();
     res.json({ success: true });
+  } catch (err) { next(err); }
+}
+
+/* End of session: students move to the next semester (services/sessionRollover). */
+const rollover = require('../services/sessionRollover');
+const { hasPermission } = require('../constants/permissions');
+
+async function rolloverPreview(req, res, next) {
+  try {
+    const item = await AcademicSession.findById(req.params.id).lean();
+    if (!item) return res.status(404).json({ error: 'Session not found' });
+    if (!item.season) return res.status(400).json({ error: 'Only Fall/Spring sessions move students on. Edit it and choose Fall or Spring first.', code: 'VALIDATION_ERROR' });
+    res.json({ ...(await rollover.previewRollover(item)), rolledOverAt: item.rolledOverAt, summary: item.rolloverSummary });
+  } catch (err) { next(err); }
+}
+
+async function rolloverNow(req, res, next) {
+  try {
+    // Moving students changes their records, so it also needs the students right.
+    if (!hasPermission(req.authUser, 'admin.students.manage')) return res.status(403).json({ error: 'You cannot promote students', code: 'MISSING_PERMISSION' });
+    const item = await AcademicSession.findById(req.params.id).lean();
+    if (!item) return res.status(404).json({ error: 'Session not found' });
+    if (!item.season) return res.status(400).json({ error: 'Only Fall/Spring sessions move students on', code: 'VALIDATION_ERROR' });
+    if (item.rolledOverAt) return res.status(409).json({ error: `${item.name} has already ended and its students moved on`, code: 'ALREADY_DONE' });
+    const result = await rollover.rolloverSession(item._id, { io: req.app.get('io'), by: req.user.sub });
+    if (result.skipped) return res.status(409).json({ error: result.reason, code: 'ALREADY_DONE' });
+    calendarChanged(req);
+    res.json(result);
   } catch (err) { next(err); }
 }
 
@@ -736,13 +901,14 @@ async function listOfferings(req, res, next) {
     if (req.query.sectionId) q.$or = mongoose.trusted([{ sectionId: req.query.sectionId }, { sectionIds: req.query.sectionId }]);
     if (req.query.catalogCourseId) q.catalogCourseId = req.query.catalogCourseId;
     if (req.query.status) q.status = req.query.status;
+    // Faculty / department / semester number come along so the page can filter (e.g. BSCS → semester 1).
     const items = await CourseOffering.find(q)
-      .populate('catalogCourseId', 'code title courseId creditHours')
+      .populate('catalogCourseId', 'code title courseId creditHours facultyId departmentId')
       .populate('sessionId', 'name')
       .populate('semesterId', 'name')
-      .populate('programId', 'name code')
-      .populate('sectionId', 'name')
-      .populate('sectionIds', 'name')
+      .populate('programId', 'name code departmentId')
+      .populate('sectionId', 'name semesterNumber')
+      .populate('sectionIds', 'name semesterNumber')
       .populate('teacherId', 'name email')
       .sort({ createdAt: -1 })
       .lean();
@@ -1050,7 +1216,7 @@ async function academicLookups(req, res, next) {
     const [faculties, departments, programs, sessions, semesters, sections, teachers, students, courses] = await Promise.all([
       AcademicFaculty.find({ status: 'Active' }).select('name code facultyId').sort({ name: 1 }).lean(),
       Department.find({ status: 'Active' }).select('name code facultyId departmentId').sort({ name: 1 }).lean(),
-      DegreeProgram.find({ status: 'Active' }).select('name code departmentId programId').sort({ name: 1 }).lean(),
+      DegreeProgram.find({ status: 'Active' }).select('name code departmentId programId totalSemesters').sort({ name: 1 }).lean(),
       AcademicSession.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId').sort({ startDate: -1 }).lean(),
       Semester.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId semesterId').sort({ startDate: -1 }).lean(),
       ClassSection.find({ status: 'Active' }).select('name programId sessionId semesterId sectionId semesterNumber shift').sort({ name: 1 }).lean(),
@@ -1068,7 +1234,7 @@ module.exports = {
   listPrograms, createProgram, updateProgram, deleteProgram,
   listCatalogCourses, getCatalogCourse, createCatalogCourse, updateCatalogCourse,
   archiveCatalogCourse, duplicateCatalogCourse, deleteCatalogCourse,
-  listSessions, createSession, updateSession, deleteSession,
+  listSessions, generateTerms, sessionAction, createSession, updateSession, deleteSession, rolloverPreview, rolloverNow,
   listSemesters, createSemester, updateSemester, deleteSemester,
   listSections, createSection, updateSection, deleteSection,
   listOfferings, createOffering, updateOffering, deleteOffering,

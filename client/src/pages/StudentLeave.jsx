@@ -127,7 +127,7 @@ function LeaveComposer({ form, tpl, onBack, onDone }) {
           </div>
           <div className="leave-student text-sm">
             <span><b>{student?.name}</b></span>
-            <span>{student?.registrationNo || 'No registration number'}</span>
+            <span>{student?.registrationNo || 'No roll number'}</span>
             <span>{[student?.program, student?.department].filter(Boolean).join(' · ') || 'No program on record'}</span>
             <span>{[student?.semester, student?.section && `Section ${student.section}`].filter(Boolean).join(' · ')}</span>
           </div>

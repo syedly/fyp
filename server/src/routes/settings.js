@@ -19,12 +19,7 @@ router.patch('/', requireAuth, requirePermission('admin.settings.edit'), validat
   body('passwordPolicy').optional().isObject().withMessage('must be an object'),
   body('passwordPolicy.minLength').if(body('passwordPolicy').exists()).isInt({ min: 6, max: 64 }).withMessage('must be a whole number from 6 to 64').toInt(),
   bool('passwordPolicy.requireUppercase'), bool('passwordPolicy.requireNumber'), bool('passwordPolicy.requireSymbol'),
-  body('academicCalendar').optional().isArray({ max: 200 }).withMessage('must be a list of at most 200 events'),
-  body('academicCalendar.*.title').isString().withMessage('is required').bail().trim().isLength({ min: 1, max: 200 }).withMessage('must be 1–200 characters'),
-  body('academicCalendar.*.type').optional().isIn(['Semester', 'Exam', 'Holiday', 'Event', 'Deadline']).withMessage('is not a known event type'),
-  body('academicCalendar.*.startDate').isISO8601().withMessage('must be a date').toDate(),
-  body('academicCalendar.*.endDate').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date').toDate(),
-  intIn('libraryLoanDays', 1, 180), intIn('libraryFinePerDay', 0, 10000), intIn('libraryMaxBooks', 1, 50), bool('admissionsOpen'),
+  bool('admissionsOpen'), body('termCalendar').optional().isObject().withMessage('must be an object'), body('improvementPolicy').optional().isObject().withMessage('must be an object'),
   intIn('maxTeachingCreditHours', 1, 60), bool('allowWorkloadOverride'), oneOf('mergedWorkloadPolicy', ['once', 'each'], { optional: true }),
 ), s.updateSettings);
 

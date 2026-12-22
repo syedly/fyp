@@ -2,8 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Download,
-  MoreHorizontal,
-  Pencil,
   Plus,
   Search,
   Users,
@@ -16,7 +14,8 @@ import AdminDashLayout from '../components/AdminDashLayout';
 import { deleteFaculty, fetchFacultyList, updateFaculty } from '../lib/adminStore';
 import { fetchLookups } from '../lib/academicStore';
 import { ErrorState, LoadingState } from '../components/ui';
-import { Modal } from '../components/admin/AcademicUI';
+import { Modal, RowActions } from '../components/admin/AcademicUI';
+import { useEmbedded } from '../components/admin/embed';
 import TeacherAcademicFields, { academicsFromProfile, academicsPayload, academicsProblem } from '../components/admin/TeacherAcademicFields';
 import { fetchSpecialties, updateTeacherAcademics } from '../lib/teacherAssignmentStore';
 import { publicSettings } from '../lib/umsStore';
@@ -564,6 +563,8 @@ function blankEditForm() {
     department: '',
     designation: '',
     empType: 'Permanent',
+    salaryBasis: 'Monthly',
+    salaryAmount: '',
     status: 'Active',
     specialization: '',
     orcid: '',
@@ -597,6 +598,9 @@ function buildEditForm(person, lookups = {}) {
     department: departmentName,
     designation: person.professional?.designation || person.designation || '',
     empType: person.professional?.empType || person.empType || 'Permanent',
+    // Only sent by the server to admins who manage teachers.
+    salaryBasis: person.salary?.basis || (/visiting|adjunct|part/i.test(person.professional?.empType || person.empType || '') ? 'PerLecture' : 'Monthly'),
+    salaryAmount: person.salary?.amount ?? '',
     status: person.status || 'Active',
     specialization: dash(person.research?.specialization || person.professional?.specialization || person.specialization),
     orcid: dash(person.research?.orcid || person.orcid),
@@ -610,6 +614,8 @@ function EditFacultyModal({ person, onClose, onSaved }) {
   const [lookups, setLookups] = useState({ faculties: [], departments: [] });
   const [form, setForm] = useState(() => buildEditForm(person));
   const [saving, setSaving] = useState(false);
+  const { can: canDo } = useAuth();
+  const canSetSalary = canDo('admin.teachers.manage', 'hr.staff.manage');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -661,6 +667,7 @@ function EditFacultyModal({ person, onClose, onSaved }) {
     try {
       const res = await updateFaculty(person._id, {
         status: form.status,
+        ...(canSetSalary ? { salary: form.salaryAmount === '' || form.salaryAmount == null ? null : { basis: form.salaryBasis, amount: Number(form.salaryAmount) } } : {}),
         personal: {
           firstName: form.firstName.trim(),
           middleName: form.middleName.trim(),
@@ -822,6 +829,21 @@ function EditFacultyModal({ person, onClose, onSaved }) {
                   <option>Part-time</option>
                 </select>
               </label>
+              {canSetSalary && (
+                <>
+                  <label>
+                    <span>Salary basis</span>
+                    <select className="feham-field" value={form.salaryBasis} onChange={(e) => setField('salaryBasis', e.target.value)}>
+                      <option value="Monthly">Monthly salary</option>
+                      <option value="PerLecture">Per lecture</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>{form.salaryBasis === 'PerLecture' ? 'Pay per lecture (PKR)' : 'Monthly salary (PKR)'}</span>
+                    <input className="feham-field" type="number" min="0" step="500" value={form.salaryAmount} onChange={(e) => setField('salaryAmount', e.target.value)} />
+                  </label>
+                </>
+              )}
               <label>
                 <span>Status</span>
                 <select className="feham-field" value={form.status} onChange={(e) => setField('status', e.target.value)}>
@@ -1019,7 +1041,7 @@ export default function AdminTeachersDashboard() {
   const [selectedId, setSelectedId] = useState(null);
   const [profileTab, setProfileTab] = useState('overview');
   const [checked, setChecked] = useState(() => new Set());
-  const [menuId, setMenuId] = useState(null);
+  const embedded = useEmbedded();
   const [perPage, setPerPage] = useState(10);
   const [page, setPage] = useState(1);
   const [toast, setToast] = useState('');
@@ -1114,7 +1136,6 @@ export default function AdminTeachersDashboard() {
   function selectPerson(id) {
     setSelectedId(id);
     setProfileTab('overview');
-    setMenuId(null);
   }
 
   function flash(msg) {
@@ -1124,7 +1145,6 @@ export default function AdminTeachersDashboard() {
 
   function openEdit(person) {
     setEditing(person);
-    setMenuId(null);
   }
 
   function handleEdited(updated) {
@@ -1171,7 +1191,7 @@ export default function AdminTeachersDashboard() {
       <div className="afac">
         <div className="tdash-page-head afac-head">
           <div className="afac-head-copy">
-            <h1 className="tdash-page-title">Teachers &amp; Faculty</h1>
+            {embedded ? <h2 className="tdash-page-title">Teachers &amp; Faculty</h2> : <h1 className="tdash-page-title">Teachers &amp; Faculty</h1>}
             <p className="tdash-lead">
               Manage university faculty members, designations, course loads, and status without cluttering the list.
             </p>
@@ -1334,47 +1354,12 @@ export default function AdminTeachersDashboard() {
                       </span>
                     </td>
                     <td className="afac-col-actions" onClick={(e) => e.stopPropagation()}>
-                      <div className="afac-row-actions">
-                        <button type="button" className="afac-view" onClick={() => selectPerson(r.id)}>
-                          View Profile
-                        </button>
-                        <button type="button" className="tdash-icon-btn sm" aria-label="Edit" onClick={() => openEdit(r)}>
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <div className="afac-menu-wrap">
-                          <button
-                            type="button"
-                            className="tdash-icon-btn sm"
-                            aria-label="More actions"
-                            onClick={() => setMenuId((id) => (id === r.id ? null : r.id))}
-                          >
-                            <MoreHorizontal className="w-3.5 h-3.5" />
-                          </button>
-                          {menuId === r.id && (
-                            <div className="afac-menu" role="menu">
-                              <button type="button" role="menuitem" onClick={() => { selectPerson(r.id); setMenuId(null); }}>
-                                Open quick profile
-                              </button>
-                              <button type="button" role="menuitem" onClick={() => openEdit(r)}>
-                                Edit profile
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setMenuId(null);
-                                  exportFacultyPdf([r], { title: `Faculty Profile — ${r.name}` });
-                                }}
-                              >
-                                Export PDF
-                              </button>
-                              <button type="button" role="menuitem" onClick={() => { setMenuId(null); removeFaculty(r); }}>
-                                Delete profile
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      <RowActions>
+                        <button type="button" className="afac-view" onClick={() => selectPerson(r.id)}>View Profile</button>
+                        <button type="button" onClick={() => openEdit(r)}>Edit profile</button>
+                        <button type="button" onClick={() => exportFacultyPdf([r], { title: `Faculty Profile — ${r.name}` })}>Export PDF</button>
+                        <button type="button" onClick={() => removeFaculty(r)}>Delete profile</button>
+                      </RowActions>
                     </td>
                   </tr>
                 ))}

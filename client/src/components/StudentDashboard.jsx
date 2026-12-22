@@ -2,16 +2,17 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle, BookOpen, CalendarDays, ClipboardCheck, Clock, Compass, FileText, Flame, GraduationCap, Inbox, Megaphone,
-  MessageSquare, Sparkles, Trophy, UserRound, Video, Wallet, Zap,
+  MessageSquare, Sparkles, Trophy, UserRound, Video, Zap,
   Combine,
 } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import { studentDashboard, DAYS, dateTime, shortDate, money } from '../lib/dashboardStore';
+import { studentDashboard, DAYS, dateTime } from '../lib/dashboardStore';
 import { announcementFeed, unreadMessages, statusLabel, APP_STATUS_STYLE } from '../lib/commStore';
 import StudentDashLayout from './StudentDashLayout';
 import { CalendarList } from './dashboard/DashWidgets';
 import { ErrorState, LoadingState } from './ui';
+import ExamScheduleList from './exams/ExamScheduleList';
 
 function Card({ title, icon: Icon, link, linkLabel = 'Open', children, className = '' }) {
   return (
@@ -86,9 +87,9 @@ export default function StudentDashboard() {
           <p className="tdash-hero-kicker">Feham Student</p>
           <h2 className="tdash-hero-title">Learn boldly. Grow every day.</h2>
           <p className="tdash-hero-text">
-            {p?.program ? `${p.registrationNo ? `${p.registrationNo} · ` : ''}${p.program}${p.section ? ` · Section ${p.section}` : ''}${p.currentSemester ? ` · Semester ${p.currentSemester}` : ''}${p.semester ? ` · ${p.semester}` : ''}` : 'Your courses, quizzes and results — ready when class starts.'}
+            {p?.program ? `${p.rollNumber || p.registrationNo ? `Roll no. ${p.rollNumber || p.registrationNo} · ` : ''}${p.program}${p.batch ? ` · Batch ${p.batch}` : ''}${p.section ? ` · Section ${p.section}` : ''}${p.currentSemester ? ` · Semester ${p.currentSemester}` : ''}${p.semester ? ` · ${p.semester}` : ''}` : 'Your courses, quizzes and results — ready when class starts.'}
           </p>
-          <a href="#my-courses" className="tdash-btn-primary tdash-btn-on-hero">View My Courses</a>
+          <Link to="/student/courses" className="tdash-btn-primary tdash-btn-on-hero">View My Courses</Link>
         </div>
         <div className="tdash-hero-art">
           <img src="/feham-teacher-hero.jpg" alt="Student learning on a laptop" className="tdash-hero-img" width={420} height={280} decoding="async" />
@@ -99,6 +100,7 @@ export default function StudentDashboard() {
 
       {dash && (
         <>
+          <ExamScheduleList title="Exam schedule for your class" />
           {att.short > 0 && (
             <section className="feham-alert feham-alert-error" role="alert">
               <AlertTriangle className="w-5 h-5 shrink-0" />
@@ -106,7 +108,7 @@ export default function StudentDashboard() {
                 <p className="font-semibold">Attendance shortage (minimum {att.threshold}%)</p>
                 <ul className="mt-1 space-y-0.5">
                   {att.courses.filter((a) => a.short).map((a) => (
-                    <li key={a.courseId}><Link className="underline" to={`/courses/${a.courseId}?tab=attendance`}>{a.title}</Link>: {a.percent}% ({a.attended}/{a.held} sessions)</li>
+                    <li key={a.offeringId || a.courseId}><Link className="underline" to={a.courseId ? `/courses/${a.courseId}?tab=attendance` : '/student/attendance'}>{a.title}</Link>: {a.percent}% ({a.attended}/{a.held} sessions)</li>
                   ))}
                 </ul>
               </div>
@@ -116,18 +118,18 @@ export default function StudentDashboard() {
           <section className="tdash-metrics" aria-label="At a glance">
             <Metric label="Attendance" value={att.overall == null ? '—' : `${att.overall}%`} hint={`Minimum ${att.threshold}%`} />
             <Metric label="CGPA" value={dash.results.cgpa ?? '—'} hint={`${dash.results.creditsEarned} credits earned`} tone="tone-blue" to="/student/exams?tab=results" />
-            <Metric label="Fees outstanding" value={money(dash.fees.outstanding)} hint={dash.fees.overdue ? `${dash.fees.overdue} voucher(s) overdue` : 'Nothing overdue'} tone="tone-amber" to="/student/fees" />
-            <Metric label="Unread messages" value={unread} hint={`${dash.applications.open} open application(s)`} tone="tone-navy" to="/messages" />
+            <Metric label="Open applications" value={dash.applications.open} hint="Leave, certificates, complaints" tone="tone-amber" to="/student/applications" />
+            <Metric label="Unread messages" value={unread} hint="Teachers and offices" tone="tone-navy" to="/messages" />
           </section>
 
           <section className="tdash-quick" aria-label="Quick links">
             <Link to="/student/exams" className="tdash-quick-item"><GraduationCap className="w-5 h-5" /> Exams & Results</Link>
-            <Link to="/student/fees" className="tdash-quick-item"><Wallet className="w-5 h-5" /> Fee Records</Link>
+            <Link to="/student/timetable" className="tdash-quick-item"><Clock className="w-5 h-5" /> Timetable</Link>
             <Link to="/quizzes" className="tdash-quick-item"><FileText className="w-5 h-5" /> My Quizzes</Link>
             <Link to="/grades" className="tdash-quick-item"><ClipboardCheck className="w-5 h-5" /> My Grades</Link>
             <Link to="/messages" className="tdash-quick-item"><MessageSquare className="w-5 h-5" /> Messages</Link>
-            <Link to="/library" className="tdash-quick-item"><BookOpen className="w-5 h-5" /> Library</Link>
-            <Link to="/courses/browse" className="tdash-quick-item"><Compass className="w-5 h-5" /> Browse Courses</Link>
+            <Link to="/student/records" className="tdash-quick-item"><BookOpen className="w-5 h-5" /> Transcript</Link>
+            <Link to="/student/courses" className="tdash-quick-item"><Compass className="w-5 h-5" /> My Courses</Link>
           </section>
 
           <div className="tdash-mid">
@@ -137,13 +139,17 @@ export default function StudentDashboard() {
                 <span className="tdash-muted text-sm">{dash.courses.length} enrolled</span>
               </div>
               {dash.courses.length === 0 ? (
-                <Empty>Your courses appear here once the office enrolls you. <Link to="/courses/browse" className="text-[#0d8f84] font-bold">Browse courses</Link></Empty>
+                <Empty>Your courses appear here once the office places you in a class section.</Empty>
               ) : (
                 <div className="tdash-course-list">
                   {dash.courses.map((c) => (
                     <article key={c.offeringId || c.courseId} className="tdash-course-row flex-wrap">
                       <div className="min-w-0">
-                        <h3 className="tdash-course-title">{c.code && <span className="tdash-muted">{c.code} · </span>}{c.title}</h3>
+                        <h3 className="tdash-course-title">
+                          <Link to={c.offeringId ? `/student/courses/${c.offeringId}` : `/courses/${c.courseId}`} className="hover:text-[#0d8f84]">
+                            {c.code && <span className="tdash-muted">{c.code} · </span>}{c.title}
+                          </Link>
+                        </h3>
                         {c.combined && <span className="mrg-badge" title={`Taught together with ${c.combined.label}`}><Combine className="w-3 h-3" aria-hidden="true" /> Combined class · {c.combined.label}</span>}
                         <p className="tdash-muted text-sm flex items-center gap-1 flex-wrap">
                           <UserRound className="w-3.5 h-3.5" /> {c.teacher ? c.teacher.name : 'Teacher not assigned'}
@@ -197,9 +203,9 @@ export default function StudentDashboard() {
               {att.courses.length === 0 ? <Empty>No classes yet.</Empty> : (
                 <ul className="space-y-2 text-sm">
                   {att.courses.map((a) => (
-                    <li key={a.courseId}>
+                    <li key={a.offeringId || a.courseId}>
                       <div className="flex justify-between gap-2">
-                        <Link to={`/courses/${a.courseId}?tab=attendance`} className="min-w-0 truncate hover:text-[#0d8f84]" title={a.title}>{a.title}</Link>
+                        <Link to={a.courseId ? `/courses/${a.courseId}?tab=attendance` : '/student/attendance'} className="min-w-0 truncate hover:text-[#0d8f84]" title={a.title}>{a.title}</Link>
                         <span className={`shrink-0 ${a.short ? 'text-red-700 font-bold' : 'tdash-muted'}`}>{a.percent == null ? 'no sessions' : `${a.percent}%`}</span>
                       </div>
                       {a.percent != null && (
@@ -254,22 +260,6 @@ export default function StudentDashboard() {
               )}
             </Card>
 
-            <Card title="Fee records" link="/student/fees" linkLabel="Pay / vouchers">
-              <dl className="space-y-1.5 text-sm mb-3">
-                {[['Billed', dash.fees.billed, ''], ['Paid', dash.fees.paid, 'text-emerald-700'], ['Outstanding', dash.fees.outstanding, dash.fees.outstanding > 0 ? 'text-red-700' : '']].map(([k, v, tone]) => (
-                  <div key={k} className="flex justify-between gap-2 border-b border-gray-100 pb-1.5 last:border-0">
-                    <dt className="tdash-muted">{k}</dt>
-                    <dd className={`font-bold whitespace-nowrap ${tone}`}>{money(v)}</dd>
-                  </div>
-                ))}
-              </dl>
-              {dash.fees.nextDue ? (
-                <p className={`text-sm ${dash.fees.nextDue.overdue ? 'text-red-700' : 'tdash-muted'}`}>
-                  Next: {dash.fees.nextDue.title} · {money(dash.fees.nextDue.outstanding)} {dash.fees.nextDue.overdue ? 'overdue since' : 'due'} {shortDate(dash.fees.nextDue.dueDate)}
-                </p>
-              ) : <Empty>No dues.</Empty>}
-            </Card>
-
             <Card title="Applications" link="/student/applications" linkLabel="All">
               {dash.applications.recent.length === 0 ? <Empty>Apply for leave or certificates, or raise a complaint.</Empty> : (
                 <ul className="space-y-2 text-sm">
@@ -309,7 +299,6 @@ export default function StudentDashboard() {
           <section className="tdash-card" aria-label="Learning streak">
             <div className="tdash-card-head">
               <h2>Learning streak</h2>
-              <Link to="/leaderboard" className="text-sm font-bold text-[#0d8f84] hover:underline">Leaderboard</Link>
             </div>
             <dl className="grid grid-cols-3 gap-3 text-sm">
               <div><dt className="text-xs tdash-muted flex items-center gap-1"><Flame className="w-3.5 h-3.5" /> Day streak</dt><dd className="font-bold text-xl">{stats?.streak ?? user?.streak ?? 0}</dd></div>

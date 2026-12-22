@@ -1,10 +1,13 @@
-import { useEffect, useState } from 'react';
+import { Children, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Search, X } from 'lucide-react';
+import { MoreHorizontal, Plus, Search, X } from 'lucide-react';
 import AdminDashLayout from '../AdminDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../ui';
+import { useEmbedded } from './embed';
 
 export function AcademicShell({ children, rightPanel = false }) {
+  const embedded = useEmbedded();
+  if (embedded) return <div className="acad-embedded">{children}</div>;
   return (
     <AdminDashLayout rightPanel={rightPanel} bodyClassName="afac-body">
       <div className="afac acad">{children}</div>
@@ -13,10 +16,12 @@ export function AcademicShell({ children, rightPanel = false }) {
 }
 
 export function PageHead({ title, subtitle, actions }) {
+  // Inside a hub tab the hub owns the page title; the tab's own heading becomes a section heading.
+  const Heading = useEmbedded() ? 'h2' : 'h1';
   return (
     <div className="tdash-page-head afac-head">
       <div className="afac-head-copy">
-        <h1 className="tdash-page-title">{title}</h1>
+        <Heading className="tdash-page-title">{title}</Heading>
         {subtitle && <p className="tdash-lead">{subtitle}</p>}
       </div>
       {actions && <div className="tdash-page-actions">{actions}</div>}
@@ -160,8 +165,59 @@ export function PrimaryAdd({ onClick, label = 'Add' }) {
   );
 }
 
+/**
+ * Row buttons: the first one stays in the row, any further ones fold into a "…" menu (two buttons stay side by side).
+ * The menu is a fixed-position portal so a table's horizontal scroll never clips it.
+ */
 export function RowActions({ children }) {
-  return <div className="afac-row-actions">{children}</div>;
+  const items = Children.toArray(children).filter(Boolean);
+  const [pos, setPos] = useState(null);
+  const btn = useRef(null);
+  const inline = items.length <= 2 ? items : items.slice(0, 1);
+  const more = items.length <= 2 ? [] : items.slice(1);
+
+  useEffect(() => {
+    if (!pos) return undefined;
+    const close = () => setPos(null);
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [pos]);
+
+  function toggle() {
+    if (pos) return setPos(null);
+    const r = btn.current.getBoundingClientRect();
+    const w = 200;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w));
+    const below = window.innerHeight - r.bottom;
+    setPos(below < 60 + more.length * 38 ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 });
+  }
+
+  return (
+    <div className="afac-row-actions">
+      {inline}
+      {more.length > 0 && (
+        <>
+          <button ref={btn} type="button" className="afac-more" aria-label="More actions" aria-haspopup="menu" aria-expanded={!!pos} onClick={toggle}>
+            <MoreHorizontal className="w-4 h-4" aria-hidden="true" />
+          </button>
+          {pos && createPortal(
+            <>
+              <div className="afac-rowmenu-scrim" onClick={() => setPos(null)} />
+              <div className="afac-rowmenu" role="menu" style={pos} onClick={() => setPos(null)}>{more}</div>
+            </>,
+            document.body,
+          )}
+        </>
+      )}
+    </div>
+  );
 }
 
 export function selectValue(obj) {

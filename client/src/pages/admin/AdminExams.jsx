@@ -9,6 +9,8 @@ import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as academic from '../../lib/academicStore';
 import * as ex from '../../lib/examStore';
+import ImprovementsTab from '../../components/exams/ImprovementsTab';
+import ExamSchedulesTab from '../../components/exams/ExamSchedulesTab';
 import TranscriptView from '../../components/exams/TranscriptView';
 import {
   AcademicShell, DataTable, EmptyState, ErrorState, Field, FormActions, FormGrid, LoadingState, Modal, PageHead, PrimaryAdd, RowActions, Toast, useFlash,
@@ -113,7 +115,7 @@ function MarksReview({ examId, canReview, canPublish, onClose, onChanged }) {
           </div>
           {e.reviewRemarks && <p className="text-sm text-amber-800 mb-3">Last remarks to the teacher: {e.reviewRemarks}</p>}
           <div className="max-h-80 overflow-y-auto border rounded">
-            <table className="w-full text-sm">
+            <table className="afac-table w-full">
               <thead className="bg-gray-50 sticky top-0"><tr className="text-left"><th className="p-2">Student</th><th className="p-2">Section</th><th className="p-2 text-right">Marks</th></tr></thead>
               <tbody>
                 {data.rows.map((r) => (
@@ -264,7 +266,7 @@ function ResultsTab({ can, flash }) {
             <ul className="text-sm text-red-700 mb-3 list-disc pl-5">{preview.problems.map((p) => <li key={p}>{p}</li>)}</ul>
           )}
           <div className="max-h-96 overflow-auto border rounded">
-            <table className="w-full text-sm">
+            <table className="afac-table w-full">
               <thead className="bg-gray-50 sticky top-0">
                 <tr className="text-left">
                   <th className="p-2">Student</th>
@@ -323,7 +325,7 @@ function GradingTab({ can, flash }) {
     <div className="tdash-card max-w-2xl">
       <ErrorState message={err} />
       <p className="text-sm text-gray-600 mb-3">A course percentage at or above a row's minimum gets that grade. GPA and CGPA are credit-hour weighted averages of grade points.</p>
-      <table className="w-full text-sm">
+      <table className="afac-table w-full">
         <thead><tr className="text-left text-gray-500"><th className="py-1">Grade</th><th>Minimum %</th><th>Grade points</th><th /></tr></thead>
         <tbody>
           {scale.map((r, i) => (
@@ -405,8 +407,10 @@ export default function AdminExamsPage() {
   const { can } = useAuth();
   const { toast, flash } = useFlash();
   const tabs = useMemo(() => [
-    { key: 'schedule', label: 'Schedule & marks', show: can('exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review') },
+    { key: 'periods', label: 'Exam schedule', show: can('exam.schedule.view', 'exam.schedule.manage') },
+    { key: 'schedule', label: 'Papers & marks', show: can('exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review') },
     { key: 'results', label: 'Final results', show: can('exam.marks.view', 'exam.results.publish') },
+    { key: 'improvement', label: 'Improvement', show: can('exam.improvement.view', 'exam.improvement.manage') },
     { key: 'grading', label: 'Grading policy', show: can('exam.grading.manage', 'exam.results.publish', 'exam.marks.view', 'exam.transcripts.view') },
     { key: 'transcripts', label: 'Transcripts', show: can('exam.transcripts.view') },
   ].filter((t) => t.show), [can]);
@@ -426,8 +430,10 @@ export default function AdminExamsPage() {
           </button>
         ))}
       </div>
+      {tab === 'periods' && <ExamSchedulesTab can={can} flash={flash} />}
       {tab === 'schedule' && <ScheduleTab can={can} flash={flash} />}
       {tab === 'results' && <ResultsTab can={can} flash={flash} />}
+      {tab === 'improvement' && <ImprovementsTab can={can} flash={flash} />}
       {tab === 'grading' && <GradingTab can={can} flash={flash} />}
       {tab === 'transcripts' && <TranscriptsTab />}
     </AcademicShell>

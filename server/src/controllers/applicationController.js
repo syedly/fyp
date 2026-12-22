@@ -11,7 +11,7 @@
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Application = require('../models/Application');
-const { SUB_ADMIN_OFFICES, hasPermission, isSuperAdmin } = require('../constants/permissions');
+const { SUB_ADMIN_OFFICES, LEGACY_OFFICES, hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { notify, officeStaff } = require('../services/notify');
 const { applyApprovedLeave } = require('../services/classAttendance');
 const User = require('../models/User');
@@ -44,7 +44,8 @@ function view(app) {
   a.attachments = (a.attachments || []).map((f, i) => ({ index: i, ...fileInfo(f) }));
   return a;
 }
-const officesOf = (u) => (isDesk(u) ? SUB_ADMIN_OFFICES : u.adminType === 'SubAdmin' && u.subAdminOffice ? [u.subAdminOffice] : []);
+// The desk also sees applications kept from offices that were removed (Accounts, HR, Library, IT).
+const officesOf = (u) => (isDesk(u) ? [...SUB_ADMIN_OFFICES, ...LEGACY_OFFICES] : u.adminType === 'SubAdmin' && u.subAdminOffice ? [u.subAdminOffice] : []);
 
 /* ───────── Student ───────── */
 

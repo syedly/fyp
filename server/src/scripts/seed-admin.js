@@ -20,11 +20,7 @@ const SUB_ADMINS = {
   Examination: { email: 'exams@feham.com', name: 'Examination Office' },
   'Student Affairs': { email: 'studentaffairs@feham.com', name: 'Student Affairs Office' },
   Coordination: { email: 'coordination@feham.com', name: 'Coordination Office' },
-  Accounts: { email: 'accounts@feham.com', name: 'Accounts Office' },
-  HR: { email: 'hr@feham.com', name: 'HR Office' },
   Academic: { email: 'academic@feham.com', name: 'Academic Office' },
-  Library: { email: 'library@feham.com', name: 'Library' },
-  IT: { email: 'it@feham.com', name: 'IT Office' },
 };
 
 async function seedAdmins() {

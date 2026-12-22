@@ -20,6 +20,7 @@ const { hasPermission } = require('../constants/permissions');
 const { getSettings } = require('../services/settings');
 const { generateTempPassword } = require('../services/passwords');
 const autoEnroll = require('../services/autoEnroll');
+const { officialEmailFor, splitName } = require('../services/officialEmail');
 const { sendCsv } = require('../services/csv');
 const { logRecord, snapshotOf } = require('../services/studentRecords');
 const { sendEmail, isEmailConfigured } = require('../services/email');
@@ -224,12 +225,13 @@ async function approve(req, res, next) {
     const section = await ClassSection.findById(req.body.sectionId).lean();
     if (!section) return fail(res, 400, 'Section not found', 'VALIDATION_ERROR');
     if (String(section.programId) !== String(app.programId)) return fail(res, 400, 'That section belongs to another program', 'VALIDATION_ERROR');
-    if (await User.exists({ email: app.email })) return fail(res, 409, 'An account with this email already exists', 'EMAIL_TAKEN');
 
     const program = await DegreeProgram.findById(app.programId).select('departmentId').lean();
     const tempPassword = generateTempPassword();
+    // Official student email from the applicant's name; the address they applied with stays as their personal email.
+    const officialEmail = await officialEmailFor('Student', splitName(app.name));
     const student = await User.create({
-      name: app.name, email: app.email, passwordHash: await bcrypt.hash(tempPassword, 12), role: 'Student', status: 'Active',
+      name: app.name, email: officialEmail, personalEmail: app.email, passwordHash: await bcrypt.hash(tempPassword, 12), role: 'Student', status: 'Active',
       mustChangePassword: true, programId: app.programId, departmentId: program?.departmentId || null,
       sectionId: section._id, currentSemester: section.semesterNumber || 1,
     });

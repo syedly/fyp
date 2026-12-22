@@ -81,6 +81,9 @@ const PERMISSIONS = {
   'admin.sessions.edit': 'Academic Session Management — Edit',
   'admin.sessions.delete': 'Academic Session Management — Delete',
 
+  'admin.batches.view': 'Admission Batches & Roll Numbers — View',
+  'admin.batches.manage': 'Admission Batches & Roll Numbers — Manage',
+
   'admin.semesters.view': 'Semester Management — View',
   'admin.semesters.create': 'Semester Management — Create',
   'admin.semesters.edit': 'Semester Management — Edit',
@@ -129,6 +132,8 @@ const PERMISSIONS = {
   'admin.syllabus.view': 'Course Syllabus — View Progress',
   'admin.syllabus.manage': 'Course Syllabus — Edit',
   'admin.attendance.view': 'Attendance Reports — View (all departments)',
+  'admin.teacher_attendance.view': 'Teacher Attendance — View',
+  'admin.teacher_attendance.manage': 'Teacher Attendance — Mark',
 
   'admin.reports.view': 'Reports & Analytics — View',
   'admin.settings.view': 'System Settings — View',
@@ -144,20 +149,9 @@ const PERMISSIONS = {
   'exam.marks.review': 'Exam Marks — Review / Return to Teacher',
   'exam.results.publish': 'Results — Publish',
   'exam.grading.manage': 'Grading Policy — Manage',
+  'exam.improvement.view': 'Improvement Requests — View',
+  'exam.improvement.manage': 'Improvement Requests — Approve, Reject & Record Results',
   'exam.transcripts.view': 'Transcripts — View / Print',
-
-  // Accounts (finance) office
-  'finance.fees.view': 'Fee Structures — View',
-  'finance.fees.manage': 'Fee Structures — Manage',
-  'finance.vouchers.manage': 'Fee Vouchers — Generate / Edit',
-  'finance.payments.record': 'Payments — Record / Mark Paid',
-  'finance.reports.view': 'Finance Reports — View',
-
-  // Library
-  'library.books.view': 'Library Books — View',
-  'library.books.manage': 'Library Books — Manage',
-  'library.issue.manage': 'Library — Issue / Return',
-  'library.fines.manage': 'Library Fines — Manage',
 
   // Admission office
   'admission.applications.view': 'Admission Applications — View',
@@ -169,18 +163,6 @@ const PERMISSIONS = {
   'student_affairs.applications.review': 'Student Applications — Process',
   'student_affairs.complaints.manage': 'Complaints — Manage',
   'student_affairs.certificates.issue': 'Certificates — Issue',
-
-  // HR office
-  'hr.staff.view': 'Staff Records — View',
-  'hr.staff.manage': 'Staff Records — Manage',
-  'hr.leave.review': 'Staff Leave — Review',
-  'hr.attendance.view': 'Staff Attendance — View',
-  'hr.attendance.manage': 'Staff Attendance — Mark',
-
-  // IT office
-  'it.tickets.view': 'Support Tickets — View',
-  'it.tickets.manage': 'Support Tickets — Manage',
-  'it.accounts.reset': 'User Accounts — Reset Password',
 
   // Audit
   'audit.logs.view': 'Audit Logs — View',
@@ -199,9 +181,9 @@ const ALL_PERMISSIONS = Object.keys(PERMISSIONS);
 const byPrefix = (prefix) => ALL_PERMISSIONS.filter((k) => k.startsWith(prefix));
 
 /** Administrative offices a Sub Admin can belong to (not academic departments). */
-const SUB_ADMIN_OFFICES = [
-  'Admission', 'Examination', 'Student Affairs', 'Coordination', 'Accounts', 'HR', 'Academic', 'Library', 'IT',
-];
+const SUB_ADMIN_OFFICES = ['Admission', 'Examination', 'Student Affairs', 'Coordination', 'Academic'];
+/** Offices of removed modules (Accounts, HR, Library, IT): still valid on existing accounts and records, never offered. */
+const LEGACY_OFFICES = ['Accounts', 'HR', 'Library', 'IT'];
 
 const STAFF_BASICS = ['announcements.view', 'messaging.use'];
 
@@ -214,12 +196,12 @@ const OFFICE_PRESETS = {
   ],
   Examination: [
     ...byPrefix('exam.'), 'admin.calendar.manage',
-    'admin.offerings.view', 'admin.courses.view', 'admin.students.view', 'admin.sessions.view', 'admin.semesters.view',
+    'admin.offerings.view', 'admin.courses.view', 'admin.students.view', 'admin.sessions.view', 'admin.semesters.view', 'admin.batches.view',
     'announcements.department.publish', 'messaging.department.inbox', ...STAFF_BASICS,
   ],
   'Student Affairs': [
     ...byPrefix('student_affairs.'),
-    'admin.students.view', 'admin.attendance.view', 'announcements.department.publish', 'messaging.department.inbox', ...STAFF_BASICS,
+    'admin.students.view', 'admin.batches.view', 'admin.attendance.view', 'announcements.department.publish', 'messaging.department.inbox', ...STAFF_BASICS,
   ],
   Coordination: [
     'admin.courses.view', 'admin.sessions.view', 'admin.semesters.view',
@@ -232,20 +214,13 @@ const OFFICE_PRESETS = {
     'admin.makeup.view', 'admin.makeup.schedule', 'admin.syllabus.view', 'admin.syllabus.manage', 'admin.attendance.view',
     'announcements.department.publish', 'messaging.department.inbox', ...STAFF_BASICS,
   ],
-  Accounts: [
-    ...byPrefix('finance.'),
-    'admin.students.view', 'admin.programs.view', 'messaging.department.inbox', ...STAFF_BASICS,
-  ],
-  HR: [
-    ...byPrefix('hr.'),
-    'admin.teachers.view', 'admin.teachers.manage', 'admin.teachers.academics', 'admin.specialties.manage', 'messaging.department.inbox', ...STAFF_BASICS,
-  ],
   Academic: [
     'admin.faculties.view', 'admin.faculties.create', 'admin.faculties.edit',
     'admin.departments.view', 'admin.departments.create', 'admin.departments.edit',
     'admin.programs.view', 'admin.programs.create', 'admin.programs.edit',
     'admin.courses.view', 'admin.courses.create', 'admin.courses.edit',
     'admin.sessions.view', 'admin.sessions.create', 'admin.sessions.edit',
+    'admin.batches.view', 'admin.batches.manage',
     'admin.semesters.view', 'admin.semesters.create', 'admin.semesters.edit',
     'admin.sections.view', 'admin.sections.create', 'admin.sections.edit',
     'admin.offerings.view', 'admin.offerings.create', 'admin.offerings.edit',
@@ -254,15 +229,8 @@ const OFFICE_PRESETS = {
     'admin.teachers.view', 'admin.teachers.academics', 'admin.specialties.manage', 'admin.students.view',
     'admin.calendar.manage', 'admin.timetable.view', 'admin.timetable.manage', 'admin.classrooms.view', 'admin.classrooms.manage',
     'admin.makeup.view', 'admin.makeup.schedule', 'admin.syllabus.view', 'admin.syllabus.manage', 'admin.makeup.approve', 'admin.attendance.view',
+    'admin.teacher_attendance.view', 'admin.teacher_attendance.manage',
     'admin.reports.view', 'announcements.department.publish', ...STAFF_BASICS,
-  ],
-  Library: [
-    ...byPrefix('library.'),
-    'admin.students.view', 'admin.teachers.view', 'messaging.department.inbox', ...STAFF_BASICS,
-  ],
-  IT: [
-    ...byPrefix('it.'),
-    'admin.users.view', 'admin.users.status', 'messaging.department.inbox', ...STAFF_BASICS,
   ],
 };
 
@@ -283,12 +251,8 @@ const ROLE_PRESETS = {
 const MODULE_GROUPS = [
   { key: 'academic', label: 'Academic Administration', prefix: 'admin.' },
   { key: 'exams', label: 'Examinations', prefix: 'exam.' },
-  { key: 'finance', label: 'Finance (Accounts)', prefix: 'finance.' },
-  { key: 'library', label: 'Library', prefix: 'library.' },
   { key: 'admission', label: 'Admission', prefix: 'admission.' },
   { key: 'student_affairs', label: 'Student Affairs', prefix: 'student_affairs.' },
-  { key: 'hr', label: 'Human Resources', prefix: 'hr.' },
-  { key: 'it', label: 'IT', prefix: 'it.' },
   { key: 'audit', label: 'Audit', prefix: 'audit.' },
   { key: 'announcements', label: 'Announcements', prefix: 'announcements.' },
   { key: 'messaging', label: 'Messaging', prefix: 'messaging.' },
@@ -339,6 +303,7 @@ module.exports = {
   ADMIN_ASSIGNABLE,
   SUB_ADMIN_OFFICES,
   OFFICE_PRESETS,
+  LEGACY_OFFICES,
   ROLE_PRESETS,
   MODULE_GROUPS,
   PERMISSION_GROUPS,

@@ -1,46 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell,
-  BookOpen,
-  Building2,
   CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   Clock3,
-  FileText,
   GraduationCap,
   LayoutDashboard,
   LogOut,
-  Megaphone,
   Menu,
   MessageSquare,
-  School,
   Search,
   Settings,
   Sparkles,
-  Trophy,
   Users,
   X,
   Layers,
-  Combine,
-  UserCog,
-  Shield,
-  Link2,
-  UserPlus,
-  ScrollText,
-  BookUser,
   KeyRound,
-  Wallet,
-  Library,
-  Briefcase,
-  LifeBuoy,
-  FileSignature,
-  CalendarClock,
-  DoorOpen,
-  CalendarPlus,
   ChevronDown,
   Landmark,
 } from 'lucide-react';
@@ -50,6 +28,7 @@ import { fetchAdminExtras } from '../lib/adminStore';
 import BrandMark from './BrandMark';
 import NotificationBell from './comm/NotificationBell';
 import { MiniCalendar } from './TeacherDashLayout';
+import { useEmbedded } from './admin/embed';
 
 const SIDEBAR_COLLAPSE_KEY = 'feham-adash-sidebar-collapsed';
 const SIDEBAR_GROUPS_KEY = 'feham-adash-sidebar-groups';
@@ -86,95 +65,20 @@ function ReminderIcon({ tone }) {
   return <CalendarDays className="w-3.5 h-3.5" />;
 }
 
-/** Grouped admin sidebar — 3 dashboards only; all management stays here. */
+/**
+ * Grouped admin sidebar — 3 dashboards only; all management stays here. One link per job: related screens are tabs
+ * of one page (University Structure, Academics, People, Teaching & Exams, Communication, System).
+ */
 const NAV_SECTIONS = [
   {
     items: [
       { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true },
-    ],
-  },
-  {
-    title: 'University Structure',
-    icon: Landmark,
-    items: [
-      { to: '/admin/faculties', label: 'Faculties', icon: Building2 },
-      { to: '/admin/departments', label: 'Departments', icon: School },
-      { to: '/admin/programs', label: 'Degree Programs', icon: GraduationCap },
-      { to: '/admin/curriculum', label: 'Curriculum', icon: BookOpen },
-    ],
-  },
-  {
-    title: 'Timetable & Classes',
-    icon: CalendarDays,
-    items: [
-      { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
-      { to: '/admin/timetable', label: 'Timetable', icon: CalendarClock },
-      { to: '/admin/classrooms', label: 'Classrooms', icon: DoorOpen },
-      { to: '/admin/makeup', label: 'Makeup Classes', icon: CalendarPlus },
-    ],
-  },
-  {
-    title: 'Academic Management',
-    icon: Layers,
-    items: [
-      { to: '/admin/courses', label: 'Courses', icon: BookOpen },
-      { to: '/admin/sessions', label: 'Sessions & Semesters', icon: Layers },
-      { to: '/admin/sections', label: 'Class Sections', icon: Users },
-      { to: '/admin/offerings', label: 'Course Offerings', icon: Link2 },
-      { to: '/admin/teacher-assignment', label: 'Teacher Course Assignment', icon: UserCog },
-      { to: '/admin/merged-classes', label: 'Merged Classes', icon: Combine },
-      { to: '/admin/allocation', label: 'Allocation History', icon: Link2 },
-      { to: '/admin/enrollment', label: 'Course Enrollment', icon: UserPlus },
-    ],
-  },
-  {
-    title: 'People Management',
-    icon: Users,
-    items: [
-      { to: '/admin/users', label: 'All Users', icon: Users },
-      { to: '/admin/teachers', label: 'Teachers', icon: GraduationCap },
-      { to: '/admin/students', label: 'Students', icon: Users },
-      { to: '/admin/records', label: 'Student Records', icon: BookUser },
-      { to: '/admin/roles', label: 'Roles & Permissions', icon: Shield },
-    ],
-  },
-  {
-    title: 'LMS Management',
-    icon: GraduationCap,
-    items: [
-      { to: '/admin/attendance', label: 'Attendance', icon: ClipboardList },
-      { to: '/admin/exams', label: 'Examinations', icon: FileText },
-      { to: '/admin/fees', label: 'Fees & Finance', icon: Wallet },
-    ],
-  },
-  {
-    title: 'Offices',
-    icon: Building2,
-    items: [
-      { to: '/admin/admissions', label: 'Admissions', icon: FileSignature },
-      { to: '/admin/library', label: 'Library', icon: Library },
-      { to: '/admin/hr', label: 'Human Resources', icon: Briefcase },
-      { to: '/admin/it', label: 'IT Office', icon: LifeBuoy },
-    ],
-  },
-  {
-    title: 'Communication',
-    icon: MessageSquare,
-    items: [
-      { to: '/admin/announcements', label: 'Announcements', icon: Megaphone },
-      { to: '/announcements', label: 'Notice Board', icon: Bell },
-      { to: '/messages', label: 'Messages', icon: MessageSquare },
-      { to: '/admin/applications', label: 'Student Applications', icon: ClipboardList },
-    ],
-  },
-  {
-    title: 'System',
-    icon: Settings,
-    items: [
-      { to: '/admin/reports', label: 'Reports & Analytics', icon: Trophy },
-      { to: '/admin/audit-logs', label: 'Audit Logs', icon: ScrollText },
-      { to: '/admin/settings', label: 'System Settings', icon: Settings },
-      { to: '/admin/ai', label: 'AI Settings & Usage', icon: Sparkles },
+      { to: '/admin/structure', label: 'University Structure', icon: Landmark, also: ['/admin/courses'] },
+      { to: '/admin/academics', label: 'Academics', icon: Layers, also: ['/admin/merged-classes'] },
+      { to: '/admin/people', label: 'People', icon: Users, also: ['/admin/teachers'] },
+      { to: '/admin/teaching', label: 'Teaching & Exams', icon: GraduationCap },
+      { to: '/admin/communication', label: 'Communication', icon: MessageSquare },
+      { to: '/admin/system', label: 'System', icon: Settings },
     ],
   },
 ];
@@ -186,7 +90,34 @@ function visibleSections(user) {
     .filter((s) => s.items.length);
 }
 
-export default function AdminDashLayout({
+/** Inside an AdminHub tab the hub already draws the sidebar and header: render the page content only. */
+export default function AdminDashLayout(props) {
+  const embedded = useEmbedded();
+  if (embedded) return <EmbeddedAdminBody {...props} />;
+  return <FullAdminDashLayout {...props} />;
+}
+
+/** Inside a hub tab a page's right-hand profile panel opens as a slide-in drawer (there is no side column to hold it). */
+const closeDrawer = () => document.querySelector('.afac-drawer [aria-label="Close profile"]')?.click();
+
+function EmbeddedAdminBody({ children, rightPanel = null, bodyClassName = '' }) {
+  const open = !!rightPanel && /\bhas-profile\b/.test(bodyClassName);
+  const flat = bodyClassName.replace(/\bhas-profile\b/, '').trim();
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') closeDrawer(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open]);
+  return (
+    <div className={`acad-embedded ${flat}`.trim()}>
+      {children}
+      {open && createPortal(<><div className="afac-drawer-scrim" onClick={closeDrawer} /><aside className="afac-drawer" aria-label="Profile">{rightPanel}</aside></>, document.body)}
+    </div>
+  );
+}
+
+function FullAdminDashLayout({
   children,
   schedule: scheduleProp,
   reminders: remindersProp,
@@ -207,7 +138,6 @@ export default function AdminDashLayout({
   const [liveSchedule, setLiveSchedule] = useState([]);
   const [liveReminders, setLiveReminders] = useState([]);
   const [liveMarkedDays, setLiveMarkedDays] = useState([]);
-  const [pendingLeaves, setPendingLeaves] = useState(0);
 
   useEffect(() => {
     try {
@@ -226,7 +156,6 @@ export default function AdminDashLayout({
         setLiveSchedule(d.todaySchedule || []);
         setLiveReminders(d.reminders || []);
         setLiveMarkedDays(d.markedDays || []);
-        setPendingLeaves(Number(d.pendingLeaves) || 0);
       })
       .catch(() => {
         if (cancelled) return;
@@ -242,13 +171,14 @@ export default function AdminDashLayout({
   const reminders = remindersProp ?? liveReminders;
   const calMarks = markedDaysProp ?? liveMarkedDays;
 
-  function isActive(to, exact) {
+  // `also`: detail pages opened from a hub tab (a course, a merged class) keep the hub's link highlighted.
+  function isActive(to, exact, also = []) {
     if (exact) return pathname === to;
-    return pathname === to || pathname.startsWith(`${to}/`);
+    return [to, ...also].some((p) => pathname === p || pathname.startsWith(`${p}/`));
   }
 
   const sections = useMemo(() => visibleSections(user), [user]);
-  const activeGroup = sections.find((s) => s.title && s.items.some((i) => isActive(i.to, i.exact)))?.title;
+  const activeGroup = sections.find((s) => s.title && s.items.some((i) => isActive(i.to, i.exact, i.also)))?.title;
   // First visit: open the first group; the group of the current page is always open.
   const groupOpen = (title) => title === activeGroup || (openGroups ? !!openGroups[title] : title === sections.find((s) => s.title)?.title);
   function toggleGroup(title) {
@@ -353,12 +283,12 @@ export default function AdminDashLayout({
               )}
               <div id={groupId} className="adash-nav-items">
                 <div className="adash-nav-items-inner">
-                  {section.items.map(({ to, label, icon: Icon, exact }) => (
+                  {section.items.map(({ to, label, icon: Icon, exact, also }) => (
                     <Link
                       key={to}
                       to={to}
-                      className={`tdash-side-link ${isActive(to, exact) ? 'is-active' : ''}`}
-                      aria-current={isActive(to, exact) ? 'page' : undefined}
+                      className={`tdash-side-link ${isActive(to, exact, also) ? 'is-active' : ''}`}
+                      aria-current={isActive(to, exact, also) ? 'page' : undefined}
                       title={label}
                       tabIndex={open || collapsed ? undefined : -1}
                       onClick={() => { setMobileOpen(false); setMenuQuery(''); }}
@@ -421,15 +351,13 @@ export default function AdminDashLayout({
               id="adash-search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search students, faculty, courses, fees…"
+              placeholder="Search students, faculty, courses…"
             />
             <kbd className="tdash-kbd" aria-hidden="true">⌘K</kbd>
           </form>
 
           <div className="tdash-top-actions">
-            <NotificationBell
-              alert={{ active: pendingLeaves > 0 && can(user, ADMIN_PAGE_PERMS['/admin/teachers']), to: '/admin/teachers', label: `${pendingLeaves} teacher leave request(s) pending` }}
-            />
+            <NotificationBell />
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>

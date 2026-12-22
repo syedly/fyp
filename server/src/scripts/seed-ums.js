@@ -27,10 +27,6 @@ const Announcement = require('../models/Announcement');
 const Exam = require('../models/Exam');
 const ExamMark = require('../models/ExamMark');
 const { publishOfferingResults } = require('../services/results');
-const FeeStructure = require('../models/FeeStructure');
-const FeeVoucher = require('../models/FeeVoucher');
-const FeePayment = require('../models/FeePayment');
-const { recordPayment, newVoucherNo } = require('../services/finance');
 const Notification = require('../models/Notification');
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
@@ -38,14 +34,7 @@ const ForumThread = require('../models/ForumThread');
 const ForumPost = require('../models/ForumPost');
 const Application = require('../models/Application');
 const AdmissionApplication = require('../models/AdmissionApplication');
-const Book = require('../models/Book');
-const BookIssue = require('../models/BookIssue');
-const StaffMember = require('../models/StaffMember');
-const StaffLeave = require('../models/StaffLeave');
-const SupportTicket = require('../models/SupportTicket');
-const SystemSetting = require('../models/SystemSetting');
-const TimetableSlot = require('../models/TimetableSlot');
-const { getSettings } = require('../services/settings');
+const CalendarEvent = require('../models/CalendarEvent');
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -237,51 +226,9 @@ async function examinations(s, u, offs, by, admin) {
   await exam(eng, { type: 'Final', title: 'Final', startsAt: at(24, 9), durationMinutes: 180, room: 'Hall B', totalMarks: 100, weightage: 60, status: 'Draft', enter: 0 }, engStudents, admin);
 }
 
-// Fee structures for semester 1 of both programs and a Fall 2026 voucher for every student,
-// in different states: paid, part paid, overdue (fine running), overdue and part paid, not yet due.
-const FEE_PLAN = {
-  'ums.student1@feham.test': { due: 10, pay: [{ part: 1, method: 'Bank', reference: 'HBL deposit 55102' }] },
-  'ums.student2@feham.test': { due: 10, pay: [{ part: 0.5, method: 'Cash', reference: 'Counter receipt' }] },
-  'ums.student3@feham.test': { due: -12, pay: [] },
-  'ums.student4@feham.test': { due: 10, pay: [] },
-  'ums.student5@feham.test': { due: -5, pay: [{ part: 0.4, method: 'Cheque', reference: 'Cheque 004417' }] },
-  'ums.student6@feham.test': { due: 10, pay: [{ part: 1, method: 'Online', reference: 'Demo online payment' }] },
-};
-
-async function finance(s, u) {
-  const accounts = await User.findOne({ email: 'accounts@feham.com' }).select('_id').lean();
-  const structureFor = (prog, code, items) => upsert(`fee structure ${code} sem 1`, FeeStructure, { programId: prog._id, semesterNumber: 1, sessionId: s.session._id, status: 'Active' }, {
-    title: `${code} Semester 1 (2026 intake)`, programId: prog._id, semesterNumber: 1, sessionId: s.session._id, items, total: items.reduce((n, i) => n + i.amount, 0),
-    dueDays: 14, lateFinePerDay: 100, maxFine: 3000, status: 'Active', createdBy: accounts?._id,
-  });
-  const fs = {
-    cs1a: await structureFor(s.bscs, 'BSCS', [{ head: 'Tuition fee', amount: 85000 }, { head: 'Admission fee', amount: 15000 }, { head: 'Library & lab fund', amount: 6000 }, { head: 'Examination fee', amount: 4000 }]),
-    se1a: await structureFor(s.bsse, 'BSSE', [{ head: 'Tuition fee', amount: 80000 }, { head: 'Admission fee', amount: 15000 }, { head: 'Library & lab fund', amount: 5000 }, { head: 'Examination fee', amount: 4000 }]),
-  };
-  fs.cs1b = fs.cs1a;
-  for (const st of STUDENTS) {
-    const student = u[st.key];
-    const plan = FEE_PLAN[st.email];
-    const f = fs[st.section];
-    const due = new Date(Date.now() + plan.due * DAY);
-    const v = await upsert(`fee voucher ${st.email}`, FeeVoucher, { studentId: student._id, feeStructureId: f._id, semesterId: s.fall._id }, {
-      voucherNo: newVoucherNo(), studentId: student._id, feeStructureId: f._id, programId: f.programId, semesterId: s.fall._id,
-      title: `${f.title} · Fall 2026`, items: f.items, amount: f.total, discount: st.key === 's4' ? 10000 : 0,
-      remarks: st.key === 's4' ? 'Merit scholarship 10,000' : '', lateFinePerDay: f.lateFinePerDay, maxFine: f.maxFine,
-      issueDate: new Date(due.getTime() - 14 * DAY), dueDate: due, issuedBy: accounts?._id,
-    });
-    if (!plan.pay.length || (await FeePayment.exists({ voucherId: v._id }))) continue;
-    for (const p of plan.pay) {
-      const amount = Math.round((v.amount - v.discount) * p.part);
-      await recordPayment(v._id, { amount, method: p.method, reference: p.reference, receivedBy: p.method === 'Online' ? null : accounts?._id, ...(p.method === 'Online' ? { onlineSessionId: `seed_${v.voucherNo}` } : {}) });
-    }
-    summary.push({ item: `fee payments ${st.email}`, status: 'recorded' });
-  }
-}
-
 // Announcements, messages, a forum discussion and applications in every state.
 async function communication(s, u, offs, admin) {
-  const staff = Object.fromEntries(await Promise.all(['exams', 'studentaffairs', 'accounts', 'academic'].map(async (k) => [k, await User.findOne({ email: `${k}@feham.com` }).select('_id name').lean()])));
+  const staff = Object.fromEntries(await Promise.all(['exams', 'studentaffairs', 'academic'].map(async (k) => [k, await User.findOne({ email: `${k}@feham.com` }).select('_id name').lean()])));
   const superAdmin = admin ? await User.findById(admin._id).select('_id name').lean() : null;
   const ann = (key, doc) => upsert(`announcement ${key}`, Announcement, { title: doc.title, scope: doc.scope }, doc);
   if (superAdmin) {
@@ -303,12 +250,6 @@ async function communication(s, u, offs, admin) {
     { senderId: u.s1._id, senderName: u.s1.name, senderRole: 'Student', body: 'Sir, can we use Python instead of C++ for the lab task?' },
     { senderId: u.t1._id, senderName: u.t1.name, senderRole: 'Teacher', body: 'For this lab please use C++. You can use Python for the project.' },
   ]);
-  if (staff.accounts) {
-    await thread('s2-accounts', { kind: 'office', office: 'Accounts', participants: [u.s2._id], subject: 'Installment for the remaining fee', createdBy: u.s2._id }, [
-      { senderId: u.s2._id, senderName: u.s2.name, senderRole: 'Student', body: 'I have paid half of my fee. Can I pay the rest next month?' },
-      { senderId: staff.accounts._id, senderName: staff.accounts.name, senderRole: 'Admin', asOffice: 'Accounts', body: 'Yes. Please pay the balance before the due date shown on your voucher to avoid the late fine.' },
-    ]);
-  }
   await thread('s5-studentaffairs', { kind: 'office', office: 'Student Affairs', participants: [u.s5._id], subject: 'Hostel room change', createdBy: u.s5._id }, [
     { senderId: u.s5._id, senderName: u.s5.name, senderRole: 'Student', body: 'Who do I contact about changing my hostel room?' },
   ]);
@@ -330,10 +271,10 @@ async function communication(s, u, offs, admin) {
     history: [{ status: 'Submitted', office: 'Student Affairs', by: u.s1._id, byName: u.s1.name }, { status: 'Approved', office: 'Student Affairs', remarks: 'Approved. Please share notes with your teachers.', by: sa?._id, byName: sa?.name || 'Student Affairs' }] });
   await app('APP-DEMO-002', { studentId: u.s2._id, type: 'Certificate', certificateType: 'Enrollment', office: 'Student Affairs', subject: 'Enrollment certificate for a scholarship', details: 'Needed for the provincial merit scholarship.', status: 'InReview',
     history: [{ status: 'Submitted', office: 'Student Affairs', by: u.s2._id, byName: u.s2.name }, { status: 'InReview', office: 'Student Affairs', by: sa?._id, byName: sa?.name || 'Student Affairs' }] });
-  await app('APP-DEMO-003', { studentId: u.s3._id, type: 'Complaint', office: 'IT', subject: 'Wi-Fi not working in Lab 2', details: 'The Wi-Fi in Lab 2 has been down for a week.', history: [{ status: 'Submitted', office: 'IT', by: u.s3._id, byName: u.s3.name }] });
+  await app('APP-DEMO-003', { studentId: u.s3._id, type: 'Complaint', office: 'Student Affairs', subject: 'Wi-Fi not working in Lab 2', details: 'The Wi-Fi in Lab 2 has been down for a week.', history: [{ status: 'Submitted', office: 'Student Affairs', by: u.s3._id, byName: u.s3.name }] });
   await app('APP-DEMO-004', { studentId: u.s1._id, type: 'Certificate', certificateType: 'Transcript', office: 'Examination', subject: 'Transcript for internship', details: 'Please issue an official transcript.', history: [{ status: 'Submitted', office: 'Examination', by: u.s1._id, byName: u.s1.name }] });
-  await app('APP-DEMO-005', { studentId: u.s4._id, type: 'General', office: 'Accounts', subject: 'Scholarship adjustment', details: 'Please confirm my merit scholarship on the voucher.', status: 'Rejected', remarks: 'The scholarship is already applied on your voucher.', decidedBy: staff.accounts?._id, decidedAt: new Date(),
-    history: [{ status: 'Submitted', office: 'Accounts', by: u.s4._id, byName: u.s4.name }, { status: 'Rejected', office: 'Accounts', remarks: 'The scholarship is already applied on your voucher.', by: staff.accounts?._id, byName: staff.accounts?.name || 'Accounts' }] });
+  await app('APP-DEMO-005', { studentId: u.s4._id, type: 'General', office: 'Academic', subject: 'Change of elective', details: 'Please move me from the GE101 section to the GE102 elective.', status: 'Rejected', remarks: 'Elective changes closed after week 2.', decidedBy: staff.academic?._id,
+    history: [{ status: 'Submitted', office: 'Academic', by: u.s4._id, byName: u.s4.name }, { status: 'Rejected', office: 'Academic', remarks: 'Elective changes closed after week 2.', by: staff.academic?._id, byName: staff.academic?.name || 'Academic' }] });
 
   // A few unread bell items so the demo shows them.
   const note = (userId, title, body, link, type) => upsert(`notification ${title}`, Notification, { userId, title }, { userId, title, body, link, type });
@@ -343,20 +284,16 @@ async function communication(s, u, offs, admin) {
   await note(u.t1._id, 'New discussion in CS101 Programming Fundamentals', 'Pointers vs references', `/courses/${offs.pf.lms._id}?tab=forum`, 'forum');
 }
 
-// Admission, library, HR, IT and the academic calendar.
+// Admission applications and the University Calendar.
 async function offices(s, u) {
-  const settings = await getSettings();
-  if (!settings.academicCalendar?.length) {
-    await SystemSetting.updateOne({ key: 'global' }, { $set: { academicCalendar: [
-      { title: 'Fall 2026 classes begin', type: 'Semester', startDate: new Date('2026-09-01') },
-      { title: 'Midterm examinations', type: 'Exam', startDate: new Date('2026-10-26'), endDate: new Date('2026-10-31') },
-      { title: 'Course withdrawal deadline', type: 'Deadline', startDate: new Date('2026-11-20') },
-      { title: 'Winter break', type: 'Holiday', startDate: new Date('2026-12-24'), endDate: new Date('2027-01-02') },
-      { title: 'Final examinations', type: 'Exam', startDate: new Date('2027-01-04'), endDate: new Date('2027-01-15') },
-      { title: 'Spring 2027 classes begin', type: 'Semester', startDate: new Date('2027-02-01') },
-    ] } });
-    summary.push({ item: 'academic calendar', status: 'created' });
-  } else summary.push({ item: 'academic calendar', status: 'already existed' });
+  const ev = (title, type, start, end) => upsert(`calendar ${title}`, CalendarEvent, { title, startDate: new Date(start) },
+    { title, type, startDate: new Date(start), endDate: new Date(end || start), audience: 'All' });
+  await ev('Fall 2026 classes begin', 'Semester Start', '2026-09-01');
+  await ev('Midterm examinations', 'Midterm Exam', '2026-10-26', '2026-10-31');
+  await ev('Course withdrawal deadline', 'Deadline', '2026-11-20');
+  await ev('Winter break', 'Holiday', '2026-12-24', '2027-01-02');
+  await ev('Final examinations', 'Final Exam', '2027-01-04', '2027-01-15');
+  await ev('Spring 2027 classes begin', 'Semester Start', '2027-02-01');
 
   // Admission applications at each stage.
   const adm = (no, doc) => upsert(`admission ${no}`, AdmissionApplication, { applicationNo: no }, { applicationNo: no, source: 'online', ...doc });
@@ -365,74 +302,9 @@ async function offices(s, u) {
   await adm('ADM-DEMO-003', { name: 'Bilal Ahmed', email: 'bilal.applicant@feham.test', programId: s.bscs._id, sessionId: s.session._id, previousQualification: 'FA', marksPercent: 48, status: 'Rejected', remarks: 'Does not meet the 50% FSc/ICS requirement for BSCS.', source: 'office' });
   await adm('ADM-DEMO-004', { name: 'Sana Iqbal', email: 'sana.applicant@feham.test', programId: s.bscs._id, sessionId: s.session._id, previousQualification: 'FSc Pre-Engineering', marksPercent: 91 });
 
-  // Library catalogue and loans.
-  const book = (acc, doc) => upsert(`book ${acc}`, Book, { accessionNo: acc }, { accessionNo: acc, available: doc.copies, ...doc });
-  const books = {
-    clrs: await book('LIB-0001', { title: 'Introduction to Algorithms', author: 'Cormen, Leiserson, Rivest, Stein', publisher: 'MIT Press', year: 2022, category: 'Computing', shelf: 'C-12', copies: 3, isbn: '9780262046305' }),
-    cpp: await book('LIB-0002', { title: 'C++ Primer', author: 'Lippman, Lajoie, Moo', publisher: 'Addison-Wesley', year: 2012, category: 'Computing', shelf: 'C-04', copies: 2 }),
-    dm: await book('LIB-0003', { title: 'Discrete Mathematics and Its Applications', author: 'Kenneth Rosen', publisher: 'McGraw-Hill', year: 2018, category: 'Mathematics', shelf: 'M-02', copies: 2 }),
-    eng: await book('LIB-0004', { title: 'Writing Academic English', author: 'Oshima, Hogue', publisher: 'Pearson', year: 2006, category: 'Languages', shelf: 'L-01', copies: 4 }),
-    se: await book('LIB-0005', { title: 'Software Engineering', author: 'Ian Sommerville', publisher: 'Pearson', year: 2015, category: 'Computing', shelf: 'C-20', copies: 1 }),
-    ai: await book('LIB-0006', { title: 'Artificial Intelligence: A Modern Approach', author: 'Russell, Norvig', publisher: 'Pearson', year: 2020, category: 'Computing', shelf: 'C-15', copies: 2 }),
-  };
-  const libStaff = await User.findOne({ email: 'library@feham.com' }).select('_id').lean();
-  const loan = async (label, bookDoc, user, issuedDaysAgo, dueInDays, returned) => {
-    if (await BookIssue.exists({ bookId: bookDoc._id, userId: user._id })) { summary.push({ item: `loan ${label}`, status: 'already existed' }); return; }
-    const issuedAt = new Date(Date.now() - issuedDaysAgo * DAY);
-    const dueAt = new Date(Date.now() + dueInDays * DAY);
-    const doc = { bookId: bookDoc._id, userId: user._id, issuedAt, dueAt, finePerDay: settings.libraryFinePerDay || 20, issuedBy: libStaff?._id };
-    if (returned) {
-      const late = Math.max(0, Math.floor((returned.at - dueAt) / DAY));
-      Object.assign(doc, { status: 'Returned', returnedAt: returned.at, fine: late * doc.finePerDay, fineStatus: late ? returned.fineStatus : 'None' });
-    } else await Book.updateOne({ _id: bookDoc._id, available: mongoose.trusted({ $gt: 0 }) }, { $inc: { available: -1 } });
-    await BookIssue.create(doc);
-    summary.push({ item: `loan ${label}`, status: 'created' });
-  };
-  await loan('student1 CLRS (on loan)', books.clrs, u.s1, 5, 9);
-  await loan('student3 C++ Primer (overdue)', books.cpp, u.s3, 20, -6);
-  await loan('student5 Rosen (returned late, fine unpaid)', books.dm, u.s5, 30, -16, { at: new Date(Date.now() - 12 * DAY), fineStatus: 'Unpaid' });
-  await loan('student2 Writing Academic English (returned)', books.eng, u.s2, 25, -11, { at: new Date(Date.now() - 12 * DAY), fineStatus: 'None' });
-  await loan('teacher1 AIMA (on loan)', books.ai, u.t1, 3, 25);
-
-  // Keep availability consistent with the open loans (also repairs data from older seed runs).
-  for (const b of Object.values(books)) {
-    const out = await BookIssue.countDocuments({ bookId: b._id, status: 'Issued' });
-    await Book.updateOne({ _id: b._id }, { $set: { available: Math.max(0, b.copies - out) } });
-  }
-
-  // HR staff records (teachers linked to their accounts) and leave.
-  const staff = async (key, doc) => {
-    const existing = await StaffMember.findOne({ email: doc.email }).lean();
-    if (existing) { summary.push({ item: `staff ${key}`, status: 'already existed' }); return existing; }
-    const n = await StaffMember.countDocuments();
-    const user = await User.findOne({ email: doc.email }).select('_id').lean();
-    const created = await StaffMember.create({ staffId: `STF-${String(n + 1).padStart(3, '0')}`, userId: user?._id || null, ...doc });
-    summary.push({ item: `staff ${key}`, status: 'created' });
-    return created;
-  };
-  const st1 = await staff('teacher1', { name: u.t1.name, email: u.t1.email, designation: 'Assistant Professor', category: 'Teaching', departmentId: s.cs._id, employmentType: 'Permanent', joiningDate: new Date('2019-08-15'), basicPay: 180000, annualLeaveDays: 20 });
-  await staff('teacher2', { name: u.t2.name, email: u.t2.email, designation: 'Lecturer', category: 'Teaching', departmentId: s.cs._id, employmentType: 'Permanent', joiningDate: new Date('2021-02-01'), basicPay: 120000 });
-  await staff('teacher3', { name: u.t3.name, email: u.t3.email, designation: 'Lecturer', category: 'Teaching', departmentId: s.cs._id, employmentType: 'Visiting', joiningDate: new Date('2024-09-01'), basicPay: 60000 });
-  await staff('accountant', { name: 'Mr. Naveed Akhtar', email: 'naveed.akhtar@feham.test', designation: 'Accountant', category: 'Administrative', office: 'Accounts', employmentType: 'Permanent', joiningDate: new Date('2017-03-01') });
-  await staff('librarian', { name: 'Ms. Rabia Khan', email: 'rabia.khan@feham.test', designation: 'Librarian', category: 'Non-teaching', office: 'Library', employmentType: 'Permanent', joiningDate: new Date('2016-07-10') });
-  await staff('lab', { name: 'Mr. Usman Ghani', email: 'usman.ghani@feham.test', designation: 'Lab Engineer', category: 'Non-teaching', departmentId: s.cs._id, employmentType: 'Contract', joiningDate: new Date('2023-01-15'), status: 'On Leave' });
-  if (!(await StaffLeave.exists({ staffId: st1._id }))) {
-    await StaffLeave.create({ staffId: st1._id, type: 'Casual', from: new Date(Date.now() + 7 * DAY), to: new Date(Date.now() + 8 * DAY), days: 2, reason: 'Attending a conference in Lahore.', filedBy: u.t1._id });
-    await StaffLeave.create({ staffId: st1._id, type: 'Sick', from: new Date(Date.now() - 40 * DAY), to: new Date(Date.now() - 39 * DAY), days: 2, reason: 'Flu', status: 'Approved', decidedAt: new Date(Date.now() - 41 * DAY) });
-    summary.push({ item: 'staff leave teacher1', status: 'created' });
-  }
-
-  // IT tickets.
-  const itStaff = await User.findOne({ email: 'it@feham.com' }).select('_id name').lean();
-  const ticket = (no, doc) => upsert(`ticket ${no}`, SupportTicket, { ticketNo: no }, { ticketNo: no, ...doc });
-  await ticket('TCK-DEMO-001', { userId: u.s4._id, category: 'Network & Wi-Fi', priority: 'High', subject: 'Wi-Fi drops in the CS block', description: 'The connection drops every few minutes on the second floor.', status: 'InProgress', assignedTo: itStaff?._id,
-    comments: [{ by: itStaff?._id, byName: itStaff?.name || 'IT', byRole: 'Admin', body: 'We are replacing the access point on the second floor this week.' }, { by: itStaff?._id, byName: itStaff?.name || 'IT', byRole: 'Admin', body: 'AP model is EOL, ordered a replacement.', internal: true }] });
-  await ticket('TCK-DEMO-002', { userId: u.t2._id, category: 'LMS / Feham', priority: 'Normal', subject: 'Cannot upload a 25 MB lecture video', description: 'The upload fails with "file too large".', status: 'Open' });
-  await ticket('TCK-DEMO-003', { userId: u.s1._id, category: 'Account & login', priority: 'Low', subject: 'Change my university email display name', description: 'My name is misspelt on the portal.', status: 'Resolved', resolvedAt: new Date(),
-    comments: [{ by: itStaff?._id, byName: itStaff?.name || 'IT', byRole: 'Admin', body: 'Fixed. Please log out and in again.' }] });
 }
 
-// Phase 7: weekly timetable slots and online class links for the dashboards.
+// Online class links for the dashboards (the weekly timetable is the official one, made on the Timetable page).
 async function dashboards(u, offs) {
   const plan = [
     [offs.pf, u.t1, [[1, '08:30 AM'], [3, '08:30 AM']], 'Lab 2', 'https://meet.jit.si/FehamDemo-CS101-A'],
@@ -441,9 +313,6 @@ async function dashboards(u, offs) {
     [offs.eng, u.t2, [[2, '09:00 AM'], [5, '09:00 AM']], 'Hall A', ''],
   ];
   for (const [o, teacher, times, room, link] of plan) {
-    for (const [day, time] of times) {
-      await upsert(`timetable ${o.lms.title} day ${day}`, TimetableSlot, { teacherId: teacher._id, courseId: o.lms._id, day }, { teacherId: teacher._id, courseId: o.lms._id, day, time, room, title: o.lms.title });
-    }
     await CourseOffering.updateOne({ _id: o.off._id }, { $set: { onlineClassUrl: link } });
   }
 }
@@ -467,7 +336,6 @@ runSeed('seed UMS demo data', async () => {
   await coursework(dm, u.t2, [...by('cs1a'), ...by('cs1b')]);
   await coursework(eng, u.t2, [...by('cs1a'), ...by('se1a')]);
   await examinations(s, u, { pf, dm, eng }, by, admin);
-  await finance(s, u);
   await communication(s, u, { pf }, admin);
   await offices(s, u);
   await dashboards(u, { pf, pfB, dm, eng });
@@ -478,9 +346,8 @@ runSeed('seed UMS demo data', async () => {
   console.log('  Students: ums.student1..6@feham.test (student3, student5 and student6 are below the attendance threshold in one course each)');
   console.log('  Exams: Spring 2026 results published (CGPA); Fall 2026 CS101-A midterm published, sessional waiting for review (exams@feham.com),');
   console.log('         CS102 midterm marks half entered by ums.teacher2, GE101 midterm submitted; finals upcoming.');
-console.log('  Communication: announcements (university, CS department, Examination office), messages (student1 ↔ teacher1, student2 → Accounts),');
-console.log('         a CS101-A forum thread, applications in every state (studentaffairs@feham.com, it@feham.com, exams@feham.com).');
-console.log('  Offices: admission@ (4 applications), library@ (6 books, overdue loan, unpaid fine), hr@ (6 staff, teacher1 leave pending), it@ (3 tickets).');
-console.log('  Dashboards: weekly timetable for every class; CS101-A and CS102 have online class links (student portal).');
-console.log('  Fees (accounts@feham.com): student1/6 paid, student2 part paid, student3 overdue, student5 overdue + part paid, student4 due soon (scholarship).');
+console.log('  Communication: announcements (university, CS department, Examination office), messages (student1 ↔ teacher1, student2 → Student Affairs),');
+console.log('         a CS101-A forum thread, applications in every state (studentaffairs@feham.com, exams@feham.com).');
+console.log('  Offices: admission@ (4 applications). University Calendar: 6 events.');
+console.log('  Dashboards: CS101-A and CS102 have online class links (student portal).');
 });

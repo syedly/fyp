@@ -331,6 +331,7 @@ export function AdminTimetablePage() {
   const [error, setError] = useState('');
   const [picking, setPicking] = useState(null); // { offeringId, current }
   const [busy, setBusy] = useState(false);
+  const [autoResult, setAutoResult] = useState(null);
 
   const loadLookups = useCallback(() => api.fetchLookups().then((l) => {
     setLookups(l);
@@ -383,6 +384,18 @@ export function AdminTimetablePage() {
     } catch (e) { flash(e.message); } finally { setBusy(false); }
   }
 
+  /** Places every unscheduled class of the term (or the chosen section) in a clash-free slot and a room that seats it. */
+  async function autoSchedule() {
+    const scope = view.mode === 'section' && view.sectionId ? 'this section' : 'every section of this term';
+    if (!window.confirm(`Auto-schedule the unscheduled classes of ${scope}? Each class gets a free slot (no teacher, section or student clash) and the smallest free room that seats its students. They are saved as drafts for you to check and publish.`)) return;
+    setBusy(true);
+    try {
+      const r = await tt.autoSchedule({ semesterId: view.semesterId, ...(view.mode === 'section' && view.sectionId ? { sectionId: view.sectionId } : {}) });
+      setAutoResult(r);
+      load();
+    } catch (e) { flash(e.message); } finally { setBusy(false); }
+  }
+
   async function publish() {
     setBusy(true);
     try {
@@ -416,14 +429,19 @@ export function AdminTimetablePage() {
         title="Timetable"
         subtitle="Pick the program, semester and section, then place each course: a standard slot (Regular: Mon–Sat 9:00–12:00 and 12:30–3:30; Weekend: Sat–Sun 9:00–2:00 and 3:00–8:00) or a custom start time and duration. Teacher, section, student and room clashes and room capacity are checked. New classes stay drafts until you publish."
         actions={canManage && view.semesterId && (
+          <>
+          <button type="button" className="tdash-btn-ghost" onClick={autoSchedule} disabled={busy} title="Give every unscheduled class a free slot and a room that fits its students">
+            Auto-schedule
+          </button>
           <button type="button" className="tdash-btn-primary" onClick={publish} disabled={busy || (view.mode === 'section' && !view.sectionId)} title="Send the draft classes to the teachers' and students' timetables">
             {drafts ? `Publish timetable (${drafts} draft${drafts === 1 ? '' : 's'})` : 'Publish timetable'}
           </button>
+          </>
         )}
       />
       <Toast message={toast} />
       <div className="tdash-card mb-3 flex flex-wrap gap-2 items-end">
-        <label className="text-xs">Term
+        <label className="text-xs">Session
           <select className="feham-field" value={view.semesterId} onChange={(e) => setView({ ...view, semesterId: e.target.value, sectionId: '' })}>
             {(lookups.semesters || []).length === 0 && <option value="">No upcoming or active semester</option>}
             {(lookups.semesters || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
@@ -516,6 +534,31 @@ export function AdminTimetablePage() {
       {picking && (
         <Modal title={picking.current ? 'Move regular class' : 'Schedule regular class'} subtitle="Standard slots: green = teacher, section, students and a big-enough room are free. Or choose your own time and duration." onClose={() => setPicking(null)} wide>
           <SlotPicker offeringId={picking.offeringId} current={picking.current} onCancel={() => setPicking(null)} onDone={(m) => { flash(m); setPicking(null); load(); }} />
+        </Modal>
+      )}
+      {autoResult && (
+        <Modal title="Auto-schedule result" subtitle={`${autoResult.scheduled.length} class(es) placed as drafts${autoResult.alreadyScheduled ? ` · ${autoResult.alreadyScheduled} already had a slot` : ''}. Check them in the grid, then publish.`} onClose={() => setAutoResult(null)} wide>
+          {autoResult.scheduled.length > 0 && (
+            <DataTable
+              rows={autoResult.scheduled.map((r) => ({ ...r, _id: r.offeringId }))}
+              columns={[
+                { key: 'label', label: 'Course', render: (r) => <span>{r.label}<span className="block text-xs text-gray-500">{r.sections}</span></span> },
+                { key: 'teacher', label: 'Teacher' },
+                { key: 'when', label: 'When', render: (r) => `${r.day} ${r.time}` },
+                { key: 'room', label: 'Room', render: (r) => `${r.room} (${r.capacity} seats for ${r.students})` },
+              ]}
+            />
+          )}
+          {autoResult.skipped.length > 0 && (
+            <div className="mt-4">
+              <h3 className="font-semibold text-sm mb-2">Not placed ({autoResult.skipped.length})</h3>
+              <ul className="text-sm space-y-1">
+                {autoResult.skipped.map((r) => <li key={r.offeringId}><strong>{r.label}</strong> <span className="text-gray-500">{r.sections}</span>: {r.reason}</li>)}
+              </ul>
+              <p className="text-xs text-gray-500 mt-2">Assign the missing teachers under Course Offerings, then run Auto-schedule again.</p>
+            </div>
+          )}
+          {!autoResult.scheduled.length && !autoResult.skipped.length && <p className="text-sm text-gray-600">Nothing to schedule: every live class of this scope already has its weekly slot.</p>}
         </Modal>
       )}
     </AcademicShell>

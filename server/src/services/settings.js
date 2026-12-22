@@ -17,7 +17,7 @@ const DEFAULT_GRADING_SCALE = [
 const DEFAULT_PASSWORD_POLICY = { minLength: 8, requireUppercase: false, requireNumber: true, requireSymbol: false };
 const DEFAULTS = {
   attendanceThreshold: 75, passingPercent: 50, gradingScale: DEFAULT_GRADING_SCALE, passwordPolicy: DEFAULT_PASSWORD_POLICY,
-  academicCalendar: [], libraryLoanDays: 14, libraryFinePerDay: 20, libraryMaxBooks: 3, admissionsOpen: true,
+  admissionsOpen: true,
 };
 let cached = null; // last settings read, for synchronous callers (password policy)
 

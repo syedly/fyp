@@ -6,7 +6,7 @@ const { plainQuery } = require('../middleware/fieldRules');
 const { validate, query, idParam, oneOf } = require('../middleware/validate');
 const r = require('../controllers/reportController');
 
-router.use(requireAuth, plainQuery, requirePermission('admin.reports.view', 'dept.reports.view', 'finance.reports.view'));
+router.use(requireAuth, plainQuery, requirePermission('admin.reports.view', 'dept.reports.view'));
 const format = oneOf('format', ['json', 'csv', 'xlsx', 'pdf'], { optional: true, location: query });
 
 router.get('/filters', r.filters);

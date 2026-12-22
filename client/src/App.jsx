@@ -1,3 +1,4 @@
+import AdminBatchesPage from './pages/admin/AdminBatches';
 import React, { useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -10,28 +11,19 @@ import AttendancePage from './pages/AttendancePage';
 import QuizTaker from './pages/QuizTaker';
 import LiveQuizMonitor from './pages/LiveQuizMonitor';
 import QuizJoin from './pages/QuizJoin';
-import Marketplace from './pages/Marketplace';
-import MarketplaceSuccess from './pages/MarketplaceSuccess';
-import MarketplaceCancelled from './pages/MarketplaceCancelled';
-import Leaderboard from './pages/Leaderboard';
 import Gradebook from './pages/Gradebook';
 import QuizCreate from './pages/QuizCreate';
 import QuizManage from './pages/QuizManage';
 import QuizResults from './pages/QuizResults';
 import MyQuizzes from './pages/MyQuizzes';
-import CourseCatalog from './pages/CourseCatalog';
-import DemoCheckout from './pages/DemoCheckout';
-import MyPurchases from './pages/MyPurchases';
 import MyGrades from './pages/MyGrades';
 import FloatingChatbot from './components/FloatingChatbot';
 import {
   TeacherAttendanceHubPage,
   TeacherGradebookHubPage,
-  TeacherLeavePage,
   TeacherLessonsPage,
   TeacherReportsPage,
   TeacherSettingsPage,
-  TeacherTimetablePage,
 } from './pages/TeacherPortal';
 import TeacherClassesDashboard from './pages/TeacherClassesDashboard';
 import TeacherStudentsDashboard from './pages/TeacherStudentsDashboard';
@@ -40,13 +32,7 @@ import AdminAttendancePage from './pages/admin/AdminAttendance';
 import AdminReportsPage from './pages/admin/AdminReports';
 import AdminSettingsPage from './pages/admin/AdminSettings';
 import AdminAdmissionsPage from './pages/admin/AdminAdmissions';
-import AdminLibraryPage from './pages/admin/AdminLibrary';
-import AdminHRPage from './pages/admin/AdminHR';
-import AdminITPage from './pages/admin/AdminIT';
 import ApplyPage from './pages/ApplyPage';
-import LibraryPage from './pages/comm/LibraryPage';
-import MyHrPage from './pages/comm/MyHrPage';
-import SupportPage from './pages/comm/SupportPage';
 import AdminTeachersDashboard from './pages/AdminTeachersDashboard';
 import AdminAddFaculty from './pages/AdminAddFaculty';
 import {
@@ -76,6 +62,8 @@ import { AdminClassroomsPage, AdminTimetablePage } from './pages/admin/AdminTime
 import AdminMakeupPage from './pages/admin/AdminMakeup';
 import { TeacherOfficialTimetablePage, TeacherSyllabusPage, TeacherMakeupPage } from './pages/TeacherAcademics';
 import { StudentTimetablePage, StudentSyllabusPage } from './pages/StudentTimetable';
+import StudentCoursesPage from './pages/StudentCourses';
+import StudentCourseDetailPage from './pages/StudentCourseDetail';
 import { TeacherAttendancePage } from './pages/TeacherAttendance';
 import { StudentAttendancePage } from './pages/StudentAttendance';
 import StudentLeavePage from './pages/StudentLeave';
@@ -88,8 +76,6 @@ import TeacherClassReportsPage from './pages/TeacherClassReports';
 import AdminExamsPage from './pages/admin/AdminExams';
 import TeacherExamsPage from './pages/TeacherExams';
 import StudentExamsPage from './pages/StudentExams';
-import AdminFinancePage from './pages/admin/AdminFinance';
-import StudentFeesPage from './pages/StudentFees';
 import AdminAnnouncementsPage from './pages/admin/AdminAnnouncements';
 import AdminApplicationsPage from './pages/admin/AdminApplications';
 import AnnouncementsPage from './pages/comm/AnnouncementsPage';
@@ -101,7 +87,8 @@ import MessagesPage from './pages/comm/MessagesPage';
 import StudentApplicationsPage from './pages/StudentApplications';
 import ChangePassword from './pages/ChangePassword';
 import Forbidden from './pages/Forbidden';
-import { can, ADMIN_PAGE_PERMS } from './lib/permissions';
+import { can, ADMIN_PAGE_PERMS, ADMIN_HUBS, HUB_REDIRECTS } from './lib/permissions';
+import AdminHub from './components/admin/AdminHub';
 
 // Browser tab title per route: "Feham — <page>".
 const PAGE_TITLES = [
@@ -118,13 +105,7 @@ const PAGE_TITLES = [
   [/^\/quiz\/[^/]+\/results$/, 'Quiz results'],
   [/^\/quiz\/[^/]+\/live-monitor$/, 'Live monitor'],
   [/^\/quizzes$/, 'My quizzes'],
-  [/^\/marketplace\/demo-checkout\//, 'Checkout'],
-  [/^\/marketplace\/success$/, 'Purchase complete'],
-  [/^\/marketplace\/cancelled$/, 'Purchase cancelled'],
-  [/^\/marketplace$/, 'Marketplace'],
-  [/^\/purchases$/, 'My purchases'],
   [/^\/grades$/, 'Course Gradebook'],
-  [/^\/leaderboard$/, 'Leaderboard'],
   [/^\/gradebook\/[^/]+$/, 'Gradebook'],
   [/^\/teacher\/classes$/, 'My classes'],
   [/^\/teacher\/students$/, 'Students & Roster'],
@@ -132,8 +113,9 @@ const PAGE_TITLES = [
   [/^\/teacher\/lessons$/, 'Lesson plans'],
   [/^\/teacher\/gradebook$/, 'Course Gradebooks'],
   [/^\/teacher\/timetable$/, 'Timetable'],
-  [/^\/teacher\/leave$/, 'Leave'],
   [/^\/teacher\/attendance\/checkin$/, 'Live Check-in'],
+  [/^\/student\/courses$/, 'My Courses'],
+  [/^\/student\/courses\/[^/]+$/, 'Course'],
   [/^\/student\/attendance$/, 'My Attendance'],
   [/^\/student\/leave$/, 'Leave Application'],
   [/^\/student\/reports$/, 'Progress Report'],
@@ -141,23 +123,25 @@ const PAGE_TITLES = [
   [/^\/teacher\/exams$/, 'Exams & Marks'],
   [/^\/teacher\/merged-classes(\/[^/]+)?$/, 'Combined Classes'],
   [/^\/student\/exams$/, 'Exams & Results'],
-  [/^\/student\/fees$/, 'Fee Records'],
   [/^\/student\/applications$/, 'Applications'],
   [/^\/announcements$/, 'Announcements'],
   [/^\/calendar$/, 'University Calendar'],
   [/^\/messages$/, 'Messages'],
   [/^\/apply$/, 'Apply for admission'],
-  [/^\/library$/, 'Library'],
-  [/^\/support$/, 'IT support'],
-  [/^\/hr\/me$/, 'My HR record'],
   [/^\/teacher\/reports$/, 'Teaching Analytics'],
   [/^\/teacher\/settings$/, 'Settings'],
+  [/^\/admin\/structure$/, 'University Structure'],
+  [/^\/admin\/academics$/, 'Academics'],
+  [/^\/admin\/people$/, 'People'],
+  [/^\/admin\/teaching$/, 'Teaching & Exams'],
+  [/^\/admin\/communication$/, 'Communication'],
+  [/^\/admin\/system$/, 'System'],
   [/^\/admin\/teachers$/, 'Teachers'],
   [/^\/admin\/teacher-assignment$/, 'Teacher Course Assignment'],
   [/^\/admin\/merged-classes(\/[^/]+)?$/, 'Merged Classes'],
   [/^\/admin\/teachers\/add$/, 'Add Faculty'],
   [/^\/admin\/students$/, 'Students'],
-  [/^\/admin\/users$/, 'All Users'],
+  [/^\/admin\/users$/, 'Users & Roles'],
   [/^\/admin\/roles$/, 'Roles & Permissions'],
   [/^\/admin\/audit-logs$/, 'Audit Logs'],
   [/^\/change-password$/, 'Change password'],
@@ -167,22 +151,19 @@ const PAGE_TITLES = [
   [/^\/admin\/courses\/archived$/, 'Archived Courses'],
   [/^\/admin\/courses\/[^/]+$/, 'Course Details'],
   [/^\/admin\/courses$/, 'Courses'],
-  [/^\/admin\/sessions$/, 'Sessions & Semesters'],
+  [/^\/admin\/sessions$/, 'Terms'],
+  [/^\/admin\/batches$/, 'Admission Batches'],
   [/^\/admin\/sections$/, 'Class Sections'],
   [/^\/admin\/curriculum$/, 'Curriculum'],
-  [/^\/admin\/timetable$/, 'Timetable'],
+  [/^\/admin\/timetable$/, 'Timetable & Rooms'],
   [/^\/admin\/classrooms$/, 'Classrooms'],
   [/^\/admin\/makeup$/, 'Makeup Classes'],
   [/^\/admin\/offerings$/, 'Course Offerings'],
   [/^\/admin\/allocation$/, 'Course Allocation'],
   [/^\/admin\/enrollment$/, 'Course Enrollment'],
   [/^\/admin\/exams$/, 'Examinations'],
-  [/^\/admin\/fees$/, 'Fees & Finance'],
   [/^\/admin\/applications$/, 'Student Applications'],
   [/^\/admin\/admissions$/, 'Admissions'],
-  [/^\/admin\/library$/, 'Library'],
-  [/^\/admin\/hr$/, 'Human Resources'],
-  [/^\/admin\/it$/, 'IT office'],
   [/^\/admin\/attendance$/, 'Attendance'],
   [/^\/admin\/announcements$/, 'Announcements'],
   [/^\/admin\/reports$/, 'Reports'],
@@ -212,6 +193,58 @@ function ProtectedRoute({ children, roles, perms }) {
   return children;
 }
 
+// The screen shown in each hub tab (keys match lib/permissions ADMIN_HUBS).
+const HUB_SCREENS = {
+  '/admin/faculties': AdminFacultiesManagePage,
+  '/admin/departments': AdminDepartmentsPage,
+  '/admin/programs': AdminProgramsManagePage,
+  '/admin/courses': AdminCatalogCoursesPage,
+  '/admin/curriculum': AdminCurriculumPage,
+  '/admin/sessions': AdminSessionsManagePage,
+  '/admin/batches': AdminBatchesPage,
+  '/admin/sections': AdminSectionsPage,
+  '/admin/offerings': AdminOfferingsPage,
+  '/admin/teacher-assignment': AdminTeacherAssignmentPage,
+  '/admin/merged-classes': AdminMergedClassesPage,
+  '/admin/allocation': AdminAllocationPage,
+  '/admin/timetable': AdminTimetablePage,
+  '/admin/classrooms': AdminClassroomsPage,
+  '/admin/makeup': AdminMakeupPage,
+  '/admin/users': AdminUsersManagePage,
+  '/admin/roles': AdminRolesPermissionsPage,
+  '/admin/students': AdminStudentsPage,
+  '/admin/records': AdminRecordsPage,
+  '/admin/announcements': AdminAnnouncementsPage,
+  '/announcements': AnnouncementsPage,
+  '/messages': MessagesPage,
+  '/admin/teachers': AdminTeachersDashboard,
+  '/admin/admissions': AdminAdmissionsPage,
+  '/admin/attendance': AdminAttendancePage,
+  '/admin/exams': AdminExamsPage,
+  '/admin/applications': AdminApplicationsPage,
+  '/admin/reports': AdminReportsPage,
+  '/admin/audit-logs': AdminAuditLogsPage,
+  '/admin/settings': AdminSettingsPage,
+  '/admin/ai': AdminAiPage,
+  '/admin/enrollment': AdminEnrollmentPage,
+  '/calendar': CalendarPage,
+};
+function hubTabs(hub) {
+  return ADMIN_HUBS[hub].map(([key, label, perm, group]) => {
+    const Screen = HUB_SCREENS[perm];
+    return { key, label, perm, group, element: <Screen /> };
+  });
+}
+
+// Old admin URL → its hub tab, keeping any other query (e.g. /admin/users?create=Student).
+function HubRedirect({ to }) {
+  const { search } = useLocation();
+  const [path, query] = to.split('?');
+  const params = new URLSearchParams(search);
+  new URLSearchParams(query).forEach((v, k) => params.set(k, v));
+  return <Navigate to={`${path}?${params}`} replace />;
+}
+
 // Admin page guard: the permissions come from the shared page map (also used by the sidebar).
 function AdminRoute({ path, children }) {
   return <ProtectedRoute roles={['Admin']} perms={ADMIN_PAGE_PERMS[path]}>{children}</ProtectedRoute>;
@@ -233,7 +266,8 @@ function AppRoutes() {
         <Route path="/register" element={<Register />} />
         <Route path="/apply" element={<ApplyPage />} />
         <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-        <Route path="/courses/browse" element={<ProtectedRoute roles={['Student']}><CourseCatalog /></ProtectedRoute>} />
+        {/* Students see their own section's courses in My Courses; there is no separate course catalog. */}
+        <Route path="/courses/browse" element={<Navigate to="/student/courses" replace />} />
         <Route path="/courses/:id" element={<ProtectedRoute><CourseDetail /></ProtectedRoute>} />
         <Route path="/courses/:id/attendance" element={<ProtectedRoute><AttendancePage /></ProtectedRoute>} />
         <Route path="/quiz/:id/take" element={<ProtectedRoute roles={['Student']}><QuizTaker /></ProtectedRoute>} />
@@ -243,13 +277,7 @@ function AppRoutes() {
         <Route path="/quiz/:id/manage" element={<ProtectedRoute roles={['Teacher', 'Student']}><QuizManage /></ProtectedRoute>} />
         <Route path="/quiz/:id/results" element={<ProtectedRoute roles={['Teacher', 'Student']}><QuizResults /></ProtectedRoute>} />
         <Route path="/quizzes" element={<ProtectedRoute roles={['Teacher', 'Student']}><MyQuizzes /></ProtectedRoute>} />
-        <Route path="/marketplace" element={<Marketplace />} />
-        <Route path="/marketplace/success" element={<ProtectedRoute><MarketplaceSuccess /></ProtectedRoute>} />
-        <Route path="/marketplace/cancelled" element={<MarketplaceCancelled />} />
-        <Route path="/marketplace/demo-checkout/:sessionId" element={<ProtectedRoute><DemoCheckout /></ProtectedRoute>} />
-        <Route path="/purchases" element={<ProtectedRoute><MyPurchases /></ProtectedRoute>} />
         <Route path="/grades" element={<ProtectedRoute roles={['Student']}><MyGrades /></ProtectedRoute>} />
-        <Route path="/leaderboard" element={<ProtectedRoute><Leaderboard /></ProtectedRoute>} />
         <Route path="/gradebook/:courseId" element={<ProtectedRoute roles={['Teacher']}><Gradebook /></ProtectedRoute>} />
         <Route path="/teacher/classes" element={<ProtectedRoute roles={['Teacher']}><TeacherClassesDashboard /></ProtectedRoute>} />
         <Route path="/teacher/students" element={<ProtectedRoute roles={['Teacher']}><TeacherStudentsDashboard /></ProtectedRoute>} />
@@ -258,14 +286,14 @@ function AppRoutes() {
         <Route path="/teacher/lessons" element={<ProtectedRoute roles={['Teacher']}><TeacherLessonsPage /></ProtectedRoute>} />
         <Route path="/teacher/gradebook" element={<ProtectedRoute roles={['Teacher']}><TeacherGradebookHubPage /></ProtectedRoute>} />
         <Route path="/teacher/timetable" element={<ProtectedRoute roles={['Teacher']}><TeacherOfficialTimetablePage /></ProtectedRoute>} />
-        <Route path="/teacher/timetable/personal" element={<ProtectedRoute roles={['Teacher']}><TeacherTimetablePage /></ProtectedRoute>} />
         <Route path="/teacher/syllabus" element={<ProtectedRoute roles={['Teacher']}><TeacherSyllabusPage /></ProtectedRoute>} />
         <Route path="/teacher/makeup" element={<ProtectedRoute roles={['Teacher']}><TeacherMakeupPage /></ProtectedRoute>} />
-        <Route path="/teacher/leave" element={<ProtectedRoute roles={['Teacher']}><TeacherLeavePage /></ProtectedRoute>} />
         <Route path="/teacher/exams" element={<ProtectedRoute roles={['Teacher']}><TeacherExamsPage /></ProtectedRoute>} />
         <Route path="/teacher/merged-classes" element={<ProtectedRoute roles={['Teacher']}><TeacherMergedClassPage /></ProtectedRoute>} />
         <Route path="/teacher/merged-classes/:id" element={<ProtectedRoute roles={['Teacher']}><TeacherMergedClassPage /></ProtectedRoute>} />
         <Route path="/student/exams" element={<ProtectedRoute roles={['Student']}><StudentExamsPage /></ProtectedRoute>} />
+        <Route path="/student/courses" element={<ProtectedRoute roles={['Student']}><StudentCoursesPage /></ProtectedRoute>} />
+        <Route path="/student/courses/:offeringId" element={<ProtectedRoute roles={['Student']}><StudentCourseDetailPage /></ProtectedRoute>} />
         <Route path="/student/timetable" element={<ProtectedRoute roles={['Student']}><StudentTimetablePage /></ProtectedRoute>} />
         <Route path="/student/syllabus" element={<ProtectedRoute roles={['Student']}><StudentSyllabusPage /></ProtectedRoute>} />
         <Route path="/student/attendance" element={<ProtectedRoute roles={['Student']}><StudentAttendancePage /></ProtectedRoute>} />
@@ -274,54 +302,26 @@ function AppRoutes() {
         <Route path="/teacher/ai" element={<ProtectedRoute roles={['Teacher']}><TeacherAiPage /></ProtectedRoute>} />
         <Route path="/teacher/class-reports" element={<ProtectedRoute roles={['Teacher']}><TeacherClassReportsPage /></ProtectedRoute>} />
         <Route path="/student/records" element={<ProtectedRoute roles={['Student']}><StudentRecordsPage /></ProtectedRoute>} />
-        <Route path="/student/fees" element={<ProtectedRoute roles={['Student']}><StudentFeesPage /></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
         <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
         <Route path="/messages" element={<ProtectedRoute><MessagesPage /></ProtectedRoute>} />
-        <Route path="/library" element={<ProtectedRoute roles={['Student', 'Teacher']}><LibraryPage /></ProtectedRoute>} />
-        <Route path="/support" element={<ProtectedRoute><SupportPage /></ProtectedRoute>} />
-        <Route path="/hr/me" element={<ProtectedRoute roles={['Teacher', 'Admin']}><MyHrPage /></ProtectedRoute>} />
         <Route path="/teacher/reports" element={<ProtectedRoute roles={['Teacher']}><TeacherReportsPage /></ProtectedRoute>} />
         <Route path="/teacher/settings" element={<ProtectedRoute roles={['Teacher']}><TeacherSettingsPage /></ProtectedRoute>} />
         <Route path="/change-password" element={<ProtectedRoute><ChangePassword /></ProtectedRoute>} />
-        <Route path="/admin/faculties" element={<AdminRoute path="/admin/faculties"><AdminFacultiesManagePage /></AdminRoute>} />
-        <Route path="/admin/departments" element={<AdminRoute path="/admin/departments"><AdminDepartmentsPage /></AdminRoute>} />
-        <Route path="/admin/programs" element={<AdminRoute path="/admin/programs"><AdminProgramsManagePage /></AdminRoute>} />
-        <Route path="/admin/curriculum" element={<AdminRoute path="/admin/curriculum"><AdminCurriculumPage /></AdminRoute>} />
-        <Route path="/admin/timetable" element={<AdminRoute path="/admin/timetable"><AdminTimetablePage /></AdminRoute>} />
-        <Route path="/admin/classrooms" element={<AdminRoute path="/admin/classrooms"><AdminClassroomsPage /></AdminRoute>} />
-        <Route path="/admin/makeup" element={<AdminRoute path="/admin/makeup"><AdminMakeupPage /></AdminRoute>} />
-        <Route path="/admin/courses" element={<AdminRoute path="/admin/courses"><AdminCatalogCoursesPage /></AdminRoute>} />
+        {/* Hubs: one page per job, related screens as tabs (lib/permissions ADMIN_HUBS). Old URLs open the matching tab. */}
+        <Route path="/admin/structure" element={<AdminRoute path="/admin/structure"><AdminHub title="University Structure" subtitle="Faculties, departments, degree programs, the course catalog and each program's semester-wise curriculum." tabs={hubTabs('/admin/structure')} /></AdminRoute>} />
+        <Route path="/admin/academics" element={<AdminRoute path="/admin/academics"><AdminHub title="Academics" subtitle="Run a term step by step: sessions and sections, course offerings with teachers and student enrollment, then the timetable, rooms and the university calendar." tabs={hubTabs('/admin/academics')} /></AdminRoute>} />
+        <Route path="/admin/people" element={<AdminRoute path="/admin/people"><AdminHub title="People" subtitle="Every account and staff role, the teachers, the students with their records, and admission applications." tabs={hubTabs('/admin/people')} /></AdminRoute>} />
+        <Route path="/admin/teaching" element={<AdminRoute path="/admin/teaching"><AdminHub title="Teaching & Exams" subtitle="Student and teacher attendance, exam schedules, marks, grading and results." tabs={hubTabs('/admin/teaching')} /></AdminRoute>} />
+        <Route path="/admin/communication" element={<AdminRoute path="/admin/communication"><AdminHub title="Communication" subtitle="Publish announcements, read the notice board, answer messages and student applications." tabs={hubTabs('/admin/communication')} /></AdminRoute>} />
+        <Route path="/admin/system" element={<AdminRoute path="/admin/system"><AdminHub title="System" subtitle="Reports and analytics, the audit trail, system settings and the AI assistant." tabs={hubTabs('/admin/system')} /></AdminRoute>} />
+        {Object.entries(HUB_REDIRECTS).map(([from, to]) => <Route key={from} path={from} element={<HubRedirect to={to} />} />)}
+
         <Route path="/admin/courses/archived" element={<AdminRoute path="/admin/courses"><AdminArchivedCoursesPage /></AdminRoute>} />
         <Route path="/admin/courses/:id" element={<AdminRoute path="/admin/courses"><AdminCatalogCourseDetailPage /></AdminRoute>} />
-        <Route path="/admin/sessions" element={<AdminRoute path="/admin/sessions"><AdminSessionsManagePage /></AdminRoute>} />
-        <Route path="/admin/sections" element={<AdminRoute path="/admin/sections"><AdminSectionsPage /></AdminRoute>} />
-        <Route path="/admin/offerings" element={<AdminRoute path="/admin/offerings"><AdminOfferingsPage /></AdminRoute>} />
-        <Route path="/admin/allocation" element={<AdminRoute path="/admin/allocation"><AdminAllocationPage /></AdminRoute>} />
-        <Route path="/admin/teacher-assignment" element={<AdminRoute path="/admin/teacher-assignment"><AdminTeacherAssignmentPage /></AdminRoute>} />
-        <Route path="/admin/merged-classes" element={<AdminRoute path="/admin/merged-classes"><AdminMergedClassesPage /></AdminRoute>} />
         <Route path="/admin/merged-classes/:id" element={<AdminRoute path="/admin/merged-classes"><AdminMergedClassDetailPage /></AdminRoute>} />
-        <Route path="/admin/enrollment" element={<AdminRoute path="/admin/enrollment"><AdminEnrollmentPage /></AdminRoute>} />
-        <Route path="/admin/users" element={<AdminRoute path="/admin/users"><AdminUsersManagePage /></AdminRoute>} />
-        <Route path="/admin/roles" element={<AdminRoute path="/admin/roles"><AdminRolesPermissionsPage /></AdminRoute>} />
-        <Route path="/admin/audit-logs" element={<AdminRoute path="/admin/audit-logs"><AdminAuditLogsPage /></AdminRoute>} />
-        <Route path="/admin/teachers" element={<AdminRoute path="/admin/teachers"><AdminTeachersDashboard /></AdminRoute>} />
         <Route path="/admin/teachers/add" element={<AdminRoute path="/admin/teachers/add"><AdminAddFaculty /></AdminRoute>} />
-        <Route path="/admin/students" element={<AdminRoute path="/admin/students"><AdminStudentsPage /></AdminRoute>} />
-        <Route path="/admin/exams" element={<AdminRoute path="/admin/exams"><AdminExamsPage /></AdminRoute>} />
-        <Route path="/admin/fees" element={<AdminRoute path="/admin/fees"><AdminFinancePage /></AdminRoute>} />
-        <Route path="/admin/applications" element={<AdminRoute path="/admin/applications"><AdminApplicationsPage /></AdminRoute>} />
-        <Route path="/admin/admissions" element={<AdminRoute path="/admin/admissions"><AdminAdmissionsPage /></AdminRoute>} />
-        <Route path="/admin/library" element={<AdminRoute path="/admin/library"><AdminLibraryPage /></AdminRoute>} />
-        <Route path="/admin/hr" element={<AdminRoute path="/admin/hr"><AdminHRPage /></AdminRoute>} />
-        <Route path="/admin/it" element={<AdminRoute path="/admin/it"><AdminITPage /></AdminRoute>} />
-        <Route path="/admin/attendance" element={<AdminRoute path="/admin/attendance"><AdminAttendancePage /></AdminRoute>} />
-        <Route path="/admin/announcements" element={<AdminRoute path="/admin/announcements"><AdminAnnouncementsPage /></AdminRoute>} />
-        <Route path="/admin/reports" element={<AdminRoute path="/admin/reports"><AdminReportsPage /></AdminRoute>} />
-        <Route path="/admin/settings" element={<AdminRoute path="/admin/settings"><AdminSettingsPage /></AdminRoute>} />
-        <Route path="/admin/ai" element={<AdminRoute path="/admin/ai"><AdminAiPage /></AdminRoute>} />
-        <Route path="/admin/records" element={<AdminRoute path="/admin/records"><AdminRecordsPage /></AdminRoute>} />
       </Routes>
       {user && !publicPage && <FloatingChatbot />}
     </>

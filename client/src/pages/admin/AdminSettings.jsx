@@ -1,18 +1,16 @@
 /**
- * System Settings: university information, attendance threshold, password policy, library rules,
- * admissions switch and the academic calendar. The grading scale is edited by the Examination office.
+ * System Settings: university information, attendance rules, password policy, teaching workload and the admissions
+ * switch. The grading scale is edited by the Examination office; calendar events live on the University Calendar.
  */
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Save, Trash2 } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { AcademicShell, Field, FormGrid, PageHead, Toast, useFlash } from '../../components/admin/AcademicUI';
 import { ErrorState, LoadingState } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ums from '../../lib/umsStore';
 
-const EVENT_TYPES = ['Semester', 'Exam', 'Holiday', 'Event', 'Deadline'];
-const ymd = (d) => (d ? new Date(d).toISOString().slice(0, 10) : '');
 
 function Section({ title, subtitle, children }) {
   return (
@@ -31,10 +29,9 @@ export default function AdminSettingsPage() {
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const { toast, flash } = useFlash();
-  useEffect(() => { ums.settings().then((d) => setS({ ...d.settings, academicCalendar: (d.settings.academicCalendar || []).map((e) => ({ ...e, startDate: ymd(e.startDate), endDate: ymd(e.endDate) })) })).catch((e) => setErr(friendlyError(e))); }, []);
+  useEffect(() => { ums.settings().then((d) => setS(d.settings)).catch((e) => setErr(friendlyError(e))); }, []);
   const set = (k) => (e) => setS((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
   const setPolicy = (k) => (e) => setS((x) => ({ ...x, passwordPolicy: { ...x.passwordPolicy, [k]: e.target.type === 'checkbox' ? e.target.checked : Number(e.target.value) } }));
-  const setEvent = (i, k) => (e) => setS((x) => ({ ...x, academicCalendar: x.academicCalendar.map((ev, j) => (j === i ? { ...ev, [k]: e.target.value } : ev)) }));
 
   async function save(e) {
     e.preventDefault();
@@ -43,12 +40,11 @@ export default function AdminSettingsPage() {
       const body = {
         universityName: s.universityName, universityShortName: s.universityShortName, address: s.address, contactEmail: s.contactEmail || undefined, contactPhone: s.contactPhone,
         attendanceThreshold: Number(s.attendanceThreshold), attendanceLateWeight: Number(s.attendanceLateWeight ?? 100), attendanceLeavePolicy: s.attendanceLeavePolicy || 'Excused', passwordPolicy: s.passwordPolicy,
-        libraryLoanDays: Number(s.libraryLoanDays), libraryFinePerDay: Number(s.libraryFinePerDay), libraryMaxBooks: Number(s.libraryMaxBooks), admissionsOpen: !!s.admissionsOpen,
+        admissionsOpen: !!s.admissionsOpen,
         maxTeachingCreditHours: Number(s.maxTeachingCreditHours ?? 12), allowWorkloadOverride: s.allowWorkloadOverride !== false, mergedWorkloadPolicy: s.mergedWorkloadPolicy || 'once',
-        academicCalendar: s.academicCalendar.filter((ev) => ev.title && ev.startDate).map((ev) => ({ title: ev.title, type: ev.type, startDate: ev.startDate, ...(ev.endDate ? { endDate: ev.endDate } : {}) })),
       };
       const r = await ums.saveSettings(body);
-      setS({ ...r.settings, academicCalendar: (r.settings.academicCalendar || []).map((ev) => ({ ...ev, startDate: ymd(ev.startDate), endDate: ymd(ev.endDate) })) });
+      setS(r.settings);
       flash('Settings saved');
     } catch (e2) { setErr(friendlyError(e2)); } finally { setSaving(false); }
   }
@@ -81,7 +77,7 @@ export default function AdminSettingsPage() {
                     <option value="Absent">Counted as absent</option>
                   </select>
                 </Field>
-                <div className="text-sm self-end pb-2">Grading: {s.gradingScale?.length} grades, pass at {s.passingPercent}% · <Link className="text-teal-700 underline" to="/admin/exams?tab=grading">Edit grading scale</Link></div>
+                <div className="text-sm self-end pb-2">Grading: {s.gradingScale?.length} grades, pass at {s.passingPercent}% · <Link className="text-teal-700 underline" to="/admin/teaching?tab=exams">Edit grading scale</Link></div>
               </FormGrid>
             </Section>
             <Section title="Password policy" subtitle="Applies to every new or changed password. A letter is always required.">
@@ -104,27 +100,9 @@ export default function AdminSettingsPage() {
                 </Field>
               </FormGrid>
             </Section>
-            <Section title="Library and admissions">
-              <FormGrid>
-                <Field label="Loan period (days)"><input type="number" min="1" max="180" className="feham-field" value={s.libraryLoanDays} onChange={set('libraryLoanDays')} /></Field>
-                <Field label="Late fine per day (Rs)"><input type="number" min="0" className="feham-field" value={s.libraryFinePerDay} onChange={set('libraryFinePerDay')} /></Field>
-                <Field label="Books per member"><input type="number" min="1" max="50" className="feham-field" value={s.libraryMaxBooks} onChange={set('libraryMaxBooks')} /></Field>
-                <label className="flex items-center gap-2 text-sm self-end pb-2"><input type="checkbox" checked={!!s.admissionsOpen} onChange={set('admissionsOpen')} /> Online admission form is open</label>
-              </FormGrid>
-            </Section>
-            <Section title="Academic calendar" subtitle="Shown to every student and teacher.">
-              <div className="space-y-2">
-                {s.academicCalendar.map((ev, i) => (
-                  <div key={i} className="flex flex-wrap gap-2 items-center">
-                    <input className="feham-field flex-1 min-w-[12rem]" placeholder="Title" maxLength={200} value={ev.title} onChange={setEvent(i, 'title')} />
-                    <select className="feham-field w-32" value={ev.type} onChange={setEvent(i, 'type')} aria-label="Type">{EVENT_TYPES.map((t) => <option key={t}>{t}</option>)}</select>
-                    <input type="date" className="feham-field w-40" value={ev.startDate} onChange={setEvent(i, 'startDate')} aria-label="Start date" />
-                    <input type="date" className="feham-field w-40" value={ev.endDate || ''} min={ev.startDate} onChange={setEvent(i, 'endDate')} aria-label="End date" />
-                    <button type="button" className="tdash-icon-btn" aria-label="Remove event" onClick={() => setS((x) => ({ ...x, academicCalendar: x.academicCalendar.filter((_, j) => j !== i) }))}><Trash2 className="w-4 h-4" /></button>
-                  </div>
-                ))}
-                <button type="button" className="tdash-btn-ghost" onClick={() => setS((x) => ({ ...x, academicCalendar: [...x.academicCalendar, { title: '', type: 'Event', startDate: '', endDate: '' }] }))}><Plus className="w-4 h-4" /> Add event</button>
-              </div>
+            <Section title="Admissions and calendar">
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!s.admissionsOpen} onChange={set('admissionsOpen')} /> Online admission form is open</label>
+              <p className="text-sm text-gray-600 mt-3">Semester dates, exams, holidays and deadlines are managed on the <Link className="text-teal-700 underline" to="/calendar">University Calendar</Link>.</p>
             </Section>
           </fieldset>
           {editable && <div className="flex justify-end"><button type="submit" className="tdash-btn-primary" disabled={saving}><Save className="w-4 h-4" /> {saving ? 'Saving…' : 'Save settings'}</button></div>}

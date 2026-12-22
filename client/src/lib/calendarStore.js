@@ -31,7 +31,7 @@ export function fmtTime(e) {
 
 /** Colour family per event type (dots, chips and the legend use the same one). */
 export const TYPE_TONE = {
-  'Midterm Exam': 'exam', 'Final Exam': 'exam', Exam: 'exam',
+  'Midterm Exam': 'exam', 'Final Exam': 'exam', 'Improvement Exam': 'exam', 'Makeup Exam': 'exam', Exam: 'exam',
   'Semester Start': 'semester', 'Semester End': 'semester', Semester: 'semester',
   Holiday: 'holiday',
   Announcement: 'announce',

@@ -410,3 +410,15 @@ Notes: since 4 Dec 2026 the client sends the last 10 messages as `history` (the 
 - **AI engine and deactivated users:** the server rejects a deactivated account at once, but the AI engine (unchanged) accepts its access token until it expires (at most 15 minutes) for the chatbot.
 - **Leaked password (top of file):** the old Atlas password is still in git history; changing it in Atlas is the owner's step and is not verified here.
 - **No unit tests for the server or client:** the server is covered by the end-to-end `npm run verify` suite instead.
+
+## Terms, roll numbers, exam schedules and improvement exams (22 Dec 2026) — done
+
+- Fall/Spring terms named `F27` / `S28`, generated as Upcoming and activated by the Super Admin; term-calendar settings.
+- Admission batches and permanent roll numbers `PROGRAM-F27-n` (race-safe, ledger, never reused, audited correction).
+- Exam schedules (term, type, Regular/Weekend, scope university → class), role-filtered for students, teachers and staff, shown in the calendar without duplicates.
+- Improvement exams: request → approval → result, original kept, best/latest policy, full history in the transcript.
+- `npm run verify` rewritten for these features: 22 checks pass. `verify-legacy.js` is the retired old suite.
+- Not done: a separate "Registered" improvement status (Approved means registered), per-department exam-staff scoping, and re-running the legacy suite.
+
+### Admin look (all admin hubs)
+Pill tab bar with step chips, per-hub summary cards (`/api/admin/hub-stats`), heading + table in one card, uppercase table heads, status dots, and a "…" row-action menu. Server check added to `npm run verify` (23 checks pass). Not yet checked by eye on the admin screens (no admin login available to the assistant).

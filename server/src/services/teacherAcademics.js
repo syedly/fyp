@@ -458,9 +458,12 @@ async function recordPrimary(offering, teacherId, actor, workloadOverride) {
 async function assignTeacher({
   offeringId, teacherId, role = 'Primary', override = false, reason = '', actor, teachingType, scheduleNote,
 }) {
-  const instructorRole = role === 'Assistant' ? 'Assistant' : 'Primary';
+  let instructorRole = role === 'Assistant' ? 'Assistant' : 'Primary';
   const offering = await CourseOffering.findById(offeringId);
   if (!offering) throw new AssignmentError(404, 'NOT_FOUND', 'Offering not found');
+  // The first teacher of a course is its teacher: an assistant needs a primary teacher to assist.
+  const promoted = instructorRole === 'Assistant' && !offering.teacherId && !(await CourseAllocation.exists({ offeringId: offering._id, status: 'Active', ...PRIMARY }));
+  if (promoted) instructorRole = 'Primary';
   if (!LIVE.includes(offering.status)) {
     throw new AssignmentError(400, 'OFFERING_CLOSED', `This offering is ${offering.status}; teachers can only be assigned to planned or active offerings`);
   }
@@ -500,19 +503,26 @@ async function assignTeacher({
 
   if (instructorRole === 'Primary') {
     const previousTeacher = offering.teacherId;
-    offering.teacherId = teacherId;
-    offering.teachingType = allocation.teachingType;
-    offering.scheduleNote = allocation.scheduleNote;
-    offering.lmsCourseId = await ensureLmsCourse(offering, catalog, teacherId);
-    if (offering.status === 'Planned') offering.status = 'Active';
-    await offering.save();
+    try {
+      offering.teacherId = teacherId;
+      offering.teachingType = allocation.teachingType;
+      offering.scheduleNote = allocation.scheduleNote;
+      offering.lmsCourseId = await ensureLmsCourse(offering, catalog, teacherId);
+      if (offering.status === 'Planned') offering.status = 'Active';
+      await offering.save();
+    } catch (err) {
+      // The offering and its allocation must never disagree: undo the allocation (and bring the previous primary back).
+      await CourseAllocation.deleteOne({ _id: allocation._id });
+      await CourseAllocation.updateMany({ offeringId: offering._id, status: 'Replaced', ...PRIMARY, teacherId: previousTeacher || null }, { status: 'Active' });
+      throw err;
+    }
     if (previousTeacher && String(previousTeacher) !== String(teacherId) && offering.lmsCourseId) {
       await User.findByIdAndUpdate(previousTeacher, { $pull: { teachingCourses: offering.lmsCourseId } });
     }
     // Students of the section (enrolled before a teacher existed) join the teacher's LMS course too.
     await autoEnroll.syncOffering(offering.toObject(), actor?._id || null);
   }
-  return { allocation, offering, catalog, teacher, workload: { before: load.creditHours, after: load.creditHours + credit, limit } };
+  return { allocation, offering, catalog, teacher, promoted, workload: { before: load.creditHours, after: load.creditHours + credit, limit } };
 }
 
 /** Cancels an assignment. If it was the offering's primary teacher, the latest other primary takes over. */
@@ -533,8 +543,38 @@ async function cancelAssignment(allocationId, actorId) {
   return item;
 }
 
+/**
+ * Repair: every active primary allocation must be the teacher on its offering (that is what students, the timetable and
+ * the teacher's dashboard read). Fixes offerings left without their teacher, e.g. by an interrupted save. Idempotent.
+ */
+async function reconcileAssignments() {
+  // A course with only assistants has no teacher: the first assistant becomes its primary teacher.
+  const assistants = await CourseAllocation.find({ status: 'Active', instructorRole: 'Assistant' }).sort({ createdAt: 1 }).lean();
+  for (const a of assistants) {
+    const offering = await CourseOffering.findById(a.offeringId).select('teacherId status').lean();
+    if (!offering || !LIVE.includes(offering.status) || offering.teacherId) continue;
+    if (await CourseAllocation.exists({ offeringId: a.offeringId, status: 'Active', ...PRIMARY })) continue;
+    await CourseAllocation.updateOne({ _id: a._id }, { instructorRole: 'Primary' });
+  }
+  const allocations = await CourseAllocation.find({ status: 'Active', ...PRIMARY }).sort({ createdAt: 1 }).lean();
+  const latest = new Map(allocations.map((a) => [String(a.offeringId), a]));
+  let fixed = 0;
+  for (const a of latest.values()) {
+    const offering = await CourseOffering.findById(a.offeringId);
+    if (!offering || !LIVE.includes(offering.status) || String(offering.teacherId || '') === String(a.teacherId)) continue;
+    const catalog = await CatalogCourse.findById(offering.catalogCourseId);
+    offering.teacherId = a.teacherId;
+    offering.lmsCourseId = await ensureLmsCourse(offering, catalog, a.teacherId);
+    if (offering.status === 'Planned') offering.status = 'Active';
+    await offering.save();
+    await autoEnroll.syncOffering(offering.toObject(), null);
+    fixed += 1;
+  }
+  return fixed;
+}
+
 module.exports = {
   AssignmentError, cleanSpecialties, specialtyCatalog, DEFAULT_SPECIALTIES, courseTerms, matchSpecialties,
   normalizeAssociations, teacherPairs, fitsCourse, limitFor, workloadFor, eligibleTeachers,
-  ensureLmsCourse, handOverLmsCourse, checkAssignable, recordPrimary, assignTeacher, cancelAssignment, LIVE,
+  ensureLmsCourse, handOverLmsCourse, checkAssignable, recordPrimary, assignTeacher, cancelAssignment, reconcileAssignments, LIVE,
 };

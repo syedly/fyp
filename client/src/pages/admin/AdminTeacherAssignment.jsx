@@ -186,7 +186,7 @@ export default function AdminTeacherAssignmentPage() {
         semesterId: sel.semesterId, sectionId, catalogCourseId: courseId, teacherId: picked.teacher._id, instructorRole: role,
         ...(override.on ? { overrideWorkload: true, overrideReason: override.reason } : {}),
       });
-      flash(`${res.item.teacher.name} assigned to ${res.item.course.code} · section ${res.item.section} (${res.item.role})`);
+      flash(`${res.item.teacher.name} assigned to ${res.item.course.code} · section ${res.item.section} (${res.item.role})${res.item.promoted ? ' — made the course teacher, because it had none' : ''}`);
       setPicked(null);
       loadCourses();
       loadTeachers(1);
@@ -226,35 +226,37 @@ export default function AdminTeacherAssignmentPage() {
 
       <section className="tdash-card tasg-filters" aria-label="Select program semester">
         <label>
-          <span>1 · Academic year</span>
+          <span>1 · Session</span>
           <select className="feham-field" value={sel.sessionId} onChange={(e) => choose('sessionId', e.target.value)}>
-            <option value="">Select year</option>
+            <option value="">Select session</option>
             {(opts?.sessions || []).map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
           </select>
         </label>
+        {/* Older years with several terms still pick one here; a Fall/Spring session has exactly one. */}
+        {terms.length > 1 && (
+          <label>
+            <span>Term</span>
+            <select className="feham-field" value={sel.semesterId} onChange={(e) => choose('semesterId', e.target.value)}>
+              {terms.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+            </select>
+          </label>
+        )}
         <label>
-          <span>2 · Term</span>
-          <select className="feham-field" value={sel.semesterId} onChange={(e) => choose('semesterId', e.target.value)} disabled={!sel.sessionId}>
-            <option value="">{sel.sessionId ? 'Select term' : 'Choose a year first'}</option>
-            {terms.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
-          </select>
-        </label>
-        <label>
-          <span>3 · Faculty</span>
+          <span>2 · Faculty</span>
           <select className="feham-field" value={sel.facultyId} onChange={(e) => choose('facultyId', e.target.value)} disabled={!sel.semesterId}>
             <option value="">Select faculty</option>
             {(opts?.faculties || []).map((f) => <option key={f._id} value={f._id}>{f.name}</option>)}
           </select>
         </label>
         <label>
-          <span>4 · Degree program</span>
+          <span>3 · Degree program</span>
           <select className="feham-field" value={sel.programId} onChange={(e) => choose('programId', e.target.value)} disabled={!sel.facultyId}>
             <option value="">{sel.facultyId ? 'Select program' : 'Choose a faculty first'}</option>
             {programs.map((p) => <option key={p._id} value={p._id}>{p.code} · {p.name} ({deptName.get(String(p.departmentId)) || '—'})</option>)}
           </select>
         </label>
         <label>
-          <span>5 · Semester</span>
+          <span>4 · Semester</span>
           <select className="feham-field" value={sel.semesterNumber} onChange={(e) => choose('semesterNumber', e.target.value)} disabled={!sel.programId}>
             <option value="">Select semester</option>
             {Array.from({ length: program?.totalSemesters || 8 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{ordinal(n)} Semester</option>)}
@@ -410,8 +412,7 @@ export default function AdminTeacherAssignmentPage() {
       {picked && course && section && (
         <Modal title="Confirm assignment" subtitle="Check the details before saving." onClose={() => !saving && setPicked(null)} wide>
           <dl className="tasg-summary">
-            <div><dt>Academic year</dt><dd>{opts.sessions.find((s) => String(s._id) === String(sel.sessionId))?.name}</dd></div>
-            <div><dt>Term</dt><dd>{data.term.name}</dd></div>
+            <div><dt>Session</dt><dd>{data.term.name}</dd></div>
             <div><dt>Faculty</dt><dd>{course.faculty?.name}</dd></div>
             <div><dt>Department</dt><dd>{course.department?.name}</dd></div>
             <div><dt>Program</dt><dd>{data.program.name}</dd></div>

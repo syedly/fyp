@@ -14,7 +14,7 @@ const User = require('../models/User');
 const Course = require('../models/Course');
 const CourseEnrollment = require('../models/CourseEnrollment');
 const CourseOffering = require('../models/CourseOffering');
-const { SUB_ADMIN_OFFICES, hasPermission, isSuperAdmin } = require('../constants/permissions');
+const { SUB_ADMIN_OFFICES, LEGACY_OFFICES, hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { notify, officeStaff } = require('../services/notify');
 const { userRoom } = require('../sockets');
 
@@ -25,7 +25,7 @@ const LIVE_OFFERING = ['Planned', 'Active'];
 
 const isStaff = (u) => u.role === 'Admin' && (isSuperAdmin(u) || hasPermission(u, 'messaging.use'));
 const answersOffice = (u, office) => u.role === 'Admin' && (isSuperAdmin(u) || (u.adminType === 'SubAdmin' && u.subAdminOffice === office && hasPermission(u, 'messaging.department.inbox')));
-const myOffices = (u) => (isSuperAdmin(u) ? SUB_ADMIN_OFFICES : answersOffice(u, u.subAdminOffice) ? [u.subAdminOffice] : []);
+const myOffices = (u) => (isSuperAdmin(u) ? [...SUB_ADMIN_OFFICES, ...LEGACY_OFFICES] : answersOffice(u, u.subAdminOffice) ? [u.subAdminOffice] : []);
 
 /** Teachers of a student's classes. */
 async function teachersOfStudent(studentId) {

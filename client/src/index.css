@@ -6175,3 +6175,116 @@ p.mrg-notes > svg { flex: none; margin-top: .15rem; }
   .mrg-cards { grid-template-columns: 1fr; }
   .mrg-side .afac-modal-foot > button { flex: 1; }
 }
+
+/* ───── Admin hubs: one page per job, related screens as tabs ───── */
+.hub-tabs {
+  display: flex;
+  gap: 0.25rem;
+  border-bottom: 1px solid rgba(30, 47, 77, 0.12);
+  margin: 0 0 1rem;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  -webkit-overflow-scrolling: touch;
+}
+.hub-tab {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  padding: 0.6rem 0.9rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #5a6b7d;
+  cursor: pointer;
+}
+.hub-tab:hover { color: #1e2f4d; }
+.hub-tab.is-active { color: #0d8f84; border-bottom-color: #0d8f84; }
+.hub-tab:focus-visible { outline: 2px solid #0d8f84; outline-offset: -2px; border-radius: 6px 6px 0 0; }
+.acad-embedded .tdash-page-head { margin-top: 0; }
+.acad-embedded .tdash-page-head .tdash-page-title { font-size: 1.05rem; }
+
+/* ───── University Structure: details of a faculty / department / program ───── */
+.struct-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+}
+.struct-facts > div { background: #f6f8fb; border-radius: 10px; padding: 0.5rem 0.7rem; }
+.struct-facts dt { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: #6b7a8c; }
+.struct-facts dd { font-weight: 700; color: #1e2f4d; margin: 0.1rem 0 0; }
+.struct-block { margin-top: 1rem; }
+.struct-block h3 { font-size: 0.9rem; font-weight: 800; color: #1e2f4d; margin-bottom: 0.5rem; }
+.struct-list { display: grid; gap: 0.35rem; }
+.struct-list li { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: baseline; font-size: 0.85rem; border-bottom: 1px solid #eef1f5; padding-bottom: 0.35rem; }
+.struct-list li span { color: #6b7a8c; }
+.struct-list li em { font-style: normal; color: #0d8f84; font-size: 0.78rem; margin-left: auto; }
+.struct-chips { display: flex; flex-wrap: wrap; gap: 0.35rem; max-height: 14rem; overflow-y: auto; }
+.struct-chips li { font-size: 0.75rem; background: #eef6f5; color: #1e2f4d; border-radius: 999px; padding: 0.2rem 0.6rem; }
+.struct-sems { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.75rem; }
+.struct-sem { border: 1px solid #e6eaf0; border-radius: 12px; padding: 0.6rem 0.75rem; }
+.struct-sem h4 { display: flex; justify-content: space-between; font-size: 0.82rem; font-weight: 800; color: #1e2f4d; margin-bottom: 0.35rem; }
+.struct-sem h4 span { color: #0d8f84; }
+.struct-sem li { font-size: 0.78rem; display: flex; gap: 0.35rem; padding: 0.15rem 0; }
+.struct-sem li span { margin-left: auto; color: #6b7a8c; }
+
+/* Student form: courses the chosen program semester enrolls the student in */
+.stu-plan { background: #f6f8fb; border-radius: 10px; padding: 0.6rem 0.75rem; }
+.stu-plan-list { display: grid; gap: 0.15rem; margin-top: 0.35rem; max-height: 11rem; overflow-y: auto; }
+.stu-plan-list li { display: flex; gap: 0.4rem; font-size: 0.78rem; }
+.stu-plan-list li span { margin-left: auto; color: #6b7a8c; white-space: nowrap; }
+
+.hub-tab-item { display: contents; }
+.hub-tab-group {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-left: 0.5rem;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #0d8f84;
+  background: #eef6f5;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.hub-tab-item:first-child .hub-tab-group { margin-left: 0; }
+
+/* ───── Student: My Courses ───── */
+.stu-courses-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem; margin-bottom: 1rem; }
+.stu-courses-stats .tdash-card { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.8rem 1rem; }
+.stu-courses-stats span { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7a8c; }
+.stu-courses-stats strong { font-size: 1.35rem; color: #1e2f4d; }
+.stu-courses-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 0.9rem; }
+.stu-course { display: flex; flex-direction: column; gap: 0.45rem; border-top: 4px solid #0d8f84; transition: box-shadow 0.2s; }
+.stu-course.is-target { box-shadow: 0 0 0 3px rgba(13, 143, 132, 0.35); }
+.stu-course-top { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.stu-course-code { font-size: 0.72rem; font-weight: 800; color: #0d8f84; background: #eef6f5; border-radius: 999px; padding: 0.15rem 0.6rem; }
+.stu-course-title { font-size: 1rem; font-weight: 800; color: #1e2f4d; line-height: 1.3; }
+.stu-course-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; margin-top: auto; padding-top: 0.4rem; }
+.stu-course-wait { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; font-weight: 600; color: #8a6d1f; background: #fff6e0; border-radius: 8px; padding: 0.35rem 0.6rem; }
+@media (max-width: 640px) { .stu-courses-stats { grid-template-columns: 1fr; } }
+
+/* ───── Student: one course ───── */
+.stu-cd-section h3 { font-size: 0.9rem; font-weight: 800; color: #1e2f4d; margin: 1rem 0 0.4rem; }
+.stu-cd-section h3:first-child { margin-top: 0; }
+.stu-cd-list { display: grid; gap: 0.45rem; }
+.stu-cd-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; font-size: 0.85rem; border-bottom: 1px solid #eef1f5; padding-bottom: 0.45rem; }
+.stu-cd-list li strong { min-width: 7rem; color: #1e2f4d; }
+.stu-cd-list li span { display: inline-flex; align-items: center; gap: 0.3rem; color: #4a5a6c; }
+.stu-cd-list li em { font-style: normal; margin-left: auto; font-size: 0.75rem; font-weight: 700; color: #0d8f84; }
+.stu-cd-chapter ul { display: grid; gap: 0.3rem; }
+.stu-cd-chapter li { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.83rem; padding: 0.35rem 0.5rem; border-radius: 8px; background: #f6f8fb; }
+.stu-cd-chapter li em { font-style: normal; font-size: 0.72rem; font-weight: 700; color: #6b7a8c; white-space: nowrap; }
+.stu-cd-chapter li.is-done { background: #e9f7f1; }
+.stu-cd-chapter li.is-done em { color: #0d8f84; }
+.stu-cd-chapter li.is-progress { background: #fff6e0; }
+.stu-cd-chapter li.is-progress em { color: #8a6d1f; }
+.stu-cd-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); gap: 0.6rem; }
+.stu-cd-links a { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; padding: 1rem; font-weight: 700; color: #1e2f4d; text-align: center; }
+.stu-cd-links a:hover { color: #0d8f84; box-shadow: 0 0 0 2px rgba(13, 143, 132, 0.3); }
+.stu-course-link { color: inherit; text-decoration: none; }
+.stu-course-link:hover .stu-course-title { color: #0d8f84; }

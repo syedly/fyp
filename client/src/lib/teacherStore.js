@@ -37,43 +37,6 @@ export async function fetchTimetable() {
   return (data.slots || []).map(normalizeSlot);
 }
 
-export async function createTimetableSlot(payload) {
-  const data = await apiJSON('/teacher/timetable', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  notifyTeacherStore();
-  return normalizeSlot(data.slot);
-}
-
-export async function deleteTimetableSlot(id) {
-  await apiJSON(`/teacher/timetable/${id}`, { method: 'DELETE' });
-  notifyTeacherStore();
-}
-
-export async function fetchLeaves() {
-  const data = await apiJSON('/teacher/leaves');
-  return (data.leaves || []).map(normalizeLeave);
-}
-
-export async function createLeave(payload) {
-  const data = await apiJSON('/teacher/leaves', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-  notifyTeacherStore();
-  return normalizeLeave(data.leave);
-}
-
-export async function updateLeaveStatus(id, status) {
-  const data = await apiJSON(`/teacher/leaves/${id}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status }),
-  });
-  notifyTeacherStore();
-  return normalizeLeave(data.leave);
-}
-
 function normalizeSlot(s) {
   if (!s) return s;
   return {
@@ -84,20 +47,5 @@ function normalizeSlot(s) {
     time: s.time,
     room: s.room,
     day: s.day,
-  };
-}
-
-function normalizeLeave(l) {
-  if (!l) return l;
-  return {
-    id: l._id || l.id,
-    _id: l._id || l.id,
-    studentName: l.studentName,
-    courseTitle: l.courseTitle,
-    reason: l.reason,
-    from: l.from,
-    to: l.to,
-    status: l.status,
-    createdAt: l.createdAt,
   };
 }

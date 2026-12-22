@@ -182,7 +182,7 @@ function StudentFile({ lookups, id, setId, canManage, flash }) {
           <div className="feham-card p-4 flex flex-wrap gap-4 justify-between">
             <div>
               <h3 className="text-lg font-semibold text-[#1e2f4d]">{s.name}</h3>
-              <p className="text-sm text-gray-500">{s.registrationNo || 'No registration no.'} · {s.email}</p>
+              <p className="text-sm text-gray-500">{s.registrationNo || 'No roll no.'} · {s.email}</p>
               <p className="text-sm mt-1">{s.program || 'No program'} · {s.section || 'no section'} · semester {s.semester || '—'} of {s.totalSemesters || '—'}</p>
               <p className="text-sm mt-1">Standing: <strong>{s.standing}</strong>{s.graduatedAt ? ` on ${fmtDate(s.graduatedAt)}` : ''}</p>
             </div>

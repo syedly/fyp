@@ -41,6 +41,15 @@ export const listSessions = (p) => apiJSON(`${base}/sessions${qs(p)}`);
 export const createSession = (body) => apiJSON(`${base}/sessions`, { method: 'POST', body: JSON.stringify(body) });
 export const updateSession = (id, body) => apiJSON(`${base}/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 export const deleteSession = (id) => apiJSON(`${base}/sessions/${id}`, { method: 'DELETE' });
+export const generateTerms = (count = 1) => apiJSON(`${base}/sessions/generate`, { method: 'POST', body: JSON.stringify({ count }) });
+export const sessionAction = (id, action, extra = {}) => apiJSON(`${base}/sessions/${id}/status`, { method: 'POST', body: JSON.stringify({ action, ...extra }) });
+export const getSystemSettings = () => apiJSON('/settings');
+export const saveSystemSettings = (patch) => apiJSON('/settings', { method: 'PATCH', body: JSON.stringify(patch) });
+export const listBatches = (p) => apiJSON(`${base}/batches${qs(p)}`);
+export const batchStudents = (id) => apiJSON(`${base}/batches/${id}/students`);
+export const correctRollNumber = (id, rollNumber, reason) => apiJSON(`${base}/students/${id}/roll-number`, { method: 'POST', body: JSON.stringify({ rollNumber, reason }) });
+export const sessionRolloverPreview = (id) => apiJSON(`${base}/sessions/${id}/rollover`);
+export const rolloverSession = (id) => apiJSON(`${base}/sessions/${id}/rollover`, { method: 'POST' });
 
 export const listSemesters = (p) => apiJSON(`${base}/semesters${qs(p)}`);
 export const createSemester = (body) => apiJSON(`${base}/semesters`, { method: 'POST', body: JSON.stringify(body) });
@@ -72,6 +81,7 @@ export const createEnrollment = (body) => apiJSON(`${base}/enrollments`, { metho
 export const dropEnrollment = (id) => apiJSON(`${base}/enrollments/${id}/drop`, { method: 'PATCH', body: '{}' });
 
 export const listUsers = (p) => apiJSON(`${base}/users${qs(p)}`);
+export const suggestEmail = (params) => apiJSON(`${base}/users/suggest-email${qs(params)}`);
 export const createUser = (body) => apiJSON(`${base}/users`, { method: 'POST', body: JSON.stringify(body) });
 export const updateUser = (id, body) => apiJSON(`${base}/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 // Leave password empty to have the server generate a one-time password (returned as temporaryPassword).

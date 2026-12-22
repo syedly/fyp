@@ -66,7 +66,7 @@ function sendLeavePdf(res, app, university) {
 
   // Student and leave details.
   const rows = [
-    ['Student name', letter.name], ['Registration No.', letter.registrationNo || '—'], ['Program', letter.program || '—'], ['Department', letter.department || '—'],
+    ['Student name', letter.name], ['Roll No.', letter.registrationNo || '—'], ['Program', letter.program || '—'], ['Department', letter.department || '—'],
     ['Semester', letter.semester || '—'], ['Section', letter.section || '—'], ['Leave type', app.leaveType || '—'], ['Reason', app.leaveReason || '—'],
     ['From', shortDate(app.fromDate)], ['To', shortDate(app.toDate)], ['Total days', String(leaveDays(app.fromDate, app.toDate))],
   ];

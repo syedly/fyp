@@ -22,6 +22,8 @@ const {
   deleteAgenda,
 } = require('../controllers/adminController');
 
+const { getHubStats } = require('../controllers/hubStatsController');
+
 const router = express.Router();
 
 router.use(requireAuth, requireRole('Admin'), plainQuery);
@@ -38,6 +40,8 @@ const facultyRules = [
   ...['firstName', 'middleName', 'lastName', 'officialEmail', 'personalEmail', 'mobile', 'cnic'].map((f) => str(`personal.${f}`, 200)),
   ...['faculty', 'department', 'designation', 'empType', 'office'].map((f) => str(`professional.${f}`, 200)),
   body('personal.officialEmail').optional({ values: 'falsy' }).isEmail().withMessage('must be a valid email'),
+  body('salary').optional({ values: 'null' }).isObject().withMessage('must be an object'),
+  oneOf('salary.basis', ['Monthly', 'PerLecture'], { optional: true }), num('salary.amount', 0, 10000000),
   str('photo', 900000), // data URL from the form; the 1 MB JSON limit applies anyway
   str('facultyId', 40), str('employeeId', 40),
   body(['departmentId', 'programId']).optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id'),
@@ -70,6 +74,7 @@ const agendaRules = [
 // University-wide dashboard numbers (Phase 7 adds office-specific widgets for Sub Admins).
 router.get('/stats', requirePermission('admin.reports.view', 'dept.dashboard.view'), getAdminStats);
 router.get('/dashboard-extras', requireActiveAdmin, getDashboardExtras);
+router.get('/hub-stats', requireActiveAdmin, getHubStats);
 
 // Faculty member profiles (teachers): Academic office (teachers.*) and HR (staff.*).
 router.get('/faculty', requirePermission('admin.teachers.view', 'hr.staff.view'), listFaculty);

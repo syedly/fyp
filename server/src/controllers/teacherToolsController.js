@@ -1,10 +1,36 @@
-const TimetableSlot = require('../models/TimetableSlot');
-const LeaveRequest = require('../models/LeaveRequest');
+const mongoose = require('mongoose');
+const ClassSchedule = require('../models/ClassSchedule');
+const CourseOffering = require('../models/CourseOffering');
+const MergedClass = require('../models/MergedClass');
 const Course = require('../models/Course');
 const Quiz = require('../models/Quiz');
 const QuizSubmission = require('../models/QuizSubmission');
 const FacultyMember = require('../models/FacultyMember');
 const { syncAssignedCourses } = require('../services/facultyCourseSync');
+const { clock } = require('../constants/timetable');
+
+const t = mongoose.trusted;
+
+/**
+ * The teacher's weekly classes from the official timetable (ClassSchedule), in the slot shape the teacher screens use:
+ * { _id, day, time, title, room, courseId }. A merged class meets once, on its host offering's slot.
+ */
+async function officialSlots(teacherId) {
+  const own = await CourseOffering.find({ teacherId, status: t({ $in: ['Planned', 'Active'] }) }).distinct('_id');
+  const merges = await MergedClass.find({ status: 'Active', $or: t([{ teacherIds: teacherId }, { courseOfferingIds: { $in: own } }]) })
+    .select('hostOfferingId lmsCourseId').lean();
+  const combinedCourse = new Map(merges.map((m) => [String(m.hostOfferingId), m.lmsCourseId]));
+  const ids = [...new Set([...own, ...merges.map((m) => m.hostOfferingId)].map(String))];
+  const rows = await ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() })
+    .populate({ path: 'offeringId', select: 'catalogCourseId lmsCourseId', populate: { path: 'catalogCourseId', select: 'code title' } })
+    .populate('roomId', 'roomNumber').sort({ day: 1, startMin: 1 }).lean();
+  return rows.filter((r) => r.offeringId).map((r) => ({
+    _id: r._id, day: r.day, startMin: r.startMin, time: `${clock(r.startMin)}–${clock(r.endMin)}`,
+    title: [r.offeringId.catalogCourseId?.code, r.offeringId.catalogCourseId?.title].filter(Boolean).join(' '),
+    room: r.roomId?.roomNumber || '', offeringId: r.offeringId._id,
+    courseId: combinedCourse.get(String(r.offeringId._id)) || r.offeringId.lmsCourseId || null,
+  }));
+}
 
 async function submissionCounts(quizIds) {
   if (!quizIds.length) return new Map();
@@ -61,9 +87,8 @@ async function getDashboardExtras(req, res, next) {
   try {
     const teacherId = req.user.sub;
     const today = new Date().getDay();
-    const [slots, leaves, courses, quizzes] = await Promise.all([
-      TimetableSlot.find({ teacherId }).sort({ day: 1, time: 1 }).lean(),
-      LeaveRequest.find({ teacherId }).sort({ createdAt: -1 }).limit(50).lean(),
+    const [slots, courses, quizzes] = await Promise.all([
+      officialSlots(teacherId),
       Course.find({ teacherId }).select('title enrolledStudents lectures').lean(),
       Quiz.find({ creatorId: teacherId })
         .select('title isLive questions createdAt courseId')
@@ -81,7 +106,6 @@ async function getDashboardExtras(req, res, next) {
     }));
 
     const todaySlots = slots.filter((s) => s.day === today);
-    const pendingLeaves = leaves.filter((l) => l.status === 'pending').length;
     const students = courses.reduce((n, c) => n + (c.enrolledStudents?.length || 0), 0);
     const submissions = quizzesWithCounts.reduce((n, q) => n + (q.submissionCount || 0), 0);
 
@@ -99,8 +123,6 @@ async function getDashboardExtras(req, res, next) {
     res.json({
       timetable: slots,
       todaySchedule: todaySlots,
-      leaves,
-      pendingLeaves,
       markedDays,
       stats: {
         courses: courses.length,
@@ -119,94 +141,7 @@ async function getDashboardExtras(req, res, next) {
 
 async function listTimetable(req, res, next) {
   try {
-    const slots = await TimetableSlot.find({ teacherId: req.user.sub }).sort({ day: 1, time: 1 }).lean();
-    res.json({ slots });
-  } catch (err) {
-    next(err);
-  }
-}
-
-async function createTimetableSlot(req, res, next) {
-  try {
-    const { courseId, title, time, room, day } = req.body;
-    let resolvedTitle = title;
-    let resolvedCourseId = courseId || null;
-    if (courseId) {
-      const course = await Course.findOne({ _id: courseId, teacherId: req.user.sub }).select('title');
-      if (!course) return res.status(404).json({ error: 'Course not found' });
-      resolvedTitle = course.title;
-      resolvedCourseId = course._id;
-    }
-    if (!resolvedTitle || !time || day === undefined || day === null) {
-      return res.status(400).json({ error: 'title/time/day are required' });
-    }
-    const slot = await TimetableSlot.create({
-      teacherId: req.user.sub,
-      courseId: resolvedCourseId,
-      title: resolvedTitle,
-      time: String(time).trim(),
-      room: (room || 'Classroom').trim(),
-      day: Number(day),
-    });
-    res.status(201).json({ slot });
-  } catch (err) {
-    next(err);
-  }
-}
-
-async function deleteTimetableSlot(req, res, next) {
-  try {
-    const slot = await TimetableSlot.findOneAndDelete({ _id: req.params.id, teacherId: req.user.sub });
-    if (!slot) return res.status(404).json({ error: 'Slot not found' });
-    res.json({ success: true });
-  } catch (err) {
-    next(err);
-  }
-}
-
-async function listLeaves(req, res, next) {
-  try {
-    const leaves = await LeaveRequest.find({ teacherId: req.user.sub }).sort({ createdAt: -1 }).lean();
-    res.json({ leaves });
-  } catch (err) {
-    next(err);
-  }
-}
-
-async function createLeave(req, res, next) {
-  try {
-    const { studentName, courseTitle, reason, from, to } = req.body;
-    if (!studentName || !reason || !from || !to) {
-      return res.status(400).json({ error: 'studentName, reason, from, and to are required' });
-    }
-    const leave = await LeaveRequest.create({
-      teacherId: req.user.sub,
-      studentName: String(studentName).trim(),
-      courseTitle: (courseTitle || 'General').trim(),
-      reason: String(reason).trim(),
-      from,
-      to,
-      status: 'pending',
-    });
-    res.status(201).json({ leave });
-  } catch (err) {
-    next(err);
-  }
-}
-
-async function updateLeaveStatus(req, res, next) {
-  try {
-    const { status } = req.body;
-    if (!['approved', 'rejected', 'pending'].includes(status)) {
-      return res.status(400).json({ error: 'status must be pending, approved, or rejected' });
-    }
-    const leave = await LeaveRequest.findOneAndUpdate(
-      { _id: req.params.id, teacherId: req.user.sub },
-      { status },
-      { returnDocument: 'after' },
-    );
-    if (!leave) return res.status(404).json({ error: 'Leave request not found' });
-    res.json({ leave });
+    res.json({ slots: await officialSlots(req.user.sub) });
   } catch (err) {
     next(err);
   }
@@ -216,9 +151,4 @@ module.exports = {
   getTeacherProfile,
   getDashboardExtras,
   listTimetable,
-  createTimetableSlot,
-  deleteTimetableSlot,
-  listLeaves,
-  createLeave,
-  updateLeaveStatus,
 };

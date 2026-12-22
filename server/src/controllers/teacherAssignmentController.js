@@ -195,7 +195,7 @@ async function assign(req, res, next) {
     notify(req.app.get('io'), [teacherId], {
       type: 'allocation',
       title: `New course assignment: ${course.code} ${course.title}`,
-      body: `${instructorRole === 'Assistant' ? 'Assistant' : 'Primary'} teacher · section ${section.name} · ${course.creditHours} credit hours`,
+      body: `${result.allocation.instructorRole === 'Assistant' ? 'Assistant' : 'Primary'} teacher · section ${section.name} · ${course.creditHours} credit hours`,
       link: '/teacher/dashboard',
     });
     res.status(201).json({
@@ -208,6 +208,7 @@ async function assign(req, res, next) {
         course: { code: course.code, title: course.title, credits: credits(course) },
         teacher: { _id: result.teacher._id, name: result.teacher.name },
         override: !!result.allocation.workloadOverride,
+        promoted: !!result.promoted,
       },
       workload: result.workload,
     });

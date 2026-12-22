@@ -1,4 +1,5 @@
 /** A transcript (from /api/exams/.../transcript): semesters with courses, GPA, CGPA. */
+import { Fragment } from 'react';
 import { EmptyState } from '../ui';
 import { fmtNum } from '../../lib/examStore';
 
@@ -18,10 +19,17 @@ export default function TranscriptView({ transcript }) {
             <thead className="bg-gray-50"><tr className="text-left"><th className="p-2">Code</th><th className="p-2">Course</th><th className="p-2 text-right">Cr</th><th className="p-2 text-right">%</th><th className="p-2 text-center">Grade</th><th className="p-2 text-right">GP</th></tr></thead>
             <tbody>
               {s.courses.map((c) => (
-                <tr key={c.offeringId} className="border-t">
-                  <td className="p-2">{c.code}</td><td className="p-2">{c.title}</td><td className="p-2 text-right">{c.creditHours}</td>
+                <Fragment key={c.offeringId}>
+                <tr className="border-t">
+                  <td className="p-2">{c.code}</td><td className="p-2">{c.title}{c.attempts && <span className="ml-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">{c.countedAttempt > 0 ? 'Improved' : 'Improvement tried'}</span>}</td><td className="p-2 text-right">{c.creditHours}</td>
                   <td className="p-2 text-right">{fmtNum(c.percentage, 1)}</td><td className={`p-2 text-center font-semibold ${c.passed ? '' : 'text-red-600'}`}>{c.grade}</td><td className="p-2 text-right">{fmtNum(c.gradePoints)}</td>
                 </tr>
+                {c.attempts && (
+                  <tr className="bg-gray-50 text-xs text-gray-600"><td className="p-2" /><td className="p-2" colSpan={5}>
+                    Attempts: {c.attempts.map((a) => `${a.kind === 'Original' ? 'Original' : `Improvement ${a.attempt}`} ${a.grade} (${fmtNum(a.percentage, 1)}%)${a.attempt === c.countedAttempt ? ' ✓ counted' : ''}`).join(' · ')}
+                  </td></tr>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>

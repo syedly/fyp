@@ -49,7 +49,7 @@ export const withdrawApplication = (id) => apiJSON(`/applications/${id}/withdraw
 export const officeApplications = (p) => apiJSON(`/applications/office${qs(p)}`);
 export const decideApplication = (id, b) => apiJSON(`/applications/${id}`, json('PATCH', b));
 
-export const OFFICES = ['Admission', 'Examination', 'Student Affairs', 'Coordination', 'Accounts', 'HR', 'Academic', 'Library', 'IT'];
+export const OFFICES = ['Admission', 'Examination', 'Student Affairs', 'Coordination', 'Academic'];
 export const APP_STATUS_STYLE = {
   Submitted: 'bg-sky-100 text-sky-800',
   InReview: 'bg-amber-100 text-amber-800',

@@ -1,17 +1,18 @@
 /**
  * University calendar: one feed for every dashboard calendar.
- * Sources: CalendarEvent (made by authorised admins), semester dates (start / end, midterm and final exam weeks,
- * holidays, exam preparation days) and the System Settings calendar list. Only CalendarEvent rows are edited here;
- * semester dates are edited on the Semesters page and the settings list on System Settings.
+ * Sources: CalendarEvent (made by authorised admins) and semester dates (start / end, midterm and final exam weeks,
+ * holidays, exam preparation days). Only CalendarEvent rows are edited here; semester dates are edited on the
+ * Semesters page. The old System Settings event list was moved here once (services/calendarImport).
  */
 const mongoose = require('mongoose');
 const CalendarEvent = require('../models/CalendarEvent');
 const Semester = require('../models/Semester');
 const User = require('../models/User');
-const { getSettings } = require('../services/settings');
 const { notify } = require('../services/notify');
 const { calendarChanged } = require('../services/calendarBus');
 const { hasPermission } = require('../constants/permissions');
+const ExamSchedule = require('../models/ExamSchedule');
+const examSvc = require('../services/examSchedules');
 
 const t = mongoose.trusted;
 const DAY = 24 * 60 * 60 * 1000;
@@ -36,7 +37,7 @@ function view(e, canEdit) {
 }
 
 /** Semester dates as read-only events. */
-function semesterEvents(s) {
+function semesterEvents(s, scheduled = { Midterm: false, Final: false }) {
   const out = [];
   const add = (key, title, type, start, end = start, description = '') => out.push({
     _id: `sem-${s._id}-${key}`, source: 'semester', title, description, type, start: isoDay(start), end: isoDay(end || start),
@@ -44,8 +45,8 @@ function semesterEvents(s) {
   });
   add('start', `${s.name} begins`, 'Semester Start', s.startDate, s.startDate, `Classes start (week 1 of ${s.totalWeeks || 14}).`);
   add('end', `${s.name} ends`, 'Semester End', s.endDate, s.endDate, 'Last day of the semester.');
-  if (s.midtermExamStart) add('mid', `Midterm examinations · ${s.name}`, 'Midterm Exam', s.midtermExamStart, s.midtermExamEnd, 'Midterm exam week. Check your exam schedule for papers and rooms.');
-  if (s.finalExamStart) add('final', `Final examinations · ${s.name}`, 'Final Exam', s.finalExamStart, s.finalExamEnd, 'Final exam week. Check your exam schedule for papers and rooms.');
+  if (s.midtermExamStart && !scheduled.Midterm) add('mid', `Midterm examinations · ${s.name}`, 'Midterm Exam', s.midtermExamStart, s.midtermExamEnd, 'Midterm exam week. Check your exam schedule for papers and rooms.');
+  if (s.finalExamStart && !scheduled.Final) add('final', `Final examinations · ${s.name}`, 'Final Exam', s.finalExamStart, s.finalExamEnd, 'Final exam week. Check your exam schedule for papers and rooms.');
   (s.holidays || []).forEach((h, i) => add(`hol${i}`, h.name || 'Holiday', 'Holiday', h.date, h.date, 'University holiday: no classes.'));
   (s.prepDays || []).forEach((h, i) => add(`prep${i}`, h.name || 'Exam preparation', 'Holiday', h.date, h.date, 'Exam preparation day: no regular classes.'));
   return out;
@@ -62,17 +63,24 @@ async function listEvents(req, res, next) {
     const role = req.authUser?.role || req.user.role;
     const canEdit = hasPermission(req.authUser, 'admin.calendar.manage');
 
-    const [events, semesters, settings] = await Promise.all([
+    const [events, semesters] = await Promise.all([
       CalendarEvent.find({ startDate: t({ $lte: to }), endDate: t({ $gte: from }), audience: t({ $in: audiencesFor(role) }) }).sort({ startDate: 1 }).lean(),
       Semester.find({ startDate: t({ $lte: new Date(to.getTime() + 200 * DAY) }), endDate: t({ $gte: new Date(from.getTime() - 200 * DAY) }), status: t({ $ne: 'Archived' }) }).lean(),
-      getSettings(),
     ]);
+    // Exam periods come from the exam schedules, filtered to what applies to this person. Where a term has a published
+    // Midterm/Final schedule the Semester's own exam-week dates are not shown again (no duplicates).
+    const sessionIds = [...new Set(semesters.map((s) => String(s.sessionId)).filter(Boolean))];
+    const [midSet, finSet] = await Promise.all([examSvc.hasPublished(sessionIds, 'Midterm'), examSvc.hasPublished(sessionIds, 'Final')]);
+    const schedules = await examSvc.visibleFor(req.authUser, {});
+    const examEvents = schedules
+      .filter((x) => x.status === 'Published' && x.startDate <= new Date(to.getTime() + DAY - 1) && x.endDate >= from)
+      .map((x) => ({
+        _id: `exam-${x._id}`, source: 'exam', title: x.title, type: `${x.type} Exam`, start: isoDay(x.startDate), end: isoDay(x.endDate),
+        description: [x.description, x.instructions].filter(Boolean).join(' · '), startTime: '', endTime: '', location: '',
+        audience: x.shift === 'All' ? 'All' : x.shift, editable: false,
+      }));
     const inRange = (e) => e.start <= isoDay(to) && e.end >= isoDay(from);
-    const fromSettings = (settings?.academicCalendar || []).map((e, i) => ({
-      _id: `set-${i}`, source: 'settings', title: e.title, description: '', type: e.type || 'Event',
-      start: isoDay(e.startDate), end: isoDay(e.endDate || e.startDate), startTime: '', endTime: '', location: '', audience: 'All', editable: false,
-    }));
-    const items = [...events.map((e) => view(e, canEdit)), ...semesters.flatMap(semesterEvents), ...fromSettings]
+    const items = [...events.map((e) => view(e, canEdit)), ...semesters.flatMap((s) => semesterEvents(s, { Midterm: midSet.has(String(s.sessionId)), Final: finSet.has(String(s.sessionId)) })), ...examEvents]
       .filter(inRange)
       .sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
     res.json({ from: isoDay(from), to: isoDay(to), items, canEdit, types: CalendarEvent.EVENT_TYPES, audiences: CalendarEvent.AUDIENCES });

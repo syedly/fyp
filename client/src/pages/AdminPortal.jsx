@@ -3,30 +3,15 @@ import { Link } from 'react-router-dom';
 import { Plus } from 'lucide-react';
 import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
-import AdminDashLayout from '../components/AdminDashLayout';
-import { EmptyState, ErrorState, LoadingState } from '../components/ui';
-
-function PageHead({ title, subtitle, actions }) {
-  return (
-    <div className="tdash-page-head">
-      <div>
-        <h1 className="tdash-page-title">{title}</h1>
-        {subtitle && <p className="tdash-lead">{subtitle}</p>}
-      </div>
-      {actions && <div className="tdash-page-actions">{actions}</div>}
-    </div>
-  );
-}
-
-function Shell({ children }) {
-  return <AdminDashLayout>{children}</AdminDashLayout>;
-}
+import { AcademicShell, DataTable, PageHead, StatusPill, Toolbar } from '../components/admin/AcademicUI';
+import { EmptyState, ErrorState } from '../components/ui';
 
 export function AdminStudentsPage() {
   const { can } = useAuth();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
 
   useEffect(() => {
     apiJSON('/admin/students')
@@ -35,40 +20,35 @@ export function AdminStudentsPage() {
       .finally(() => setLoading(false));
   }, []);
 
+  const q = search.trim().toLowerCase();
+  const shown = q
+    ? rows.filter((s) => [s.name, s.email, s.rollNumber, s.programId?.name, s.programId?.code].some((v) => String(v || '').toLowerCase().includes(q)))
+    : rows;
+
   return (
-    <Shell>
+    <AcademicShell>
       <PageHead
         title="Students"
-        subtitle="Learner accounts across Feham."
+        subtitle="Every student with the roll number, degree program and semester they are in."
         actions={can('admin.users.create') ? <Link to="/admin/users?create=Student" className="tdash-btn-primary"><Plus className="w-4 h-4" /> Add Student</Link> : null}
       />
       {error && <ErrorState message={error} />}
-      {loading ? <LoadingState text="Loading students…" /> : rows.length === 0 ? (
-        <EmptyState title="No students yet">Student accounts appear here after registration.</EmptyState>
-      ) : (
-        <div className="tdash-card overflow-x-auto p-0">
-          <table className="w-full text-sm">
-            <thead className="bg-gray-50 text-left text-gray-600">
-              <tr>
-                <th className="px-4 py-3 font-semibold">Name</th>
-                <th className="px-4 py-3 font-semibold">Email</th>
-                <th className="px-4 py-3 font-semibold">Enrolled</th>
-                <th className="px-4 py-3 font-semibold">Streak</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((s) => (
-                <tr key={s._id} className="border-t border-gray-100">
-                  <td className="px-4 py-3 font-medium">{s.name}</td>
-                  <td className="px-4 py-3 text-gray-600">{s.email}</td>
-                  <td className="px-4 py-3">{s.enrolledCourses?.length || 0}</td>
-                  <td className="px-4 py-3">{s.streak || 0}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {!loading && rows.length > 0 && (
+        <Toolbar search={search} setSearch={setSearch} searchPlaceholder="Search name, roll number, email, program…" />
       )}
-    </Shell>
+      <DataTable
+        loading={loading}
+        rows={shown}
+        empty={<EmptyState title={rows.length ? 'No student matches' : 'No students yet'}>{rows.length ? 'Try a different search.' : 'Student accounts appear here after the admin creates them.'}</EmptyState>}
+        columns={[
+          { key: 'roll', label: 'Roll no.', render: (s) => <strong>{s.rollNumber || '—'}</strong> },
+          { key: 'name', label: 'Student', render: (s) => (<div><strong>{s.name}</strong><span className="tdash-muted text-xs block">{s.email}</span></div>) },
+          { key: 'program', label: 'Program', render: (s) => s.programId?.code || s.programId?.name || <span className="tdash-muted">—</span> },
+          { key: 'sem', label: 'Semester', render: (s) => (s.currentSemester ? `Semester ${s.currentSemester}` : '—') },
+          { key: 'courses', label: 'Courses', render: (s) => s.enrolledCourses?.length || 0 },
+          { key: 'status', label: 'Status', render: (s) => <StatusPill status={s.status || 'Active'} /> },
+        ]}
+      />
+    </AcademicShell>
   );
 }

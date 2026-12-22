@@ -91,7 +91,7 @@ export function TeacherOfficialTimetablePage() {
       <Head
         title="Timetable"
         lead="Your official classes, set by the timetable office. Makeup classes are marked MAKEUP CLASS. Need extra classes? Apply for a makeup class."
-        actions={<><Link to="/teacher/makeup" className="tdash-btn-primary">Makeup class requests</Link><Link to="/teacher/timetable/personal" className="tdash-btn-ghost">Personal slots</Link></>}
+        actions={<Link to="/teacher/makeup" className="tdash-btn-primary">Makeup class requests</Link>}
       />
       <ErrorState message={err} onRetry={load} />
       {!data ? !err && <LoadingState /> : (

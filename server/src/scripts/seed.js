@@ -7,7 +7,6 @@ const User = require('../models/User');
 const Course = require('../models/Course');
 const Lecture = require('../models/Lecture');
 const Quiz = require('../models/Quiz');
-const Product = require('../models/Product');
 
 const uniqueAccessCode = () => newAccessCode(Quiz);
 
@@ -131,31 +130,6 @@ async function seed() {
     questions: QUESTIONS,
     isLive: false,
   });
-
-  const productDefs = [
-    {
-      title: 'Computer Science Illustrated (Textbook)', type: 'textbook', priceCents: 2999,
-      description: 'A beginner-friendly textbook covering every topic in the intro course.',
-      downloadFile: 'cs-illustrated-sample.pdf', // in server/storage/products/ (not publicly served)
-    },
-    {
-      title: 'Binary & Algorithms Study Guide', type: 'digital-guide', priceCents: 999,
-      description: 'A downloadable guide with worked examples and practice problems.',
-      downloadFile: 'binary-algorithms-guide-sample.pdf',
-    },
-    {
-      title: 'Full Access: Introduction to Computer Science', type: 'course-access', priceCents: 4999,
-      description: 'Enrol in the Introduction to Computer Science course.', courseAccessGranted: course._id,
-    },
-  ];
-  for (const def of productDefs) {
-    const product = await upsert(`Product "${def.title}" (${def.type})`, Product, { title: def.title }, { ...def, currency: 'usd' });
-    // Products seeded before files existed: attach the sample file once, only if none is set (never overwrites).
-    if (def.downloadFile) {
-      const res = await Product.updateOne({ _id: product._id, downloadFile: null }, { $set: { downloadFile: def.downloadFile } });
-      if (res.modifiedCount === 1) summary[summary.length - 1].status += ' (sample file attached)';
-    }
-  }
 
   console.table(summary);
   console.log(`Quiz access code: ${quiz.accessCode}`);

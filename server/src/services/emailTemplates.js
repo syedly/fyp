@@ -150,12 +150,12 @@ function approved({ university, contactEmail, app, program, section, registratio
       status: badge('Approved', 'success'),
       body: p(`Dear ${esc(app.name)},`)
         + p(`Congratulations! Your admission to <strong>${esc(program)}</strong> has been <strong style="color:#166534;">approved</strong>. Your student account is ready, and you have been enrolled in your class courses.`)
-        + details([['Registration no.', registrationNo], ['Program', program], ['Class section', section], ['Login email', loginEmail],
+        + details([['Roll no.', registrationNo], ['Program', program], ['Class section', section], ['Login email', loginEmail],
           ['Temporary password', temporaryPassword ? { html: `<span style="font-family:Consolas,Menlo,monospace;font-size:15px;background:${C.soft};padding:2px 8px;border-radius:6px;">${esc(temporaryPassword)}</span>` } : '']])
         + button('Log in to the student portal', loginUrl)
         + note('For your security you will be asked to choose a new password the first time you log in. Never share your password with anyone: university staff will never ask for it.'),
     }),
-    text: plain([`Dear ${app.name},`, '', `Congratulations! Your admission to ${program} has been approved.`, '', `Registration no.: ${registrationNo || '-'}`, section ? `Class section: ${section}` : null, `Login email: ${loginEmail}`, temporaryPassword ? `Temporary password: ${temporaryPassword}` : null, loginUrl ? `Log in: ${loginUrl}` : null, '', 'You will be asked to choose a new password at first login.', '', 'Admission Office', university]),
+    text: plain([`Dear ${app.name},`, '', `Congratulations! Your admission to ${program} has been approved.`, '', `Roll no.: ${registrationNo || '-'}`, section ? `Class section: ${section}` : null, `Login email: ${loginEmail}`, temporaryPassword ? `Temporary password: ${temporaryPassword}` : null, loginUrl ? `Log in: ${loginUrl}` : null, '', 'You will be asked to choose a new password at first login.', '', 'Admission Office', university]),
   };
 }
 

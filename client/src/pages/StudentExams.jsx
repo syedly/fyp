@@ -6,10 +6,12 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CalendarClock, Download, GraduationCap } from 'lucide-react';
 import AppShell from '../components/AppShell';
+import ExamScheduleList from '../components/exams/ExamScheduleList';
 import TranscriptView from '../components/exams/TranscriptView';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import { friendlyError } from '../lib/api';
 import * as ex from '../lib/examStore';
+import * as es from '../lib/examScheduleStore';
 
 function Schedule() {
   const [items, setItems] = useState(null);
@@ -40,6 +42,7 @@ function Schedule() {
   );
   return (
     <>
+      <ExamScheduleList title="Exam periods for your class" />
       <h3 className="font-display font-bold text-lg text-gray-700 mb-2">Upcoming</h3>
       {upcoming.length ? <Table rows={upcoming} /> : <EmptyState title="No upcoming exams" />}
       {past.length > 0 && (<><h3 className="font-display font-bold text-lg text-gray-700 mb-2 mt-4">Past</h3><Table rows={past} /></>)}
@@ -118,7 +121,65 @@ function Transcript() {
   );
 }
 
-const TABS = [['schedule', 'Exam schedule'], ['results', 'Results & GPA'], ['transcript', 'Transcript']];
+const REQ_STYLE = { Pending: 'bg-amber-100 text-amber-800', Approved: 'bg-emerald-100 text-emerald-800', Rejected: 'bg-red-100 text-red-700', Completed: 'bg-sky-100 text-sky-800', Cancelled: 'bg-gray-100 text-gray-700' };
+
+/** Improvement exams: pick a passed subject, the Examination office approves, then the new result is recorded next to the original. */
+function Improvement() {
+  const [data, setData] = useState(null);
+  const [mine, setMine] = useState([]);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const load = () => Promise.all([es.improvementEligible(), es.myImprovements()]).then(([e, m]) => { setData(e); setMine(m.items); }).catch((e) => setErr(friendlyError(e)));
+  useEffect(() => { load(); }, []);
+  if (err) return <ErrorState message={err} />;
+  if (!data) return <LoadingState />;
+  const act = async (fn, ok) => { setErr(''); try { await fn(); setMsg(ok); await load(); } catch (e) { setErr(friendlyError(e)); } };
+  return (
+    <>
+      {msg && <p className="text-sm text-emerald-700 mb-2">{msg}</p>}
+      <div className="feham-card p-4 mb-6">
+        <h3 className="font-display font-bold text-lg text-gray-700 mb-1">Improve a subject</h3>
+        <p className="text-xs text-gray-500 mb-3">
+          {data.schedule ? <>Improvement exams: <strong>{data.schedule.title}</strong> ({String(data.schedule.startDate).slice(0, 10)} to {String(data.schedule.endDate).slice(0, 10)}). </> : 'No improvement exam is scheduled for you right now. '}
+          You can improve a passed subject graded below {data.policy.maxEligibleGradePoints} grade points, up to {data.policy.maxAttempts} time(s) per subject. Your original result is always kept;
+          {data.policy.resultPolicy === 'latest' ? ' the latest attempt counts.' : ' the best attempt counts.'}
+        </p>
+        {!data.items.length ? <EmptyState title="No published results yet" /> : (
+          <div className="overflow-x-auto"><table className="w-full text-sm">
+            <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Subject</th><th>Grade</th><th>Attempts</th><th /></tr></thead>
+            <tbody>{data.items.map((i) => (
+              <tr key={i.resultId} className="border-b">
+                <td className="py-2">{i.code} · {i.title}</td><td>{i.grade} ({i.gradePoints})</td><td>{i.attemptsUsed}/{data.policy.maxAttempts}</td>
+                <td className="text-right">
+                  {i.eligible ? <button type="button" className="feham-btn text-xs px-3 py-1.5" onClick={() => act(() => es.requestImprovement(i.resultId), 'Request sent to the Examination office')}>Request improvement</button>
+                    : <span className="text-xs text-gray-500">{i.reason}</span>}
+                </td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        )}
+      </div>
+      <h3 className="font-display font-bold text-lg text-gray-700 mb-2">My improvement requests</h3>
+      {!mine.length ? <EmptyState title="No requests yet" /> : (
+        <div className="feham-card p-4 overflow-x-auto"><table className="w-full text-sm">
+          <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Subject</th><th>Original</th><th>Exam</th><th>Status</th><th>New result</th><th /></tr></thead>
+          <tbody>{mine.map((m) => (
+            <tr key={m._id} className="border-b">
+              <td className="py-2">{m.courseCode} · {m.courseTitle}<div className="text-xs text-gray-400">Attempt {m.attemptNo}</div></td>
+              <td>{m.original?.grade} ({m.original?.percentage}%)</td>
+              <td>{m.scheduleId?.title}<div className="text-xs text-gray-400">{m.improvementSessionId?.name}</div></td>
+              <td><span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${REQ_STYLE[m.status] || ''}`}>{m.status}</span>{m.decisionReason && <div className="text-xs text-gray-500">{m.decisionReason}</div>}</td>
+              <td>{m.result?.grade ? <>{m.result.grade} ({m.result.percentage}%)<div className="text-xs text-gray-500">{m.finalStatus === 'Improved' ? 'Improved' : 'Not improved'}</div></> : '—'}</td>
+              <td>{m.status === 'Pending' && <button type="button" className="text-xs underline" onClick={() => act(() => es.withdrawImprovement(m._id), 'Request withdrawn')}>Withdraw</button>}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </>
+  );
+}
+
+const TABS = [['schedule', 'Exam schedule'], ['results', 'Results & GPA'], ['improvement', 'Improvement'], ['transcript', 'Transcript']];
 
 export default function StudentExamsPage() {
   const [params, setParams] = useSearchParams();
@@ -140,6 +201,7 @@ export default function StudentExamsPage() {
       </div>
       {tab === 'schedule' && <Schedule />}
       {tab === 'results' && <Results />}
+      {tab === 'improvement' && <Improvement />}
       {tab === 'transcript' && <Transcript />}
     </AppShell>
   );

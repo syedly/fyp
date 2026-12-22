@@ -27,7 +27,6 @@ export const STATUS_STYLE = {
   Present: 'att-present', Late: 'att-late', Absent: 'att-absent', 'Approved Leave': 'att-leave',
   'Half Day': 'att-late', 'On Leave': 'att-leave',
 };
-export const STAFF_STATUSES = ['Present', 'Late', 'Half Day', 'Absent'];
 export const LEAVE_TYPES = ['Sick', 'Family', 'Marriage ceremony', 'Bereavement', 'Emergency', 'Personal', 'Other'];
 
 // Teacher
@@ -48,12 +47,11 @@ export const reportOptions = () => apiJSON('/class-attendance/report/options');
 export const report = (p) => apiJSON(`/class-attendance/report${qs(p)}`);
 export const reportCsv = (p, type = 'csv') => apiDownload(`/class-attendance/report${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : 'csv' })}`, `attendance-${p.view || 'report'}.${type}`);
 
-// HR
-export const staffRegister = (p) => apiJSON(`/hr/attendance${qs(p)}`);
-export const saveStaffRegister = (b) => apiJSON('/hr/attendance', send('PUT', b));
-export const staffReport = (p) => apiJSON(`/hr/attendance/report${qs(p)}`);
-export const staffReportCsv = (p, type = 'csv') => apiDownload(`/hr/attendance/report${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : 'csv' })}`, `staff-attendance-${p.month || ''}.${type}`);
-export const myStaffAttendance = (month) => apiJSON(`/hr/me/attendance${qs({ month })}`);
+// Teacher attendance (Admin → Attendance → Teachers; a teacher reads only their own month)
+export const teacherRegister = (p) => apiJSON(`/teacher-attendance${qs(p)}`);
+export const saveTeacherRegister = (b) => apiJSON('/teacher-attendance', send('PUT', b));
+export const teacherAttendanceReport = (p) => apiJSON(`/teacher-attendance/report${qs(p)}`);
+export const teacherAttendanceCsv = (p, type = 'csv') => apiDownload(`/teacher-attendance/report${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : 'csv' })}`, `teacher-attendance-${p.month || ''}.${type}`);
 
 export const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
 export const thisMonth = () => new Date().toISOString().slice(0, 7);

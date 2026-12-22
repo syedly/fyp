@@ -12,6 +12,7 @@ const { logRecord, recordChanges, snapshotOf } = require('../services/studentRec
 const ClassSection = require('../models/ClassSection');
 const DegreeProgram = require('../models/DegreeProgram');
 const autoEnroll = require('../services/autoEnroll');
+const { officialEmailFor, splitName } = require('../services/officialEmail');
 
 const ADMIN_TYPES = ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator'];
 
@@ -150,6 +151,15 @@ async function listUsers(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/** Preview of the official email a new teacher or student would get (the address is fixed when the account is saved). */
+async function suggestEmail(req, res, next) {
+  try {
+    const { role, firstName, middleName, lastName } = req.query;
+    const email = await officialEmailFor(role, { firstName, middleName, lastName });
+    res.json({ email });
+  } catch (err) { next(err); }
+}
+
 async function createUser(req, res, next) {
   try {
     const actor = req.adminUser;
@@ -159,8 +169,20 @@ async function createUser(req, res, next) {
       return res.status(403).json({ error: 'Only the Super Admin can create admin accounts', code: 'SUPER_ADMIN_ONLY' });
     }
 
-    const email = body.email.trim().toLowerCase();
-    if (await User.exists({ email })) return res.status(409).json({ error: 'Email already registered' });
+    // Name: first / middle / last (or one full name). Teachers and students get their official email from it.
+    const names = body.firstName?.trim()
+      ? { firstName: body.firstName.trim(), middleName: (body.middleName || '').trim(), lastName: (body.lastName || '').trim() }
+      : splitName(body.name);
+    const fullName = [names.firstName, names.middleName, names.lastName].filter(Boolean).join(' ') || String(body.name || '').trim();
+    if (!fullName) return res.status(400).json({ error: 'First name is required', code: 'VALIDATION_ERROR' });
+    let email;
+    if (role === 'Admin') {
+      email = String(body.email || '').trim().toLowerCase();
+      if (!email) return res.status(400).json({ error: 'Email is required for admin accounts', code: 'VALIDATION_ERROR' });
+      if (await User.exists({ email })) return res.status(409).json({ error: 'Email already registered' });
+    } else {
+      email = await officialEmailFor(role, names);
+    }
 
     let temporaryPassword = null;
     let password = body.password;
@@ -172,14 +194,15 @@ async function createUser(req, res, next) {
     if (problem) return res.status(400).json({ error: problem, code: 'WEAK_PASSWORD' });
 
     const doc = {
-      name: body.name.trim(),
+      name: fullName,
       email,
+      personalEmail: role === 'Admin' ? '' : String(body.personalEmail || '').trim().toLowerCase(),
       passwordHash: await bcrypt.hash(String(password), 12),
       role,
       roles: [role],
       departmentId: body.departmentId || null,
       programId: role === 'Student' ? body.programId || null : null,
-      ...(role === 'Student' ? { sectionId: body.sectionId || null, currentSemester: Number(body.currentSemester) || 1 } : {}),
+      ...(role === 'Student' ? { sectionId: body.sectionId || null, currentSemester: Number(body.currentSemester) || 1, admissionSessionId: body.admissionSessionId || null } : {}),
       status: body.status || 'Active',
       mustChangePassword: body.mustChangePassword !== false,
     };
@@ -194,6 +217,7 @@ async function createUser(req, res, next) {
     // Students: program + semester decide the section, and the section decides every course (no manual enrollment).
     let placement = null;
     if (role === 'Student') {
+      if (!doc.programId) return res.status(400).json({ error: 'Choose the degree program: the roll number is made from it', code: 'VALIDATION_ERROR' });
       placement = await resolveStudentSection({ programId: doc.programId, sectionId: doc.sectionId, semester: doc.currentSemester });
       if (placement.error) return res.status(400).json({ error: placement.error, code: 'VALIDATION_ERROR' });
       if (placement.section) {
@@ -251,6 +275,7 @@ async function updateUser(req, res, next) {
     const recordBefore = user.role === 'Student' ? snapshotOf(user.toObject()) : null;
     if (body.name != null) user.name = body.name.trim();
     if (body.email != null) user.email = body.email.trim().toLowerCase();
+    if (body.personalEmail !== undefined && user.role !== 'Admin') user.personalEmail = String(body.personalEmail || '').trim().toLowerCase();
     if (body.programId !== undefined) user.programId = body.programId || null;
     if (body.departmentId !== undefined) user.departmentId = body.departmentId || null;
     if (user.role === 'Student') {
@@ -373,6 +398,7 @@ async function resetPassword(req, res, next) {
 module.exports = {
   permissionCatalog,
   listUsers,
+  suggestEmail,
   createUser,
   updateUser,
   setUserStatus,

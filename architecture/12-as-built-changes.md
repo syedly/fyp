@@ -311,3 +311,37 @@ New module; the LMS quiz gradebook (doc 02) is unchanged and separate from offic
 | Visibility | Students get the schedule (no marks) and only published marks/results. | Spec: "Students see only PUBLISHED results." |
 | Housekeeping | Mongoose's deprecated `new: true` option replaced by `returnDocument: 'after'` across the server. | Removes a warning on every update. |
 
+
+
+## Terms, admission batches, roll numbers, exam schedules and improvement exams (22 Dec 2026)
+
+Reuses the existing models (`AcademicSession` + its `Semester` term, `ExamSchedule` is the only new period model); no module was duplicated.
+
+| Area | Built | Why |
+|---|---|---|
+| Terms | A session is one Fall (F, Sep–Jan) or Spring (S, Feb–Jun) term, named by the calendar year it starts in: Fall 2027 = `F27`, Spring 2028 = `S28`, academic year 2027–2028 (`services/academicTerms.js`). Fields added: `year`, `description`, `admissionStatus`, `generated`, `activatedAt`; status adds `Cancelled`. The standard months are `SystemSetting.termCalendar` (editable in Academics → Terms → Term calendar). | Spec: configurable Fall/Spring definitions, history never overwritten. |
+| Generating terms | `POST /academic/sessions/generate` creates the next terms as **Upcoming** (never published or activated by itself); `POST /academic/sessions/:id/status` activates, deactivates, cancels, postpones (shifts every date of an Upcoming term) or opens/closes admissions. Optional scheduler step `ensureTermsAhead` runs only when `termCalendar.autoGenerate` is on (default off). A term already used for admissions keeps its code. | Spec: generated terms are reviewed and approved by the Super Admin. |
+| Admission batches | `AdmissionBatch` (program + admission term; faculty, department, duration, expected graduation year, roll counter). Read in Academics → Admission Batches (student count, roll range, student list). Permissions `admin.batches.view` / `.manage`. | Spec: a student belongs to a batch for life. |
+| Roll numbers | `PROGRAM-F27-n` (`BSCS-F27-1`). Atomic counter on the batch + `RollNumberLedger` with a unique `roll`, so a number is never repeated or reused, even after a student is deleted. Issued by the `User` pre-save hook; the student's program is required. `registrationNo` mirrors `rollNumber` so the login (by roll number) and the old screens keep working; it replaces `FU-2026-BSCS-0001`. Never changes on promotion or section change. Super Admin correction `POST /academic/students/:id/roll-number` needs a reason, is checked against the ledger, is written to the student record (`RollNumberChanged`) and the audit log. | Spec §12: permanent unique university ID. |
+| Exam schedules | `ExamSchedule`: term, type (Midterm/Final/Improvement/Makeup), dates, announcement date, instructions, shift (All/Regular/Weekend), scope (university/faculty/department/program/class), status Draft → Published → Cancelled; upcoming/ongoing/completed follows the dates. `/api/exam-schedules`: students and teachers get only the Published schedules that apply to their class (teachers: every class they teach); staff with `exam.schedule.*` see all. A published schedule is kept (cancel, never delete); a completed one cannot be edited. A published university-wide Midterm/Final also fills the Semester's exam-week dates that the timetable reads. | Spec: Regular and Weekend with separate dates, role-filtered visibility. |
+| Calendar | `calendarController.listEvents` adds one read-only event per applicable published schedule; the Semester's own midterm/final event is hidden for a term that has a published schedule of that type, so nothing appears twice. | Spec: no duplicate events. |
+| Improvement exams | `ImprovementRequest`: student asks (passed subject, grade points below `improvementPolicy.maxEligibleGradePoints`, attempts below `maxAttempts`, an Improvement schedule open for them) → Examination office approves/rejects (`exam.improvement.manage`) → records marks → grade from the grading scale. The original `CourseResult` is never changed. `transcriptFor` lists every attempt and counts the **best** (default) or the **latest** attempt (`improvementPolicy.resultPolicy`). | Spec: keep the original, show full history, configurable policy. |
+| Roll-over | Session end now follows the new naming (Fall 2027 → Spring 2028 → Fall 2028) and keeps roll numbers. | Same automation, new names. |
+| Migration | `npm run migrate:terms` renames old sessions in place (`FALL27-28` → `F27`, `SPR27-28` → `S28`), moves a term whose dates were in the wrong year to its standard dates, and gives every student without a roll number one. Safe to repeat. | Existing data. |
+| Tests | `npm run verify` is now the focused suite for all of the above (22 checks, isolated `feham_verify` database). The older, wider suite is kept as `scripts/verify-legacy.js` (`npm run verify:legacy`); it still contains checks for modules removed in the audit and is retired. | The old suite could not pass any more. |
+
+## Admin look: one design for every admin page
+
+- **Hub tab bar** is a rounded pill bar; the open tab is a filled teal pill; workflow steps show as chips ("1 • TERMS").
+- **Summary cards** (`components/admin/HubStats.jsx`) sit under the tab bar of each of the six hubs. They are fed by `GET /api/admin/hub-stats?hub=…` (`controllers/hubStatsController.js`, active admins only, counts only) and reload when the open tab changes.
+- **A tab's heading and its table form one card** (`.acad-embedded > .afac-head` joined to `.afac-table-card`), tables use small uppercase column heads, and status pills carry a dot.
+- **Row actions** (`RowActions` in `AcademicUI.jsx`): the first button stays in the row, further ones fold into a "…" menu (a fixed-position portal, so a table's horizontal scroll never clips it).
+- Styles: `client/src/admin-skin.css` (loaded after `motion.css`). `npm run verify` has a check for the stats endpoint.
+
+## Teacher assignment visibility fixes
+
+- **Cause:** a teacher given a subject as *Assistant* on a course with no primary teacher never became the offering's teacher, so the student's course list ("Teacher not assigned yet"), the teacher's dashboard and the admin teacher list (which only read a static profile snapshot) all stayed empty.
+- `assignTeacher`: the first teacher on a course is made its primary even if "Assistant" was chosen (`promoted` flag, shown in the confirmation). If saving the offering fails, the new allocation is undone.
+- `reconcileAssignments()` (`services/teacherAcademics.js`) runs at server start: promotes an assistant-only course's first assistant and copies every active primary allocation onto its offering (LMS course, status Active, student enrollment sync). Idempotent.
+- Admin teacher list/profile now merge the live courses (primary from offerings, assistants from allocations, with section and term) with the stored ones.
+- `npm run verify` check "assignment: …" covers offering, student view, admin list, teacher dashboard and the repair (24 checks).

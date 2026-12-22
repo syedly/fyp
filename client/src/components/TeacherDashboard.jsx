@@ -18,6 +18,7 @@ import { fetchDashboardExtras, fetchTeacherProfile } from '../lib/teacherStore';
 import { teacherDashboard } from '../lib/dashboardStore';
 import TeacherUmsPanel from './dashboard/TeacherUmsPanel';
 import TeacherAssignmentsCard from './dashboard/TeacherAssignmentsCard';
+import ExamScheduleList from './exams/ExamScheduleList';
 
 export default function TeacherDashboard() {
   const { user } = useAuth();
@@ -29,7 +30,6 @@ export default function TeacherDashboard() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
-  const [pendingLeaves, setPendingLeaves] = useState(0);
   const [todayClasses, setTodayClasses] = useState(0);
   const [ums, setUms] = useState(null);
 
@@ -52,7 +52,6 @@ export default function TeacherDashboard() {
         }
         setQuizzes(qs);
         if (extras) {
-          setPendingLeaves(extras.pendingLeaves || 0);
           setTodayClasses(extras.stats?.todayClasses || extras.todaySchedule?.length || 0);
         }
       })
@@ -65,7 +64,6 @@ export default function TeacherDashboard() {
     const onStore = () => {
       fetchDashboardExtras()
         .then((extras) => {
-          setPendingLeaves(extras.pendingLeaves || 0);
           setTodayClasses(extras.stats?.todayClasses || extras.todaySchedule?.length || 0);
         })
         .catch(() => {});
@@ -148,9 +146,6 @@ export default function TeacherDashboard() {
           <Link to="/quizzes" className="tdash-btn-ghost">
             My quizzes
           </Link>
-          <Link to="/leaderboard" className="tdash-btn-ghost">
-            Leaderboard
-          </Link>
           <Link to="/quiz/create" className="tdash-btn-primary">
             <Sparkles className="w-4 h-4" /> Create quiz
           </Link>
@@ -161,6 +156,8 @@ export default function TeacherDashboard() {
       </div>
 
       {error && <ErrorState message={error} onRetry={load} />}
+
+      <ExamScheduleList title="Exam periods for your classes" />
 
       {showCreate && (
         <form onSubmit={createCourse} className="tdash-create-bar" id="create-course">
@@ -226,8 +223,8 @@ export default function TeacherDashboard() {
           <span className="tdash-metric-bar tone-amber" />
         </article>
         <article className="tdash-metric">
-          <p className="tdash-metric-label">Pending leave requests</p>
-          <p className="tdash-metric-value">{pendingLeaves}</p>
+          <p className="tdash-metric-label">Courses taught</p>
+          <p className="tdash-metric-value">{courses.length}</p>
           <span className="tdash-metric-bar tone-navy" />
         </article>
       </section>

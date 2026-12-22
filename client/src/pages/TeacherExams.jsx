@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Save, Send } from 'lucide-react';
+import ExamScheduleList from '../components/exams/ExamScheduleList';
 import TeacherDashLayout, { useTeacherCourses } from '../components/TeacherDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import { friendlyError } from '../lib/api';
@@ -115,6 +116,7 @@ export default function TeacherExamsPage() {
           <p className="tdash-lead">Exams scheduled by the Examination office for your allocated offerings. Enter marks, then submit them for review.</p>
         </div>
       </div>
+      <ExamScheduleList title="Exam periods for your classes" />
       <ErrorState message={err} onRetry={load} />
       {!items ? <LoadingState /> : (
         <>
