@@ -1,0 +1,69 @@
+/* Feham AI chat window: header, full-height panels, Workspace, auto-growing message box. Loaded last. */
+
+/* Header: room for the title next to five buttons */
+.feham-ai-head { padding: .85rem .95rem .8rem; align-items: center; gap: .6rem; }
+.feham-ai-head-main { gap: .65rem; flex: 1; min-width: 0; }
+.feham-ai-avatar { width: 2.6rem; height: 2.6rem; border-radius: .8rem; position: relative; }
+.feham-ai-title { flex-wrap: nowrap; gap: .4rem; font-size: 1.02rem; min-width: 0; }
+.feham-ai-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.feham-ai-online { font-size: 0; gap: 0; padding: 0; border: 0; background: none; flex: none; }
+.feham-ai-online i { width: .5rem; height: .5rem; }
+.feham-ai-sub { margin-top: .1rem; font-size: .76rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feham-ai-head-actions { gap: .3rem; }
+.feham-ai-icon-btn { width: 2rem; height: 2rem; border-radius: .6rem; }
+.feham-ai-icon-btn[aria-expanded='true'] { background: rgba(45, 212, 191, .2); border-color: rgba(94, 234, 212, .55); }
+
+/* History, memories and settings: a full-height sheet instead of a squeezed strip */
+.feham-ai-panel.has-sheet .feham-ai-body,
+.feham-ai-panel.has-sheet .feham-ai-composer,
+.feham-ai-panel.has-sheet .feham-ai-quiz-banner { display: none !important; }
+.feham-ai-sheet {
+  flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 1.05rem 1.2rem;
+  scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
+  animation: feham-sheet-in .22s ease-out;
+}
+.feham-ai-sheet h3 { font-size: 1.05rem; }
+.feham-ai-sheet select, .feham-ai-sheet input:not([type='checkbox']):not([type='radio']) {
+  width: 100%; border-radius: .7rem; border: 1px solid rgba(255, 255, 255, .16); background: rgba(255, 255, 255, .06);
+  color: #e7f5f2; padding: .55rem .7rem; font-size: .88rem; outline: none;
+}
+.feham-ai-sheet select:focus, .feham-ai-sheet input:focus { border-color: rgba(94, 234, 212, .6); box-shadow: 0 0 0 3px rgba(45, 212, 191, .15); }
+.feham-ai-sheet select option { background: #0e332f; color: #e7f5f2; }
+.feham-ai-sheet button.block:hover { transform: translateX(2px); }
+@keyframes feham-sheet-in { from { opacity: 0; transform: translateY(8px); } }
+
+/* Workspace: dark header, light content, no stray scrollbars */
+.feham-ai-workspace { background: #f4faf8; animation: feham-sheet-in .22s ease-out; }
+.feham-ai-workspace > .feham-ai-head { background: linear-gradient(160deg, #134b45, #0a2a27); }
+.feham-ai-workspace > .feham-ai-head .feham-ai-sub { white-space: normal; }
+.feham-ai-workspace-body { scrollbar-width: thin; }
+.feham-ai-workspace-body * { scrollbar-width: none; }
+.feham-ai-workspace-body *::-webkit-scrollbar { display: none; }
+.feham-ai-workspace-body input[type='search'], .feham-ai-workspace-body input[type='text'] { border-radius: .7rem; }
+
+/* Message box: grows with the text, no scrollbar or resize arrows */
+.feham-ai-input-row { align-items: flex-end; border-radius: 1.4rem; padding: .3rem .3rem .3rem .45rem; }
+.feham-ai-textarea {
+  flex: 1; min-width: 0; resize: none; border: 0; outline: 0; background: transparent; color: #fff;
+  font: inherit; font-size: .95rem; line-height: 1.45; padding: .5rem .25rem; margin: 0;
+  max-height: 150px; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .2) transparent;
+}
+.feham-ai-textarea::placeholder { color: #86ada6; opacity: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feham-ai-textarea::-webkit-scrollbar { width: 6px; }
+.feham-ai-textarea::-webkit-scrollbar-button { display: none; height: 0; }
+.feham-ai-textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .2); border-radius: 6px; }
+.feham-ai-input-row .feham-ai-wand { width: 2.1rem; height: 2.1rem; }
+
+/* Phones */
+@media (max-width: 640px) {
+  .feham-ai-panel { top: .5rem !important; bottom: .5rem !important; left: .5rem !important; right: .5rem !important; height: auto !important; max-height: none !important; }
+  .feham-ai-head { padding: .75rem .7rem .7rem; }
+  .feham-ai-title { font-size: .96rem; }
+  .feham-ai-online { display: none; }
+  .feham-ai-avatar { width: 2.35rem; height: 2.35rem; }
+  .feham-ai-head-actions { gap: .2rem; }
+  .feham-ai-icon-btn { width: 1.9rem; height: 1.9rem; }
+  .feham-ai-sheet { padding: .9rem .85rem 1.1rem; }
+  .feham-ai-input-row .feham-ai-wand { width: 1.95rem; height: 1.95rem; }
+}
+@media (prefers-reduced-motion: reduce) { .feham-ai-sheet, .feham-ai-workspace { animation: none; } }

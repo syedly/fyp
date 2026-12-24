@@ -40,7 +40,7 @@ function Body({ artifact }) {
             href={publicMediaUrl(artifact.fileUrl)}
             target="_blank"
             rel="noopener noreferrer"
-            className="mt-3 inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+            className="mt-3 inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white hover:bg-teal-700"
           >
             <ExternalLink size={14} /> Open file
           </a>
@@ -53,7 +53,7 @@ function Body({ artifact }) {
   if (madeFile) {
     return (
       <>
-        <p className="mb-3 rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-800">
+        <p className="mb-3 rounded-lg bg-teal-50 px-3 py-2 text-xs text-teal-800">
           This is the text of the {artifact.mimeType.includes('pdf') ? 'PDF' : 'Word'} file. Download it for the formatted file.
         </p>
         <MarkdownPreview content={content} />
@@ -271,7 +271,7 @@ export default function ArtifactPreview({
                   type="submit"
                   form="artifact-edit-form"
                   disabled={busy === 'save'}
-                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
                 >
                   {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Save
                 </button>
@@ -317,7 +317,7 @@ export default function ArtifactPreview({
                   </button>
                 )}
                 {showWorkspaceLink && (
-                  <Link to={workspacePath(artifact._id)} onClick={onClose} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-indigo-700 hover:bg-indigo-50">
+                  <Link to={workspacePath(artifact._id)} onClick={onClose} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-teal-700 hover:bg-teal-50">
                     <ExternalLink size={14} /> Open in Workspace
                   </Link>
                 )}

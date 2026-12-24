@@ -1070,7 +1070,7 @@ def _context_parts(system_text, body, attachments):
     return parts
 
 
-def _schedule_automatic_memory(user_id, user_message, answer, gemini_api_key):
+def _schedule_automatic_memory(user_id, user_message, gemini_api_key, answer):
     if not user_id or not gemini_api_key or not answer:
         return
 

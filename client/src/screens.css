@@ -1,0 +1,13 @@
+/*
+ * Large screens and TVs: everything sized in rem grows with the root font size, so 2K/4K screens and 50-inch TVs
+ * read at a comfortable size instead of a tiny centred card. Media-query rem is always the browser default (16px),
+ * so Tailwind breakpoints are unchanged; phones, tablets and laptops keep 16px.
+ */
+@media (min-width: 2400px) { html { font-size: 118.75%; } } /* 19px — QHD / 1440p */
+@media (min-width: 3000px) { html { font-size: 137.5%; } }  /* 22px */
+@media (min-width: 3600px) { html { font-size: 162.5%; } }  /* 26px — 4K / TV */
+
+/* Touch targets on phones: icon-only buttons at least 40px. */
+@media (max-width: 640px) {
+  .afac-page-btn, .afac-more { min-width: 2.5rem; min-height: 2.5rem; }
+}

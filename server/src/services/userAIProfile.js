@@ -54,6 +54,10 @@ async function loadUserAISettings(userId) {
   const provider = profile?.provider || 'gemini';
   const encrypted = profile?.providerKeys?.[provider]
     || (provider === 'openrouter' ? profile?.openRouterKeyEncrypted : null);
+  if (!encrypted?.ciphertext && provider === 'gemini') {
+    // No key of their own: the AI engine answers with the university's Gemini key.
+    return { provider, apiKey: '', geminiApiKey: '', model: 'default', effort: profile?.effort || 'low', baseUrl: '' };
+  }
   if (!encrypted?.ciphertext) {
     const err = new Error(`Add your ${PROVIDER_LABELS[provider] || 'AI provider'} API key in AI settings first.`);
     err.status = 400;

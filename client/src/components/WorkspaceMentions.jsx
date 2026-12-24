@@ -41,7 +41,7 @@ export function MentionMenu({
               onMouseDown={(event) => event.preventDefault()}
               onMouseEnter={() => onHover(index)}
               onClick={() => onPick(artifact)}
-              className={`flex w-full items-center gap-3 px-3 py-2 text-left ${index === activeIndex ? 'bg-indigo-50' : 'hover:bg-slate-50'}`}
+              className={`flex w-full items-center gap-3 px-3 py-2 text-left ${index === activeIndex ? 'bg-teal-50' : 'hover:bg-slate-50'}`}
             >
               <ArtifactTypeIcon type={artifact.type} className="shrink-0 text-slate-500" />
               <span className="min-w-0 flex-1">
@@ -51,7 +51,7 @@ export function MentionMenu({
                   {artifact.originalFilename ? ` · ${artifact.originalFilename}` : ''}
                 </span>
               </span>
-              {pinned && <Pin size={14} className="shrink-0 text-indigo-600" aria-label="Already pinned" />}
+              {pinned && <Pin size={14} className="shrink-0 text-teal-600" aria-label="Already pinned" />}
             </button>
           );
         })}
@@ -60,7 +60,7 @@ export function MentionMenu({
         type="button"
         onMouseDown={(event) => event.preventDefault()}
         onClick={onBrowse}
-        className="flex w-full items-center gap-2 border-t border-slate-100 px-3 py-2 text-left text-xs font-medium text-indigo-700 hover:bg-slate-50"
+        className="flex w-full items-center gap-2 border-t border-slate-100 px-3 py-2 text-left text-xs font-medium text-teal-700 hover:bg-slate-50"
       >
         <FolderOpen size={14} /> Browse or upload in Workspace
       </button>
@@ -74,7 +74,7 @@ export function PinnedChips({ pins, onOpen, onRemove, disabled }) {
   return (
     <div className="mb-2 flex flex-wrap gap-2" aria-label="Pinned Workspace items">
       {pins.map((pin) => (
-        <span key={pin.id} className="flex max-w-full items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 py-1 pl-2 pr-1 text-xs text-indigo-800">
+        <span key={pin.id} className="flex max-w-full items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 py-1 pl-2 pr-1 text-xs text-teal-800">
           <Pin size={12} className="shrink-0" aria-hidden="true" />
           <button
             type="button"
@@ -83,13 +83,13 @@ export function PinnedChips({ pins, onOpen, onRemove, disabled }) {
             title={`Preview ${pin.title}`}
           >
             <span className="max-w-36 truncate">{pin.title}</span>
-            <span className="shrink-0 text-indigo-500">v{pin.version}</span>
+            <span className="shrink-0 text-teal-500">v{pin.version}</span>
           </button>
           <button
             type="button"
             onClick={() => onRemove(pin.id)}
             disabled={disabled}
-            className="rounded p-0.5 hover:bg-indigo-100 disabled:opacity-40"
+            className="rounded p-0.5 hover:bg-teal-100 disabled:opacity-40"
             aria-label={`Unpin ${pin.title}`}
           >
             <X size={12} />
@@ -114,7 +114,7 @@ export function MessageArtifacts({ refs, kind, onOpen, onDark = false }) {
           onClick={() => onOpen(ref.id)}
           className={`flex max-w-full items-center gap-1 rounded-md px-2 py-1 text-xs ${onDark
             ? 'bg-white/15 text-white hover:bg-white/25'
-            : 'border border-slate-200 bg-white text-slate-700 hover:border-indigo-300'}`}
+            : 'border border-slate-200 bg-white text-slate-700 hover:border-teal-300'}`}
           title={`Preview ${ref.title} in your Workspace`}
         >
           {kind === 'pinned' ? <Pin size={12} aria-hidden="true" /> : <ArtifactTypeIcon type={ref.type} size={12} />}

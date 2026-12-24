@@ -1,7 +1,7 @@
 const axios = require('axios');
 const AIProfile = require('../models/AIProfile');
 const { encryptSecret } = require('../services/secretEncryption');
-const { AI_ENGINE_URL, toAiError } = require('../services/aiEngineClient');
+const { AI_ENGINE_URL, toAiError, readStreamedError } = require('../services/aiEngineClient');
 const { pinnedRefs } = require('../services/pinnedArtifacts');
 const {
   DEFAULTS,
@@ -150,7 +150,7 @@ async function proxyChat(req, res, next) {
         maxBodyLength: Infinity,
       });
     } catch (err) {
-      throw toAiError(err);
+      throw toAiError(await readStreamedError(err));
     }
     res.status(upstream.status);
     res.set({

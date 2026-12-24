@@ -320,7 +320,7 @@ export default function Schedules() {
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
-              <CalendarClock className="h-6 w-6 text-indigo-600" /> Schedules
+              <CalendarClock className="h-6 w-6 text-teal-600" /> Schedules
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
               Create recurring AI study reminders. Every run is added to the same private schedule chat.
@@ -329,7 +329,7 @@ export default function Schedules() {
           <button
             type="button"
             onClick={openCreateForm}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+            className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700"
           >
             <Plus size={17} /> New Schedule
           </button>
@@ -339,7 +339,7 @@ export default function Schedules() {
         {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{notice}</p>}
 
         {loading ? (
-          <div className="flex justify-center py-16"><Loader2 className="animate-spin text-indigo-600" /></div>
+          <div className="flex justify-center py-16"><Loader2 className="animate-spin text-teal-600" /></div>
         ) : schedules.length === 0 ? (
           <div className="rounded-2xl border border-slate-200 bg-white p-4">
             <EmptyState>
@@ -394,7 +394,7 @@ export default function Schedules() {
                       type="button"
                       onClick={() => void runNow(schedule)}
                       disabled={busyId === schedule._id}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
                     >
                       {busyId === schedule._id ? <Loader2 className="animate-spin" size={14} /> : <Play size={14} />}
                       {busyId === schedule._id ? 'Running…' : 'Run Now'}
@@ -456,7 +456,7 @@ export default function Schedules() {
                             <button
                               type="button"
                               onClick={() => openScheduleChat(schedule)}
-                              className="mt-1 text-xs font-medium text-indigo-700 hover:underline"
+                              className="mt-1 text-xs font-medium text-teal-700 hover:underline"
                             >
                               Open transcript
                             </button>
@@ -547,7 +547,7 @@ export default function Schedules() {
                         {WEEKDAYS.map((day) => (
                           <label key={day.value} className={`cursor-pointer rounded-full border px-3 py-1.5 text-xs ${
                             form.weekdays.includes(day.value)
-                              ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                              ? 'border-teal-600 bg-teal-50 text-teal-700'
                               : 'border-slate-200 text-slate-600'
                           }`}>
                             <input
@@ -594,7 +594,7 @@ export default function Schedules() {
                 <button
                   type="submit"
                   disabled={Boolean(busyId) || (form.frequency === 'weekly' && form.weekdays.length === 0)}
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
                 >
                   {busyId ? 'Saving…' : editing ? 'Save changes' : 'Create schedule'}
                 </button>

@@ -3,6 +3,7 @@ from typing import Literal
 from fastapi import Header
 from pydantic import BaseModel
 
+from .config import settings
 from .errors import AIError
 
 Provider = Literal["gemini", "openai", "anthropic", "openrouter", "custom"]
@@ -23,6 +24,9 @@ async def get_ai_credentials(
     effort: Literal["minimal", "low", "medium", "high"] = Header(default="low", alias="X-AI-Effort"),
     base_url: str | None = Header(default=None, alias="X-AI-Base-URL"),
 ) -> AIProviderCredentials:
+    # No key of the user's own: Gemini requests use the university's key from the engine's .env.
+    if not api_key and provider in (None, "gemini") and settings.GEMINI_API_KEY:
+        provider, api_key, model = "gemini", settings.GEMINI_API_KEY, model or "default"
     if not provider or not api_key:
         raise AIError(400, "AI_KEY_REQUIRED", "Add your AI provider API key in AI settings first.")
     if not model:

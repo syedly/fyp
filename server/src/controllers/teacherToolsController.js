@@ -17,7 +17,7 @@ const t = mongoose.trusted;
  */
 async function officialSlots(teacherId) {
   const own = await CourseOffering.find({ teacherId, status: t({ $in: ['Planned', 'Active'] }) }).distinct('_id');
-  const merges = await MergedClass.find({ status: 'Active', $or: t([{ teacherIds: teacherId }, { courseOfferingIds: { $in: own } }]) })
+  const merges = await MergedClass.find({ status: 'Active', $or: t([{ teacherIds: teacherId }, { courseOfferingIds: t({ $in: own }) }]) })
     .select('hostOfferingId lmsCourseId').lean();
   const combinedCourse = new Map(merges.map((m) => [String(m.hostOfferingId), m.lmsCourseId]));
   const ids = [...new Set([...own, ...merges.map((m) => m.hostOfferingId)].map(String))];

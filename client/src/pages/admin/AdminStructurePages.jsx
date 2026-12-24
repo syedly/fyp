@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable,
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
   ErrorState,
+  StructureFilters,
 } from '../../components/admin/AcademicUI';
 import * as api from '../../lib/academicStore';
 
@@ -10,13 +11,16 @@ function useList(loader) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const latest = useRef(0);
   const load = useCallback(() => {
+    // Ignore answers to older requests (fast typing or filter changes) so they never overwrite the newest list.
+    const id = ++latest.current;
     setLoading(true);
     setError('');
     return loader()
-      .then((d) => setItems(d.items || d || []))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((d) => { if (id === latest.current) setItems(d.items || d || []); })
+      .catch((e) => { if (id === latest.current) setError(e.message); })
+      .finally(() => { if (id === latest.current) setLoading(false); });
   }, [loader]);
   useEffect(() => { load(); }, [load]);
   return { items, setItems, loading, error, load };
@@ -318,7 +322,7 @@ export function AdminDepartmentsPage() {
 export function AdminProgramsManagePage() {
   const { toast, flash } = useFlash();
   const [search, setSearch] = useState('');
-  const [deptFilter, setDeptFilter] = useState('');
+  const [where, setWhere] = useState({ facultyId: '', departmentId: '' });
   const [lookups, setLookups] = useState({ departments: [] });
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({
@@ -332,8 +336,8 @@ export function AdminProgramsManagePage() {
   }, []);
 
   const loader = useCallback(
-    () => api.listPrograms({ search, departmentId: deptFilter }),
-    [search, deptFilter],
+    () => api.listPrograms({ search: search.trim(), facultyId: where.facultyId, departmentId: where.departmentId }),
+    [search, where],
   );
   const { items, loading, error, load } = useList(loader);
 
@@ -398,10 +402,7 @@ export function AdminProgramsManagePage() {
         search={search}
         setSearch={setSearch}
         filters={(
-          <select className="feham-field" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
-            <option value="">All departments</option>
-            {lookups.departments.map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
-          </select>
+          <StructureFilters lookups={lookups} value={where} onChange={setWhere} levels={['faculty', 'department']} />
         )}
       />
       <DataTable

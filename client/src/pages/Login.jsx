@@ -90,6 +90,9 @@ export default function Login() {
             </button>
           </span>
         </label>
+        <p className="text-right text-xs -mt-1">
+          <Link to="/forgot-password" className="feham-auth-link">Forgot password?</Link>
+        </p>
 
         <button className="feham-btn feham-auth-submit w-full" type="submit" disabled={loading}>
           {loading ? 'Logging in…' : 'Log in →'}

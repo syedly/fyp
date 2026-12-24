@@ -12,6 +12,8 @@ class Settings(BaseSettings):
     EDUPULSE_API_URL: str = "http://localhost:5000/api"
     CLIENT_URL: str = "http://localhost:5173"
     # Comma-separated fallback chain, tried in order.
+    # The university's own Gemini key. Used for Gemini requests from users who have not saved a key of their own.
+    GEMINI_API_KEY: str = ""
     GEMINI_MODELS: str = ""
     # Single-model setting kept for older .env files; used only when GEMINI_MODELS is not set.
     GEMINI_MODEL: str = "gemini-3.5-flash-lite"

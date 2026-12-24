@@ -192,7 +192,7 @@ export default function EmailDraftCard({ draft, canSend, onSend }) {
                 }}
               />
             ) : fields.attachments.length < MAX_ATTACHMENTS && (
-              <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:underline">
+              <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center gap-1 text-xs font-medium text-teal-700 hover:underline">
                 <Plus size={12} /> Attach a Workspace file
               </button>
             )}
@@ -233,7 +233,7 @@ export default function EmailDraftCard({ draft, canSend, onSend }) {
               type="button"
               onClick={() => void send()}
               disabled={!canSend || sending || stuck}
-              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-teal-700 disabled:opacity-50"
             >
               {sending || stuck ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
               {sending || stuck ? 'Sending…' : `Send to ${recipients.length === 1 ? recipients[0] : `${recipients.length} recipients`}`}

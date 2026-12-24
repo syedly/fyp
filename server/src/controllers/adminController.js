@@ -333,7 +333,7 @@ async function getDashboardExtras(req, res, next) {
       CatalogCourse.countDocuments({ status: 'Active' }),
       CourseOffering.countDocuments({
         status: mongoose.trusted({ $in: ['Planned', 'Active'] }),
-        $or: mongoose.trusted([{ teacherId: null }, { teacherId: { $exists: false } }]),
+        $or: mongoose.trusted([{ teacherId: null }, { teacherId: mongoose.trusted({ $exists: false }) }]),
       }),
     ]);
 

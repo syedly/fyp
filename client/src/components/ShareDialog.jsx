@@ -16,7 +16,7 @@ function PermissionToggle({ value, onChange, disabled }) {
           aria-pressed={value === permission}
           disabled={disabled}
           onClick={() => onChange(permission)}
-          className={`px-3 py-1.5 font-medium ${value === permission ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
+          className={`px-3 py-1.5 font-medium ${value === permission ? 'bg-teal-600 text-white' : 'bg-white text-slate-600 hover:bg-slate-50'}`}
         >
           {permission === 'view' ? 'View' : 'Edit'}
         </button>
@@ -119,14 +119,14 @@ export default function ShareDialog({ artifact, onClose, onChanged }) {
               placeholder="name@example.com"
               maxLength={254}
               required
-              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+              className="min-w-0 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
             />
             <PermissionToggle value={permission} onChange={setPermission} disabled={busy === 'share'} />
           </div>
           <button
             type="submit"
             disabled={busy === 'share' || !email.trim()}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
           >
             {busy === 'share' ? <Loader2 size={15} className="animate-spin" /> : <UserPlus size={15} />} Share
           </button>

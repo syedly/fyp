@@ -18,7 +18,7 @@ function inline(text, key) {
       nodes.push(<strong key={id}>{inline(token.slice(2, -2), id)}</strong>);
     } else if (match[3]) {
       nodes.push(
-        <a key={id} href={match[5]} target="_blank" rel="noopener noreferrer" className="text-indigo-700 underline">
+        <a key={id} href={match[5]} target="_blank" rel="noopener noreferrer" className="text-teal-700 underline">
           {inline(match[4], id)}
         </a>,
       );

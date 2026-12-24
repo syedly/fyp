@@ -88,6 +88,8 @@ app.use('/api/courses', gradebookRoutes);
 
 // AI assistant stack
 app.use('/api/ai', aiRoutes);
+// UMS AI features (policy, usage, teacher assistant drafts, My Reports), restored after the merge.
+app.use('/api/ai', require('./routes/aiFeatures'));
 app.use('/api/skills', skillRoutes);
 app.use('/api/schedules', scheduleRoutes);
 app.use('/api/media', mediaRoutes);

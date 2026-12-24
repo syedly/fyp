@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable,
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
-  ErrorState, LoadingState,
+  ErrorState, LoadingState, StructureFilters, Pager,
 } from '../../components/admin/AcademicUI';
 import * as api from '../../lib/academicStore';
 import SyllabusEditor from '../../components/admin/SyllabusEditor';
@@ -199,6 +199,15 @@ function CourseForm({ form, setForm, lookups, onSubmit, onCancel, saving, submit
   );
 }
 
+function EmptyNote({ filtered }) {
+  return (
+    <div className="acad-empty-note">
+      <strong>{filtered ? 'No courses match these filters' : 'No courses yet'}</strong>
+      <span>{filtered ? 'Change the faculty, department, program or search to see more.' : 'Add the first course to the catalog.'}</span>
+    </div>
+  );
+}
+
 export function AdminCatalogCoursesPage() {
   const { toast, flash } = useFlash();
   const navigate = useNavigate();
@@ -208,7 +217,9 @@ export function AdminCatalogCoursesPage() {
   const [items, setItems] = useState([]);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const requestRef = useRef(0);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyCourse());
@@ -218,13 +229,17 @@ export function AdminCatalogCoursesPage() {
     api.fetchLookups().then(setLookups).catch(() => {});
   }, []);
 
+  const PAGE_SIZE = 15;
   const load = useCallback(() => {
+    // Only the newest request may fill the table: an older, slower answer (e.g. the unfiltered first page)
+    // must never replace the page the admin is now looking at.
+    const id = ++requestRef.current;
     setLoading(true);
     setError('');
     api.listCatalogCourses({
-      search,
+      search: search.trim(),
       page,
-      limit: 15,
+      limit: PAGE_SIZE,
       facultyId: filters.facultyId,
       departmentId: filters.departmentId,
       programId: filters.programId,
@@ -233,12 +248,22 @@ export function AdminCatalogCoursesPage() {
       status: filters.archived === '1' ? 'Archived' : undefined,
     })
       .then((d) => {
+        if (id !== requestRef.current) return;
+        const nextPages = d.pages || 1;
+        // A delete or a narrower filter can leave us past the last page: step back to it.
+        if (page > nextPages) { setPage(nextPages); return; }
         setItems(d.items || []);
-        setPages(d.pages || 1);
+        setPages(nextPages);
+        setTotal(d.total || 0);
       })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .catch((e) => { if (id === requestRef.current) setError(e.message); })
+      .finally(() => { if (id === requestRef.current) setLoading(false); });
   }, [search, page, filters]);
+
+  function goToPage(n) {
+    setPage(n);
+    document.querySelector('.hub-panel, .afac')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
   useEffect(() => { load(); }, [load]);
 
@@ -333,28 +358,23 @@ export function AdminCatalogCoursesPage() {
         searchPlaceholder="Search code or title…"
         filters={(
           <>
-            <select className="feham-field" value={filters.facultyId} onChange={(e) => { setFilters({ ...filters, facultyId: e.target.value }); setPage(1); }}>
-              <option value="">All faculties</option>
-              {(lookups.faculties || []).map((f) => <option key={f._id} value={f._id}>{f.name}</option>)}
-            </select>
-            <select className="feham-field" value={filters.departmentId} onChange={(e) => { setFilters({ ...filters, departmentId: e.target.value }); setPage(1); }}>
-              <option value="">All departments</option>
-              {(lookups.departments || []).map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
-            </select>
-            <select className="feham-field" value={filters.programId} onChange={(e) => { setFilters({ ...filters, programId: e.target.value }); setPage(1); }}>
-              <option value="">All programs</option>
-              {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
-            </select>
-            <select className="feham-field" value={filters.semester} onChange={(e) => { setFilters({ ...filters, semester: e.target.value }); setPage(1); }}>
+            <StructureFilters
+              lookups={lookups}
+              value={filters}
+              onChange={(next) => { setFilters((f) => ({ ...f, ...next })); setPage(1); }}
+            />
+            <select className="feham-field" aria-label="Semester" value={filters.semester} onChange={(e) => { const semester = e.target.value; setFilters((f) => ({ ...f, semester })); setPage(1); }}>
               <option value="">Any semester</option>
               {Array.from({ length: 8 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>Sem {n}</option>)}
             </select>
           </>
         )}
       />
+      <div className={`acad-table-wrap ${loading && items.length ? 'is-refreshing' : ''}`} aria-busy={loading}>
       <DataTable
-        loading={loading}
+        loading={loading && !items.length}
         rows={items}
+        empty={<EmptyNote filtered={!!(search || filters.facultyId || filters.departmentId || filters.programId || filters.semester)} />}
         columns={[
           { key: 'code', label: 'Code', render: (r) => <strong>{r.code}</strong> },
           { key: 'title', label: 'Title' },
@@ -382,13 +402,8 @@ export function AdminCatalogCoursesPage() {
           },
         ]}
       />
-      <div className="afac-pager">
-        <p>Page {page} of {pages}</p>
-        <div className="afac-pager-controls">
-          <button type="button" className="afac-page-btn" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>‹</button>
-          <button type="button" className="afac-page-btn" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>›</button>
-        </div>
       </div>
+      <Pager page={page} pages={pages} total={total} limit={PAGE_SIZE} onPage={goToPage} disabled={loading} />
 
       {editing && (
         <Modal

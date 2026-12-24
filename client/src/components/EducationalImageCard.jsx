@@ -40,7 +40,7 @@ export default function EducationalImageCard({
       >
         {!loaded && !failed && (
           <div className="absolute inset-0 flex aspect-video items-center justify-center bg-slate-100">
-            <Loader2 className="h-5 w-5 animate-spin text-indigo-500" />
+            <Loader2 className="h-5 w-5 animate-spin text-teal-500" />
           </div>
         )}
         {failed ? (

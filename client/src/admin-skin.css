@@ -209,3 +209,11 @@
 @keyframes afac-drawer-in { from { transform: translateX(100%); } }
 @keyframes afac-scrim-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .afac-drawer, .afac-drawer-scrim { animation: none; } }
+
+/* Structure filters + pager */
+.acad-table-wrap { transition: opacity .15s ease; }
+.acad-table-wrap.is-refreshing { opacity: .55; pointer-events: none; }
+.afac-page-gap { display: inline-flex; align-items: center; padding: 0 .25rem; color: #94a3b8; }
+.afac-pager-controls { flex-wrap: wrap; }
+.acad-empty-note { display: grid; gap: .25rem; place-items: center; text-align: center; padding: 2.5rem 1rem; color: #64748b; }
+.acad-empty-note strong { color: #0f172a; font-size: .95rem; }

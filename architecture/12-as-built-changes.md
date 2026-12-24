@@ -345,3 +345,27 @@ Reuses the existing models (`AcademicSession` + its `Semester` term, `ExamSchedu
 - `reconcileAssignments()` (`services/teacherAcademics.js`) runs at server start: promotes an assistant-only course's first assistant and copies every active primary allocation onto its offering (LMS course, status Active, student enrollment sync). Idempotent.
 - Admin teacher list/profile now merge the live courses (primary from offerings, assistants from allocations, with section and term) with the stored ones.
 - `npm run verify` check "assignment: …" covers offering, student view, admin list, teacher dashboard and the repair (24 checks).
+
+## After the UMS + AI merge: AI chat fixes
+
+- **Why the chat failed:** (1) after the merge every chat needed the user's own provider key; with none saved the engine answered 400 `AI_KEY_REQUIRED`, and the server showed it only as "AI engine error (HTTP 400)" because the error body of a streamed request was never read. (2) The merged chat window no longer listened for `feham:open-assistant`, so the sidebar "Meet Feham AI → Chat" buttons did nothing.
+- **Fix:** a Gemini user with no key of their own is answered with the university key from `ai-engine/.env` (`GEMINI_API_KEY`, read in `app/core/config.py`, used in `app/core/provider_credentials.py`; `server/src/services/userAIProfile.js` no longer refuses). A user's own saved key still takes priority, and other providers still need one.
+- `readStreamedError` (`server/src/services/aiEngineClient.js`) reads a streamed error body, so users see the real reason.
+- `FloatingChatbot.jsx`: listens for `feham:open-assistant` again, uses the Feham launcher ("Ask Feham AI" + robot), the teal Feham colours, and a full-screen sheet on phones.
+- `npm run verify` now runs the UMS suite (`scripts/verify-ums.js`, 25 checks incl. a live AI chat check). The merged LMS suite is `npm run verify:lms`; it still imports the removed `Product` model, so it does not start yet.
+
+## University Structure: linked filters and paging
+
+- `StructureFilters` (`client/src/components/admin/AcademicUI.jsx`): faculty → department → program selects that narrow each other. A faculty limits the department list to its departments and the program list to their programs; changing a parent clears the child choices. Used on Courses (faculty/department/program), Degree Programs (faculty/department) and Curriculum (faculty/department narrow the program picker).
+- `GET /api/academic/programs?facultyId=` returns the programs of that faculty's departments (when no `departmentId` is given).
+- Courses paging: only the newest list request may fill the table (request counter), so a slower older answer can no longer replace a filtered page with the unfiltered list. The table stays on screen (dimmed) while the next page loads instead of collapsing; a page past the end steps back to the last page. New `Pager` shows "Showing 16–30 of 44" with numbered pages. The same stale-answer guard is in the Faculties/Departments/Programs list hook.
+- `npm run verify` check "structure filters: …" (26 checks).
+
+## Deep audit fixes (after the merge)
+
+- **UMS AI features restored.** The merge replaced `server/src/routes/ai.js` and `controllers/aiController.js` with the AI-chat versions, so `/api/ai/me`, `/policy`, `/usage`, `/assistant`, `/drafts*`, `/chat-token` and `/my-report` were 404. Because `useAiFeatures()` reads `/api/ai/me`, every AI button (quiz generator, teacher assistant, My Reports) was hidden. They now live in `routes/aiFeatures.js` + `controllers/aiFeaturesController.js` (the pre-merge code), mounted on `/api/ai` after the chat routes; `services/aiEngineClient.js` exports `callEngine` again. In the engine, `main.py` registers `routers/academic.py` again (`/assistant/generate`, `/reports/student`), which now passes the university Gemini key.
+- **sanitizeFilter fixes:** `teacherToolsController.officialSlots` (`courseOfferingIds: { $in }` inside a trusted `$or`) made `GET /api/teacher/dashboard-extras` 400 for every teacher; `adminController` had `teacherId: { $exists: false }` in the same shape. Inner operators are now wrapped with `mongoose.trusted`. A scan of all `$or`/`$and` and `trusted([...])` arrays found no others.
+- **No blank pages:** a catch-all `NotFound` page (`pages/NotFound.jsx`) and `/forgot-password` (`pages/ForgotPassword.jsx`: passwords are reset by the university office); the login form links to it.
+- **Large screens / TVs:** `client/src/screens.css` (loaded last) raises the root font size from 2400px (19px), 3000px (22px) and 3600px (26px), so rem-sized UI scales on 2K/4K screens; Tailwind breakpoints are unchanged. Pager and "…" buttons are at least 40px on phones.
+- **AI memory never saved:** `ai-engine/app/routers/chatbot.py` passed `(user_id, message, key, answer)` to `_schedule_automatic_memory(user_id, user_message, answer, gemini_api_key)`, so the answer text was sent to Gemini as the API key ("API key not valid"). The parameter order now matches the callers; extraction saves memories again.
+- **Demo data:** 200 teachers and 1000 students (Spring 2028, 12 programs × semesters 1–2 × sections A/B) were added through the app's own services; every added id is listed in `feham-demo-seed-manifest.json` (next to the repo, not in it) for removal.

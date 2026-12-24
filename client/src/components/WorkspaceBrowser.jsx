@@ -17,7 +17,7 @@ function ArtifactCard({ artifact, onOpen, onPin, onShare, compact }) {
   const isOwner = !artifact.access || artifact.access === 'owner';
   const image = isImageArtifact(artifact) && artifact.fileUrl;
   return (
-    <div className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-indigo-300 hover:shadow">
+    <div className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-teal-300 hover:shadow">
       <button type="button" onClick={() => onOpen(String(artifact._id))} className="flex flex-1 flex-col text-left">
         {image && !compact && (
           <img
@@ -45,7 +45,7 @@ function ArtifactCard({ artifact, onOpen, onPin, onShare, compact }) {
           <button
             type="button"
             onClick={() => onShare(artifact)}
-            className="rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-sm hover:text-indigo-700"
+            className="rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-sm hover:text-teal-700"
             aria-label={`Share ${artifact.title}`}
             title="Share"
           >
@@ -56,7 +56,7 @@ function ArtifactCard({ artifact, onOpen, onPin, onShare, compact }) {
           <button
             type="button"
             onClick={() => onPin(artifact)}
-            className="rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-sm hover:text-indigo-700"
+            className="rounded-lg bg-white/90 p-1.5 text-slate-500 shadow-sm hover:text-teal-700"
             aria-label={`Pin ${artifact.title} to the chat`}
             title="Pin to chat"
           >
@@ -180,7 +180,7 @@ export default function WorkspaceBrowser({
             onChange={(event) => setSearch(event.target.value)}
             maxLength={200}
             placeholder="Search titles, tags, files, and text…"
-            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm outline-none focus:border-teal-500 focus:ring-1 focus:ring-teal-500"
           />
         </label>
         <input
@@ -198,7 +198,7 @@ export default function WorkspaceBrowser({
           type="button"
           onClick={() => fileInputRef.current?.click()}
           disabled={Boolean(uploading)}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+          className="inline-flex items-center justify-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-60"
         >
           {uploading ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
           {uploading ? `Uploading ${uploading}…` : 'Upload files'}
@@ -214,7 +214,7 @@ export default function WorkspaceBrowser({
             aria-selected={item.id === tabId}
             onClick={() => setTabId(item.id)}
             className={`shrink-0 rounded-full px-3 py-1.5 text-sm ${item.id === tabId
-              ? 'bg-indigo-600 font-medium text-white'
+              ? 'bg-teal-600 font-medium text-white'
               : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50'}`}
           >
             {item.label}
@@ -245,7 +245,7 @@ export default function WorkspaceBrowser({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500 hover:border-indigo-300"
+            className="flex w-full flex-col items-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white px-4 py-10 text-center text-sm text-slate-500 hover:border-teal-300"
           >
             <Upload size={24} className="text-slate-400" />
             {search
@@ -260,7 +260,7 @@ export default function WorkspaceBrowser({
       </div>
 
       {dragging && (
-        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-indigo-400 bg-indigo-50/90 text-sm font-medium text-indigo-800">
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-xl border-2 border-dashed border-teal-400 bg-teal-50/90 text-sm font-medium text-teal-800">
           Drop to upload to your Workspace
         </div>
       )}

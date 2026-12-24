@@ -164,7 +164,7 @@ export default function Skills() {
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
-              <Sparkles className="h-6 w-6 text-indigo-600" /> AI Skills
+              <Sparkles className="h-6 w-6 text-teal-600" /> AI Skills
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
               Choose what your EduPulse assistant can do. Enabled skills are available while chatting.
@@ -187,10 +187,10 @@ export default function Skills() {
                 <article key={skill.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex gap-3">
-                      <span className="rounded-lg bg-indigo-50 p-2 text-indigo-600"><BookOpen className="h-5 w-5" /></span>
+                      <span className="rounded-lg bg-teal-50 p-2 text-teal-600"><BookOpen className="h-5 w-5" /></span>
                       <div>
                         <h3 className="font-semibold text-slate-900">{skill.name}</h3>
-                        <p className="mt-1 text-xs font-medium text-indigo-700">{skill.category}</p>
+                        <p className="mt-1 text-xs font-medium text-teal-700">{skill.category}</p>
                       </div>
                     </div>
                     <button
@@ -198,7 +198,7 @@ export default function Skills() {
                       disabled={Boolean(busy)}
                       onClick={() => toggleBuiltIn(skill)}
                       className={`shrink-0 rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${
-                        skill.enabled ? 'border border-slate-300 text-slate-700 hover:bg-slate-50' : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                        skill.enabled ? 'border border-slate-300 text-slate-700 hover:bg-slate-50' : 'bg-teal-600 text-white hover:bg-teal-700'
                       }`}
                     >
                       {busy === skill.id ? 'Saving…' : skill.enabled ? 'Added' : 'Add skill'}
@@ -221,14 +221,14 @@ export default function Skills() {
             <button
               type="button"
               onClick={() => (showForm ? closeForm() : openCreateForm())}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700"
             >
               {showForm ? <X className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
               {showForm ? 'Close form' : 'Create custom skill'}
             </button>
           </div>
 
-          <div className="mb-4 flex items-start gap-2 rounded-lg border border-indigo-100 bg-indigo-50 p-3 text-sm text-indigo-900">
+          <div className="mb-4 flex items-start gap-2 rounded-lg border border-teal-100 bg-teal-50 p-3 text-sm text-teal-900">
             <WandSparkles className="mt-0.5 h-4 w-4 shrink-0" />
             <p>You can also ask the chat assistant, “Create a skill that helps me review vocabulary,” and it can save one here for you.</p>
           </div>
@@ -263,7 +263,7 @@ export default function Skills() {
               </label>
               <div>
                 <button type="submit" disabled={busy === 'create'}
-                  className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                  className="inline-flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50">
                   {busy === 'create' && <Loader2 className="h-4 w-4 animate-spin" />}
                   {editingSkillId ? 'Update skill' : 'Save skill'}
                 </button>
@@ -296,7 +296,7 @@ export default function Skills() {
                     </button>
                   </div>
                   <details className="mt-3 text-sm text-slate-600">
-                    <summary className="cursor-pointer text-xs font-medium text-indigo-700">View instructions</summary>
+                    <summary className="cursor-pointer text-xs font-medium text-teal-700">View instructions</summary>
                     <p className="mt-2 whitespace-pre-wrap rounded-lg bg-slate-50 p-3 text-xs leading-5">{skill.instructions}</p>
                   </details>
                   <div className="mt-3 flex items-center justify-between gap-3 border-t pt-3">
@@ -304,12 +304,12 @@ export default function Skills() {
                     <div className="flex items-center gap-2">
                       <button type="button" disabled={Boolean(busy)} onClick={() => editCustomSkill(skill)}
                         aria-label={`Edit ${skill.name}`} title="Edit skill"
-                        className="rounded-lg p-2 text-slate-400 hover:bg-indigo-50 hover:text-indigo-600 disabled:opacity-50">
+                        className="rounded-lg p-2 text-slate-400 hover:bg-teal-50 hover:text-teal-600 disabled:opacity-50">
                         <Pencil className="h-4 w-4" />
                       </button>
                       <button type="button" disabled={Boolean(busy)} onClick={() => toggleCustomSkill(skill)}
                         className={`rounded-lg px-3 py-1.5 text-sm font-medium disabled:opacity-50 ${
-                          skill.enabled ? 'border border-slate-300 text-slate-700 hover:bg-slate-50' : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                          skill.enabled ? 'border border-slate-300 text-slate-700 hover:bg-slate-50' : 'bg-teal-600 text-white hover:bg-teal-700'
                         }`}>
                         {busy === skill.id ? 'Saving…' : skill.enabled ? 'Enabled' : 'Enable'}
                       </button>

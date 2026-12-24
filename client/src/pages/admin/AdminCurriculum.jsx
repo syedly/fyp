@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AcademicShell, PageHead, Toast, useFlash, Modal, Field, FormGrid, FormActions, ErrorState,
+  AcademicShell, PageHead, Toast, useFlash, Modal, Field, FormGrid, FormActions, ErrorState, StructureFilters,
 } from '../../components/admin/AcademicUI';
 import * as api from '../../lib/academicStore';
 import { useAuth } from '../../context/AuthContext';
@@ -14,6 +14,7 @@ export default function AdminCurriculumPage() {
   const { toast, flash } = useFlash();
   const [programs, setPrograms] = useState([]);
   const [programId, setProgramId] = useState('');
+  const [where, setWhere] = useState({ facultyId: '', departmentId: '' });
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -95,16 +96,50 @@ export default function AdminCurriculumPage() {
 
   const total = data?.program?.totalSemesters || 8;
 
+  // Faculty and department lists come from the programs themselves (each carries its department and faculty).
+  const structure = useMemo(() => {
+    const depts = new Map();
+    const facs = new Map();
+    programs.forEach((p) => {
+      const d = p.departmentId;
+      if (d?._id) depts.set(String(d._id), { _id: String(d._id), name: d.name, facultyId: d.facultyId });
+      const f = d?.facultyId;
+      if (f?._id) facs.set(String(f._id), { _id: String(f._id), name: f.name });
+    });
+    const byName = (a, b) => String(a.name).localeCompare(String(b.name));
+    return { faculties: [...facs.values()].sort(byName), departments: [...depts.values()].sort(byName), programs };
+  }, [programs]);
+
+  // Picking a faculty or department narrows the program list; jump to its first program if the current one is outside it.
+  function changeWhere(next) {
+    setWhere(next);
+    const inScope = programs.filter((p) => {
+      const d = p.departmentId;
+      if (next.departmentId) return String(d?._id || d) === next.departmentId;
+      if (next.facultyId) return String(d?.facultyId?._id || d?.facultyId) === next.facultyId;
+      return true;
+    });
+    if (inScope.length && !inScope.some((p) => p._id === programId)) setProgramId(inScope[0]._id);
+  }
+
   return (
     <AcademicShell>
       <PageHead
         title="Curriculum"
         subtitle="Scheme of studies: the courses of each semester of a degree program. Use Class Sections → Offer courses to create a term's offerings from it."
         actions={(
-          <select className="feham-field" style={{ minWidth: '16rem' }} value={programId} onChange={(e) => setProgramId(e.target.value)} aria-label="Degree program">
-            {programs.length === 0 && <option value="">No programs yet</option>}
-            {programs.map((p) => <option key={p._id} value={p._id}>{p.code} · {p.name}</option>)}
-          </select>
+          <div className="acad-filters">
+            <StructureFilters lookups={structure} value={where} onChange={changeWhere} levels={['faculty', 'department']} />
+            <StructureFilters
+              lookups={structure}
+              value={{ ...where, programId }}
+              onChange={(v) => v.programId && setProgramId(v.programId)}
+              levels={['program']}
+              allPrograms={false}
+              programLabel={(p) => `${p.code} · ${p.name}`}
+            />
+            {programs.length === 0 && <span className="text-sm text-[var(--ink-3,#64748b)]">No programs yet</span>}
+          </div>
         )}
       />
       <Toast message={toast} />

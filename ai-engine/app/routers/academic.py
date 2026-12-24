@@ -16,6 +16,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from ..core.auth import require_ai
+from ..core.config import settings
 from ..core.errors import AIError
 from ..services.gemini import ai
 
@@ -150,7 +151,7 @@ async def assistant_generate(body: AssistantRequest, user=Depends(require_ai("as
     config = types.GenerateContentConfig(response_mime_type="application/json", response_schema=ASSISTANT_SCHEMA)
     deadline = ai.new_deadline()
     for attempt in range(2):
-        response, model = await ai.generate(prompt, config=config, purpose="assistant", deadline=deadline)
+        response, model = await ai.generate(prompt, config=config, purpose="assistant", deadline=deadline, api_key=settings.GEMINI_API_KEY)
         try:
             result = _clean_items(AssistantResult(**json.loads(response.text)), body.kind)
             result.model = model
@@ -230,7 +231,7 @@ def report_prompt(b: ReportRequest) -> str:
 @router.post("/reports/student", response_model=ReportResult)
 async def student_report(body: ReportRequest, user=Depends(require_ai("reports"))):
     config = types.GenerateContentConfig(response_mime_type="application/json", response_schema=REPORT_SCHEMA)
-    response, model = await ai.generate(report_prompt(body), config=config, purpose="report", deadline=ai.new_deadline())
+    response, model = await ai.generate(report_prompt(body), config=config, purpose="report", deadline=ai.new_deadline(), api_key=settings.GEMINI_API_KEY)
     try:
         result = ReportResult(**json.loads(response.text))
     except Exception as e:

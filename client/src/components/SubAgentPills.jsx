@@ -14,7 +14,7 @@ import { ArtifactTypeIcon } from './WorkspaceBadges';
 
 const STATUS_STYLES = {
   queued: 'border-slate-300 bg-white text-slate-600',
-  running: 'border-indigo-300 bg-indigo-50 text-indigo-800',
+  running: 'border-teal-300 bg-teal-50 text-teal-800',
   completed: 'border-emerald-300 bg-emerald-50 text-emerald-800',
   failed: 'border-red-300 bg-red-50 text-red-700',
 };
@@ -94,7 +94,7 @@ export function SubAgentInspector({ runId, onClose, onOpenArtifact }) {
     >
       <section role="dialog" aria-modal="true" aria-labelledby="subagent-inspector-title" className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <header className="flex items-start gap-3 border-b border-slate-200 px-5 py-4">
-          <Workflow size={20} className="mt-1 shrink-0 text-indigo-600" aria-hidden="true" />
+          <Workflow size={20} className="mt-1 shrink-0 text-teal-600" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <h2 id="subagent-inspector-title" className="break-words text-lg font-semibold text-slate-900">
               {run ? run.title : 'Sub-agent'}
@@ -150,7 +150,7 @@ export function SubAgentInspector({ runId, onClose, onOpenArtifact }) {
                   <p className="mt-1 text-sm text-slate-500">Waiting to start…</p>
                 )}
                 {ACTIVE_STATUSES.has(status) && (
-                  <p className="mt-2 flex items-center gap-2 text-xs text-indigo-700">
+                  <p className="mt-2 flex items-center gap-2 text-xs text-teal-700">
                     <Loader2 size={12} className="animate-spin" /> Working… this updates by itself.
                   </p>
                 )}
@@ -177,7 +177,7 @@ export function SubAgentInspector({ runId, onClose, onOpenArtifact }) {
                         <button
                           type="button"
                           onClick={() => onOpenArtifact(String(artifact._id))}
-                          className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-left text-sm hover:border-indigo-300"
+                          className="flex w-full items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-left text-sm hover:border-teal-300"
                         >
                           <ArtifactTypeIcon type={artifact.type} className="shrink-0 text-slate-500" />
                           <span className="min-w-0 flex-1 truncate font-medium text-slate-800">{artifact.title}</span>

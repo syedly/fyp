@@ -190,6 +190,11 @@ async function listPrograms(req, res, next) {
   try {
     const q = {};
     if (req.query.departmentId) q.departmentId = req.query.departmentId;
+    else if (req.query.facultyId) {
+      // Only a faculty chosen: the programs of that faculty's departments.
+      const deptIds = await Department.find({ facultyId: req.query.facultyId }).distinct('_id');
+      q.departmentId = mongoose.trusted({ $in: deptIds });
+    }
     if (req.query.status) q.status = req.query.status;
     if (req.query.search) {
       const r = new RegExp(escapeRegex(req.query.search), 'i');

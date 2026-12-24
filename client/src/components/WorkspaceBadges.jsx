@@ -17,7 +17,7 @@ export function ArtifactBadges({ artifact, showSource = true }) {
       <span className={`rounded-full px-2 py-0.5 ${TYPE_STYLES[artifact.type] || TYPE_STYLES.note}`}>
         {TYPE_LABELS[artifact.type] || 'Item'}
       </span>
-      <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-indigo-700" title={`Version ${artifact.version}`}>
+      <span className="rounded-full bg-teal-50 px-2 py-0.5 text-teal-700" title={`Version ${artifact.version}`}>
         v{artifact.version}
       </span>
       {artifact.access && artifact.access !== 'owner' ? (

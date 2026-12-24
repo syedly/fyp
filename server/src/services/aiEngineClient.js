@@ -12,6 +12,17 @@ function aiError(status, message, code) {
   return err;
 }
 
+// A streamed (responseType: 'stream') request keeps its error body as a stream: read it so the real reason shows.
+async function readStreamedError(err) {
+  const body = err?.response?.data;
+  if (body && typeof body.on === 'function') {
+    const chunks = [];
+    try { for await (const chunk of body) chunks.push(chunk); } catch { /* keep what was read */ }
+    try { err.response.data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { err.response.data = {}; }
+  }
+  return err;
+}
+
 // Turns an axios failure into our { error, code } shape (via errorHandler) instead of a generic 500.
 function toAiError(err) {
   if (err.response) {
@@ -95,4 +106,14 @@ async function reviewAssignment({ accessToken, userId, title, instructions, cont
   }
 }
 
-module.exports = { AI_ENGINE_URL, aiHeaders, toAiError, generateQuiz, extractAssignmentPdf, reviewAssignment };
+/** JSON call to a UMS AI engine endpoint (teacher assistant, My Reports) with a feature token from services/aiPolicy. */
+async function callEngine(path, body, token) {
+  try {
+    const res = await axios.post(`${AI_ENGINE_URL}${path}`, body, { headers: { Authorization: `Bearer ${token}` }, timeout: AI_ENGINE_TIMEOUT_MS });
+    return res.data;
+  } catch (err) {
+    throw toAiError(err);
+  }
+}
+
+module.exports = { AI_ENGINE_URL, callEngine, aiHeaders, toAiError, readStreamedError, generateQuiz, extractAssignmentPdf, reviewAssignment };
