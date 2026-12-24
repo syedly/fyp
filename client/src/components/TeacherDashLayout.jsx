@@ -29,6 +29,8 @@ import {
   Wand2,
   FileSpreadsheet,
   Combine,
+  FolderOpen,
+  Plug,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
@@ -351,6 +353,12 @@ export default function TeacherDashLayout({
       { to: '/teacher/gradebook', label: 'Course Gradebooks', icon: BarChart3 },
       { to: '/teacher/class-reports', label: 'Class Reports', icon: FileSpreadsheet },
       { to: '/teacher/reports', label: 'Teaching Analytics', icon: Trophy },
+    ] },
+    { title: 'AI Tools', items: [
+      { to: '/workspace', label: 'Workspace', icon: FolderOpen },
+      { to: '/skills', label: 'AI Skills', icon: Sparkles },
+      { to: '/integrations', label: 'Connected Apps', icon: Plug },
+      { to: '/schedules', label: 'Schedules', icon: Clock },
     ] },
     { title: 'Communication', items: [
       { to: '/announcements', label: 'Announcements', icon: Bell },

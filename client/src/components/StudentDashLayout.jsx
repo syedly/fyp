@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, FileText, GraduationCap, Inbox, LayoutDashboard,
   LogOut, Megaphone, Menu, MessageSquare, Search, Sparkles, X, Zap, Clock, ListChecks, CalendarCheck, FileSignature, BarChart3, ScrollText,
-  Library, FolderOpen,
+  Library, FolderOpen, Plug,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useAiFeatures } from '../lib/aiStore';
@@ -57,6 +57,16 @@ const SECTIONS = [
       { to: '/student/attendance', label: 'Attendance', icon: CalendarCheck },
       { to: '/student/syllabus', label: 'Course Syllabus', icon: ListChecks },
       { to: '/student/exams', label: 'Exams & Results', icon: GraduationCap },
+    ],
+  },
+  {
+    title: 'AI Tools',
+    icon: Sparkles,
+    items: [
+      { to: '/workspace', label: 'Workspace', icon: FolderOpen },
+      { to: '/skills', label: 'AI Skills', icon: Sparkles },
+      { to: '/integrations', label: 'Connected Apps', icon: Plug },
+      { to: '/schedules', label: 'Schedules', icon: Clock },
     ],
   },
   {
