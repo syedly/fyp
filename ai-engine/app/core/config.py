@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     # Seconds to wait for the Hugging Face image Space. It runs on free CPU hardware: one image takes about
     # 50 s when the Space is idle, longer with a queue, so 60 s timed out in normal use.
     IMAGE_GENERATION_TIMEOUT_SECONDS: int = 180
+    # AI Site Studio: the most seconds one site-agent call may take (the server may ask for less, 5-30).
+    SITE_AGENT_TIMEOUT_SECONDS: int = 25
     # Emails a user may send from chat drafts per hour (each one is still confirmed with Send).
     EMAIL_SENDS_PER_HOUR: int = 20
 
