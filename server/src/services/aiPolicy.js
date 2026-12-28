@@ -17,10 +17,11 @@ const FEATURES = {
   practice: 'AI practice quiz (students)',
   reports: 'My Reports: AI academic analysis (students)',
   chat: 'Feham AI chat assistant',
+  sites: 'AI Site Studio: edit your personal website with AI (students)',
 };
 const GROUP_FEATURES = {
   Teacher: ['quiz', 'assistant', 'chat'],
-  Student: ['practice', 'reports', 'chat'],
+  Student: ['practice', 'reports', 'chat', 'sites'],
   SubAdmin: ['chat'],
 };
 
