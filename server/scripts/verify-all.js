@@ -36,7 +36,8 @@ const VERIFY_DB = process.env.VERIFY_DB_NAME || 'feham_verify_lms';
 const PORT = process.env.VERIFY_PORT || '5055';
 const API = `http://localhost:${PORT}/api`;
 const AI_URL = process.env.AI_ENGINE_URL || 'http://localhost:8000';
-const PASSWORD = 'Password123';
+// A new password for every run (nothing in the repository). VERIFY_PASSWORD sets a known one, e.g. with VERIFY_KEEP=1.
+const PASSWORD = process.env.VERIFY_PASSWORD || `Vf9${require('crypto').randomBytes(9).toString('hex')}`;
 
 // ---------------------------------------------------------------------------- helpers
 

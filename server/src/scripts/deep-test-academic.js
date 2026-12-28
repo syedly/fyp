@@ -6,6 +6,8 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 
 const API = process.env.API_URL || 'http://localhost:5000/api';
+const TEACHER_PASSWORD = `Tt9@${require('crypto').randomBytes(8).toString('hex')}`; // new for every run
+const STUDENT_PASSWORD = `St9@${require('crypto').randomBytes(8).toString('hex')}`;
 const results = [];
 let passed = 0;
 let failed = 0;
@@ -52,7 +54,7 @@ async function main() {
 
   // 1) Login
   console.log('1) Auth');
-  const login = await req('POST', '/auth/login', null, { email: 'admin@feham.com', password: 'admin' });
+  const login = await req('POST', '/auth/login', null, { email: 'admin@feham.com', password: process.env.ADMIN_PASSWORD || '' });
   if (login.status === 200 && login.data.accessToken) {
     ok('Admin login', `adminType=${login.data.user?.adminType || 'n/a'}`);
   } else {
@@ -176,7 +178,7 @@ async function main() {
   const teacher = await req('POST', '/academic/users', token, {
     name: `Deep Teacher ${stamp}`,
     email: tEmail,
-    password: 'Teach@1234',
+    password: TEACHER_PASSWORD,
     role: 'Teacher',
     permissions: ['teacher.dashboard', 'teacher.courses.view', 'teacher.attendance.manage'],
   });
@@ -185,7 +187,7 @@ async function main() {
   const student = await req('POST', '/academic/users', token, {
     name: `Deep Student ${stamp}`,
     email: sEmail,
-    password: 'Stud@1234',
+    password: STUDENT_PASSWORD,
     role: 'Student',
     programId: prg.data.item._id,
     permissions: ['student.dashboard', 'student.courses.view'],
@@ -324,14 +326,14 @@ async function main() {
 
   // 8) RBAC
   console.log('\n8) RBAC');
-  const tLogin = await req('POST', '/auth/login', null, { email: tEmail, password: 'Teach@1234' });
+  const tLogin = await req('POST', '/auth/login', null, { email: tEmail, password: TEACHER_PASSWORD });
   const blocked = await req('GET', '/academic/faculties', tLogin.data.accessToken);
   blocked.status === 403
     ? ok('Teacher cannot access academic admin APIs')
     : bad('Teacher cannot access academic admin APIs', `status=${blocked.status}`);
 
   const inactive = await req('PATCH', `/academic/users/${teacher.data.user._id}`, token, { status: 'Suspended' });
-  const tLogin2 = await req('POST', '/auth/login', null, { email: tEmail, password: 'Teach@1234' });
+  const tLogin2 = await req('POST', '/auth/login', null, { email: tEmail, password: TEACHER_PASSWORD });
   tLogin2.status === 403
     ? ok('Suspended teacher cannot login')
     : bad('Suspended teacher cannot login', `status=${tLogin2.status}`);

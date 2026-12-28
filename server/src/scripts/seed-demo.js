@@ -136,7 +136,7 @@ async function seedDemo() {
     groups.set(kind, g);
   }
   console.table([...groups.values()]);
-  console.log(`Demo students: demo.student3@feham.test ... demo.student8@feham.test (password ${PASSWORD})`);
+  console.log(`Demo students: demo.student3@feham.test ... demo.student8@feham.test (password: SEED_PASSWORD in server/.env)`);
 }
 
 runSeed('seed:demo', seedDemo);

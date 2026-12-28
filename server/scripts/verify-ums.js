@@ -31,7 +31,8 @@ const CourseResult = require('../src/models/CourseResult');
 const VERIFY_DB = process.env.VERIFY_DB_NAME || 'feham_verify';
 const PORT = process.env.VERIFY_PORT || '5055';
 const API = `http://localhost:${PORT}/api`;
-const PASSWORD = 'Password123';
+// A new password for every run (nothing in the repository). VERIFY_PASSWORD sets a known one, e.g. with VERIFY_KEEP=1.
+const PASSWORD = process.env.VERIFY_PASSWORD || `Vf9${require('crypto').randomBytes(9).toString('hex')}`;
 
 // ---------------------------------------------------------------------------- helpers
 
@@ -1179,7 +1180,7 @@ async function runChecks() {
     const count = (r) => results.filter((x) => x.result === r).length;
     console.log('\n' + '-'.repeat(60));
     console.table(results.map(({ name, result }) => ({ result, check: name })));
-    console.log(`${count('PASS')} passed, ${count('SKIPPED')} skipped, ${count('FAIL')} failed (${results.length} checks). ${keep ? `Test data KEPT in ${VERIFY_DB} (logins verify-<who>-${RUN_STAMP}@feham.test).` : 'Test data removed.'}`);
+    console.log(`${count('PASS')} passed, ${count('SKIPPED')} skipped, ${count('FAIL')} failed (${results.length} checks). ${keep ? `Test data KEPT in ${VERIFY_DB} (logins verify-<who>-${RUN_STAMP}@feham.test, password ${PASSWORD}).` : 'Test data removed.'}`);
     exitCode = count('FAIL') ? 1 : 0;
     process.exit(exitCode);
   }

@@ -1,6 +1,6 @@
 # Feham — demo script (about 12–15 minutes)
 
-A step-by-step presentation using the seeded demo accounts. Every password is `Password123`.
+A step-by-step presentation using the seeded demo accounts. The password is the `SEED_PASSWORD` you set in `server/.env` before seeding.
 
 ## Before the demo (10 minutes earlier)
 

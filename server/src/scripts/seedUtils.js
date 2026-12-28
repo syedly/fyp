@@ -4,7 +4,8 @@ require('dotenv').config({ path: path.join(__dirname, '../../.env'), quiet: true
 const dns = require('dns');
 const mongoose = require('mongoose');
 
-const PASSWORD = 'Password123'; // demo accounts only; documented in README
+// Password of the demo accounts. Only in server/.env (SEED_PASSWORD), never in the repository.
+const PASSWORD = process.env.SEED_PASSWORD || '';
 const summary = [];
 
 // Inserts insertDoc only if nothing matches filter (never overwrites); returns the existing or new document.
@@ -26,14 +27,15 @@ async function uniqueAccessCode(Quiz) {
   return code;
 }
 
-// Connects, runs fn, disconnects. Refuses in production because the demo password is public.
+// Connects, runs fn, disconnects. Refuses in production because demo accounts share one password.
 function runSeed(name, fn) {
   (async () => {
     if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
-      console.error(`Refusing to ${name}: NODE_ENV is "production". Demo accounts use a public password. `
+      console.error(`Refusing to ${name}: NODE_ENV is "production". Demo accounts share one password. `
         + 'Set ALLOW_DEMO_SEED=true only if you really mean it.');
       process.exit(1);
     }
+    if (PASSWORD.length < 8) throw new Error('SEED_PASSWORD is not set in server/.env (at least 8 characters)');
     if (!process.env.MONGODB_URI) throw new Error('MONGODB_URI is not set in server/.env');
     dns.setServers(['8.8.8.8', '8.8.4.4']); // same as config/db.js, avoids querySrv ECONNREFUSED on Atlas
     await mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 5000 });

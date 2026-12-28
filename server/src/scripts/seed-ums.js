@@ -341,7 +341,7 @@ runSeed('seed UMS demo data', async () => {
   await dashboards(u, { pf, pfB, dm, eng });
 
   console.table(summary);
-  console.log(`\nDemo logins (password ${PASSWORD}):`);
+  console.log(`\nDemo logins (password: SEED_PASSWORD in server/.env):`);
   console.log('  Teachers: ums.teacher1@feham.test (CS101-A), ums.teacher2@feham.test (merged CS102 + GE101), ums.teacher3@feham.test (CS101-B)');
   console.log('  Students: ums.student1..6@feham.test (student3, student5 and student6 are below the attendance threshold in one course each)');
   console.log('  Exams: Spring 2026 results published (CGPA); Fall 2026 CS101-A midterm published, sessional waiting for review (exams@feham.com),');

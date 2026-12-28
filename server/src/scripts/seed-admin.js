@@ -61,7 +61,7 @@ async function seedAdmins() {
   }
 
   console.table(summary);
-  console.log(`Demo password for accounts created here: ${PASSWORD}`);
+  console.log(`Password for accounts created here: SEED_PASSWORD in server/.env`);
   console.log('Existing accounts keep their password; run "npm run seed:admin -- --reset-passwords" to reset them to the demo password.');
 }
 

@@ -33,7 +33,8 @@ const PORT = process.env.VERIFY_PORT || '5058';
 const API = `http://localhost:${PORT}/api`;
 const AI_URL = process.env.AI_ENGINE_URL || 'http://localhost:8000';
 const SAMPLE_FILE = 'cs-illustrated-sample.pdf';
-const PASSWORD = 'Password123';
+// A new password for every run (nothing in the repository). VERIFY_PASSWORD sets a known one, e.g. with VERIFY_KEEP=1.
+const PASSWORD = process.env.VERIFY_PASSWORD || `Vf9${require('crypto').randomBytes(9).toString('hex')}`;
 
 // ---------------------------------------------------------------------------- helpers
 
@@ -1890,7 +1891,7 @@ async function phase6Checks(ctx, { email, login, stamp }) {
 
   await check('settings: Super Admin sets the password policy; it is enforced on new passwords; bad threshold 400; Academic Sub Admin 403', async () => {
     const set = await call('PATCH', '/settings', ctx.super, { passwordPolicy: { minLength: 10, requireUppercase: true, requireNumber: true, requireSymbol: true }, attendanceThreshold: 70 });
-    const weak = await call('POST', '/academic/users', ctx.super, { name: 'Weak', email: email(`weak${tag}`), password: 'Password123', role: 'Student', mustChangePassword: false });
+    const weak = await call('POST', '/academic/users', ctx.super, { name: 'Weak', email: email(`weak${tag}`), password: 'Weakpass123', role: 'Student', mustChangePassword: false });
     const strong = await call('POST', '/academic/users', ctx.super, { name: 'Strong', email: email(`strong${tag}`), password: 'Str0ng!Passw0rd', role: 'Student', mustChangePassword: false });
     const restore = await call('PATCH', '/settings', ctx.super, { passwordPolicy: { minLength: 8, requireUppercase: false, requireNumber: true, requireSymbol: false }, attendanceThreshold: 75 });
     const [badCal, acad, pub] = await Promise.all([
@@ -2243,7 +2244,7 @@ async function phase1Checks(ctx, { email, login }) {
     const count = (r) => results.filter((x) => x.result === r).length;
     console.log('\n' + '-'.repeat(60));
     console.table(results.map(({ name, result }) => ({ result, check: name })));
-    console.log(`${count('PASS')} passed, ${count('SKIPPED')} skipped, ${count('FAIL')} failed (${results.length} checks). ${keep ? `Test data KEPT in ${VERIFY_DB} (logins verify-<who>-${RUN_STAMP}@feham.test).` : 'Test data removed.'}`);
+    console.log(`${count('PASS')} passed, ${count('SKIPPED')} skipped, ${count('FAIL')} failed (${results.length} checks). ${keep ? `Test data KEPT in ${VERIFY_DB} (logins verify-<who>-${RUN_STAMP}@feham.test, password ${PASSWORD}).` : 'Test data removed.'}`);
     exitCode = count('FAIL') ? 1 : 0;
     process.exit(exitCode);
   }

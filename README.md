@@ -224,7 +224,7 @@ cd ai-engine
 
 ## Demo accounts
 
-All demo accounts use the password `Password123`. For a full presentation script, see [DEMO.md](DEMO.md). Self sign-up is closed: new accounts are created on the admin **Users** page and get a one-time password that must be changed at first login.
+Demo accounts use the password you set as `SEED_PASSWORD` in `server/.env` (never committed). For a full presentation script, see [DEMO.md](DEMO.md). Self sign-up is closed: new accounts are created on the admin **Users** page and get a one-time password that must be changed at first login.
 
 Admin accounts (`npm run seed:admin`; an existing `admin@feham.com` keeps its current password):
 

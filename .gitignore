@@ -42,6 +42,10 @@ server/storage/
 # Database backups made by npm run reset:db (contain personal data)
 server/backups/
 
+# Account lists and passwords kept on this computer only
+*.local.txt
+*.local.xlsx
+
 # Screenshots of local test runs
 /test-screenshots/
 

@@ -1,6 +1,6 @@
 /**
  * Test teachers for course offering / assignment (npm run seed:teachers).
- * Creates 50 teacher accounts (password Password123) spread across the active departments. Each signs in with an
+ * Creates 50 teacher accounts (password: SEED_PASSWORD in server/.env) spread across the active departments. Each signs in with an
  * official email made from their name like any teacher the office adds (middle.first@feham.edu, see
  * services/officialEmail) and has a salary: monthly by designation, or per lecture for visiting teachers. The test
  * teachers are recognised by their employee IDs EMP-DEMO-01…50.
@@ -131,7 +131,7 @@ async function create() {
     perDept.set(dep.name, (perDept.get(dep.name) || 0) + 1);
   }
 
-  console.log(`Test teachers: ${created} created, ${COUNT - created} already existed (password ${PASSWORD}).`);
+  console.log(`Test teachers: ${created} created, ${COUNT - created} already existed (password: SEED_PASSWORD in server/.env).`);
   for (const [d, n] of [...perDept].sort()) console.log(`  ${d}: ${n}`);
   if (logins.length) console.log(`Logins (official emails), e.g.: ${logins.slice(0, 5).join(', ')} …`);
   console.log('Remove with: npm run seed:teachers -- --remove')

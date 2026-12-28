@@ -133,7 +133,7 @@ async function seed() {
 
   console.table(summary);
   console.log(`Quiz access code: ${quiz.accessCode}`);
-  console.log(`Demo login password for all accounts: ${PASSWORD}`);
+  console.log(`Login password for all demo accounts: SEED_PASSWORD in server/.env`);
 }
 
 runSeed('seed', seed);
