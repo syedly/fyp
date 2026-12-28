@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
-from google.genai import types
+from google.genai import errors as genai_errors, types
 from pydantic import BaseModel, Field, ValidationError
 
 from ..core.auth import verify_token
@@ -40,7 +40,7 @@ from ..services.chat_compaction import (
 )
 from ..services import anthropic_provider, openai_compatible, skill_harness
 from ..services import (
-    artifact_tools, email_skill, file_skill, image_skill, schedule_tools, share_tools, site_tools, subagent_skill,
+    admin_tools, artifact_tools, email_skill, file_skill, image_skill, schedule_tools, share_tools, site_tools, subagent_skill,
 )
 from ..services.knowledge_base import search_knowledge
 from ..services.memories import delete_all_memories, delete_memory, get_memories, remember_conversation, search_memories
@@ -377,10 +377,13 @@ async def _execute_tool(session_id, name, args, authorization, context=None):
             ))
         except AIError as exc:
             return {"error": exc.message, "code": exc.code}
+    if admin_tools.has_tool(name):
+        log.info("Executing admin assistant tool: %s", name)
+        return _bounded_result(await admin_tools.execute(name, args, authorization))
     if skill_harness.has_tool(name):
         log.info("Executing EduPulse skill tool: %s", name)
         try:
-            return _bounded_result(await skill_harness.execute(name, args, authorization))
+            return _bounded_result(await skill_harness.execute(name, args, authorization, context=context))
         except AIError as exc:
             return {"error": exc.message, "code": exc.code}
     if not session_id:
@@ -407,7 +410,8 @@ async def _execute_tool(session_id, name, args, authorization, context=None):
 async def _dispatch_tool(session_id, name, args, authorization, skill_executed, context=None):
     executed_skills = set(skill_executed)
     guarded_tool = (
-        skill_harness.has_tool(name)
+        # A report per student: several in one message are fine (the tool-call limit still applies).
+        (skill_harness.has_tool(name) and name != "generate_student_report")
         or schedule_tools.has_tool(name)
         or name == image_skill.TOOL["name"]
         or name == email_skill.TOOL["name"]
@@ -476,7 +480,7 @@ async def _emit_image_result(emit, name, result):
 
 async def _emit_artifact_result(emit, name, result):
     """Tells the client (and schedule runner) which Workspace item this reply saved, changed, or created."""
-    if name not in ("create_artifact", "update_artifact", "create_file"):
+    if name not in ("create_artifact", "update_artifact", "create_file", "generate_student_report"):
         return
     status = result.get("status")
     if status in ("created", "updated") and isinstance(result.get("artifact"), dict):
@@ -487,6 +491,12 @@ async def _emit_email_draft(emit, name, result):
     """Shows the draft to the user, who sends it (or not) with the Send button."""
     if name == email_skill.TOOL["name"] and result.get("status") == "drafted":
         await emit({"emailDraft": result["draft"]})
+
+
+async def _emit_admin_proposal(emit, name, result):
+    """Shows the admin a Confirm / Cancel card for a high-risk action (nothing has run yet)."""
+    if admin_tools.has_tool(name) and result.get("status") == "confirmation_required" and isinstance(result.get("proposal"), dict):
+        await emit({"adminProposal": result["proposal"]})
 
 
 async def _emit_site_result(emit, name, result):
@@ -564,6 +574,9 @@ async def _answer_with_tools(
     thinking_parts = []
     answer_parts = []
 
+    # A busy model can also fail in the middle of a stream (ai.stream only falls back before the first chunk).
+    retry_models = None
+    retried_mid_stream = False
     for _ in range(MAX_TOOL_ROUNDS):
         await emit({"status": "Thinking…"})
         model, first, stream = await ai.stream(
@@ -571,11 +584,12 @@ async def _answer_with_tools(
             config=config,
             purpose="chat",
             level=effort,
-            models=[selected_model] if selected_model != "default" else None,
+            models=retry_models or ([selected_model] if selected_model != "default" else None),
             api_key=api_key,
         )
         model_parts = []
         function_parts = {}
+        round_text_start = len(answer_parts)
 
         async def collect_chunk(chunk):
             prompt_tokens = _prompt_token_count(chunk)
@@ -610,10 +624,29 @@ async def _answer_with_tools(
                 else:
                     model_parts.append(part)
 
-        if first is not None:
-            await collect_chunk(first)
-        async for chunk in stream:
-            await collect_chunk(chunk)
+        try:
+            if first is not None:
+                await collect_chunk(first)
+            async for chunk in stream:
+                await collect_chunk(chunk)
+        except genai_errors.APIError as exc:
+            if getattr(exc, "code", None) not in (429, 500, 502, 503, 504):
+                raise
+            log.warning("Gemini stream broke mid-answer: model=%s status=%s", model, getattr(exc, "code", None))
+            if len(answer_parts) > round_text_start:
+                # Text is already on screen: keep it (and any cards) instead of failing the whole reply.
+                note = "\n\n_(The AI service got busy and cut this reply short. Ask again if anything is missing.)_"
+                answer_parts.append(note)
+                await emit({"text": note})
+                return "".join(answer_parts), executed > 0, quiz_actions, "".join(thinking_parts)
+            if retried_mid_stream:
+                raise
+            retried_mid_stream = True
+            # Nothing of this step was shown yet: run it again, on another model when the choice was "default".
+            others = [m for m in settings.model_chain() if m != model]
+            retry_models = others if selected_model == "default" and others else [model]
+            await asyncio.sleep(1)
+            continue
 
         calls = [
             part.function_call for part in function_parts.values()
@@ -653,6 +686,7 @@ async def _answer_with_tools(
             await _emit_email_draft(emit, call.name, result)
             await _emit_subagent(emit, call.name, result)
             await _emit_site_result(emit, call.name, result)
+            await _emit_admin_proposal(emit, call.name, result)
             await emit({"status": "Preparing your answer…"})
             function_responses.append(
                 types.Part.from_function_response(
@@ -759,6 +793,7 @@ async def _answer_with_openai_tools(
             await _emit_email_draft(emit, name, result)
             await _emit_subagent(emit, name, result)
             await _emit_site_result(emit, name, result)
+            await _emit_admin_proposal(emit, name, result)
             await emit({"status": "Preparing your answer…"})
             messages.append({
                 "role": "tool",
@@ -853,6 +888,7 @@ async def _answer_with_anthropic_tools(
             await _emit_email_draft(emit, name, result)
             await _emit_subagent(emit, name, result)
             await _emit_site_result(emit, name, result)
+            await _emit_admin_proposal(emit, name, result)
             await emit({"status": "Preparing your answer…"})
             results.append({
                 "type": "tool_result",
@@ -1281,6 +1317,13 @@ async def chat(
             skill_names.append("create_lesson_plan")
         if _custom_skill_creation_is_needed(body.message, body.history):
             skill_names.append("create_custom_skill")
+        # Student Report: admins only (the server also refuses everyone else), never from a scheduled run.
+        if (
+            "student_report" in enabled_skill_ids
+            and user.get("role") == "Admin"
+            and body.contextView.type != "schedule"
+        ):
+            skill_names.append("generate_student_report")
     if skill_names:
         system += "\n\n" + skill_harness.instructions(skill_names)
     if not body.isActiveTest:
@@ -1346,6 +1389,15 @@ async def chat(
     ):
         tools.append(site_tools.TOOL)
         system += "\n\n" + site_tools.INSTRUCTIONS
+    # Admin control tools: only for an Admin account, never during a quiz; scheduled runs (nobody there to confirm)
+    # get the read tools only. The server decides which tools this admin may use and checks every call again.
+    if user_id and user.get("role") == "Admin" and not body.isActiveTest:
+        admin_tool_list = await admin_tools.load_tools(request.headers.get("authorization"))
+        if body.contextView.type == "schedule":
+            admin_tool_list = [t for t in admin_tool_list if t["name"] in admin_tools.READ_TOOLS]
+        if admin_tool_list:
+            tools.extend(admin_tool_list)
+            system += "\n\n" + admin_tools.INSTRUCTIONS
     wants_email = not body.isActiveTest and email_skill.email_request_is_explicit(body.message, body.history)
     if wants_email:
         tools.append(email_skill.TOOL)
