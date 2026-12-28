@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "scripts": {
     "dev": "node --watch-path=./src --watch-path=./.env src/index.js",
     "dev:nodemon": "nodemon src/index.js",
