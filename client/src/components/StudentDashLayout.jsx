@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   BookOpen, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck, FileText, GraduationCap, Inbox, LayoutDashboard,
   LogOut, Megaphone, Menu, MessageSquare, Search, Sparkles, X, Zap, Clock, ListChecks, CalendarCheck, FileSignature, BarChart3, ScrollText,
-  Library, FolderOpen, Plug,
+  Library, FolderOpen, Plug, Globe, PenLine,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useAiFeatures } from '../lib/aiStore';
@@ -46,6 +46,7 @@ const SECTIONS = [
       { to: '/quiz/create', label: 'AI Practice Quiz', icon: Sparkles, ai: 'practice' },
       { to: '/quiz/join', label: 'Join Live Quiz', icon: Zap },
       { to: '/grades', label: 'Course Gradebook', icon: ClipboardCheck },
+      { to: '/blog', label: 'My Blog', icon: PenLine },
     ],
   },
   {
@@ -63,6 +64,7 @@ const SECTIONS = [
     title: 'AI Tools',
     icon: Sparkles,
     items: [
+      { to: '/studio', label: 'AI Site Studio', icon: Globe },
       { to: '/workspace', label: 'Workspace', icon: FolderOpen },
       { to: '/skills', label: 'AI Skills', icon: Sparkles },
       { to: '/integrations', label: 'Connected Apps', icon: Plug },
