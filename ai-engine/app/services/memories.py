@@ -142,7 +142,31 @@ def _hydrate_user(memory, user_id: str):
         memory.vector_store.insert(vectors=vectors, ids=ids, payloads=payloads)
 
 
+def _fallback_credentials(credentials: AIProviderCredentials):
+    """The credentials to try in turn: with the default Gemini setting, each model of the fallback chain (mem0 itself
+    tries only one, so a busy or rate-limited model lost the memory, e.g. a changed language preference)."""
+    if credentials.provider != "gemini" or credentials.model != "default":
+        return [credentials]
+    return [credentials.model_copy(update={"model": model}) for model in settings.model_chain()] or [credentials]
+
+
 def _remember(user_id: str, user_message: str, assistant_message: str, credentials: AIProviderCredentials):
+    attempts = _fallback_credentials(credentials)
+    for attempt, attempt_credentials in enumerate(attempts, start=1):
+        try:
+            return _remember_with(user_id, user_message, assistant_message, attempt_credentials)
+        except AIError:
+            raise
+        except Exception as exc:
+            if attempt == len(attempts):
+                raise
+            log.warning(
+                "Mem0 memory extraction failed with model=%s (%s); trying the next model.",
+                attempt_credentials.model, type(exc).__name__,
+            )
+
+
+def _remember_with(user_id: str, user_message: str, assistant_message: str, credentials: AIProviderCredentials):
     memory = _get_memory(credentials)
     _hydrate_user(memory, user_id)
     extracted = _results(memory.add(
