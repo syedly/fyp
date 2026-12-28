@@ -1,3 +1,14 @@
+// The student-site HTML packages (htmlparser2, domutils, domhandler, dom-serializer, and sanitize-html's own
+// htmlparser2) ship only as ES modules; this CommonJS server loads them with require(), which Node supports from
+// 20.19 and 22.12 (see "engines" in package.json). Their older CommonJS versions have known XSS and DoS bugs, so
+// stop here with a clear message on an older Node instead of crashing later with ERR_REQUIRE_ESM.
+if (!process.features?.require_module) {
+  throw new Error(
+    `Feham's server needs Node.js 20.19+ or 22.12+ (it loads ES-module packages with require()); this is Node ${process.version}. `
+    + 'On Vercel set Project Settings → Build and Deployment → Node.js Version to 22.x or 24.x and redeploy.',
+  );
+}
+
 require('dotenv').config();
 const mongoose = require('mongoose');
 // Wraps any user-supplied { $operator } object in a query filter as a literal value (NoSQL injection guard).
