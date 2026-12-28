@@ -942,6 +942,10 @@ export default function FloatingChatbot() {
             assistantSubagents = withSubagent(assistantSubagents, { id, title, role, status });
             appendToLast(chatKey, (current) => ({ subagents: withSubagent(current.subagents, { id, title, role, status }) }));
           }
+          // The chat's website tool saved a new draft: an open AI Site Studio shows it at once.
+          if (chunk.siteUpdated) {
+            window.dispatchEvent(new CustomEvent('feham:site-updated', { detail: chunk.siteUpdated }));
+          }
           if (chunk.imageStatus) {
             appendToLast(chatKey, () => ({
               imageStatus: chunk.imageStatus,
