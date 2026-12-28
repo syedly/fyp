@@ -890,7 +890,7 @@ async function phase13Checks(ctx, { stamp }) {
     const on = await setPolicy({ SubAdmin: { enabled: true, features: ['chat'] } });
     const after = await call('POST', '/ai/chat-token', ctx.acc);
     await setPolicy({ SubAdmin: { enabled: false } });
-    return pass(JSON.stringify(t.data.features) === '["quiz","assistant","chat"]' && JSON.stringify(s.data.features) === '["practice","reports","chat"]' && a.data.features?.length === 0
+    return pass(JSON.stringify(t.data.features) === '["quiz","assistant","chat"]' && JSON.stringify(s.data.features) === '["practice","reports","chat","sites"]' && a.data.features?.length === 0
       && before.status === 403 && before.data.code === 'AI_DISABLED' && on.status === 200 && after.status === 200 && after.data.token,
       `teacher ${short(t.data.features)}, student ${short(s.data.features)}, sub admin ${short(a.data.features)}; token before ${before.status} ${before.data.code}, after ${after.status}`);
   });

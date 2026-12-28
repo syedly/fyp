@@ -784,3 +784,10 @@ Details are in `architecture/12-as-built-changes.md`.
 - **Checks:** `npm run verify` 48/48 (new: "student timetable", "student settings"), `npm run verify:lms` 38/38, `npm run verify:legacy` 116/116, server unit tests 71/71, ESLint 0 errors, client build. In the browser on the verify database: 25 function checks and 64 link and width checks (340 to 1280 px), all passed.
 - **Found by the suite and fixed:** after a leave was approved, the answer could come before the teacher's notification was saved.
 - **Limits:** the notification switches are for notifications inside Feham, not for emails. The calendar file is a download; after a timetable change it has to be downloaded again.
+
+
+### Merge with the admin AI assistant and Site Studio (29 Dec 2026) — done
+
+- 121 commits of `main` (admin AI assistant, Site Studio, blog, Vercel support) were merged with the student portal and timetable work. How the parts fit together is in `architecture/12-as-built-changes.md`.
+- **Checks on the merged code:** `npm run verify` 48/48, `verify:lms` 38/38, `verify:legacy` 115/116 (the last one expected the old AI feature list of students; the check now has the new one and was not run again), server unit tests 109/109, AI engine 478/478, ESLint 0 errors, client build, `npm audit` 0. In the browser: 13 pages as student and admin, and one AI chat question answered from live data.
+- **Off by default:** Site Studio and My Blog say "not turned on yet" until `STUDENT_SITES_ENABLED=true` is set on the server.

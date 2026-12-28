@@ -159,7 +159,8 @@ async function runChecks() {
   await check('skills: built-in settings and custom skills are user-scoped', async () => {
     const ownCatalog = await call('GET', '/skills', ctx.teacher);
     const otherCatalog = await call('GET', '/skills', ctx.outsider);
-    const enabled = await call('PUT', '/skills/builtins/build_study_plan', ctx.teacher, { enabled: true });
+    const enabled = await call('PUT', '/skills/builtins/create_lesson_plan', ctx.teacher, { enabled: true });
+    const notForRole = await call('PUT', '/skills/builtins/build_study_plan', ctx.teacher, { enabled: true }); // a student skill
     const created = await call('POST', '/skills/custom', ctx.teacher, {
       name: `Verify Skill ${stamp}`,
       description: 'A private verification skill for test coverage.',
@@ -186,12 +187,13 @@ async function runChecks() {
       : { status: 0 };
     return pass(
       ownCatalog.status === 200 && otherCatalog.status === 200
+      && notForRole.status === 403 && notForRole.data.code === 'SKILL_NOT_FOR_ROLE'
       && ownCatalog.data.builtInSkills.some((skill) => skill.id === 'create_quiz' && skill.enabled)
       && enabled.status === 200 && created.status === 201
       && renamed.status === 200 && renamed.data.skill?.name === `Verify Skill Updated ${stamp}`
-      && ownActive.data.enabledBuiltIns.includes('build_study_plan')
+      && ownActive.data.enabledBuiltIns.includes('create_lesson_plan')
       && ownActive.data.customSkills.some((skill) => skill.id === customId)
-      && !otherActive.data.enabledBuiltIns.includes('build_study_plan')
+      && !otherActive.data.enabledBuiltIns.includes('create_lesson_plan')
       && !otherActive.data.customSkills.some((skill) => skill.id === customId)
       && disabled.status === 200
       && !afterDisable.data.customSkills.some((skill) => skill.id === customId)
