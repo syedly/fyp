@@ -4,13 +4,10 @@
  * embed the manifest as JSON for the page script, and inline styles.css and app.js. The studio preview, the admin
  * review and the live /org/<slug> page all use this, so they show exactly the same thing.
  */
-const { parseDocument } = require('htmlparser2');
-const { findAll } = require('domutils');
-const { Text } = require('domhandler');
-const serializer = require('dom-serializer');
+// htmlparser2, domutils, domhandler and dom-serializer come from one CommonJS bundle (see ./htmlLibs.js).
+const { parseDocument, findAll, Text, renderDom } = require('./htmlLibs');
 const { sanitizeBundle } = require('./sanitizer');
 
-const renderDom = serializer.default || serializer;
 const SLOT_PATH = /^[a-zA-Z][a-zA-Z0-9]*(?:\.[a-zA-Z0-9]+){0,4}$/;
 // The live page also gets this as a header (with frame-ancestors); in the document it covers previews, which are
 // srcdoc iframes and receive no headers. The sanitizer removes any <meta> from student HTML, so this is the only one.
