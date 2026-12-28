@@ -40,7 +40,7 @@ from ..services.chat_compaction import (
 )
 from ..services import anthropic_provider, openai_compatible, skill_harness
 from ..services import (
-    artifact_tools, email_skill, file_skill, image_skill, schedule_tools, share_tools, subagent_skill,
+    artifact_tools, email_skill, file_skill, image_skill, schedule_tools, share_tools, site_tools, subagent_skill,
 )
 from ..services.knowledge_base import search_knowledge
 from ..services.memories import delete_all_memories, delete_memory, get_memories, remember_conversation, search_memories
@@ -342,6 +342,9 @@ async def _execute_tool(session_id, name, args, authorization, context=None):
         except Exception as exc:
             log.warning("Educational image skill failed: %s", type(exc).__name__)
             return {"status": "error", "error": "The educational image could not be generated. Please try again."}
+    if name == site_tools.TOOL["name"]:
+        log.info("Building the student's website through the AI Site Studio.")
+        return _bounded_result(await site_tools.execute(args, authorization))
     if name == email_skill.TOOL["name"]:
         log.info("Preparing an email draft for the user to review.")
         return await email_skill.draft(args, authorization)
@@ -408,6 +411,7 @@ async def _dispatch_tool(session_id, name, args, authorization, skill_executed, 
         or schedule_tools.has_tool(name)
         or name == image_skill.TOOL["name"]
         or name == email_skill.TOOL["name"]
+        or name == site_tools.TOOL["name"]
     )
     if guarded_tool and name in executed_skills:
         return {"error": "This action has already run for this message."}, executed_skills
@@ -447,6 +451,7 @@ def _tool_activity(name, session_id=None):
         "spawn_subagent": "Starting a sub-agent…",
         "unshare_artifact": "Updating who can open your item…",
         "create_file": "Creating your file…",
+        "edit_my_site": "Building your website in the AI Site Studio…",
     }
     if name in labels:
         return labels[name]
@@ -482,6 +487,16 @@ async def _emit_email_draft(emit, name, result):
     """Shows the draft to the user, who sends it (or not) with the Send button."""
     if name == email_skill.TOOL["name"] and result.get("status") == "drafted":
         await emit({"emailDraft": result["draft"]})
+
+
+async def _emit_site_result(emit, name, result):
+    """Tells the client the student's site has a new draft, so an open AI Site Studio shows it at once."""
+    if name == site_tools.TOOL["name"] and result.get("status") == "updated":
+        await emit({"siteUpdated": {
+            "versionNumber": result.get("versionNumber"),
+            "summary": str(result.get("summary") or "")[:500],
+            "studioPath": "/studio",
+        }})
 
 
 async def _emit_subagent(emit, name, result):
@@ -637,6 +652,7 @@ async def _answer_with_tools(
             await _emit_artifact_result(emit, call.name, result)
             await _emit_email_draft(emit, call.name, result)
             await _emit_subagent(emit, call.name, result)
+            await _emit_site_result(emit, call.name, result)
             await emit({"status": "Preparing your answer…"})
             function_responses.append(
                 types.Part.from_function_response(
@@ -742,6 +758,7 @@ async def _answer_with_openai_tools(
             await _emit_artifact_result(emit, name, result)
             await _emit_email_draft(emit, name, result)
             await _emit_subagent(emit, name, result)
+            await _emit_site_result(emit, name, result)
             await emit({"status": "Preparing your answer…"})
             messages.append({
                 "role": "tool",
@@ -835,6 +852,7 @@ async def _answer_with_anthropic_tools(
             await _emit_artifact_result(emit, name, result)
             await _emit_email_draft(emit, name, result)
             await _emit_subagent(emit, name, result)
+            await _emit_site_result(emit, name, result)
             await emit({"status": "Preparing your answer…"})
             results.append({
                 "type": "tool_result",
@@ -1321,6 +1339,13 @@ async def chat(
     ):
         tools.append(image_skill.TOOL)
         system += "\n\n" + image_skill.INSTRUCTIONS
+    # The student's own website (AI Site Studio): never during a quiz or from a scheduled run.
+    if (
+        user_id and not body.isActiveTest and body.contextView.type != "schedule"
+        and site_tools.site_request_is_explicit(body.message, body.history)
+    ):
+        tools.append(site_tools.TOOL)
+        system += "\n\n" + site_tools.INSTRUCTIONS
     wants_email = not body.isActiveTest and email_skill.email_request_is_explicit(body.message, body.history)
     if wants_email:
         tools.append(email_skill.TOOL)
