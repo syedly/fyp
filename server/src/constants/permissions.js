@@ -141,6 +141,7 @@ const PERMISSIONS = {
   'admin.settings.edit': 'System Settings — Edit',
   'admin.ai.manage': 'AI Settings — Manage (who may use which AI feature)',
   'admin.ai.usage': 'AI Usage — View',
+  'admin.integrations.manage': 'Connected Apps — Connect apps and run their actions from the admin AI assistant',
   'admin.announcements.manage': 'Announcements — Manage (legacy, same as university announcements)',
 
   // Examination office
