@@ -19,6 +19,7 @@ import {
 import ArtifactPreview from './ArtifactPreview';
 import EducationalImageCard from './EducationalImageCard';
 import EmailDraftCard from './EmailDraftCard';
+import AdminProposalCard from './AdminProposalCard';
 import MarkdownPreview from './MarkdownPreview';
 import { SubAgentInspector, SubAgentPills } from './SubAgentPills';
 import { withSubagent } from '../lib/subagents';
@@ -95,6 +96,8 @@ function displayThreadMessages(thread) {
     pinnedArtifacts: message.pinnedArtifacts || [],
     emailDraft: message.emailDraft || null,
     subagents: message.subagents || [],
+    // Admin assistant actions waiting for Confirm (saved as ids; each card loads its live state).
+    adminProposals: (message.adminProposals || []).map((p) => (typeof p === 'string' ? { id: p } : p)),
     // The message's position in the saved chat; "Save to Workspace" and Send refer to it by this.
     threadIndex,
   }));
@@ -800,6 +803,7 @@ export default function FloatingChatbot() {
     let assistantArtifacts = [];
     let assistantEmailDraft = null;
     let assistantSubagents = [];
+    let assistantProposals = [];
     let assistantContextUsage = live.contextUsage;
     let responseStreamStarted = false;
     try {
@@ -955,6 +959,12 @@ export default function FloatingChatbot() {
             assistantSubagents = withSubagent(assistantSubagents, { id, title, role, status });
             appendToLast(chatKey, (current) => ({ subagents: withSubagent(current.subagents, { id, title, role, status }) }));
           }
+          // An admin action that needs the admin's Confirm: show its card (nothing has run yet).
+          if (chunk.adminProposal?.id) {
+            const card = chunk.adminProposal;
+            assistantProposals = [...assistantProposals.filter((p) => p.id !== card.id), card];
+            appendToLast(chatKey, (current) => ({ adminProposals: [...(current.adminProposals || []).filter((p) => p.id !== card.id), card] }));
+          }
           // The chat's website tool saved a new draft: an open AI Site Studio shows it at once.
           if (chunk.siteUpdated) {
             window.dispatchEvent(new CustomEvent('feham:site-updated', { detail: chunk.siteUpdated }));
@@ -1006,6 +1016,7 @@ export default function FloatingChatbot() {
                 emailDraft: { ...assistantEmailDraft, attachments: assistantEmailDraft.attachments.map(({ id }) => id) },
               } : {}),
               ...(assistantSubagents.length ? { subagents: assistantSubagents } : {}),
+              ...(assistantProposals.length ? { adminProposals: assistantProposals.map((p) => p.id) } : {}),
             }),
           });
           live.summary = savedResult.thread.summary || '';
@@ -1041,6 +1052,7 @@ export default function FloatingChatbot() {
                 emailDraft: { ...assistantEmailDraft, attachments: assistantEmailDraft.attachments.map(({ id }) => id) },
               } : {}),
               ...(assistantSubagents.length ? { subagents: assistantSubagents } : {}),
+              ...(assistantProposals.length ? { adminProposals: assistantProposals.map((p) => p.id) } : {}),
             }),
           });
           appendToLast(chatKey, () => ({ threadIndex: failedResult.thread.messages.length - 1 }));
@@ -1671,6 +1683,9 @@ export default function FloatingChatbot() {
                 {message.role === 'assistant' && (
                   <SubAgentPills subagents={message.subagents} onOpen={setInspectedRunId} onStatus={updateSubagentStatus} />
                 )}
+                {message.role === 'assistant' && message.adminProposals?.map((proposal) => (
+                  <AdminProposalCard key={proposal.id} proposal={proposal} />
+                ))}
                 {message.role === 'assistant' && message.emailDraft && (
                   <EmailDraftCard
                     draft={message.emailDraft}
