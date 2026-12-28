@@ -95,6 +95,9 @@ import StudentApplicationsPage from './pages/StudentApplications';
 import SiteStudio from './pages/SiteStudio';
 import MyBlogPage from './pages/MyBlog';
 import AdminStudentSitesPage from './pages/admin/AdminStudentSites';
+import AdminSchedulesPage from './pages/admin/AdminSchedules';
+import AdminConnectedAppsPage from './pages/admin/AdminConnectedApps';
+import { AcademicShell, PageHead } from './components/admin/AcademicUI';
 import ChangePassword from './pages/ChangePassword';
 import Forbidden from './pages/Forbidden';
 import { can, ADMIN_PAGE_PERMS, ADMIN_HUBS, HUB_REDIRECTS } from './lib/permissions';
@@ -346,6 +349,10 @@ function AppRoutes() {
         <Route path="/admin/courses/:id" element={<AdminRoute path="/admin/courses"><AdminCatalogCourseDetailPage /></AdminRoute>} />
         <Route path="/admin/merged-classes/:id" element={<AdminRoute path="/admin/merged-classes"><AdminMergedClassDetailPage /></AdminRoute>} />
         <Route path="/admin/teachers/add" element={<AdminRoute path="/admin/teachers/add"><AdminAddFaculty /></AdminRoute>} />
+        {/* Admin AI assistant pages (own sidebar items). */}
+        <Route path="/admin/student-sites" element={<AdminRoute path="/admin/student-sites"><AcademicShell><PageHead title="Site Studio Approvals" subtitle="Students' AI websites waiting to go live at /org/<name>/: compare the submitted draft with the live site, check the security findings and the prompts, then approve, request changes, reject or suspend." /><AdminStudentSitesPage /></AcademicShell></AdminRoute>} />
+        <Route path="/admin/schedules" element={<AdminRoute path="/admin/schedules"><AdminSchedulesPage /></AdminRoute>} />
+        <Route path="/admin/connected-apps" element={<AdminRoute path="/admin/connected-apps"><AdminConnectedAppsPage /></AdminRoute>} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
