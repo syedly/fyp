@@ -1,4 +1,6 @@
+const mongoose = require('mongoose');
 const ChatThread = require('../models/ChatThread');
+const AdminAgentProposal = require('../models/AdminAgentProposal');
 const {
   scheduleAutomaticCompaction,
   compactThreadNow,
@@ -112,6 +114,12 @@ async function appendMessage(req, res, next) {
     if (req.body.role === 'assistant' && req.body.subagents?.length) {
       const refs = await subagentRefs(req.user.sub, req.body.subagents);
       if (refs.length) message.subagents = refs;
+    }
+    // Admin AI proposals this reply made: only the sender's own, so a card can never show someone else's.
+    if (req.body.role === 'assistant' && Array.isArray(req.body.adminProposals) && req.body.adminProposals.length) {
+      const ids = req.body.adminProposals.map(String).filter((id) => /^[a-f0-9]{24}$/i.test(id)).slice(0, 10);
+      const own = await AdminAgentProposal.find({ _id: mongoose.trusted({ $in: ids }), adminId: req.user.sub }).select('_id').lean();
+      if (own.length) message.adminProposals = own.map((p) => p._id);
     }
     // A user message records what it pinned; the thread keeps the current pins for the composer.
     if (req.body.role === 'user' && Array.isArray(req.body.pinnedArtifactIds)) {
