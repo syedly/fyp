@@ -14,7 +14,8 @@
  *   admin reviewer.
  * Each finding is { code, severity: 'blocked' | 'removed' | 'warning', where: 'html' | 'css' | 'js', detail }.
  */
-const sanitizeHtmlLib = require('sanitize-html');
+// sanitize-html (and the htmlparser2 it uses) from the CommonJS bundle (see ./htmlLibs.js).
+const { sanitizeHtml: sanitizeHtmlLib } = require('./htmlLibs');
 const { LIMITS, PAGE_SLUG, RESERVED_PAGE_SLUGS } = require('./config');
 
 const ALLOWED_TAGS = [
