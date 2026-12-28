@@ -16,6 +16,12 @@ TOOLKITS = {
     "googlesheets": "Google Sheets",
     "notion": "Notion",
 }
+# Admins can also connect these on Admin -> Connected Apps (for the admin AI assistant's allowed actions).
+ADMIN_TOOLKITS = {
+    **TOOLKITS,
+    "googlecalendar": "Google Calendar",
+    "slack": "Slack",
+}
 
 
 class ComposioClient:
@@ -251,9 +257,9 @@ def toolkit_slug(account):
     return account.get("toolkit_slug")
 
 
-def integrations_status(accounts):
+def integrations_status(accounts, toolkits=None):
     providers = []
-    for slug, label in TOOLKITS.items():
+    for slug, label in (toolkits or TOOLKITS).items():
         matching = [account for account in accounts if toolkit_slug(account) == slug]
         active = next((a for a in matching if str(a.get("status", "")).upper() == "ACTIVE"), None)
         pending = next((a for a in matching if str(a.get("status", "")).upper() in {"INITIATED", "INITIALIZING"}), None)
