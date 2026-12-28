@@ -29,6 +29,8 @@ const subAgentRoutes = require('./routes/subagents');
 // University Management System (UMS) stack
 const teacherRoutes = require('./routes/teacher');
 const adminRoutes = require('./routes/admin');
+const publicSites = require('./routes/publicSites');
+const siteStudio = require('./routes/siteStudio');
 const academicRoutes = require('./routes/academic');
 const auditRoutes = require('./routes/audit');
 const courseworkRoutes = require('./routes/coursework');
@@ -64,6 +66,11 @@ app.use(helmet({
     },
   },
 }));
+// AI Site Studio public hosting: org.<slug>.<base> / <slug>.org.<base> hosts (only with STUDENT_SITES_BASE_DOMAIN)
+// are answered here before anything else, and /org/<slug> serves approved sites. Both set their own strict CSP.
+app.use(publicSites.siteHostMiddleware);
+app.use(publicSites);
+
 app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
 app.use(cookieParser());
 
@@ -99,6 +106,9 @@ app.use('/api/chat-threads', subAgentRoutes.threadRouter);
 
 // University Management System (UMS) stack
 app.use('/api/teacher', teacherRoutes);
+app.use('/api/site-studio', siteStudio.studioRouter);
+app.use('/api/admin/student-sites', siteStudio.adminRouter);
+app.use('/api/blog', require('./routes/blog'));
 app.use('/api/admin', adminRoutes);
 app.use('/api/academic', academicRoutes);
 app.use('/api/audit-logs', auditRoutes);
