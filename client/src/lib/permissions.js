@@ -46,6 +46,7 @@ export const TAB_PERMS = {
   '/admin/teachers/add': ['admin.teachers.manage'],
   '/admin/students': ['admin.students.view'],
   '/admin/records': ['admin.students.view', 'admin.students.manage'],
+  '/admin/student-sites': ['admin.sites.moderate'],
   '/admin/audit-logs': ['audit.logs.view'],
   '/admin/attendance': ['dept.attendance.view', 'admin.reports.view', 'admin.attendance.view', 'admin.teacher_attendance.view', 'admin.teacher_attendance.manage'],
   '/admin/exams': ['exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review', 'exam.results.publish', 'exam.grading.manage', 'exam.transcripts.view'],
@@ -91,6 +92,7 @@ export const ADMIN_HUBS = {
     ['teachers', 'Teachers', '/admin/teachers', 'Teachers'],
     ['students', 'Students', '/admin/students', 'Students'],
     ['records', 'Academic Records', '/admin/records', 'Students'],
+    ['sites', 'Student Sites', '/admin/student-sites', 'Students'],
     ['admissions', 'Admissions', '/admin/admissions', 'Students'],
   ],
   '/admin/teaching': [
