@@ -32,6 +32,7 @@ export const PORTAL_HUBS = {
         ['join', 'Join Live Quiz', '/quiz/join'],
         ['practice', 'AI Practice Quiz', '/quiz/create', undefined, 'practice'],
         ['grades', 'Course Gradebook', '/grades'],
+        ['blog', 'My Blog', '/blog'],
       ],
     },
     {

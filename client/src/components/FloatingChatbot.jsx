@@ -19,6 +19,7 @@ import {
 import ArtifactPreview from './ArtifactPreview';
 import EducationalImageCard from './EducationalImageCard';
 import EmailDraftCard from './EmailDraftCard';
+import AdminProposalCard from './AdminProposalCard';
 import MarkdownPreview from './MarkdownPreview';
 import { SubAgentInspector, SubAgentPills } from './SubAgentPills';
 import { withSubagent } from '../lib/subagents';
@@ -32,6 +33,7 @@ import {
   BookmarkPlus,
   Check,
   ChevronDown,
+  Clock,
   FileText,
   FolderOpen,
   History,
@@ -97,6 +99,8 @@ function displayThreadMessages(thread) {
     pinnedArtifacts: message.pinnedArtifacts || [],
     emailDraft: message.emailDraft || null,
     subagents: message.subagents || [],
+    // Admin assistant actions waiting for Confirm (saved as ids; each card loads its live state).
+    adminProposals: (message.adminProposals || []).map((p) => (typeof p === 'string' ? { id: p } : p)),
     // The message's position in the saved chat; "Save to Workspace" and Send refer to it by this.
     threadIndex,
   }));
@@ -124,6 +128,13 @@ function threadContextUsage(thread) {
     compacting: Boolean(thread.compacting || thread.lastContextUsage?.compacting || thread.contextUsage?.compacting),
     compactionError: thread.compactionError || '',
   };
+}
+
+// A new chat has no saved id until its first message is stored; until then it is known by a draft key.
+let draftCounter = 0;
+function newDraftKey() {
+  draftCounter += 1;
+  return `draft:${Date.now()}:${draftCounter}`;
 }
 
 function formatTokenCount(value) {
@@ -159,7 +170,18 @@ export default function FloatingChatbot() {
   const [isLoadingThread, setIsLoadingThread] = useState(false);
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState([]);
-  const [isStreaming, setIsStreaming] = useState(false);
+  // Several chats can have a reply running at once: a reply keeps going in the background while another chat is
+  // open. Each chat is known by a key (its saved id, or a draft key until its first message is saved). A chat with
+  // a reply running keeps its own copy of its messages in liveChatsRef (the screen shows the open chat's copy), and
+  // messages sent while its reply runs wait in its queue and are sent one by one when it finishes.
+  const [viewKey, setViewKeyState] = useState(newDraftKey);
+  const viewKeyRef = useRef(viewKey);
+  const liveChatsRef = useRef(new Map()); // chat key -> { messages, summary, contextUsage }
+  const queuesRef = useRef(new Map()); // chat key -> [{ id, messageText, attachments, pins, ... }]
+  const busyRef = useRef(new Set());
+  const [busyChats, setBusyChats] = useState(() => new Set());
+  const [, setQueueVersion] = useState(0);
+  const isStreaming = busyChats.has(viewKey);
   const [isQuizMode, setIsQuizMode] = useState(false);
   const [webSearch, setWebSearch] = useState(false);
   const [appTools, setAppTools] = useState(false);
@@ -179,10 +201,74 @@ export default function FloatingChatbot() {
   const [mentionIndex, setMentionIndex] = useState(0);
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [previewId, setPreviewId] = useState(null);
+
+  // Esc closes the drawer, unless something inside it (a sheet, a preview, the Workspace, the @ menu) is open.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (panel || previewId || isWorkspaceOpen || mention) return;
+      if (document.querySelector('[aria-label="Close expanded visual"], #share-dialog-title')) return;
+      setIsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, panel, previewId, isWorkspaceOpen, mention]);
   const [saveDraft, setSaveDraft] = useState(null);
   const [inspectedRunId, setInspectedRunId] = useState(null);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  // The open chat as last rendered, for a reply started from it (a queued reply reads its chat's live copy).
+  const messagesRef = useRef(messages);
+  messagesRef.current = messages;
+  const threadSummaryRef = useRef(threadSummary);
+  threadSummaryRef.current = threadSummary;
+  const contextUsageRef = useRef(contextUsage);
+  contextUsageRef.current = contextUsage;
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
+
+  const setViewKey = (key) => {
+    viewKeyRef.current = key;
+    setViewKeyState(key);
+  };
+
+  const setBusy = (key, busy) => {
+    if (busy) busyRef.current.add(key);
+    else busyRef.current.delete(key);
+    setBusyChats(new Set(busyRef.current));
+  };
+
+  // A draft chat got its saved id: its running reply, queue, and (if it is open) the screen follow it.
+  const rekeyChat = (from, to) => {
+    if (from === to) return;
+    for (const store of [liveChatsRef.current, queuesRef.current]) {
+      if (store.has(from)) {
+        store.set(to, store.get(from));
+        store.delete(from);
+      }
+    }
+    if (busyRef.current.delete(from)) busyRef.current.add(to);
+    setBusyChats(new Set(busyRef.current));
+    if (viewKeyRef.current === from) setViewKey(to);
+  };
+
+  // Every change to a chat's messages goes through here: to its live copy while a reply runs in it, and to the
+  // screen when it is the open chat.
+  const editChat = (key, update) => {
+    const live = liveChatsRef.current.get(key);
+    if (live) live.messages = update(live.messages);
+    if (key === viewKeyRef.current) setMessages(live ? live.messages : update);
+  };
+  const editOpenChat = (update) => editChat(viewKeyRef.current, update);
+
+  const appendToLast = (key, update) => editChat(key, (current) => {
+    const lastIndex = current.length - 1;
+    if (lastIndex < 0 || current[lastIndex].role !== 'assistant') return current;
+    const next = [...current];
+    next[lastIndex] = { ...next[lastIndex], ...update(next[lastIndex]) };
+    return next;
+  });
 
   // The message box grows with its text (up to about 6 lines) instead of showing a scrollbar.
   useEffect(() => {
@@ -195,11 +281,11 @@ export default function FloatingChatbot() {
   });
   const fileInputRef = useRef(null);
 
-  const slashMenuOpen = input.startsWith('/') && !isStreaming;
+  const slashMenuOpen = input.startsWith('/');
   const filteredActions = SLASH_ACTIONS.filter((action) =>
     `${action.command} ${action.label}`.toLowerCase().includes(input.slice(1).toLowerCase()),
   );
-  const mentionOpen = Boolean(mention) && !isStreaming && !isQuizMode && !slashMenuOpen;
+  const mentionOpen = Boolean(mention) && !isQuizMode && !slashMenuOpen;
   const mentionSearch = useWorkspaceSearch(mention?.query ?? '', mentionOpen);
 
   // Pins saved with a chat may since have been renamed, updated, or deleted: show them as they are now.
@@ -219,11 +305,14 @@ export default function FloatingChatbot() {
   };
 
   const showThread = (thread) => {
+    // A chat whose reply is still running shows its live copy (the server has only what was saved so far).
+    const live = liveChatsRef.current.get(thread._id);
+    setViewKey(thread._id);
     setThreadId(thread._id);
     setThreadTitle(thread.title);
-    setThreadSummary(thread.summary || '');
-    setContextUsage(threadContextUsage(thread));
-    setMessages(displayThreadMessages(thread));
+    setThreadSummary(live ? live.summary : thread.summary || '');
+    setContextUsage(live ? live.contextUsage : threadContextUsage(thread));
+    setMessages(live ? live.messages : displayThreadMessages(thread));
     setExpandedThinkingIndex(null);
     setSaveDraft(null);
     setMention(null);
@@ -306,16 +395,6 @@ export default function FloatingChatbot() {
       cancelled = true;
     };
   }, [isOpen, location.search]);
-
-  const appendToLastAssistant = (update) => {
-    setMessages((current) => {
-      const lastIndex = current.length - 1;
-      if (lastIndex < 0 || current[lastIndex].role !== 'assistant') return current;
-      const next = [...current];
-      next[lastIndex] = { ...next[lastIndex], ...update(next[lastIndex]) };
-      return next;
-    });
-  };
 
   const loadThreads = async () => {
     setIsLoadingThreads(true);
@@ -400,6 +479,7 @@ export default function FloatingChatbot() {
       const search = params.toString();
       navigate({ pathname: location.pathname, search: search ? `?${search}` : '' }, { replace: true });
     }
+    setViewKey(newDraftKey()); // a reply still running in the chat being left carries on in the background
     setThreadId(null);
     setThreadTitle('');
     setThreadSummary('');
@@ -588,7 +668,7 @@ export default function FloatingChatbot() {
         messageIndex: message.threadIndex,
       });
       const ref = { ...artifactRef(result.artifact), action: 'created' };
-      setMessages((current) => current.map((item, itemIndex) => (itemIndex === index ? {
+      editOpenChat((current) => current.map((item, itemIndex) => (itemIndex === index ? {
         ...item,
         artifacts: withRef(item.artifacts, ref),
         savedNote: result.created ? 'Saved to your Workspace.' : 'Already in your Workspace.',
@@ -606,7 +686,7 @@ export default function FloatingChatbot() {
 
   const workspaceItemDeleted = (id, warning) => {
     setPinned((current) => current.filter((pin) => pin.id !== id));
-    setMessages((current) => current.map((message) => ({
+    editOpenChat((current) => current.map((message) => ({
       ...message,
       artifacts: (message.artifacts || []).filter((ref) => ref.id !== id),
       pinnedArtifacts: (message.pinnedArtifacts || []).filter((ref) => ref.id !== id),
@@ -627,7 +707,7 @@ export default function FloatingChatbot() {
       );
       const result = await response.json().catch(() => ({}));
       if (result.emailDraft) {
-        setMessages((current) => current.map((item, itemIndex) => (
+        editOpenChat((current) => current.map((item, itemIndex) => (
           itemIndex === index ? { ...item, emailDraft: result.emailDraft } : item
         )));
       }
@@ -640,7 +720,7 @@ export default function FloatingChatbot() {
 
   // A pill saw its sub-agent move on: keep the reply's reference (and so its history line) current.
   const updateSubagentStatus = (runId, status) => {
-    setMessages((current) => current.map((message) => (
+    editOpenChat((current) => current.map((message) => (
       message.subagents?.some((ref) => ref.id === runId && ref.status !== status)
         ? { ...message, subagents: message.subagents.map((ref) => (ref.id === runId ? { ...ref, status } : ref)) }
         : message
@@ -675,27 +755,76 @@ export default function FloatingChatbot() {
     }
   };
 
+  // Enter / Send: the message is sent now, or queued when this chat already has a reply running.
   const sendMessage = async (event) => {
-    event.preventDefault();
+    event?.preventDefault?.();
     const prompt = input.trim();
     // Pins stay with the chat but are not sent during an active quiz.
     const sentPins = isQuizMode ? [] : pinned;
-    if ((!prompt && attachments.length === 0 && sentPins.length === 0) || isStreaming || prompt.startsWith('/')) return;
+    if ((!prompt && attachments.length === 0 && sentPins.length === 0) || prompt.startsWith('/')) return;
 
     const sentAttachments = [...attachments];
-    const messageText = prompt || (sentAttachments.length
-      ? 'Please summarize and explain the attached file(s).'
-      : 'Please summarize the pinned Workspace item(s).');
-    const pinFields = isQuizMode ? {} : { pinnedArtifactIds: sentPins.map(({ id }) => id) };
+    const job = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      messageText: prompt || (sentAttachments.length
+        ? 'Please summarize and explain the attached file(s).'
+        : 'Please summarize the pinned Workspace item(s).'),
+      attachments: sentAttachments,
+      pins: sentPins,
+      isQuizMode,
+      webSearch: webSearch && !isQuizMode,
+      useTools: appTools && !isQuizMode,
+      // The page the user was on when they sent it, even if the reply starts later from the queue.
+      contextView: {
+        type: document.querySelector('[data-ai-context-type]')?.getAttribute('data-ai-context-type') || 'general',
+        id: document.querySelector('[data-ai-context-id]')?.getAttribute('data-ai-context-id') || window.location.pathname,
+      },
+    };
+    setInput('');
+    setAttachments([]);
+    setMention(null);
+    setSaveDraft(null);
+    setError('');
+
+    const key = viewKeyRef.current;
+    if (busyRef.current.has(key)) {
+      queuesRef.current.set(key, [...(queuesRef.current.get(key) || []), job]);
+      setQueueVersion((version) => version + 1);
+      return;
+    }
+    await runReply(key, job);
+  };
+
+  const cancelQueued = (jobId) => {
+    const key = viewKeyRef.current;
+    const queue = (queuesRef.current.get(key) || []).filter((job) => job.id !== jobId);
+    if (queue.length) queuesRef.current.set(key, queue);
+    else queuesRef.current.delete(key);
+    setQueueVersion((version) => version + 1);
+  };
+
+  // Sends one message and streams its reply into its own chat, whether or not that chat is still the open one.
+  const runReply = async (startKey, job) => {
+    let chatKey = startKey;
+    const isOpenChat = () => chatKey === viewKeyRef.current;
+    let live = liveChatsRef.current.get(chatKey);
+    if (!live) {
+      live = { messages: messagesRef.current, summary: threadSummaryRef.current, contextUsage: contextUsageRef.current };
+      liveChatsRef.current.set(chatKey, live);
+    }
+    setBusy(chatKey, true);
+
+    const pinFields = job.isQuizMode ? {} : { pinnedArtifactIds: job.pins.map(({ id }) => id) };
     const userMessage = {
       role: 'user',
-      content: messageText,
-      attachmentNames: sentAttachments.map((file) => file.name),
-      pinnedArtifacts: sentPins,
+      content: job.messageText,
+      attachmentNames: job.attachments.map((file) => file.name),
+      pinnedArtifacts: job.pins,
     };
-    const history = [...messages, userMessage];
-    const replyProvider = profile?.provider || 'gemini';
-    setMessages([...history, {
+    const earlier = live.messages;
+    const history = [...earlier, userMessage];
+    const replyProvider = profileRef.current?.provider || 'gemini';
+    editChat(chatKey, () => [...history, {
       role: 'assistant',
       content: '',
       thinking: '',
@@ -704,15 +833,9 @@ export default function FloatingChatbot() {
       sources: [],
       imageStatus: '',
     }]);
-    setExpandedThinkingIndex(history.length);
-    setInput('');
-    setAttachments([]);
-    setMention(null);
-    setSaveDraft(null);
-    setError('');
-    setIsStreaming(true);
+    if (isOpenChat()) setExpandedThinkingIndex(history.length);
 
-    let activeThreadId = threadId;
+    let activeThreadId = chatKey.startsWith('draft:') ? null : chatKey;
     let userMessageSaved = false;
     let assistantText = '';
     let assistantThinking = '';
@@ -724,7 +847,8 @@ export default function FloatingChatbot() {
     let assistantArtifacts = [];
     let assistantEmailDraft = null;
     let assistantSubagents = [];
-    let assistantContextUsage = contextUsage;
+    let assistantProposals = [];
+    let assistantContextUsage = live.contextUsage;
     let responseStreamStarted = false;
     try {
       let savedThread;
@@ -733,7 +857,7 @@ export default function FloatingChatbot() {
           method: 'POST',
           body: JSON.stringify({
             role: 'user',
-            text: messageText,
+            text: job.messageText,
             attachmentNames: userMessage.attachmentNames,
             ...pinFields,
           }),
@@ -742,51 +866,52 @@ export default function FloatingChatbot() {
         savedThread = (await apiJSON('/ai/threads', {
           method: 'POST',
           body: JSON.stringify({
-            message: messageText,
+            message: job.messageText,
             attachmentNames: userMessage.attachmentNames,
             ...pinFields,
           }),
         })).thread;
         activeThreadId = savedThread._id;
-        setThreadId(activeThreadId);
-        setThreadTitle(savedThread.title);
+        rekeyChat(chatKey, activeThreadId);
+        chatKey = activeThreadId;
+        if (isOpenChat()) {
+          setThreadId(activeThreadId);
+          setThreadTitle(savedThread.title);
+        }
       }
       userMessageSaved = true;
       // The server keeps only pins that are still the user's own: show what it stored.
       const savedUserIndex = Math.max(0, (savedThread.messages?.length || 1) - 1);
       const storedPins = savedThread.messages?.[savedUserIndex]?.pinnedArtifacts || [];
-      setMessages((current) => current.map((message, index) => (index === history.length - 1
+      editChat(chatKey, (current) => current.map((message, index) => (index === history.length - 1
         ? { ...message, pinnedArtifacts: storedPins, threadIndex: savedUserIndex }
         : message)));
-      if (!isQuizMode) setPinned(savedThread.pinnedArtifacts || []);
+      if (!job.isQuizMode && isOpenChat()) setPinned(savedThread.pinnedArtifacts || []);
       void loadThreads();
 
       const payload = {
-        message: messageText,
-        contextView: {
-          type: document.querySelector('[data-ai-context-type]')?.getAttribute('data-ai-context-type') || 'general',
-          id: document.querySelector('[data-ai-context-id]')?.getAttribute('data-ai-context-id') || window.location.pathname,
-        },
-        isActiveTest: isQuizMode,
-        history: messages.slice(-10)
+        message: job.messageText,
+        contextView: job.contextView,
+        isActiveTest: job.isQuizMode,
+        history: earlier.slice(-10)
           .filter(({ content }) => content?.trim())
           .map((message) => ({ role: message.role, text: messageContextText(message) })),
-        summary: threadSummary,
-        summarizedUpTo: contextUsage.summarizedUpTo,
+        summary: live.summary,
+        summarizedUpTo: live.contextUsage.summarizedUpTo,
         provider: replyProvider,
-        model: profile?.model || 'default',
-        effort: profile?.effort || 'medium',
-        webSearch: webSearch && !isQuizMode,
-        useTools: appTools && !isQuizMode,
+        model: profileRef.current?.model || 'default',
+        effort: profileRef.current?.effort || 'medium',
+        webSearch: job.webSearch,
+        useTools: job.useTools,
         // Workspace items saved from this reply link back to this chat.
         threadId: activeThreadId,
         ...pinFields,
       };
       let body;
-      if (sentAttachments.length) {
+      if (job.attachments.length) {
         body = new FormData();
         body.append('payload', JSON.stringify(payload));
-        sentAttachments.forEach((file) => body.append('attachments', file));
+        job.attachments.forEach((file) => body.append('attachments', file));
       } else {
         body = JSON.stringify(payload);
       }
@@ -826,33 +951,33 @@ export default function FloatingChatbot() {
             throw streamError;
           }
           if (Object.prototype.hasOwnProperty.call(chunk, 'status')) {
-            appendToLastAssistant(() => ({ activity: chunk.status || '' }));
+            appendToLast(chatKey, () => ({ activity: chunk.status || '' }));
           }
           if (chunk.text) {
             assistantText += chunk.text;
-            setExpandedThinkingIndex(null);
-            appendToLastAssistant((current) => ({ content: current.content + chunk.text, activity: '' }));
+            if (isOpenChat()) setExpandedThinkingIndex(null);
+            appendToLast(chatKey, (current) => ({ content: current.content + chunk.text, activity: '' }));
           }
           if (chunk.thinking) {
             assistantThinking += chunk.thinking;
-            appendToLastAssistant((current) => ({
+            appendToLast(chatKey, (current) => ({
               thinking: (current.thinking || '') + chunk.thinking,
               thinkingStatus: 'available',
             }));
           }
           if (chunk.warning) {
             assistantWarnings.push(chunk.warning);
-            appendToLastAssistant((current) => ({
+            appendToLast(chatKey, (current) => ({
               warnings: [...(current.warnings || []), chunk.warning],
             }));
           }
           if (chunk.sources) {
             assistantSources = getSources(chunk.sources);
-            appendToLastAssistant(() => ({ sources: assistantSources }));
+            appendToLast(chatKey, () => ({ sources: assistantSources }));
           }
           if (chunk.quizCreated) {
             assistantQuiz = chunk.quizCreated;
-            appendToLastAssistant((current) => ({
+            appendToLast(chatKey, (current) => ({
               quizzes: [...(current.quizzes || []), chunk.quizCreated],
             }));
           }
@@ -860,25 +985,35 @@ export default function FloatingChatbot() {
             const ref = artifactEventRef(chunk.artifact);
             if (ref) {
               assistantArtifacts = withRef(assistantArtifacts, ref);
-              appendToLastAssistant((current) => ({ artifacts: withRef(current.artifacts, ref) }));
+              appendToLast(chatKey, (current) => ({ artifacts: withRef(current.artifacts, ref) }));
               // A pinned item the AI just updated now shows its new version.
-              setPinned((current) => current.map((pin) => (pin.id === ref.id ? artifactRef(ref) : pin)));
+              if (isOpenChat()) setPinned((current) => current.map((pin) => (pin.id === ref.id ? artifactRef(ref) : pin)));
             }
           }
           if (chunk.emailDraft?.to?.length && chunk.emailDraft.body) {
             const {
-              to, cc = [], bcc = [], subject = '', body, attachments = [],
+              to, cc = [], bcc = [], subject = '', body: draftBody, attachments: draftAttachments = [],
             } = chunk.emailDraft;
-            assistantEmailDraft = { to, cc, bcc, subject, body, attachments };
-            appendToLastAssistant(() => ({ emailDraft: { ...assistantEmailDraft, status: 'draft' } }));
+            assistantEmailDraft = { to, cc, bcc, subject, body: draftBody, attachments: draftAttachments };
+            appendToLast(chatKey, () => ({ emailDraft: { ...assistantEmailDraft, status: 'draft' } }));
           }
           if (chunk.subagent?.id) {
             const { id, title, role, status = 'queued' } = chunk.subagent;
             assistantSubagents = withSubagent(assistantSubagents, { id, title, role, status });
-            appendToLastAssistant((current) => ({ subagents: withSubagent(current.subagents, { id, title, role, status }) }));
+            appendToLast(chatKey, (current) => ({ subagents: withSubagent(current.subagents, { id, title, role, status }) }));
+          }
+          // An admin action that needs the admin's Confirm: show its card (nothing has run yet).
+          if (chunk.adminProposal?.id) {
+            const card = chunk.adminProposal;
+            assistantProposals = [...assistantProposals.filter((p) => p.id !== card.id), card];
+            appendToLast(chatKey, (current) => ({ adminProposals: [...(current.adminProposals || []).filter((p) => p.id !== card.id), card] }));
+          }
+          // The chat's website tool saved a new draft: an open AI Site Studio shows it at once.
+          if (chunk.siteUpdated) {
+            window.dispatchEvent(new CustomEvent('feham:site-updated', { detail: chunk.siteUpdated }));
           }
           if (chunk.imageStatus) {
-            appendToLastAssistant(() => ({
+            appendToLast(chatKey, () => ({
               imageStatus: chunk.imageStatus,
               ...(chunk.imageStatus === 'ready' ? { activity: '' } : {}),
             }));
@@ -886,7 +1021,7 @@ export default function FloatingChatbot() {
           if (chunk.imageUrl) {
             assistantImageUrl = chunk.imageUrl;
             assistantImageCaption = chunk.imageCaption || '';
-            appendToLastAssistant(() => ({
+            appendToLast(chatKey, () => ({
               imageUrl: assistantImageUrl,
               imageCaption: assistantImageCaption,
               imageStatus: 'ready',
@@ -899,7 +1034,8 @@ export default function FloatingChatbot() {
               ...chunk.contextUsage,
               compactionError: '',
             };
-            setContextUsage(assistantContextUsage);
+            live.contextUsage = assistantContextUsage;
+            if (isOpenChat()) setContextUsage(assistantContextUsage);
           }
         }
       }
@@ -923,21 +1059,26 @@ export default function FloatingChatbot() {
                 emailDraft: { ...assistantEmailDraft, attachments: assistantEmailDraft.attachments.map(({ id }) => id) },
               } : {}),
               ...(assistantSubagents.length ? { subagents: assistantSubagents } : {}),
+              ...(assistantProposals.length ? { adminProposals: assistantProposals.map((p) => p.id) } : {}),
             }),
           });
-          setThreadSummary(savedResult.thread.summary || '');
-          setContextUsage(threadContextUsage(savedResult.thread));
-          appendToLastAssistant(() => ({ threadIndex: savedResult.thread.messages.length - 1 }));
+          live.summary = savedResult.thread.summary || '';
+          live.contextUsage = threadContextUsage(savedResult.thread);
+          if (isOpenChat()) {
+            setThreadSummary(live.summary);
+            setContextUsage(live.contextUsage);
+          }
+          appendToLast(chatKey, () => ({ threadIndex: savedResult.thread.messages.length - 1 }));
           void loadThreads();
         } catch (saveError) {
-          setError(`The answer is shown, but it could not be saved to chat history. ${friendlyError(saveError)}`);
+          if (isOpenChat()) setError(`The answer is shown, but it could not be saved to chat history. ${friendlyError(saveError)}`);
         }
       }
     } catch (requestError) {
       const failureText = assistantText
         ? `${assistantText}\n\n${friendlyError(requestError)}`
         : `Sorry, I couldn't complete that request. ${friendlyError(requestError)}`;
-      appendToLastAssistant(() => ({ content: failureText }));
+      appendToLast(chatKey, () => ({ content: failureText }));
       if (userMessageSaved && activeThreadId) {
         try {
           const failedResult = await apiJSON(`/ai/threads/${encodeURIComponent(activeThreadId)}/messages`, {
@@ -954,21 +1095,32 @@ export default function FloatingChatbot() {
                 emailDraft: { ...assistantEmailDraft, attachments: assistantEmailDraft.attachments.map(({ id }) => id) },
               } : {}),
               ...(assistantSubagents.length ? { subagents: assistantSubagents } : {}),
+              ...(assistantProposals.length ? { adminProposals: assistantProposals.map((p) => p.id) } : {}),
             }),
           });
-          appendToLastAssistant(() => ({ threadIndex: failedResult.thread.messages.length - 1 }));
+          appendToLast(chatKey, () => ({ threadIndex: failedResult.thread.messages.length - 1 }));
           void loadThreads();
         } catch (saveError) {
-          setError(`The reply failed and could not be saved to chat history. ${friendlyError(saveError)}`);
+          if (isOpenChat()) setError(`The reply failed and could not be saved to chat history. ${friendlyError(saveError)}`);
         }
       }
     } finally {
       if (responseStreamStarted) {
-        appendToLastAssistant(() => ({
+        appendToLast(chatKey, () => ({
           thinkingStatus: assistantThinking.trim() ? 'available' : 'unavailable',
         }));
       }
-      setIsStreaming(false);
+      // The next queued message of this chat goes now; otherwise the chat is idle again.
+      const queue = queuesRef.current.get(chatKey) || [];
+      const next = queue.shift();
+      if (!queue.length) queuesRef.current.delete(chatKey);
+      setQueueVersion((version) => version + 1);
+      if (next) {
+        void runReply(chatKey, next);
+      } else {
+        liveChatsRef.current.delete(chatKey);
+        setBusy(chatKey, false);
+      }
     }
   };
 
@@ -1089,7 +1241,13 @@ export default function FloatingChatbot() {
       )}
 
       {isOpen && (
-        <section className={`feham-ai-panel ${panel ? 'has-sheet' : ''} fixed bottom-24 right-6 z-50 flex h-[min(680px,calc(100vh-8rem))] w-[min(440px,calc(100vw-2rem))] max-sm:inset-x-2 max-sm:bottom-2 max-sm:top-2 max-sm:h-auto max-sm:w-auto flex-col overflow-hidden`}>
+        // A drawer that slides in from the right over part of the page (full screen on phones); the rest of the page
+        // stays visible and usable beside it.
+        <section
+          role="dialog"
+          aria-label="Feham AI"
+          className={`feham-ai-panel feham-ai-drawer ${panel ? 'has-sheet' : ''} flex flex-col overflow-hidden`}
+        >
           <header className="feham-ai-head">
             <div className="feham-ai-head-main">
               <span className="feham-ai-avatar" aria-hidden="true">
@@ -1124,7 +1282,7 @@ export default function FloatingChatbot() {
               </button>
               <button
                 onClick={startNewChat}
-                disabled={isStreaming || isLoadingThread}
+                disabled={isLoadingThread}
                 className="feham-ai-icon-btn disabled:opacity-50"
                 aria-label="New chat"
                 title="New chat"
@@ -1417,10 +1575,17 @@ export default function FloatingChatbot() {
                           <button
                             type="button"
                             onClick={() => void openThread(thread._id)}
-                            disabled={isStreaming || isLoadingThread || isDeleting}
+                            disabled={isLoadingThread || isDeleting}
                             className="feham-ai-thread-open"
                           >
-                            <span className="block truncate text-sm font-medium text-[#eef3f9]">{thread.title}</span>
+                            <span className="flex items-center gap-2 text-sm font-medium text-[#eef3f9]">
+                              <span className="truncate">{thread.title}</span>
+                              {busyChats.has(thread._id) && (
+                                <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-[#5eead4]" title="A reply is still being written in this chat">
+                                  <Loader2 className="animate-spin" size={12} /> Working
+                                </span>
+                              )}
+                            </span>
                             <span className="mt-1 block text-xs text-[#94a6bf]">
                               {new Date(thread.updatedAt).toLocaleDateString()}
                             </span>
@@ -1439,7 +1604,7 @@ export default function FloatingChatbot() {
                               className="feham-ai-thread-del is-edit"
                               aria-label={`Rename chat ${thread.title}`}
                               title="Rename this chat"
-                              disabled={isStreaming || isDeleting}
+                              disabled={busyChats.has(thread._id) || isDeleting}
                               onClick={() => { setConfirmDelete(null); setRenaming({ id: thread._id, title: thread.title }); }}
                             >
                               <Pencil size={14} />
@@ -1449,7 +1614,7 @@ export default function FloatingChatbot() {
                               className="feham-ai-thread-del"
                               aria-label={`Delete chat ${thread.title}`}
                               title="Delete this chat"
-                              disabled={isStreaming || isDeleting}
+                              disabled={busyChats.has(thread._id) || isDeleting}
                               onClick={() => setConfirmDelete(thread._id)}
                             >
                               <Trash2 size={15} />
@@ -1474,7 +1639,7 @@ export default function FloatingChatbot() {
                         <button
                           type="button"
                           className="feham-ai-clear-all"
-                          disabled={isStreaming || isDeleting}
+                          disabled={busyChats.size > 0 || isDeleting}
                           onClick={() => setConfirmDelete('all')}
                         >
                           <Trash2 size={14} /> Clear all history
@@ -1533,7 +1698,6 @@ export default function FloatingChatbot() {
                     <button
                       key={text}
                       type="button"
-                      disabled={isStreaming}
                       onClick={() => {
                         setInput(text);
                         window.requestAnimationFrame(() => inputRef.current?.focus());
@@ -1645,6 +1809,9 @@ export default function FloatingChatbot() {
                 {message.role === 'assistant' && (
                   <SubAgentPills subagents={message.subagents} onOpen={setInspectedRunId} onStatus={updateSubagentStatus} />
                 )}
+                {message.role === 'assistant' && message.adminProposals?.map((proposal) => (
+                  <AdminProposalCard key={proposal.id} proposal={proposal} />
+                ))}
                 {message.role === 'assistant' && message.emailDraft && (
                   <EmailDraftCard
                     draft={message.emailDraft}
@@ -1751,6 +1918,28 @@ export default function FloatingChatbot() {
               </div>
               );
             })}
+            {(queuesRef.current.get(viewKey) || []).map((job, position) => (
+              <div key={job.id} className="ml-auto max-w-[85%] rounded-2xl border border-dashed border-[#2dd4bf]/40 bg-[#2dd4bf]/10 px-3 py-2 text-sm text-[#e7f5f2]">
+                <div className="flex items-center justify-between gap-3 text-xs text-[#86ada6]">
+                  <span className="inline-flex items-center gap-1">
+                    <Clock size={12} /> Queued{position ? ` (#${position + 1})` : ''}: sends when the current reply finishes
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => cancelQueued(job.id)}
+                    className="rounded p-0.5 hover:bg-white/10"
+                    aria-label="Remove this queued message"
+                    title="Remove from queue"
+                  >
+                    <X size={12} />
+                  </button>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap break-words">{job.messageText}</p>
+                {job.attachments.length > 0 && (
+                  <p className="mt-1 text-xs text-[#86ada6]">{job.attachments.map((file) => file.name).join(', ')}</p>
+                )}
+              </div>
+            ))}
             <div ref={messagesEndRef} />
           </div>
 
@@ -1772,7 +1961,6 @@ export default function FloatingChatbot() {
               pins={pinned}
               onOpen={setPreviewId}
               onRemove={(id) => setPinned((current) => current.filter((pin) => pin.id !== id))}
-              disabled={isStreaming}
             />
             {isQuizMode && pinned.length > 0 && (
               <p className="text-xs text-amber-300">Pinned items are not used while a quiz is active.</p>
@@ -1832,7 +2020,7 @@ export default function FloatingChatbot() {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={isQuizMode || isStreaming}
+                disabled={isQuizMode}
                 className="feham-ai-wand"
                 aria-label="Attach files"
                 title="Attach files"
@@ -1843,7 +2031,7 @@ export default function FloatingChatbot() {
                 type="button"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={startMention}
-                disabled={isQuizMode || isStreaming}
+                disabled={isQuizMode}
                 className="feham-ai-wand"
                 aria-label="Pin a Workspace item"
                 title="Pin a Workspace item (@)"
@@ -1869,11 +2057,10 @@ export default function FloatingChatbot() {
                   }
                   if (event.key === 'Escape' && slashMenuOpen) setInput('');
                 }}
-                placeholder="Message Feham AI…"
+                placeholder={isStreaming ? 'Type your next message: it sends when this reply finishes…' : 'Message Feham AI…'}
                 title="Type / for options, @ to pin a Workspace item. Shift + Enter for a new line."
                 rows={1}
                 className="feham-ai-textarea"
-                disabled={isStreaming}
               />
               <button
                 type="button"
@@ -1906,11 +2093,14 @@ export default function FloatingChatbot() {
               </button>
               <button
                 type="submit"
-                disabled={isStreaming || (!input.trim() && attachments.length === 0 && (isQuizMode || !pinned.length)) || slashMenuOpen}
+                disabled={(!input.trim() && attachments.length === 0 && (isQuizMode || !pinned.length)) || slashMenuOpen}
                 className="feham-ai-send"
-                aria-label="Send message"
+                aria-label={isStreaming ? 'Queue message' : 'Send message'}
+                title={isStreaming ? 'Queue: sends when the current reply finishes' : 'Send'}
               >
-                {isStreaming ? <Loader2 className="animate-spin" size={18} /> : <Send size={18} />}
+                {isStreaming
+                  ? (input.trim() || attachments.length ? <Clock size={18} /> : <Loader2 className="animate-spin" size={18} />)
+                  : <Send size={18} />}
               </button>
               </div>
               {isContextPopoverOpen && (

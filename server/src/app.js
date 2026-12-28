@@ -31,6 +31,8 @@ const subAgentRoutes = require('./routes/subagents');
 // University Management System (UMS) stack
 const teacherRoutes = require('./routes/teacher');
 const adminRoutes = require('./routes/admin');
+const publicSites = require('./routes/publicSites');
+const siteStudio = require('./routes/siteStudio');
 const academicRoutes = require('./routes/academic');
 const auditRoutes = require('./routes/audit');
 const courseworkRoutes = require('./routes/coursework');
@@ -48,7 +50,7 @@ const classAttendanceRoutes = require('./routes/classAttendance');
 const app = express();
 
 // One-time move of the old System Settings event list into the University Calendar (no-op once done).
-// connectDB() is called from index.js; this listener fires once that connection opens.
+// connectDB() is called from index.js (on Vercel: connectForServerless() below); this fires once the connection opens.
 mongoose.connection.once('open', () => {
   require('./services/calendarImport')
     .importSettingsCalendar()
@@ -66,6 +68,26 @@ app.use(helmet({
     },
   },
 }));
+// Vercel loads this file directly (src/index.js, which calls connectDB(), never runs there), so connect here: start
+// as soon as the function loads, and let each request wait for the connection, so routes never hit the 10-second
+// "buffering timed out" error. /api/health answers without the database. Locally and in tests nothing changes.
+if (process.env.VERCEL) {
+  const { connectForServerless } = require('./config/db');
+  app.set('dbReady', connectForServerless().catch(() => {})); // the error is logged; a request tries again
+  app.use((req, res, next) => {
+    if (req.path === '/api/health') return next();
+    return connectForServerless().then(() => next(), () => res.status(503).json({
+      error: 'The database is not reachable right now. Please try again in a moment.',
+      code: 'DB_UNAVAILABLE',
+    }));
+  });
+}
+
+// AI Site Studio public hosting: org.<slug>.<base> / <slug>.org.<base> hosts (only with STUDENT_SITES_BASE_DOMAIN)
+// are answered here before anything else, and /org/<slug> serves approved sites. Both set their own strict CSP.
+app.use(publicSites.siteHostMiddleware);
+app.use(publicSites);
+
 // The client is on another origin, so every request with a token is preceded by a CORS preflight (OPTIONS): one
 // more round trip each. Browsers may reuse a preflight answer for maxAge seconds (Chrome caps it at 2 hours).
 app.use(cors({ origin: process.env.CLIENT_URL, credentials: true, maxAge: 7200, exposedHeaders: ['Content-Disposition'] })); // so downloads keep the server's file name
@@ -104,6 +126,10 @@ app.use('/api/chat-threads', subAgentRoutes.threadRouter);
 
 // University Management System (UMS) stack
 app.use('/api/teacher', teacherRoutes);
+app.use('/api/site-studio', siteStudio.studioRouter);
+app.use('/api/admin/student-sites', siteStudio.adminRouter);
+app.use('/api/blog', require('./routes/blog'));
+app.use('/api/admin-agent', require('./routes/adminAgent'));
 app.use('/api/admin', adminRoutes);
 app.use('/api/academic', academicRoutes);
 app.use('/api/audit-logs', auditRoutes);

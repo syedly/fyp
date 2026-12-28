@@ -14,6 +14,10 @@ from ..services.gemini_client import generate_quiz
 from ..schemas.quiz import GeneratedQuiz
 
 router = APIRouter(prefix="/generate", tags=["quiz-generation"])
+# The server calls these with a short-lived "ai" token for the quiz feature (teachers) or practice (students),
+# issued after the Super Admin's AI settings allow it (server/src/services/aiPolicy.js). An ordinary access token
+# was required here before, so every AI quiz (Generate page, practice quiz, chat create_quiz) failed with 401.
+_QUIZ_AI = require_ai("quiz", "practice")
 
 Difficulty = Literal["easy", "medium", "hard"]
 
@@ -46,7 +50,7 @@ async def generate_from_pdf(
     pdfFile: UploadFile = File(...),
     difficulty: Difficulty = Form("medium"),
     num_questions: int = Form(10, ge=1, le=20),
-    user=Depends(require_ai("quiz", "practice")),
+    user=Depends(_QUIZ_AI),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     file_bytes = await pdfFile.read()
@@ -57,7 +61,7 @@ async def generate_from_pdf(
 @router.post("/url", response_model=GeneratedQuiz)
 async def generate_from_url(
     body: URLRequest,
-    user=Depends(require_ai("quiz", "practice")),
+    user=Depends(_QUIZ_AI),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     text = _require_text(await asyncio.to_thread(extract_text_from_url, body.url), "web page")
@@ -67,7 +71,7 @@ async def generate_from_url(
 @router.post("/youtube", response_model=GeneratedQuiz)
 async def generate_from_youtube(
     body: YouTubeRequest,
-    user=Depends(require_ai("quiz", "practice")),
+    user=Depends(_QUIZ_AI),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     text = _require_text(await asyncio.to_thread(extract_text_from_youtube, body.youtube_url), "video transcript")
@@ -77,7 +81,7 @@ async def generate_from_youtube(
 @router.post("/prompt", response_model=GeneratedQuiz)
 async def generate_from_prompt(
     body: PromptRequest,
-    user=Depends(require_ai("quiz", "practice")),
+    user=Depends(_QUIZ_AI),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     return await generate_quiz(body.prompt.strip(), body.difficulty, body.num_questions, credentials, is_topic=True)

@@ -147,9 +147,11 @@ async function generateQuizFromAI(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** The AI chat's "create a quiz" skill: a topic instead of a source, otherwise the same rules, limits and review. */
+// The chat assistant's create_quiz skill (ai-engine/skills/create_quiz) calls this with a topic: the same
+// generation and saving as a quiz from a prompt, under the same AI settings (requireAi on the route).
 function createQuizFromAssistant(req, res, next) {
-  req.body = { ...req.body, sourceType: 'prompt', prompt: req.body.topic };
+  const { topic, numQuestions, difficulty } = req.body || {};
+  req.body = { sourceType: 'prompt', prompt: topic, numQuestions, difficulty };
   return generateQuizFromAI(req, res, next);
 }
 

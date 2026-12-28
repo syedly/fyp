@@ -67,3 +67,19 @@
   .feham-ai-input-row .feham-ai-wand { width: 1.95rem; height: 1.95rem; }
 }
 @media (prefers-reduced-motion: reduce) { .feham-ai-sheet, .feham-ai-workspace { animation: none; } }
+
+/* The AI chat is a drawer that slides in from the right over part of the page (full screen on phones).
+   The rest of the page stays visible and usable beside it, so you can chat and watch a page change. */
+.feham-ai-panel.feham-ai-drawer {
+  position: fixed; top: 0; right: 0; bottom: 0; left: auto; z-index: 50;
+  width: clamp(380px, 42vw, 720px); height: 100vh; height: 100dvh; max-height: none;
+  margin: 0; border-radius: 1.35rem 0 0 1.35rem; border-right: 0;
+  box-shadow: -28px 0 70px -24px rgba(3, 25, 22, .6), inset 1px 0 0 rgba(255, 255, 255, .06);
+  animation: feham-drawer-in .3s cubic-bezier(.2, .8, .2, 1) both; transform-origin: right center;
+}
+.feham-ai-panel.feham-ai-drawer .feham-ai-body { flex: 1 1 auto; min-height: 0; }
+@keyframes feham-drawer-in { from { transform: translateX(100%); opacity: .6; } to { transform: none; opacity: 1; } }
+@media (max-width: 640px) {
+  .feham-ai-panel.feham-ai-drawer { top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; width: 100% !important; height: 100dvh !important; max-height: none !important; border-radius: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .feham-ai-panel.feham-ai-drawer { animation: none; } }

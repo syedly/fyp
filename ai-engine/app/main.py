@@ -9,7 +9,7 @@ load_dotenv()
 
 from .core.config import settings
 from .core.errors import AIError
-from .routers import quiz_generation, chatbot, integrations, assignment_review, knowledge, academic
+from .routers import quiz_generation, chatbot, integrations, assignment_review, knowledge, academic, site_agent, admin_agent
 
 # Our own log lines (model failures, which model answered). Kept separate from uvicorn's loggers.
 _log = logging.getLogger("edupulse.ai")
@@ -56,3 +56,5 @@ app.include_router(integrations.router)
 app.include_router(assignment_review.router)
 app.include_router(knowledge.router)
 app.include_router(academic.router)  # UMS: teacher assistant + student My Reports
+app.include_router(site_agent.router)  # AI Site Studio: the student site agent (no tools, text only)
+app.include_router(admin_agent.router)  # admin AI assistant: confirmed connected-app actions (server only)

@@ -103,6 +103,12 @@ import AdminMergedClassesPage, { AdminMergedClassDetailPage } from './pages/admi
 import TeacherMergedClassPage from './pages/TeacherMergedClass';
 import MessagesPage from './pages/comm/MessagesPage';
 import StudentApplicationsPage from './pages/StudentApplications';
+import SiteStudio from './pages/SiteStudio';
+import MyBlogPage from './pages/MyBlog';
+import AdminStudentSitesPage from './pages/admin/AdminStudentSites';
+import AdminSchedulesPage from './pages/admin/AdminSchedules';
+import AdminConnectedAppsPage from './pages/admin/AdminConnectedApps';
+import { AcademicShell, PageHead } from './components/admin/AcademicUI';
 import ChangePassword from './pages/ChangePassword';
 import Forbidden from './pages/Forbidden';
 import { can, ADMIN_PAGE_PERMS, ADMIN_HUBS, HUB_REDIRECTS } from './lib/permissions';
@@ -240,6 +246,7 @@ const HUB_SCREENS = {
   '/admin/users': AdminUsersManagePage,
   '/admin/roles': AdminRolesPermissionsPage,
   '/admin/students': AdminStudentsPage,
+  '/admin/student-sites': AdminStudentSitesPage,
   '/admin/records': AdminRecordsPage,
   '/admin/announcements': AdminAnnouncementsPage,
   '/announcements': AnnouncementsPage,
@@ -296,6 +303,7 @@ const PORTAL_SCREENS = {
   '/skills': Skills,
   '/integrations': Integrations,
   '/schedules': Schedules,
+  '/blog': MyBlogPage,
   '/teacher/classes': TeacherClassesDashboard,
   '/teacher/merged-classes': TeacherMergedClassPage,
   '/teacher/students': TeacherStudentsDashboard,
@@ -406,6 +414,9 @@ function AppRoutes() {
         <Route path="/teacher/class-reports" element={<ProtectedRoute roles={['Teacher']}><Hubbed><TeacherClassReportsPage /></Hubbed></ProtectedRoute>} />
         <Route path="/student/records" element={<ProtectedRoute roles={['Student']}><Hubbed><StudentRecordsPage /></Hubbed></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><Hubbed><StudentApplicationsPage /></Hubbed></ProtectedRoute>} />
+        {/* AI Site Studio: its own full-screen page (no dashboard sidebar), and the student blog it shows. */}
+        <Route path="/studio" element={<ProtectedRoute roles={['Student']}><SiteStudio /></ProtectedRoute>} />
+        <Route path="/blog" element={<ProtectedRoute roles={['Student']}><Hubbed><MyBlogPage /></Hubbed></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><Hubbed><AnnouncementsPage /></Hubbed></ProtectedRoute>} />
         <Route path="/calendar" element={<ProtectedRoute><Hubbed><CalendarPage /></Hubbed></ProtectedRoute>} />
         <Route path="/messages" element={<ProtectedRoute><Hubbed><MessagesPage /></Hubbed></ProtectedRoute>} />
@@ -430,6 +441,10 @@ function AppRoutes() {
         <Route path="/admin/merged-classes/:id" element={<AdminRoute path="/admin/merged-classes"><AdminMergedClassDetailPage /></AdminRoute>} />
         <Route path="/admin/people/report/:id" element={<AdminRoute path="/admin/people-lookup"><AdminPersonReportPage /></AdminRoute>} />
         <Route path="/admin/teachers/add" element={<AdminRoute path="/admin/teachers/add"><AdminAddFaculty /></AdminRoute>} />
+        {/* Admin AI assistant pages (own sidebar items). */}
+        <Route path="/admin/student-sites" element={<AdminRoute path="/admin/student-sites"><AcademicShell><PageHead title="Site Studio Approvals" subtitle="Students' AI websites waiting to go live at /org/<name>/: compare the submitted draft with the live site, check the security findings and the prompts, then approve, request changes, reject or suspend." /><AdminStudentSitesPage /></AcademicShell></AdminRoute>} />
+        <Route path="/admin/schedules" element={<AdminRoute path="/admin/schedules"><AdminSchedulesPage /></AdminRoute>} />
+        <Route path="/admin/connected-apps" element={<AdminRoute path="/admin/connected-apps"><AdminConnectedAppsPage /></AdminRoute>} />
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="*" element={<NotFound />} />
       </Routes>

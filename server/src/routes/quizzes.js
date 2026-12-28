@@ -44,6 +44,7 @@ const manualRules = [
   optionalId('courseId'),
   body('questions').isArray({ min: 1, max: 100 }).withMessage('must be a list of 1–100 questions'),
 ];
+// The chat assistant's create_quiz skill: a topic and a question count, nothing else.
 const shareRules = [
   idParam(),
   body('emails').isArray({ min: 1, max: 50 }).withMessage('must be a list of 1–50 email addresses'),
@@ -59,6 +60,7 @@ const submitRules = [
 
 // Spec v2 Phase 13: the Super Admin's AI settings decide who may generate (teachers: quiz, students: practice).
 router.post('/generate', requireAuth, requireAi('quiz', 'practice'), aiLimiter, upload.single('pdfFile'), validate(generateRules), generateQuizFromAI);
+// Restored after the UMS merge dropped it: without it every create_quiz call from the chat assistant got a 404.
 router.post('/assistant', requireAuth, requireAi('quiz', 'practice'), aiLimiter, validate(assistantRules), createQuizFromAssistant);
 router.post('/', requireAuth, requireRole('Teacher'), validate(manualRules), createQuizManual);
 router.get('/mine', requireAuth, cacheGet(), listMyQuizzes);

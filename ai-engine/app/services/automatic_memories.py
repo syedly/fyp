@@ -38,9 +38,13 @@ Return JSON only with shape {"memories":[{"operation":"upsert"|"delete","key":"s
 Return at most five changes, or an empty array when nothing durable was learned. Reuse an existing
 memory's key when correcting, changing, or improving it. Use a shared topic:<topic-slug> key when a
 topic moves between weak_topic and strong_topic so the old assessment is replaced. Use stable keys
-such as preference:explanation-style, goal:exam:<topic>, or fact:<subject>. Delete a key only when
-the user clearly says the fact is no longer true or relevant. Do not infer more than the conversation
-supports. Keep content under 300 characters and never mention this memory extraction to the user."""
+such as preference:explanation-style, goal:exam:<topic>, or fact:<subject>. The language the user wants
+replies in always uses the key preference:language (content such as "Always reply in English."), so a new
+choice replaces the old one. When a new preference contradicts an existing memory under another key, also
+delete that key or rewrite it so no conflicting preference remains. Delete a key only when the user
+clearly says the fact is no longer true or relevant. Do not infer more than the conversation supports.
+If the assistant reply is a placeholder saying it is not included, learn only from the user's message.
+Keep content under 300 characters and never mention this memory extraction to the user."""
 
 
 def _mongo_user_id(user_id: str):
@@ -159,12 +163,13 @@ async def extract_and_store_chat_memories(
         response_mime_type="application/json",
         temperature=0.1,
     )
+    # The whole model chain, not only its first model: when that one was busy or rate-limited the change was
+    # lost, so "from now on reply in English" could be missing from the next chat.
     response, model = await ai.generate(
         prompt,
         config=config,
         purpose="automatic-memory",
         level="minimal",
-        models=[settings.model_chain()[0]],
         api_key=gemini_api_key,
     )
     raw = getattr(response, "text", None)

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
-  BookOpen, CalendarDays, DoorOpen, FileText, GraduationCap, KeyRound, LayoutDashboard, Library, LogOut, Menu, MessageSquare, Search, X,
+  BookOpen, CalendarDays, DoorOpen, FileText, Globe, GraduationCap, KeyRound, LayoutDashboard, Library, LogOut, Menu, MessageSquare, Search, X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import NotificationBell from './comm/NotificationBell';
@@ -151,7 +151,11 @@ function FullStudentDashLayout({ children, rightPanel = null, title, subtitle, k
       { to: '/student/courses', label: 'My Courses', icon: Library, exact: true },
     ] },
     { title: 'Courses', icon: BookOpen, items: courseItems, emptyText: !dash ? 'Loading…' : query.trim() && dash.courses?.length ? `No course matches “${query.trim()}”` : 'No courses yet' },
-    { items: hubsFor('Student').map((h) => ({ to: h.path, label: h.label, icon: h.icon, also: hubPrefixes(h).slice(1) })) },
+    { items: hubsFor('Student').flatMap((h) => {
+      const link = { to: h.path, label: h.label, icon: h.icon, also: hubPrefixes(h).slice(1) };
+      // The Site Studio is a full-screen page of its own, so it is a link and not a hub tab.
+      return h.path === '/student/ai-tools' ? [link, { to: '/studio', label: 'AI Site Studio', icon: Globe }] : [link];
+    }) },
   ], [courseItems, dash, query]);
 
   const program = dash?.profile?.program ? ` · ${dash.profile.program.split(' · ')[0]}` : '';

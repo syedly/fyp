@@ -21,6 +21,10 @@ import {
   KeyRound,
   ChevronDown,
   Landmark,
+  Clock,
+  FolderOpen,
+  Globe,
+  Plug,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
@@ -79,6 +83,11 @@ const NAV_SECTIONS = [
       { to: '/admin/people', label: 'People', icon: Users, also: ['/admin/teachers'] },
       { to: '/admin/teaching', label: 'Teaching & Exams', icon: GraduationCap },
       { to: '/admin/communication', label: 'Communication', icon: MessageSquare },
+      // Everyone's AI scheduled tasks (the class timetable stays under Academics).
+      { to: '/admin/schedules', label: 'Schedules', icon: Clock },
+      { to: '/workspace', label: 'Workspace', icon: FolderOpen },
+      { to: '/admin/student-sites', label: 'Site Studio Approvals', icon: Globe },
+      { to: '/admin/connected-apps', label: 'Connected Apps', icon: Plug },
       { to: '/admin/system', label: 'System', icon: Settings },
     ],
   },

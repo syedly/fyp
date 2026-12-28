@@ -6,13 +6,24 @@ const {
   BUILT_IN_SKILL_IDS,
   CUSTOM_SKILL_ACTIONS,
   DEFAULT_ENABLED_SKILLS,
+  LATER_DEFAULT_SKILLS,
 } = require('../services/skillCatalog');
 
 const MAX_CUSTOM_SKILLS = 20;
 
+// A built-in skill is only ever on for the roles it is made for (the Skills page hides the others too).
+const forRole = (role) => new Set(BUILT_IN_SKILLS.filter((skill) => skill.audience.includes(role)).map((skill) => skill.id));
+
+/**
+ * The built-in skills that are on for this user: their saved list, plus skills added after their account was made
+ * (LATER_DEFAULT_SKILLS) unless they turned those off, limited to the skills made for their role.
+ */
 function enabledBuiltIns(user) {
   const saved = Array.isArray(user.enabledSkills) ? user.enabledSkills : DEFAULT_ENABLED_SKILLS;
-  return [...new Set(saved.filter((id) => BUILT_IN_SKILL_IDS.includes(id)))];
+  const turnedOff = new Set(user.disabledSkills || []);
+  const allowed = forRole(user.role);
+  const ids = [...saved, ...LATER_DEFAULT_SKILLS.filter((id) => !turnedOff.has(id))];
+  return [...new Set(ids.filter((id) => BUILT_IN_SKILL_IDS.includes(id) && allowed.has(id)))];
 }
 
 function customSkillDto(skill) {
@@ -28,7 +39,7 @@ function customSkillDto(skill) {
 }
 
 async function findUser(userId) {
-  return User.findById(userId).select('enabledSkills');
+  return User.findById(userId).select('enabledSkills disabledSkills role');
 }
 
 async function listSkills(req, res, next) {
@@ -85,10 +96,17 @@ async function updateBuiltInSkill(req, res, next) {
     }
     const user = await findUser(req.user.sub);
     if (!user) return res.status(404).json({ error: 'User account not found.' });
+    if (!forRole(user.role).has(skillId)) {
+      return res.status(403).json({ error: 'This skill is not available for your role.', code: 'SKILL_NOT_FOR_ROLE' });
+    }
     const enabled = new Set(enabledBuiltIns(user));
     if (req.body.enabled) enabled.add(skillId);
     else enabled.delete(skillId);
     user.enabledSkills = [...enabled];
+    // Remember that a later-added skill was turned off, so it does not switch itself back on.
+    const off = new Set(user.disabledSkills || []);
+    if (req.body.enabled) off.delete(skillId); else if (LATER_DEFAULT_SKILLS.includes(skillId)) off.add(skillId);
+    user.disabledSkills = [...off];
     await user.save();
     res.json({ skillId, enabled: enabled.has(skillId) });
   } catch (err) { next(err); }

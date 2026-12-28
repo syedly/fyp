@@ -684,3 +684,13 @@ No feature, role, endpoint or field was renamed or removed. What works different
 - **Contact** (`User.contact`): phone, address and emergency contact, entered by the student. The person report of the office shows it.
 - **Client:** `pages/StudentSettings.jsx`, `components/timetable/StudentSheet.jsx`, `lib/preferencesStore.js`, `student.css`. Display settings are attributes on `<html>` (`data-text-size`, `data-contrast`, `data-motion`).
 - **PDF:** a class time breaks after the dash ("12:30pm-" / "3:30pm"), in the admin PDF too.
+
+## Merge with the admin AI assistant and Site Studio (29 Dec 2026)
+
+Both sides are kept. What was joined:
+
+- **AI chat for admins.** The confirm-card tools (`services/adminAgent`, see `docs/admin-ai-assistant.md`) and the skills for person records, teacher allocation and calendar (`ai-engine/skills/admin_*`) are both offered. The "no admin tools" text is added only when an admin has neither.
+- **Student portal.** "My Blog" is a tab of Learning. "AI Site Studio" is a link in the sidebar, because it is a full-screen page.
+- **Chat window.** A reply goes on in the background when another chat is opened (marked "Working" in the list); rename, delete and "new chat on every open" stay.
+- **Student report.** Overlap and AI review are read from `Submission`; the `AssignmentSubmission` model no longer exists.
+- **Fixed:** the admin AI could delete an account whose only records were attendance, because the check looked at the wrong field.

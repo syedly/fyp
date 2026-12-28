@@ -105,5 +105,26 @@ async function connectDB(retries = 8, delayMs = 4000) {
   process.exit(1);
 }
 
+let serverlessConnection = null;
+
+/**
+ * Serverless (Vercel): the platform loads src/app.js directly, so src/index.js and connectDB() never run there.
+ * Connects once per instance and reuses it while the instance stays warm. A failed attempt is forgotten, so the
+ * next request tries again; it never calls process.exit, which would kill the function.
+ */
+function connectForServerless() {
+  if (mongoose.connection.readyState === 1) return Promise.resolve();
+  if (!serverlessConnection) {
+    serverlessConnection = connectOnce().catch((error) => {
+      serverlessConnection = null;
+      console.error('❌ MongoDB connection failed:', error.message);
+      console.error('→ Check that MONGODB_URI is set for this Vercel environment and that Atlas Network Access allows Vercel (0.0.0.0/0).');
+      throw error;
+    });
+  }
+  return serverlessConnection;
+}
+
 module.exports = connectDB;
 module.exports.resolveMongoUri = resolveMongoUri;
+module.exports.connectForServerless = connectForServerless;

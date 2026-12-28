@@ -57,8 +57,10 @@ TOOL = {
     },
 }
 
-INSTRUCTIONS = f"""Sub-agents are available. Answer simple, single-step requests yourself.
-- When the user asks for several substantial deliverables at once (for example notes, a quiz, and a diagram from a pinned file), or explicitly asks you to spawn a sub-agent, call spawn_subagent once for each independent part, all in this reply so they run in parallel (at most {MAX_PER_REPLY}).
+INSTRUCTIONS = f"""Sub-agents are available, and deciding when to use them is your job: the user does not have to ask.
+- Use them on your own whenever the request contains two or more substantial, independent pieces of work: different deliverables (for example notes, a document, a diagram or image, a worksheet), several items of one kind (a set of notes per chapter, three practice papers), or a long multi-part task list. Call spawn_subagent once for each independent piece, all in this reply so they run in parallel (at most {MAX_PER_REPLY}); do any small part yourself.
+- Answer simple, single-step requests yourself, and do a single piece of work yourself even when it is long. A quiz saved to the user's EduPulse account is made with create_quiz (when available), not by a sub-agent.
+- When the user explicitly asks you to spawn a sub-agent, do so.
 - Give each a short title, a role, and a complete instruction: sub-agents do not see this conversation, so include the topic, level, length, format, and what to save to the Workspace. Pass pinned_artifact_ids for the pinned items a sub-agent needs.
 - After spawning, tell the user in a sentence or two what each sub-agent is doing. Their live progress and results appear on the pills under your reply; do not wait for them or repeat their output."""
 
@@ -68,26 +70,57 @@ _EXPLICIT_REQUEST = re.compile(
     r"|\bin\s+parallel\b|\bmulti[-\s]?agents?\b",
     re.IGNORECASE,
 )
+# Misspellings seen in real chats ("creata", "crate", "genrate") included.
 _CREATE = re.compile(
-    r"\b(?:make|create|generate|write|build|prepare|produce|draft|design|give\s+me|turn\b[^.?!\n]{0,40}?\binto)\b",
+    r"\b(?:make|mak|create|creat\w*|crate|generate|genrate|write|build|prepare|produce|draft|design|compile|"
+    r"give\s+me|turn\b[^.?!\n]{0,40}?\binto|bana(?:o|do|dein|de)?)\b",
     re.IGNORECASE,
 )
 # Kinds of deliverable; formats (PDF, Word) are not deliverables of their own.
 _DELIVERABLES = [
     re.compile(r"\b(?:notes|study\s+guides?|summary|summaries|outlines?|cheat\s*sheets?)\b", re.IGNORECASE),
     re.compile(r"\b(?:quiz(?:zes)?|practice\s+(?:questions|tests?)|mcqs?|flashcards?|test\s+questions)\b", re.IGNORECASE),
-    re.compile(r"\b(?:diagrams?|charts?|flowcharts?|visuals?|illustrations?|mind\s*maps?|infographics?)\b", re.IGNORECASE),
+    re.compile(
+        r"\b(?:diagrams?|charts?|flowcharts?|visuals?|illustrations?|mind\s*maps?|infographics?|images?|pictures?)\b",
+        re.IGNORECASE,
+    ),
     re.compile(r"\b(?:study\s+plans?|lesson\s+plans?|timetables?|revision\s+plans?)\b", re.IGNORECASE),
     re.compile(r"\b(?:slides?|presentations?|essays?|reports?)\b", re.IGNORECASE),
+    re.compile(r"\b(?:documents?|docs?|docuemnts?|docuemtns?|worksheets?|handouts?|(?:question|exam|past)\s+papers?)\b",
+               re.IGNORECASE),
 ]
+_PLURAL_WORK = (
+    r"(?:quizzes|notes|summaries|documents|docs|diagrams|images|pictures|worksheets|handouts|lesson\s+plans|"
+    r"study\s+guides|reports|essays|papers|presentations|flashcard\s+sets|outlines)"
+)
+_COUNT = r"(?:[2-9]|1\d|two|three|four|five|six|seven|eight|nine|ten|several|multiple|separate)"
+_PARTS = r"(?:chapters?|units?|topics?|lectures?|weeks?|modules?|subjects?|courses?|files?|sections?|lessons?)"
+# Several items of one kind: "make 3 quizzes", "notes for each of these 3 chapters", "a summary of every
+# lecture", "notes on 4 topics".
+_MANY_ITEMS = re.compile(
+    rf"\b{_COUNT}\s+(?:[\w-]+\s+){{0,3}}?{_PLURAL_WORK}\b"
+    rf"|\b(?:for|of|from|on|about)\s+(?:each|every|all)\s+(?:of\s+)?(?:the\s+|my\s+|these\s+|those\s+|our\s+|your\s+)?"
+    rf"(?:{_COUNT}\s+|\d+\s+)?(?:[\w-]+\s+)?{_PARTS}\b"
+    rf"|\b(?:for|on|about|covering|from)\s+(?:the\s+|my\s+|these\s+|those\s+)?{_COUNT}\s+(?:[\w-]+\s+)?{_PARTS}\b",
+    re.IGNORECASE,
+)
+# A list of tasks: "1. ... 2. ...", bullet lines, or several "and also / then" steps that each create something.
+_LIST_ITEM = re.compile(r"(?m)^\s*(?:\d+[.)]|[-*•])\s+\S")
 
 
 def subagent_request_is_explicit(message, history=()):
-    """The user asks for a sub-agent, or asks to create two or more kinds of deliverable at once."""
-    if _EXPLICIT_REQUEST.search(message):
+    """Whether to offer spawn_subagent: the user asks for a sub-agent, or the request is a large amount of
+    independent work (two or more kinds of deliverable, several items of one kind, or a multi-part task list).
+    The model still decides whether to use it, following INSTRUCTIONS."""
+    text = message or ""
+    if _EXPLICIT_REQUEST.search(text):
         return True
-    kinds = sum(1 for pattern in _DELIVERABLES if pattern.search(message))
-    return kinds >= 2 and bool(_CREATE.search(message))
+    if not _CREATE.search(text):
+        return False
+    kinds = sum(1 for pattern in _DELIVERABLES if pattern.search(text))
+    if kinds >= 2 or _MANY_ITEMS.search(text):
+        return True
+    return len(_LIST_ITEM.findall(text)) >= 3 or len(_CREATE.findall(text)) >= 3
 
 
 def subagent_tools():

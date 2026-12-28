@@ -162,6 +162,41 @@ def image_request_is_explicit(message: str) -> bool:
     )
 
 
+# A short reply that accepts an offer or asks to retry: "yes", "plz try again", "ok do it", "retry".
+_FOLLOW_UP = re.compile(
+    r"^\W*(?:yes|yeah|yep|yup|ok(?:ay)?|sure|please|plz|pls|haan|han|ji|go\s+ahead|do\s+it|again|retry)\b"
+    r"|\b(?:try\s+(?:it\s+|that\s+)?again|retry|one\s+more\s+time|do\s+it\s+again|regenerate)\b",
+    re.IGNORECASE,
+)
+_DECLINED = re.compile(r"^\W*(?:no|nope|nah|nahi|nahin|stop|cancel|never\s*mind)\b", re.IGNORECASE)
+_ASSISTANT_MENTIONS_VISUAL = re.compile(
+    r"\b(?:images?|diagrams?|visuals?|pictures?|illustrations?|drawings?|sketch(?:es)?|charts?|flow\s?charts?)\b",
+    re.IGNORECASE,
+)
+
+
+def image_follow_up_is_needed(message: str, history) -> bool:
+    """True for a short "yes" / "try again" right after the assistant offered, made, or failed to make a
+    visual that the user explicitly asked for a few turns earlier. Without this the follow-up has no image
+    tool, and the model wrongly tells the user it cannot make images."""
+    text = " ".join((message or "").replace("\u2019", "'").split())
+    if not history or getattr(history[-1], "role", None) != "assistant" or len(text) > 200:
+        return False
+    if _DECLINED.search(text) or not any(
+        not _NEGATED_BEFORE.search(text[:match.start()]) for match in _FOLLOW_UP.finditer(text)
+    ):
+        return False
+    last_reply = getattr(history[-1], "text", "") or ""
+    if not _ASSISTANT_MENTIONS_VISUAL.search(last_reply):
+        return False
+    if "?" in last_reply:  # the assistant offered a visual ("Want me to draw a diagram?"): "yes" accepts it
+        return True
+    return any(
+        getattr(turn, "role", None) == "user" and image_request_is_explicit(getattr(turn, "text", ""))
+        for turn in history[-6:]
+    )
+
+
 def extract_image_path(result):
     """Find a local image path in common Gradio output shapes."""
     if isinstance(result, (str, Path)):

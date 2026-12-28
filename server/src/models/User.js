@@ -67,6 +67,8 @@ const userSchema = new Schema({
   enrolledCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
   teachingCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
   enabledSkills: { type: [String], default: () => [...DEFAULT_ENABLED_SKILLS] },
+  // Later-added built-in skills the user turned off (they start on otherwise; see controllers/skillController).
+  disabledSkills: { type: [String], default: [] },
   refreshTokenHash: { type: String, default: null },
   // Ids of the last sessions that were logged out: their access tokens are refused at once (middleware/auth.js).
   endedSessions: { type: [String], default: undefined, select: false },

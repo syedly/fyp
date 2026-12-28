@@ -111,6 +111,7 @@ const PERMISSIONS = {
   'admin.specialties.manage': 'Teacher Management — Add Specialties to the Shared List',
   'admin.students.view': 'Student Management — View',
   'admin.students.manage': 'Student Management — Manage',
+  'admin.sites.moderate': 'Student Sites — Review, Approve, Reject and Suspend',
 
   'admin.allocation.view': 'Course Allocation — View',
   'admin.allocation.manage': 'Course Allocation — Manage',
@@ -140,6 +141,7 @@ const PERMISSIONS = {
   'admin.settings.edit': 'System Settings — Edit',
   'admin.ai.manage': 'AI Settings — Manage (who may use which AI feature)',
   'admin.ai.usage': 'AI Usage — View',
+  'admin.integrations.manage': 'Connected Apps — Connect apps and run their actions from the admin AI assistant',
   'admin.announcements.manage': 'Announcements — Manage (legacy, same as university announcements)',
 
   // Examination office
@@ -201,7 +203,8 @@ const OFFICE_PRESETS = {
   ],
   'Student Affairs': [
     ...byPrefix('student_affairs.'),
-    'admin.students.view', 'admin.batches.view', 'admin.attendance.view', 'announcements.department.publish', 'messaging.department.inbox', ...STAFF_BASICS,
+    'admin.students.view', 'admin.batches.view', 'admin.attendance.view', 'admin.sites.moderate',
+    'announcements.department.publish', 'messaging.department.inbox', ...STAFF_BASICS,
   ],
   Coordination: [
     'admin.courses.view', 'admin.sessions.view', 'admin.semesters.view',

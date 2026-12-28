@@ -3,7 +3,16 @@
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "scripts": {
+    "build:html-libs": "node scripts/build-html-libs.js",
+    "build": "node scripts/build-html-libs.js",
+    "postinstall": "node scripts/build-html-libs.js",
+    "predev": "node scripts/build-html-libs.js --if-missing",
+    "prestart": "node scripts/build-html-libs.js --if-missing",
+    "pretest": "node scripts/build-html-libs.js --if-missing",
     "dev": "node --watch-path=./src --watch-path=./.env src/index.js",
     "dev:nodemon": "nodemon src/index.js",
     "start": "node src/index.js",
@@ -33,19 +42,26 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "cron-parser": "^5.10.7",
+    "dom-serializer": "^3.2.0",
+    "domhandler": "^6.0.1",
+    "domutils": "^4.1.2",
     "dotenv": "^17.4.2",
+    "esbuild": "^0.28.2",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.5.2",
     "express-validator": "^7.3.2",
     "helmet": "^8.3.0",
+    "htmlparser2": "^12.0.0",
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.7.1",
     "multer": "^2.2.0",
     "node-cron": "^4.6.0",
     "nodemailer": "^11.4.1",
     "pdfkit": "^0.17.2",
-    "socket.io": "^4.8.3"
+    "sanitize-html": "^2.19.0",
+    "socket.io": "^4.8.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
