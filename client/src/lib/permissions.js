@@ -47,6 +47,10 @@ export const TAB_PERMS = {
   '/admin/students': ['admin.students.view'],
   '/admin/records': ['admin.students.view', 'admin.students.manage'],
   '/admin/student-sites': ['admin.sites.moderate'],
+  // Admin AI assistant pages: everyone's AI schedules, and the admin's Connected Apps (Composio) with the AI audit log.
+  '/admin/schedules': ['admin.users.view', 'admin.users.edit'],
+  '/admin/connected-apps': ['admin.integrations.manage'],
+  '/workspace': [],
   '/admin/audit-logs': ['audit.logs.view'],
   '/admin/attendance': ['dept.attendance.view', 'admin.reports.view', 'admin.attendance.view', 'admin.teacher_attendance.view', 'admin.teacher_attendance.manage'],
   '/admin/exams': ['exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review', 'exam.results.publish', 'exam.grading.manage', 'exam.transcripts.view'],
@@ -92,7 +96,6 @@ export const ADMIN_HUBS = {
     ['teachers', 'Teachers', '/admin/teachers', 'Teachers'],
     ['students', 'Students', '/admin/students', 'Students'],
     ['records', 'Academic Records', '/admin/records', 'Students'],
-    ['sites', 'Student Sites', '/admin/student-sites', 'Students'],
     ['admissions', 'Admissions', '/admin/admissions', 'Students'],
   ],
   '/admin/teaching': [
