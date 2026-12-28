@@ -194,6 +194,19 @@ export default function FloatingChatbot() {
   const [mentionIndex, setMentionIndex] = useState(0);
   const [isWorkspaceOpen, setIsWorkspaceOpen] = useState(false);
   const [previewId, setPreviewId] = useState(null);
+
+  // Esc closes the drawer, unless something inside it (a sheet, a preview, the Workspace, the @ menu) is open.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (panel || previewId || isWorkspaceOpen || mention) return;
+      if (document.querySelector('[aria-label="Close expanded visual"], #share-dialog-title')) return;
+      setIsOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, panel, previewId, isWorkspaceOpen, mention]);
   const [saveDraft, setSaveDraft] = useState(null);
   const [inspectedRunId, setInspectedRunId] = useState(null);
   const messagesEndRef = useRef(null);
@@ -1173,7 +1186,13 @@ export default function FloatingChatbot() {
       )}
 
       {isOpen && (
-        <section className={`feham-ai-panel ${panel ? 'has-sheet' : ''} fixed bottom-24 right-6 z-50 flex h-[min(680px,calc(100vh-8rem))] w-[min(440px,calc(100vw-2rem))] max-sm:inset-x-2 max-sm:bottom-2 max-sm:top-2 max-sm:h-auto max-sm:w-auto flex-col overflow-hidden`}>
+        // A drawer that slides in from the right over part of the page (full screen on phones); the rest of the page
+        // stays visible and usable beside it.
+        <section
+          role="dialog"
+          aria-label="Feham AI"
+          className={`feham-ai-panel feham-ai-drawer ${panel ? 'has-sheet' : ''} flex flex-col overflow-hidden`}
+        >
           <header className="feham-ai-head">
             <div className="feham-ai-head-main">
               <span className="feham-ai-avatar" aria-hidden="true">
