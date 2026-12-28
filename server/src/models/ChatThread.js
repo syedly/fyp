@@ -91,6 +91,8 @@ const messageSchema = new Schema({
   quizCreated: { type: quizCardSchema, default: undefined },
   emailDraft: { type: emailDraftSchema, default: undefined },
   subagents: { type: [subagentRefSchema], default: undefined },
+  // Admin AI assistant: actions waiting for the admin's Confirm (the card loads their live state by id).
+  adminProposals: { type: [{ type: Schema.Types.ObjectId, ref: 'AdminAgentProposal' }], default: undefined },
   createdAt: { type: Date, default: Date.now },
 }, { _id: false });
 
