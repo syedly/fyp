@@ -3,6 +3,8 @@
   "version": "1.0.0",
   "description": "Feham LMS + AI Quiz Platform",
   "scripts": {
+    "setup": "node scripts/setup.js",
+    "start": "npm run dev",
     "dev": "concurrently --names server,client,ai --prefix-colors blue,green,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\" \"node scripts/run-ai-engine.js\"",
     "dev:server": "npm run dev --prefix server",
     "dev:client": "npm run dev --prefix client",
