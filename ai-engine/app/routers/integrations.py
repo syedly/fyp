@@ -8,7 +8,7 @@ from ..core.config import settings
 from ..core.errors import AIError
 from ..core.rate_limit import RateLimiter
 from ..services import email_skill, stored_files
-from ..services.composio import TOOLKITS, composio, integrations_status, toolkit_slug
+from ..services.composio import ADMIN_TOOLKITS, TOOLKITS, composio, integrations_status, toolkit_slug
 
 router = APIRouter(prefix="/integrations", tags=["integrations"])
 log = logging.getLogger("edupulse.ai")
@@ -35,6 +35,18 @@ class EmailRequest(BaseModel):
     attachments: list[EmailAttachment] = Field(default_factory=list, max_length=email_skill.MAX_ATTACHMENTS)
 
 
+def _toolkits_for(user):
+    """Admins may connect a few more apps (Google Calendar, Slack) for the admin AI assistant."""
+    return ADMIN_TOOLKITS if user.get("role") == "Admin" else TOOLKITS
+
+
+def _allowed_toolkit(user, toolkit):
+    toolkits = _toolkits_for(user)
+    if toolkit not in toolkits:
+        raise AIError(403, "INTEGRATION_ADMIN_ONLY", "Only admins can connect this app.")
+    return toolkits
+
+
 def _user_id(user):
     user_id = user.get("sub")
     if not isinstance(user_id, str) or not user_id:
@@ -45,30 +57,31 @@ def _user_id(user):
 @router.get("")
 async def list_integrations(user=Depends(verify_token)):
     if not composio.configured:
-        return {"configured": False, "providers": integrations_status([])}
+        return {"configured": False, "providers": integrations_status([], _toolkits_for(user))}
     accounts = await composio.list_accounts(_user_id(user))
-    return {"configured": True, "providers": integrations_status(accounts)}
+    return {"configured": True, "providers": integrations_status(accounts, _toolkits_for(user))}
 
 
 @router.post("/{toolkit}/connect")
 async def connect_integration(
-    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets|notion)$"),
+    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets|notion|googlecalendar|slack)$"),
     user=Depends(verify_token),
 ):
     user_id = _user_id(user)
+    toolkits = _allowed_toolkit(user, toolkit)
     if not composio.configured:
         raise AIError(503, "COMPOSIO_NOT_CONFIGURED", "Add COMPOSIO_API_KEY to ai-engine/.env and restart the AI service.")
 
     accounts = await composio.list_accounts(user_id)
     if any(toolkit_slug(account) == toolkit and str(account.get("status", "")).upper() == "ACTIVE" for account in accounts):
-        raise AIError(409, "INTEGRATION_ALREADY_CONNECTED", f"{TOOLKITS[toolkit]} is already connected.")
+        raise AIError(409, "INTEGRATION_ALREADY_CONNECTED", f"{toolkits[toolkit]} is already connected.")
 
     session_id = await composio.create_session(user_id, [toolkit])
     try:
         redirect_url = await composio.create_link(
             session_id,
             toolkit,
-            f"{settings.CLIENT_URL.rstrip('/')}/integrations?provider={toolkit}",
+            f"{settings.CLIENT_URL.rstrip('/')}{'/admin/connected-apps' if user.get('role') == 'Admin' else '/integrations'}?provider={toolkit}",
         )
     finally:
         await composio.delete_session(session_id)
@@ -78,10 +91,11 @@ async def connect_integration(
 @router.delete("/{toolkit}")
 async def disconnect_integration(
     body: DisconnectRequest,
-    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets|notion)$"),
+    toolkit: str = Path(pattern="^(gmail|googledrive|googlesheets|notion|googlecalendar|slack)$"),
     user=Depends(verify_token),
 ):
     user_id = _user_id(user)
+    _allowed_toolkit(user, toolkit)
     if not composio.configured:
         raise AIError(503, "COMPOSIO_NOT_CONFIGURED", "Add COMPOSIO_API_KEY to ai-engine/.env and restart the AI service.")
 
