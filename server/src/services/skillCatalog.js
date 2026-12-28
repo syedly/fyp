@@ -19,7 +19,7 @@ const BUILT_IN_SKILLS = [
   {
     id: 'get_my_learning_data',
     name: 'My EduPulse Data',
-    description: 'Answer questions about your courses, quizzes, and learning progress using your account data.',
+    description: 'Answer questions about you and your account using your live data: courses, quizzes, calendar, notifications, announcements, deadlines, timetable, exams and results, attendance, schedules, Workspace, and what the assistant remembers.',
     category: 'Personal learning',
     audience: ['Teacher', 'Student'],
   },
