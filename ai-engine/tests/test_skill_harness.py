@@ -1,8 +1,10 @@
 import asyncio
 
 import httpx
+import jwt
 import pytest
 
+from app.core.config import settings
 from app.core.errors import AIError
 from app.routers.chatbot import (
     ChatTurn,
@@ -162,18 +164,26 @@ def test_learning_data_skill_is_selectable_without_exposing_quiz_creation():
     assert "create_quiz" not in skill_harness.instructions(["get_my_learning_data"])
 
 
-def test_learning_data_skill_reads_only_authenticated_account_and_sanitizes_results(monkeypatch):
+def _account_token(role):
+    token = jwt.encode(
+        {"sub": "507f1f77bcf86cd799439011", "role": role, "type": "access"}, settings.JWT_SECRET, algorithm="HS256",
+    )
+    return f"Bearer {token}"
+
+
+class _FakeResponse:
+    def __init__(self, payload, status_code=200):
+        self.payload = payload
+        self.status_code = status_code
+        self.is_success = 200 <= status_code < 300
+
+    def json(self):
+        return self.payload
+
+
+def _fake_api(monkeypatch, routes):
+    """Replaces the HTTP client: each GET answers from routes (path without query -> payload or (status, payload))."""
     observed = []
-
-    class FakeResponse:
-        status_code = 200
-        is_success = True
-
-        def __init__(self, payload):
-            self.payload = payload
-
-        def json(self):
-            return self.payload
 
     class FakeClient:
         def __init__(self, timeout):
@@ -187,42 +197,101 @@ def test_learning_data_skill_reads_only_authenticated_account_and_sanitizes_resu
 
         async def get(self, url, headers):
             observed.append((url, headers))
-            if url.endswith("/courses"):
-                return FakeResponse({"courses": [{
-                    "title": "Biology",
-                    "description": "Cell structure",
-                    "lectures": ["lecture-id"],
-                }]})
-            if url.endswith("/quizzes/mine"):
-                return FakeResponse({"quizzes": [{
-                    "title": "Cells",
-                    "mode": "teacher-led",
-                    "accessCode": "secret-code",
-                    "questionCount": 4,
-                    "submissionCount": 2,
-                }]})
-            return FakeResponse({
-                "user": {"role": "Student", "email": "private@example.test"},
-                "stats": {"quizzesTaken": 3, "streak": 2, "totalStudyMinutes": 45},
-            })
+            path = url.split("/api", 1)[-1].split("?")[0]
+            answer = routes.get(path, (404, {"error": "Not found"}))
+            status, payload = answer if isinstance(answer, tuple) else (200, answer)
+            return _FakeResponse(payload, status)
 
     monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    return observed
+
+
+def test_learning_data_skill_reads_only_authenticated_account_and_sanitizes_results(monkeypatch):
+    from app.services import automatic_memories, memories
+
+    async def fake_profile(user_id):
+        assert user_id == "507f1f77bcf86cd799439011"
+        return [{"category": "preference", "content": "Always reply in English.", "updatedAt": "2026-12-25"}]
+
+    async def fake_mem0(user_id):
+        return [{"memory": "Studies Python", "updated_at": "2026-12-20"}]
+
+    monkeypatch.setattr(automatic_memories, "get_user_memories", fake_profile)
+    monkeypatch.setattr(memories, "get_memories", fake_mem0)
+    observed = _fake_api(monkeypatch, {
+        "/auth/me": {"user": {"role": "Student", "name": "Ali", "passwordHash": "hash-value"},
+                     "stats": {"quizzesTaken": 3, "streak": 2}},
+        "/dashboard/student": {"assignmentsDue": [{"title": "Lab 3", "dueAt": "2026-12-30"}]},
+        "/calendar/events": {"events": [{"title": "Midterm week", "start": "2027-01-04"}]},
+        "/quizzes/mine": {"quizzes": [{"title": "Cells", "accessCode": "secret-code", "questionCount": 4}]},
+        "/quizzes/shared-with-me": {"quizzes": []},
+    })
+    authorization = _account_token("Student")
+
     result = asyncio.run(skill_harness.execute(
         "get_my_learning_data",
-        {"category": "overview"},
-        "Bearer user-token",
+        {"sections": ["profile", "dashboard", "calendar", "quizzes", "memories"]},
+        authorization,
     ))
 
-    assert result["courses"]["relationship"] == "enrolled"
-    assert result["courses"]["count"] == 1
-    assert result["courses"]["items"][0]["lectureCount"] == 1
-    assert result["quizzesCreated"]["createdCount"] == 1
-    assert result["quizzesCreated"]["items"][0]["questionCount"] == 4
-    assert result["progress"]["quizzesTaken"] == 3
+    sections = result["sections"]
+    assert result["role"] == "Student" and "Asia/Karachi" in result["now"]
+    assert sections["profile"]["stats"]["quizzesTaken"] == 3
+    assert sections["dashboard"]["assignmentsDue"][0]["title"] == "Lab 3"
+    assert sections["calendar"]["events"][0]["title"] == "Midterm week"
+    assert sections["quizzes"]["/quizzes/mine"]["quizzes"][0]["questionCount"] == 4
+    assert sections["memories"]["learningProfile"][0]["content"] == "Always reply in English."
+    assert sections["memories"]["savedMemories"][0]["memory"] == "Studies Python"
+    # Secrets never reach the model.
     assert "secret-code" not in repr(result)
-    assert "private@example.test" not in repr(result)
-    assert len(observed) == 3
-    assert all(headers == {"Authorization": "Bearer user-token"} for _, headers in observed)
+    assert "hash-value" not in repr(result)
+    # Only the signed-in user's own token is used, on the student's own routes, with an upcoming-events range.
+    assert all(headers == {"Authorization": authorization} for _, headers in observed)
+    calendar_url = next(url for url, _ in observed if "/calendar/events" in url)
+    assert "from=" in calendar_url and "to=" in calendar_url
+    assert not any("/dashboard/teacher" in url for url, _ in observed)
+
+
+def test_learning_data_skill_uses_the_teacher_routes_and_reports_unavailable_sections(monkeypatch):
+    observed = _fake_api(monkeypatch, {
+        "/dashboard/teacher": {"stats": {"pendingGrading": 4}},
+        "/notifications": (403, {"error": "Forbidden"}),
+    })
+    result = asyncio.run(skill_harness.execute(
+        "get_my_learning_data", {"sections": ["dashboard", "applications", "notifications"]}, _account_token("Teacher"),
+    ))
+    assert result["sections"]["dashboard"]["stats"]["pendingGrading"] == 4
+    assert "Not available" in result["sections"]["applications"]["error"]
+    assert "Not available" in result["sections"]["notifications"]["error"]
+    assert [url.split("/api", 1)[-1] for url, _ in observed] == ["/dashboard/teacher", "/notifications"]
+
+
+def test_learning_data_skill_keeps_old_category_argument(monkeypatch):
+    _fake_api(monkeypatch, {"/courses": {"courses": [{"title": "Biology"}]}})
+    result = asyncio.run(skill_harness.execute(
+        "get_my_learning_data", {"category": "courses"}, _account_token("Student"),
+    ))
+    assert result["sections"]["courses"]["courses"][0]["title"] == "Biology"
+
+
+def test_learning_data_skill_shortens_large_data_to_fit_one_tool_result(monkeypatch):
+    _fake_api(monkeypatch, {"/notifications": {"notifications": [
+        {"title": f"Notice {n}", "body": "x" * 2000} for n in range(300)
+    ]}})
+    result = asyncio.run(skill_harness.execute(
+        "get_my_learning_data", {"sections": ["notifications"]}, _account_token("Student"),
+    ))
+    import json as _json
+    assert len(_json.dumps(result, ensure_ascii=True)) <= 15000
+    listed = result["sections"]["notifications"]["notifications"]
+    assert listed[0]["title"] == "Notice 0"
+    assert "more not shown" in listed[-1]
+
+
+def test_learning_data_skill_requires_a_valid_sign_in():
+    with pytest.raises(AIError) as error:
+        asyncio.run(skill_harness.execute("get_my_learning_data", {"sections": ["profile"]}, "Bearer not-a-token"))
+    assert error.value.code == "SKILL_AUTH_REQUIRED"
 
 
 @pytest.mark.parametrize("arguments", [
