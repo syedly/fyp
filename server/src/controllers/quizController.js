@@ -146,6 +146,14 @@ async function generateQuizFromAI(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// The chat assistant's create_quiz skill (ai-engine/skills/create_quiz) calls this with a topic: the same
+// generation and saving as a quiz from a prompt, under the same AI settings (requireAi on the route).
+function createQuizFromAssistant(req, res, next) {
+  const { topic, numQuestions, difficulty } = req.body || {};
+  req.body = { sourceType: 'prompt', prompt: topic, numQuestions, difficulty };
+  return generateQuizFromAI(req, res, next);
+}
+
 async function createQuizManual(req, res, next) {
   try {
     // Teacher-only route: mode comes from the role, never from the body.
@@ -549,6 +557,6 @@ async function endQuiz(req, res, next) {
 }
 
 module.exports = {
-  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz, uniqueAccessCode,
+  generateQuizFromAI, createQuizFromAssistant, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz, uniqueAccessCode,
   listMyQuizzes, listSharedWithMe, listCourseQuizzes,
 };
