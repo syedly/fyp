@@ -1,4 +1,5 @@
 import importlib.util
+import inspect
 from pathlib import Path
 
 from ..core.errors import AIError
@@ -65,8 +66,11 @@ def has_tool(name):
     return name in _SKILLS
 
 
-async def execute(name, arguments, authorization):
+async def execute(name, arguments, authorization, context=None):
     skill = _SKILLS.get(name)
     if not skill:
         raise AIError(400, "SKILL_NOT_FOUND", "That skill is not available.")
+    # A skill that needs the chat (e.g. to link the file it makes) takes a context argument.
+    if "context" in inspect.signature(skill["execute"]).parameters:
+        return await skill["execute"](arguments, authorization, context=context)
     return await skill["execute"](arguments, authorization)
