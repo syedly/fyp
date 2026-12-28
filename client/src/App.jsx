@@ -92,6 +92,9 @@ import AdminMergedClassesPage, { AdminMergedClassDetailPage } from './pages/admi
 import TeacherMergedClassPage from './pages/TeacherMergedClass';
 import MessagesPage from './pages/comm/MessagesPage';
 import StudentApplicationsPage from './pages/StudentApplications';
+import SiteStudio from './pages/SiteStudio';
+import MyBlogPage from './pages/MyBlog';
+import AdminStudentSitesPage from './pages/admin/AdminStudentSites';
 import ChangePassword from './pages/ChangePassword';
 import Forbidden from './pages/Forbidden';
 import { can, ADMIN_PAGE_PERMS, ADMIN_HUBS, HUB_REDIRECTS } from './lib/permissions';
@@ -225,6 +228,7 @@ const HUB_SCREENS = {
   '/admin/users': AdminUsersManagePage,
   '/admin/roles': AdminRolesPermissionsPage,
   '/admin/students': AdminStudentsPage,
+  '/admin/student-sites': AdminStudentSitesPage,
   '/admin/records': AdminRecordsPage,
   '/admin/announcements': AdminAnnouncementsPage,
   '/announcements': AnnouncementsPage,
@@ -320,6 +324,9 @@ function AppRoutes() {
         <Route path="/teacher/class-reports" element={<ProtectedRoute roles={['Teacher']}><TeacherClassReportsPage /></ProtectedRoute>} />
         <Route path="/student/records" element={<ProtectedRoute roles={['Student']}><StudentRecordsPage /></ProtectedRoute>} />
         <Route path="/student/applications" element={<ProtectedRoute roles={['Student']}><StudentApplicationsPage /></ProtectedRoute>} />
+        {/* AI Site Studio: its own full-screen page (no dashboard sidebar), and the student blog it shows. */}
+        <Route path="/studio" element={<ProtectedRoute roles={['Student']}><SiteStudio /></ProtectedRoute>} />
+        <Route path="/blog" element={<ProtectedRoute roles={['Student']}><MyBlogPage /></ProtectedRoute>} />
         <Route path="/announcements" element={<ProtectedRoute><AnnouncementsPage /></ProtectedRoute>} />
         <Route path="/calendar" element={<ProtectedRoute><CalendarPage /></ProtectedRoute>} />
         <Route path="/messages" element={<ProtectedRoute><MessagesPage /></ProtectedRoute>} />
