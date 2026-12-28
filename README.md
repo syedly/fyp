@@ -67,7 +67,15 @@ flowchart LR
 
 ## Setup
 
-Run these from the repository root (PowerShell shown; the macOS/Linux equivalents are noted).
+**Quick setup (one command).** From the repository root:
+
+```powershell
+npm run setup
+```
+
+This does steps 1–3 below for you: it installs the Node packages of the root, server and client, creates the AI engine's Python 3.12 venv (keeping one that already exists) and installs its packages, and copies any missing `.env` file from its `.env.example` (it never overwrites an existing `.env`). Then fill in any new `.env` files (next section) and run `npm run dev`. Use `npm run setup -- --skip-python` to do only the Node part.
+
+**Manual setup.** Run these from the repository root (PowerShell shown; the macOS/Linux equivalents are noted).
 
 1. Install the Node dependencies:
 
@@ -178,6 +186,8 @@ All three services together (Windows, macOS and Linux):
 ```powershell
 npm run dev
 ```
+
+`npm start` does the same.
 
 This starts the server (:5000), the client (:5173) and the AI engine (:8000, using the venv's Python). Open <http://localhost:5173>.
 
