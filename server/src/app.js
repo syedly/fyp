@@ -109,6 +109,7 @@ app.use('/api/teacher', teacherRoutes);
 app.use('/api/site-studio', siteStudio.studioRouter);
 app.use('/api/admin/student-sites', siteStudio.adminRouter);
 app.use('/api/blog', require('./routes/blog'));
+app.use('/api/admin-agent', require('./routes/adminAgent'));
 app.use('/api/admin', adminRoutes);
 app.use('/api/academic', academicRoutes);
 app.use('/api/audit-logs', auditRoutes);
