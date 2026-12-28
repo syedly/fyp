@@ -59,6 +59,8 @@ const userSchema = new Schema({
   enrolledCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
   teachingCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
   enabledSkills: { type: [String], default: () => [...DEFAULT_ENABLED_SKILLS] },
+  // Later-added built-in skills the user turned off (they start on otherwise; see controllers/skillController).
+  disabledSkills: { type: [String], default: [] },
   refreshTokenHash: { type: String, default: null },
   streak: { type: Number, default: 0 },
   lastActivityDate: { type: Date, default: null },
