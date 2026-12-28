@@ -1,4 +1,4 @@
-import { apiJSON, apiDownload } from './api';
+import { apiJSON, apiDownload, apiFetch } from './api';
 
 /** Timetable, classrooms, syllabus and makeup classes (spec v2 Phase 9). */
 function qs(params = {}) {
@@ -13,6 +13,8 @@ const send = (method, body) => ({ method, body: JSON.stringify(body || {}) });
 export const slots = () => apiJSON('/timetable/slots');
 export const calendar = (semesterId) => apiJSON(`/timetable/calendar${qs({ semesterId })}`);
 export const myTimetable = () => apiJSON('/timetable/my');
+/** The student's own timetable in the printed layout: { university, student, terms: [...] }. */
+export const mySheet = () => apiJSON('/timetable/my/sheet');
 export const listClassrooms = (p) => apiJSON(`/timetable/classrooms${qs(p)}`);
 export const createClassroom = (b) => apiJSON('/timetable/classrooms', send('POST', b));
 export const updateClassroom = (id, b) => apiJSON(`/timetable/classrooms/${id}`, send('PATCH', b));
@@ -26,6 +28,45 @@ export const deleteSchedule = (id) => apiJSON(`/timetable/schedule/${id}`, { met
 export const checkTime = (p) => apiJSON(`/timetable/check-time${qs(p)}`);
 export const publishSchedule = (b) => apiJSON('/timetable/publish', send('POST', b));
 export const autoSchedule = (b) => apiJSON('/timetable/auto-schedule', send('POST', b));
+/** Program sheet: every semester of one degree in a term (printed-timetable layout). */
+export const programSheet = (p) => apiJSON(`/timetable/sheet${qs(p)}`);
+/** Merges same-teacher classes of the same course, then places every unscheduled class as drafts. */
+export const autoGenerate = (b) => apiJSON('/timetable/auto-generate', send('POST', b));
+/** Autopilot for one degree and term: { semesterId, programId, openSemesters: [n], assignTeachers, generate }. */
+export const autopilot = (b) => apiJSON('/timetable/autopilot', send('POST', b));
+
+/** The program timetable PDF (A4). semesters: 'all' or a list of semester numbers; layout: 'pages' or 'one' (fit on one page). */
+const sheetPdfPath = ({ semesterId, programId, semesters, layout }) => `/timetable/sheet/pdf${qs({ semesterId, programId, semesters: Array.isArray(semesters) ? semesters.join(',') : semesters || 'all', layout })}`;
+export const downloadSheetPdf = (p) => apiDownload(sheetPdfPath(p), 'timetable.pdf');
+const mySheetPdfPath = (semesterId) => `/timetable/my/sheet/pdf${qs({ semesterId })}`;
+export const downloadMySheet = (semesterId) => apiDownload(mySheetPdfPath(semesterId), 'my-timetable.pdf');
+export const printMySheet = (semesterId) => printPdf(mySheetPdfPath(semesterId));
+/** Classes, makeup classes and exams as a file for Google Calendar, Outlook or the phone's calendar. */
+export const downloadMyCalendar = () => apiDownload('/timetable/my/calendar.ics', 'feham-timetable.ics');
+/** Opens the browser's print dialog for the same PDF (a hidden frame), so the printout matches the download. */
+export const printSheetPdf = (p) => printPdf(sheetPdfPath(p));
+async function printPdf(path) {
+  const res = await apiFetch(path);
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Print failed (HTTP ${res.status})`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const frame = Object.assign(document.createElement('iframe'), { src: url, title: 'Timetable print' });
+  Object.assign(frame.style, { position: 'fixed', right: '0', bottom: '0', width: '1px', height: '1px', border: '0', opacity: '0' });
+  document.body.appendChild(frame);
+  await new Promise((resolve) => { frame.onload = resolve; setTimeout(resolve, 4000); });
+  try {
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+  } catch {
+    window.open(url, '_blank', 'noopener'); // a browser that cannot print a framed PDF shows it in a tab instead
+  }
+  setTimeout(() => { frame.remove(); URL.revokeObjectURL(url); }, 60000);
+}
+/** Same course, different teachers: the chosen teacher takes every section, then one merged class. */
+export const mergeSuggestion = (b) => apiJSON('/timetable/merge-suggestion', send('POST', b));
+export const unmerge = (id, reason) => apiJSON(`/merged-classes/${id}/unmerge`, send('POST', { confirm: true, reason }));
 
 // Syllabus
 export const courseSyllabus = (courseId) => apiJSON(`/academic/courses/${courseId}/syllabus`);

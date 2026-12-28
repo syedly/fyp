@@ -1,4 +1,4 @@
-/** AI features API (spec v2 Phase 13): settings, usage, chat token, teacher assistant drafts, My Reports. */
+/** AI features API (spec v2 Phase 13): settings, usage, teacher assistant drafts, My Reports. */
 import { useEffect, useState } from 'react';
 import { apiJSON, apiDownload } from './api';
 
@@ -26,21 +26,11 @@ export const draftPdf = (id, answers, name) => apiDownload(`/ai/drafts/${id}/pdf
 export const myReport = () => apiJSON('/ai/my-report');
 export const generateMyReport = () => apiJSON('/ai/my-report', { method: 'POST' });
 
-// The chat token: fetched from the server (which checks the AI settings), reused until shortly before it expires.
-let chat = null;
-export async function chatToken(force = false) {
-  if (!force && chat && chat.until > Date.now()) return chat.token;
-  const r = await apiJSON('/ai/chat-token', { method: 'POST' });
-  chat = { token: r.token, until: Date.now() + (r.expiresIn - 60) * 1000 };
-  return chat.token;
-}
-
 // Which AI features the signed-in user has (one request per page load; refreshed with reloadAiFeatures()).
 let featuresPromise = null;
 const listeners = new Set();
 export function reloadAiFeatures() {
   featuresPromise = me().catch(() => ({ features: [], publish: 'review' }));
-  chat = null;
   featuresPromise.then((v) => listeners.forEach((fn) => fn(v)));
   return featuresPromise;
 }

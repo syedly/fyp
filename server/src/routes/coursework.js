@@ -7,6 +7,7 @@ const router = require('express').Router();
 const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { validate, body, query, idParam, text, intIn } = require('../middleware/validate');
+const { aiLimiter } = require('../middleware/rateLimiter');
 const { uploadOne } = require('../services/fileStorage');
 const a = require('../controllers/assignmentController');
 const ann = require('../controllers/announcementController');
@@ -43,6 +44,7 @@ router.patch('/submissions/:id/grade', ...teacher, validate(
   body('marks').exists().withMessage('is required').isFloat({ min: 0, max: 1000 }).withMessage('must be a number from 0').toFloat(),
   text('feedback', { min: 0, max: 5000, optional: true }),
 ), a.gradeSubmission);
+router.post('/submissions/:id/review', ...teacher, aiLimiter, validate(idParam()), a.reviewSubmission);
 router.get('/submissions/:id/file', ...member, validate(idParam()), a.downloadSubmission);
 
 /* Course announcements */

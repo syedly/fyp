@@ -265,7 +265,7 @@ async def execute(arguments, authorization: str | None):
     except httpx.TimeoutException:
         return {"status": "error", "error": "Saving the generated image timed out. Please try again."}
     except httpx.RequestError:
-        return {"status": "error", "error": "The EduPulse server could not save the generated image."}
+        return {"status": "error", "error": "The Feham server could not save the generated image."}
 
     try:
         uploaded = response.json()
@@ -276,7 +276,7 @@ async def execute(arguments, authorization: str | None):
     if not response.is_success or not uploaded.get("imageUrl"):
         return {
             "status": "error",
-            "error": uploaded.get("error") or "The EduPulse server could not save the generated image.",
+            "error": uploaded.get("error") or "The Feham server could not save the generated image.",
         }
     return {
         "status": "success",

@@ -1,0 +1,83 @@
+/* Early warning, course feedback and GPA planner (student, teacher and admin screens). */
+
+/* Levels */
+.risk-badge { display: inline-flex; align-items: center; gap: .25rem; padding: .15rem .6rem; border-radius: 999px; font-size: .72rem; font-weight: 700; white-space: nowrap; }
+.risk-badge.risk-high { background: #fee2e2; color: #b91c1c; }
+.risk-badge.risk-watch { background: #fef3c7; color: #92400e; }
+.risk-badge.risk-ok { background: #dcfce7; color: #166534; }
+
+.risk-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; border-left: 4px solid #16a34a; }
+.risk-hero.risk-high { border-left-color: #dc2626; }
+.risk-hero.risk-watch { border-left-color: #d97706; }
+.risk-hero-icon { width: 2.75rem; height: 2.75rem; border-radius: .85rem; display: grid; place-items: center; background: #dcfce7; color: #166534; flex: none; }
+.risk-high .risk-hero-icon { background: #fee2e2; color: #b91c1c; }
+.risk-watch .risk-hero-icon { background: #fef3c7; color: #92400e; }
+.risk-hero-text { flex: 1 1 14rem; min-width: 0; }
+.risk-hero-title { font-size: 1.1rem; font-weight: 800; color: #0f172a; }
+.risk-counts { display: flex; flex-wrap: wrap; gap: .4rem; }
+.risk-count { padding: .35rem .7rem; border-radius: .6rem; font-size: .78rem; background: #f1f5f9; }
+.risk-count.risk-high { background: #fef2f2; color: #991b1b; }
+.risk-count.risk-watch { background: #fffbeb; color: #92400e; }
+.risk-count.risk-ok { background: #f0fdf4; color: #166534; }
+
+.risk-grid { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); }
+.risk-card { border-top: 3px solid #16a34a; display: flex; flex-direction: column; gap: .5rem; }
+.risk-card.risk-high { border-top-color: #dc2626; }
+.risk-card.risk-watch { border-top-color: #d97706; }
+.risk-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .4rem; margin: 0; }
+.risk-stats div { background: #f8fafc; border-radius: .55rem; padding: .4rem .5rem; }
+.risk-stats dt { font-size: .68rem; color: #64748b; }
+.risk-stats dd { margin: 0; font-weight: 800; font-size: 1rem; color: #0f172a; }
+.risk-reasons { margin: 0; padding: 0; list-style: none; display: grid; gap: .2rem; }
+.risk-reasons li { font-size: .78rem; color: #92400e; padding-left: 1rem; position: relative; }
+.risk-reasons li::before { content: ''; position: absolute; left: .2rem; top: .45rem; width: .4rem; height: .4rem; border-radius: 999px; background: #d97706; }
+.risk-reasons li.is-serious { color: #991b1b; }
+.risk-reasons li.is-serious::before { background: #dc2626; }
+.risk-tips { margin: 0; padding: .5rem .6rem .5rem 1.4rem; background: #f0fdfa; border-radius: .55rem; font-size: .78rem; color: #0b5f58; list-style: disc; }
+
+.risk-offerings { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .25rem; }
+.risk-offering { flex: none; text-align: left; display: grid; gap: .1rem; padding: .55rem .8rem; border-radius: .75rem; border: 1px solid #e2e8f0; background: #fff; font-size: .8rem; min-width: 11rem; }
+.risk-offering span { font-size: .7rem; color: #64748b; }
+.risk-offering.is-on { border-color: #0d8f84; box-shadow: 0 0 0 2px rgba(13, 143, 132, .15); background: #f0fdfa; }
+.risk-table td { vertical-align: top; }
+
+/* Course feedback */
+.fb-stars { display: inline-flex; gap: .15rem; }
+.fb-star { width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: .5rem; border: 1px solid #e2e8f0; background: #fff; color: #cbd5e1; cursor: pointer; }
+.fb-star.is-on { color: #f59e0b; border-color: #fcd34d; background: #fffbeb; }
+.fb-star:focus-visible { outline: 2px solid #0d8f84; outline-offset: 1px; }
+.fb-question { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .55rem 0; border-bottom: 1px dashed #e2e8f0; }
+.fb-question:last-of-type { border-bottom: 0; }
+.fb-bar { height: .45rem; border-radius: 999px; background: #e2e8f0; overflow: hidden; min-width: 5rem; flex: 1; }
+.fb-bar span { display: block; height: 100%; background: linear-gradient(90deg, #14a89a, #0d8f84); border-radius: inherit; }
+.fb-row { display: flex; align-items: center; gap: .6rem; font-size: .8rem; }
+.fb-row > :first-child { width: 9rem; flex: none; color: #475569; }
+.fb-comment { background: #f8fafc; border-radius: .6rem; padding: .5rem .7rem; font-size: .82rem; color: #334155; }
+
+/* GPA planner */
+.gpa-hero { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+.gpa-figure { background: #f8fafc; border-radius: .8rem; padding: .7rem .9rem; }
+.gpa-figure p:first-child { font-size: .72rem; color: #64748b; }
+.gpa-figure .gpa-big { font-size: 1.6rem; font-weight: 800; color: #0f172a; line-height: 1.2; }
+.gpa-figure.is-new { background: #f0fdfa; box-shadow: inset 0 0 0 1px #99f6e4; }
+.gpa-list { list-style: none; margin: 0; padding: 0; display: grid; }
+.gpa-item { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .6rem 0; border-bottom: 1px solid #eef2f6; }
+.gpa-item:last-child { border-bottom: 0; }
+.gpa-up { color: #15803d; }
+.gpa-down { color: #b91c1c; }
+
+/* ── Person lookup & complete records (admin) ── */
+.pr-search { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 1rem; }
+.pr-search-box {
+  flex: 1 1 18rem; display: flex; align-items: center; gap: 0.5rem; min-width: 0;
+  border: 1px solid #d9e6ee; border-radius: 12px; padding: 0.55rem 0.8rem; background: #fff; color: #5a6b7d;
+}
+.pr-search-box:focus-within { border-color: #0d8f84; box-shadow: 0 0 0 3px rgba(13, 143, 132, 0.12); }
+.pr-search-box input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 0.92rem; color: #1e2f4d; }
+.pr-sections { display: grid; gap: 1rem; }
+.pr-section-title { font-size: 0.95rem; font-weight: 700; color: #1e2f4d; margin-bottom: 0.75rem; padding-bottom: 0.45rem; border-bottom: 2px solid #e6f7f5; }
+.pr-kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 0.6rem 1.25rem; }
+.pr-kv > div { min-width: 0; }
+.pr-kv dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7a8c; font-weight: 600; }
+.pr-kv dd { font-size: 0.9rem; color: #1e2f4d; font-weight: 600; overflow-wrap: anywhere; }
+.pr-table th, .pr-table td { font-size: 0.82rem; }

@@ -262,7 +262,7 @@ async function sectionsFor(req, res, next) {
   try {
     const app = await AdmissionApplication.findById(req.params.id).select('programId').lean();
     if (!app) return fail(res, 404, 'Application not found');
-    const sections = await ClassSection.find({ programId: app.programId }).populate('semesterId', 'name').populate('sessionId', 'name').sort({ name: 1 }).lean();
+    const sections = await ClassSection.find({ programId: app.programId, status: 'Active' }).populate('semesterId', 'name').populate('sessionId', 'name').sort({ name: 1 }).lean();
     const counts = await Promise.all(sections.map((s) => CourseOffering.countDocuments({ $or: [{ sectionIds: s._id }, { sectionId: s._id }], status: t({ $in: ['Planned', 'Active'] }) })));
     res.json({ sections: sections.map((s, i) => ({ _id: s._id, name: s.name, semester: s.semesterId?.name, session: s.sessionId?.name, offerings: counts[i] })) });
   } catch (err) { next(err); }

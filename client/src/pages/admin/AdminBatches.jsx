@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { AcademicShell, PageHead, Toast, useFlash, DataTable, Modal, Field, FormActions, ErrorState, StatusPill } from '../../components/admin/AcademicUI';
+import { useCrudList } from '../../hooks/useCrudList';
 import * as api from '../../lib/academicStore';
 import { useAuth } from '../../context/AuthContext';
 
@@ -9,18 +10,12 @@ export default function AdminBatchesPage() {
   const { toast, flash } = useFlash();
   const { user, can } = useAuth();
   const isSuper = user?.role === 'Admin' && user?.adminType === 'SuperAdmin';
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(null); // { batch, items }
   const [fix, setFix] = useState(null); // { student, rollNumber, reason }
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try { setItems((await api.listBatches(search ? { search } : {})).items); } catch (err) { setError(err.message); } finally { setLoading(false); }
-  }, [search]);
-  useEffect(() => { load(); }, [load]);
+  const loader = useCallback(() => api.listBatches(search ? { search } : {}), [search]);
+  const { items, loading, error, load } = useCrudList(loader);
 
   async function show(b) {
     try { setOpen(await api.batchStudents(b._id)); } catch (err) { flash(err.message); }

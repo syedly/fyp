@@ -3,9 +3,11 @@ import { useNavigate, Link } from 'react-router-dom';
 import { apiJSON, friendlyError } from '../lib/api';
 import BrandMark from '../components/BrandMark';
 import { ErrorState } from '../components/ui';
+import { useInPortal } from '../components/portal/frame';
 
 export default function QuizJoin() {
   const navigate = useNavigate();
+  const inPortal = useInPortal();
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -30,12 +32,14 @@ export default function QuizJoin() {
   return (
     <div className="feham-shell flex items-center justify-center p-4">
       <div className="feham-panel w-full max-w-sm space-y-4" data-enter>
-        <div className="flex items-center justify-between gap-2">
-          <BrandMark size="sm" variant="light" className="rounded-lg" to="/dashboard" />
-          <Link to="/dashboard" className="feham-nav-link text-sm">
-            ← Dashboard
-          </Link>
-        </div>
+        {!inPortal && (
+          <div className="flex items-center justify-between gap-2">
+            <BrandMark size="sm" variant="light" className="rounded-lg" to="/dashboard" />
+            <Link to="/dashboard" className="feham-nav-link text-sm">
+              ← Dashboard
+            </Link>
+          </div>
+        )}
         <div className="text-center">
           <p className="feham-kicker mx-auto">Live session</p>
           <h1 className="feham-title text-[1.5rem] mt-2">Join quiz</h1>

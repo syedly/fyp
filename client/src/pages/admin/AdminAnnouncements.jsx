@@ -2,7 +2,7 @@
  * Publish university, department and office announcements. What each admin may publish comes from the
  * server (canUniversity / canOffice / departmentAccess) and is enforced there too.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Megaphone, Pencil, Pin, Trash2 } from 'lucide-react';
 import { AcademicShell, FormActions, FormGrid, Field, Modal, PageHead, PrimaryAdd, Toast, useFlash } from '../../components/admin/AcademicUI';
 import { EmptyState, ErrorState, LoadingState } from '../../components/ui';
@@ -21,15 +21,18 @@ function AnnouncementForm({ meta, item, onClose, onSaved }) {
   useEffect(() => { if (meta.departmentAccess !== 'none') comm.announcementDepartments().then((d) => setDeps(d.departments)).catch(() => {}); }, [meta.departmentAccess]);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
 
+  const sending = useRef(false); // set at once, so a second press in the same instant cannot publish twice
   async function save(e) {
     e.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
     setSaving(true); setErr('');
     try {
       const body = { audience: f.audience, title: f.title, body: f.body, pinned: !!f.pinned, expiresAt: f.expiresAt || null };
       if (item) await comm.updateAnnouncement(item._id, body);
       else await comm.createAnnouncement({ ...body, scope: f.scope, ...(f.scope === 'department' ? { departmentId: f.departmentId } : {}) });
       onSaved(item ? 'Announcement updated' : 'Announcement published — recipients were notified');
-    } catch (e2) { setErr(friendlyError(e2)); } finally { setSaving(false); }
+    } catch (e2) { setErr(friendlyError(e2)); } finally { sending.current = false; setSaving(false); }
   }
 
   return (

@@ -1,10 +1,5 @@
 import { apiJSON } from './api';
 
-/** Notify layout/dashboard that teacher tools data changed. */
-export function notifyTeacherStore() {
-  window.dispatchEvent(new Event('feham:teacher-store'));
-}
-
 function settingsKey(uid) {
   return `feham.teacher.${uid}.settings`;
 }

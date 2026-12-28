@@ -46,6 +46,8 @@ export const TAB_PERMS = {
   '/admin/teachers/add': ['admin.teachers.manage'],
   '/admin/students': ['admin.students.view'],
   '/admin/records': ['admin.students.view', 'admin.students.manage'],
+  // Person lookup & full records (also used by the Feham AI chat): any student / teacher view permission.
+  '/admin/people-lookup': ['admin.students.view', 'admin.students.manage', 'admin.users.view', 'admin.records.view', 'admin.teachers.view', 'admin.teachers.manage', 'dept.students.view', 'dept.students.manage', 'dept.teachers.view', 'dept.teachers.manage'],
   '/admin/audit-logs': ['audit.logs.view'],
   '/admin/attendance': ['dept.attendance.view', 'admin.reports.view', 'admin.attendance.view', 'admin.teacher_attendance.view', 'admin.teacher_attendance.manage'],
   '/admin/exams': ['exam.schedule.view', 'exam.schedule.manage', 'exam.marks.view', 'exam.marks.review', 'exam.results.publish', 'exam.grading.manage', 'exam.transcripts.view'],
@@ -57,6 +59,8 @@ export const TAB_PERMS = {
   '/admin/applications': [],
   '/admin/admissions': ['admission.applications.view', 'admission.applications.review'],
   '/admin/reports': ['admin.reports.view', 'dept.reports.view'],
+  '/admin/feedback': ['admin.teachers.view', 'admin.reports.view', 'dept.teachers.view', 'dept.reports.view'],
+  '/admin/at-risk': ['admin.attendance.view', 'admin.reports.view', 'dept.attendance.view', 'dept.reports.view'],
   '/admin/settings': ['admin.settings.view'],
   '/admin/ai': ['admin.ai.manage', 'admin.ai.usage'],
 };
@@ -92,9 +96,12 @@ export const ADMIN_HUBS = {
     ['students', 'Students', '/admin/students', 'Students'],
     ['records', 'Academic Records', '/admin/records', 'Students'],
     ['admissions', 'Admissions', '/admin/admissions', 'Students'],
+    ['lookup', 'Person Lookup & Reports', '/admin/people-lookup', 'Reports'],
   ],
   '/admin/teaching': [
     ['attendance', 'Attendance', '/admin/attendance'],
+    ['at-risk', 'At-Risk Students', '/admin/at-risk'],
+    ['feedback', 'Course Feedback', '/admin/feedback'],
     ['exams', 'Examinations', '/admin/exams'],
   ],
   '/admin/communication': [

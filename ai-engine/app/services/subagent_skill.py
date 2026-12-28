@@ -2,7 +2,7 @@
 a quiz, and a diagram from a pinned file) to focused sub-agents that run in the background while the reply
 finishes.
 
-Each run is recorded in the EduPulse API as a SubAgentRun: its status, concise steps (thinking summaries,
+Each run is recorded in the Feham API as a SubAgentRun: its status, concise steps (thinking summaries,
 tools used, output), the result, and the Workspace items it made. The chat shows each run as a pill.
 
 Sub-agents cannot spawn sub-agents: they never receive this tool, and a call from a sub-agent's context is
@@ -125,7 +125,7 @@ async def _api(method, path, authorization, *, body=None):
                 headers={"Authorization": authorization},
             )
     except httpx.HTTPError as exc:
-        raise AIError(503, "SUBAGENT_API_UNAVAILABLE", "EduPulse could not be reached to record the sub-agent.") from exc
+        raise AIError(503, "SUBAGENT_API_UNAVAILABLE", "Feham could not be reached to record the sub-agent.") from exc
     try:
         result = response.json()
     except ValueError:
@@ -201,7 +201,7 @@ class _Recorder:
 
 def _system_prompt(spec, pinned_items):
     parts = [
-        f"You are an EduPulse sub-agent working as: {spec['role']}. Your task: {spec['title']}.",
+        f"You are a Feham sub-agent working as: {spec['role']}. Your task: {spec['title']}.",
         "You work alone, in the background, on one part of a larger request from a student or teacher. You cannot "
         "ask questions, so make sensible choices and finish the task.",
         "Save your results to the user's Workspace: create_artifact for notes, quizzes, summaries, and code; "

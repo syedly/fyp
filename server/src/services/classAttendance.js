@@ -317,7 +317,6 @@ async function applyApprovedLeave(app) {
 }
 
 module.exports = {
-  ATTENDANCE_LIVE_OFFERING: LIVE_OFFERING,
   policy, policyOf, emptyCounts, addStatus, ratioOf, percentOf, withPercent, summarize,
   approvedLeaves, leaveIndex, leaveInfo,
   rosterOf, meetingOn, meetingDates, entriesFor, scheduleOwners, lmsTargets,

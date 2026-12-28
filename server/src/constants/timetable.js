@@ -20,7 +20,6 @@ const SHIFTS = {
     ],
   },
 };
-const SHIFT_NAMES = Object.keys(SHIFTS);
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 /** Earliest start and latest end of any class (makeup classes included). */
 const DAY_START = 480; // 8:00
@@ -48,4 +47,4 @@ function clock(m) {
 }
 const overlaps = (a1, a2, b1, b2) => a1 < b2 && b1 < a2;
 
-module.exports = { SHIFTS, SHIFT_NAMES, DAY_NAMES, DAY_START, DAY_END, makeupBlocks, slotOf, hhmm, clock, overlaps };
+module.exports = { SHIFTS, DAY_NAMES, DAY_START, DAY_END, makeupBlocks, slotOf, hhmm, clock, overlaps };

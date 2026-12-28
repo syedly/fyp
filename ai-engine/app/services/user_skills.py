@@ -29,7 +29,7 @@ async def get_active_user_skills(authorization):
     try:
         payload = response.json()
     except ValueError as exc:
-        raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The EduPulse service returned invalid skill settings.") from exc
+        raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The Feham service returned invalid skill settings.") from exc
     if not response.is_success or not isinstance(payload, dict):
         message = payload.get("error") if isinstance(payload, dict) else None
         code = payload.get("code") if isinstance(payload, dict) else None
@@ -42,14 +42,14 @@ async def get_active_user_skills(authorization):
     enabled = payload.get("enabledBuiltIns")
     custom_skills = payload.get("customSkills")
     if not isinstance(enabled, list) or not isinstance(custom_skills, list):
-        raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The EduPulse service returned invalid skill settings.")
+        raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The Feham service returned invalid skill settings.")
     if any(not isinstance(skill_id, str) for skill_id in enabled):
-        raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The EduPulse service returned invalid built-in skills.")
+        raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The Feham service returned invalid built-in skills.")
 
     cleaned_custom = []
     for skill in custom_skills[:20]:
         if not isinstance(skill, dict):
-            raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The EduPulse service returned an invalid custom skill.")
+            raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The Feham service returned an invalid custom skill.")
         name = skill.get("name")
         description = skill.get("description")
         instructions = skill.get("instructions")
@@ -60,7 +60,7 @@ async def get_active_user_skills(authorization):
             or not isinstance(instructions, str) or len(instructions) > 2000
             or action not in _ALLOWED_ACTIONS
         ):
-            raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The EduPulse service returned an invalid custom skill.")
+            raise AIError(502, "SKILL_CONFIG_BAD_RESPONSE", "The Feham service returned an invalid custom skill.")
         cleaned_custom.append({
             "name": name,
             "description": description,

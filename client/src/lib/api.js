@@ -11,7 +11,14 @@ export function publicMediaUrl(path) {
 let _accessToken = null;
 let _onUnauthorized = null;
 
-export function setAccessToken(token) { _accessToken = token; }
+// Why the last session ended, when the server said so (e.g. a newer login on another device). Shown on the login page.
+let _sessionNotice = '';
+export function getSessionNotice() { return _sessionNotice; }
+
+export function setAccessToken(token) {
+  _accessToken = token;
+  if (token) _sessionNotice = '';
+}
 export function getAccessToken() { return _accessToken; }
 export function setUnauthorizedHandler(fn) { _onUnauthorized = fn; }
 
@@ -22,9 +29,14 @@ export function silentRefresh() {
   _refreshing ??= (async () => {
     try {
       const res = await fetch(`${API_URL}/auth/refresh`, { method: 'POST', credentials: 'include' });
-      if (!res.ok || res.status === 204) return null; // 204: no session cookie (not logged in)
+      if (res.status === 204) return null; // no session cookie (not logged in)
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (['SESSION_REPLACED', 'ACCOUNT_INACTIVE'].includes(data.code)) _sessionNotice = data.error || '';
+        return null;
+      }
       const { accessToken } = await res.json();
-      _accessToken = accessToken;
+      setAccessToken(accessToken);
       return accessToken;
     } catch {
       return null;
@@ -59,7 +71,27 @@ export async function apiFetch(path, options = {}) {
   return res;
 }
 
+// Identical GET requests that are already on their way share one response (React StrictMode runs every effect twice in
+// development, and the layout and page often ask for the same data at once). Each caller gets its own copy.
+// Only concurrent requests are shared, nothing is cached afterwards, so data is never stale.
+const inflight = new Map();
+const copyOf = (data) => (typeof structuredClone === 'function' ? structuredClone(data) : JSON.parse(JSON.stringify(data)));
+
 export async function apiJSON(path, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  if (method !== 'GET' || options.body || options.signal) return requestJSON(path, options);
+  const key = `${_accessToken || ''} ${path}`;
+  let pending = inflight.get(key);
+  if (!pending) {
+    pending = requestJSON(path, options);
+    inflight.set(key, pending);
+    const forget = () => { if (inflight.get(key) === pending) inflight.delete(key); };
+    pending.then(forget, forget);
+  }
+  return copyOf(await pending);
+}
+
+async function requestJSON(path, options = {}) {
   let res;
   try {
     res = await apiFetch(path, options);

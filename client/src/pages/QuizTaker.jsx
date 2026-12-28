@@ -47,7 +47,8 @@ export default function QuizTaker() {
     return () => socket.off('quiz-ended', onEnded);
   }, [id]);
 
-  async function doSubmit(autoSubmitted = false) {
+  // tabSwitches: the count at the moment of an auto-submit (the state below is only updated with the next render).
+  async function doSubmit(autoSubmitted = false, tabSwitches = blurCount) {
     if (submitted) return;
     setSubmitted(true);
     const answersArr = Object.entries(answers).map(([qi, si]) => ({
@@ -59,14 +60,18 @@ export default function QuizTaker() {
         method: 'POST',
         body: JSON.stringify({
           answers: answersArr,
-          blurEventCount: blurCount,
+          blurEventCount: tabSwitches,
           autoSubmitted,
           durationSeconds: Math.round((Date.now() - startedAt.current) / 1000),
         }),
       });
       setResult(data);
     } catch (err) {
-      setError(err.message);
+      // Refused by the server (ended, already submitted): final. Connection or server trouble: keep the answers and let the student try again.
+      if (err.status && err.status < 500) return setError(err.message);
+      setSubmitted(false);
+      setAutoSubmitModal(false);
+      setToast(`Your answers were not sent: ${err.message} Your answers are still here — press Submit again.`);
     }
   }
   submitRef.current = doSubmit;
@@ -77,9 +82,9 @@ export default function QuizTaker() {
       setToast(`Warning ${count}: Stay on this tab — leaving during a quiz is tracked.`);
       setTimeout(() => setToast(''), 4000);
     },
-    onAutoSubmitTrigger: () => {
+    onAutoSubmitTrigger: (count) => {
       setAutoSubmitModal(true);
-      doSubmit(true);
+      doSubmit(true, count);
     },
   });
 

@@ -1,0 +1,105 @@
+/* Student and teacher portals built like the admin portal: hub pages with tabs, and older screens shown inside the
+   portal (sidebar + top bar). Loaded last, after screens.css. */
+
+/* Older screens drew their own full-screen shell; inside the portal they drop its height, background and padding. */
+.portal-page > .feham-shell,
+.portal-page > .min-h-screen {
+  min-height: 0;
+  background: transparent;
+}
+.portal-page > .feham-shell > .feham-page {
+  width: 100%;
+  padding: 0;
+}
+.portal-page > .min-h-screen > main {
+  padding: 0;
+}
+.portal-page > .feham-shell.flex.items-center.justify-center {
+  padding: 0.5rem 0 1rem;
+}
+
+/* Slim page bar that replaces the old top navigation inside the portal (back link, title, page actions). */
+.portal-pagebar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.6rem 0.75rem;
+  margin-bottom: 1rem;
+}
+.portal-pagebar-start {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.portal-pagebar-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.42rem 0.85rem;
+  border-radius: 10px;
+  background: #eef6f5;
+  color: #0b726b;
+  font-size: 0.84rem;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: background-color 0.15s ease;
+}
+.portal-pagebar-back:hover { background: #dcefed; }
+.portal-pagebar-back:focus-visible { outline: 2px solid #0d8f84; outline-offset: 2px; }
+.portal-pagebar-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #1e2f4d;
+}
+.portal-pagebar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* A screen inside a hub tab keeps the spacing the portal's main column gave it. */
+.portal-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+.portal-embedded > .tdash-page-head { margin-bottom: 0; }
+
+/* Insight panels of a screen inside a hub tab: beside the content on wide screens, under it on smaller ones. */
+.portal-embed-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.portal-embed-main,
+.portal-embed-side {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+@media (min-width: 1280px) {
+  .portal-embed-split {
+    grid-template-columns: minmax(0, 1fr) 18.25rem;
+    align-items: start;
+  }
+}
+
+/* Hub page head: a little air between the subtitle and the tab bar. */
+.portal-hub > .afac-head { margin-bottom: 0.85rem; }
+
+/* Older screens' big hero titles shrink to the portal's heading sizes (section heading inside a hub tab). */
+.portal-page .feham-hero { margin-bottom: 1.25rem; }
+.portal-page .feham-title { font-size: clamp(1.35rem, 2vw, 1.6rem); }
+.hub-panel .feham-hero { margin-bottom: 1rem; }
+.hub-panel .feham-title { font-size: 1.12rem; font-weight: 700; color: #1e2f4d; }
+.hub-panel .feham-hero .feham-kicker { display: none; }
+.hub-panel .feham-subtitle { font-size: 0.84rem; margin-top: 0.3rem; }

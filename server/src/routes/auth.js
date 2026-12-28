@@ -1,6 +1,6 @@
 const router = require('express').Router();
 const requireAuth = require('../middleware/auth');
-const { authLimiter } = require('../middleware/rateLimiter');
+const { authLimiter, loginLimiter, passwordLimiter } = require('../middleware/rateLimiter');
 const { validate, body, text, oneOf } = require('../middleware/validate');
 const { config, register, login, refresh, logout, me, changePassword } = require('../controllers/authController');
 
@@ -24,7 +24,7 @@ const loginId = () => body('email').isString().withMessage('is required').bail()
   .isLength({ min: 3, max: 254 }).withMessage('is required')
   .custom((v) => (v.includes('@') ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) : /^[A-Za-z0-9-]{3,40}$/.test(v)))
   .withMessage('must be a university email or student ID');
-router.post('/login', authLimiter, validate(
+router.post('/login', ...loginLimiter, validate(
   loginId(),
   body('remember').optional().isBoolean().withMessage('must be true or false'),
   body('password').isString().withMessage('is required').bail().isLength({ min: 1, max: 128 }).withMessage('is required'),
@@ -32,7 +32,7 @@ router.post('/login', authLimiter, validate(
 router.post('/refresh', refresh);
 router.post('/logout', requireAuth, logout);
 router.get('/me', requireAuth, me);
-router.post('/change-password', authLimiter, requireAuth, validate(
+router.post('/change-password', requireAuth, passwordLimiter, validate(
   body('currentPassword').isString().withMessage('is required').bail().isLength({ min: 1, max: 128 }).withMessage('is required'),
   newPassword('newPassword'),
 ), changePassword);

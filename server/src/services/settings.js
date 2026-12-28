@@ -17,25 +17,40 @@ const DEFAULT_GRADING_SCALE = [
 const DEFAULT_PASSWORD_POLICY = { minLength: 8, requireUppercase: false, requireNumber: true, requireSymbol: false };
 const DEFAULTS = {
   attendanceThreshold: 75, passingPercent: 50, gradingScale: DEFAULT_GRADING_SCALE, passwordPolicy: DEFAULT_PASSWORD_POLICY,
-  admissionsOpen: true,
+  admissionsOpen: true, courseFeedbackOpen: true, feedbackMinResponses: 3,
 };
+const settingsVersion = require('./settingsVersion');
+
 let cached = null; // last settings read, for synchronous callers (password policy)
+let cachedAt = 0;
+let cachedVersion = -1;
+// Many requests read the settings (attendance limit, grading scale, policies). They change rarely and every write in
+// this server marks the cache stale (models/SystemSetting.js), so a copy is reused for up to 30 s (a write made by
+// another process, e.g. a script, shows within that time).
+const SETTINGS_TTL_MS = 30000;
 
 /** The global settings document (created with defaults the first time). */
 async function getSettings() {
-  const doc = await SystemSetting.findOneAndUpdate(
-    { key: 'global' },
-    { $setOnInsert: { key: 'global' } },
-    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
-  ).lean();
+  if (cached && cachedVersion === settingsVersion.current() && Date.now() - cachedAt < SETTINGS_TTL_MS) return cached;
+  let version = settingsVersion.current();
+  // A plain read; the document is created (with defaults) only the first time.
+  let doc = await SystemSetting.findOne({ key: 'global' }).lean();
+  if (!doc) {
+    doc = await SystemSetting.findOneAndUpdate(
+      { key: 'global' },
+      { $setOnInsert: { key: 'global' } },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+    ).lean();
+    version = settingsVersion.current();
+  }
   const out = { ...DEFAULTS, ...doc };
   if (!out.gradingScale?.length) out.gradingScale = DEFAULT_GRADING_SCALE;
   out.passwordPolicy = { ...DEFAULT_PASSWORD_POLICY, ...(doc.passwordPolicy || {}) };
   cached = out;
+  cachedAt = Date.now();
+  // A write that happened during the read leaves the version changed, so the next call reads again.
+  cachedVersion = version;
   return out;
 }
 
-/** The last settings read; loads them the first time (right after a restart nothing is cached yet). Returns a value or a promise. */
-const cachedSettings = () => cached || getSettings();
-
-module.exports = { getSettings, cachedSettings, DEFAULTS, DEFAULT_GRADING_SCALE, DEFAULT_PASSWORD_POLICY };
+module.exports = { getSettings, DEFAULTS, DEFAULT_GRADING_SCALE, DEFAULT_PASSWORD_POLICY };

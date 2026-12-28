@@ -3,6 +3,8 @@ const mongoose = require('mongoose');
 // Wraps any user-supplied { $operator } object in a query filter as a literal value (NoSQL injection guard).
 // Our own operator filters are marked with mongoose.trusted().
 mongoose.set('sanitizeFilter', true);
+// Must load before any model: registers the write hooks that keep the response cache fresh.
+const { clearOnWrite } = require('./services/responseCache');
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
@@ -64,10 +66,13 @@ app.use(helmet({
     },
   },
 }));
-app.use(cors({ origin: process.env.CLIENT_URL, credentials: true }));
+// The client is on another origin, so every request with a token is preceded by a CORS preflight (OPTIONS): one
+// more round trip each. Browsers may reuse a preflight answer for maxAge seconds (Chrome caps it at 2 hours).
+app.use(cors({ origin: process.env.CLIENT_URL, credentials: true, maxAge: 7200, exposedHeaders: ['Content-Disposition'] })); // so downloads keep the server's file name
 app.use(cookieParser());
 
 app.use(express.json({ limit: '1mb' }));
+app.use(clearOnWrite);
 app.use('/uploads/generated', publicUploads(GENERATED_DIR));
 app.use('/uploads/workspace', publicUploads(WORKSPACE_DIR));
 
@@ -108,6 +113,7 @@ app.use('/api/admissions', admissionRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/timetable', timetableRoutes);
+app.use('/api/preferences', require('./routes/preferences'));
 app.use('/api/calendar', require('./routes/calendar'));
 app.use('/api/exam-schedules', require('./routes/examSchedules'));
 app.use('/api/improvements', require('./routes/improvements'));
@@ -118,6 +124,10 @@ app.use('/api/syllabus', syllabusRoutes);
 app.use('/api/class-attendance', classAttendanceRoutes);
 app.use('/api/teacher-attendance', require('./routes/teacherAttendance'));
 app.use('/api/records', require('./routes/records'));
+app.use('/api/watch', require('./routes/academicWatch'));
+app.use('/api/feedback', require('./routes/feedback'));
+app.use('/api/gpa', require('./routes/gpa'));
+app.use('/api/admin-ai', require('./routes/adminAi'));
 app.use('/api', courseworkRoutes);
 app.use('/api', communicationRoutes);
 

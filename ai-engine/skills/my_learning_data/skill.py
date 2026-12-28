@@ -8,7 +8,7 @@ from app.core.errors import AIError
 TOOL = {
     "name": "get_my_learning_data",
     "description": (
-        "Read the currently signed-in user's EduPulse account data, including enrolled or "
+        "Read the currently signed-in user's Feham account data, including enrolled or "
         "teaching courses, quizzes they created, and study progress. Use for questions asking "
         "what is in the user's account or how many records they have. This tool is read-only."
     ),
@@ -18,7 +18,7 @@ TOOL = {
             "category": {
                 "type": "string",
                 "enum": ["overview", "courses", "quizzes", "progress"],
-                "description": "Which personal EduPulse data category is needed.",
+                "description": "Which personal Feham data category is needed.",
             },
         },
         "required": ["category"],
@@ -38,9 +38,9 @@ async def _get_json(client, path, headers):
     try:
         response = await client.get(url, headers=headers)
     except httpx.TimeoutException as exc:
-        raise AIError(504, "SKILL_DATA_TIMEOUT", "Loading your EduPulse data took too long. Please try again.") from exc
+        raise AIError(504, "SKILL_DATA_TIMEOUT", "Loading your Feham data took too long. Please try again.") from exc
     except httpx.RequestError as exc:
-        raise AIError(503, "SKILL_DATA_UNAVAILABLE", "The EduPulse data service is unavailable.") from exc
+        raise AIError(503, "SKILL_DATA_UNAVAILABLE", "The Feham data service is unavailable.") from exc
 
     if not response.is_success:
         try:
@@ -49,7 +49,7 @@ async def _get_json(client, path, headers):
             error_body = {}
         if not isinstance(error_body, dict):
             error_body = {}
-        message = error_body.get("error") or error_body.get("message") or "Your EduPulse data could not be loaded."
+        message = error_body.get("error") or error_body.get("message") or "Your Feham data could not be loaded."
         raise AIError(
             response.status_code if 400 <= response.status_code < 600 else 502,
             error_body.get("code") or "SKILL_DATA_REQUEST_FAILED",
@@ -59,16 +59,16 @@ async def _get_json(client, path, headers):
     try:
         payload = response.json()
     except ValueError as exc:
-        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The EduPulse service returned invalid data.") from exc
+        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The Feham service returned invalid data.") from exc
     if not isinstance(payload, dict):
-        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The EduPulse service returned invalid data.")
+        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The Feham service returned invalid data.")
     return payload
 
 
 def _items(payload, key):
     value = payload.get(key)
     if not isinstance(value, list):
-        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The EduPulse service returned invalid account data.")
+        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The Feham service returned invalid account data.")
     return value
 
 
@@ -107,7 +107,7 @@ def _progress_data(payload):
     stats = payload.get("stats")
     user = payload.get("user")
     if not isinstance(stats, dict) or not isinstance(user, dict):
-        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The EduPulse service returned invalid progress data.")
+        raise AIError(502, "SKILL_DATA_BAD_RESPONSE", "The Feham service returned invalid progress data.")
     return {
         "role": user.get("role"),
         "quizzesTaken": stats.get("quizzesTaken", 0),
@@ -120,7 +120,7 @@ async def execute(arguments, authorization):
     if not isinstance(arguments, dict) or arguments.get("category") not in ("overview", *_ENDPOINTS):
         raise AIError(400, "SKILL_INVALID_ARGUMENTS", "Choose overview, courses, quizzes, or progress.")
     if not authorization or not authorization.lower().startswith("bearer "):
-        raise AIError(401, "SKILL_AUTH_REQUIRED", "Sign in again before loading your EduPulse data.")
+        raise AIError(401, "SKILL_AUTH_REQUIRED", "Sign in again before loading your Feham data.")
 
     category = arguments["category"]
     paths = list(_ENDPOINTS.values()) if category == "overview" else [_ENDPOINTS[category]]

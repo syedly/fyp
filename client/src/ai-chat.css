@@ -28,13 +28,13 @@
   color: #e7f5f2; padding: .55rem .7rem; font-size: .88rem; outline: none;
 }
 .feham-ai-sheet select:focus, .feham-ai-sheet input:focus { border-color: rgba(94, 234, 212, .6); box-shadow: 0 0 0 3px rgba(45, 212, 191, .15); }
-.feham-ai-sheet select option { background: #0e332f; color: #e7f5f2; }
+.feham-ai-sheet select option { background: #16263f; color: #eef3f9; }
 .feham-ai-sheet button.block:hover { transform: translateX(2px); }
 @keyframes feham-sheet-in { from { opacity: 0; transform: translateY(8px); } }
 
 /* Workspace: dark header, light content, no stray scrollbars */
 .feham-ai-workspace { background: #f4faf8; animation: feham-sheet-in .22s ease-out; }
-.feham-ai-workspace > .feham-ai-head { background: linear-gradient(160deg, #134b45, #0a2a27); }
+.feham-ai-workspace > .feham-ai-head { background: linear-gradient(160deg, #22385a, #132239); }
 .feham-ai-workspace > .feham-ai-head .feham-ai-sub { white-space: normal; }
 .feham-ai-workspace-body { scrollbar-width: thin; }
 .feham-ai-workspace-body * { scrollbar-width: none; }

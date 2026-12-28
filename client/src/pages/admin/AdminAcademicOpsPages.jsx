@@ -2,27 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable,
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
-  ErrorState,
+  ErrorState, Pager,
 } from '../../components/admin/AcademicUI';
+import { useCrudList, usePagedList } from '../../hooks/useCrudList';
 import * as api from '../../lib/academicStore';
 import * as ta from '../../lib/teacherAssignmentStore';
 import { useAuth } from '../../context/AuthContext';
-
-function useCrudList(loader) {
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const load = useCallback(() => {
-    setLoading(true);
-    setError('');
-    return loader()
-      .then((d) => setItems(d.items || []))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [loader]);
-  useEffect(() => { load(); }, [load]);
-  return { items, loading, error, load };
-}
+import { DivideSectionModal, JoinSectionModal, defaultSectionName } from '../../components/admin/SectionDivide';
 
 /** Holidays / prep days <-> "YYYY-MM-DD Name" lines. */
 function daysText(list) {
@@ -76,6 +62,7 @@ export function AdminSessionsManagePage() {
   const { items, loading, error, load } = useCrudList(loader);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const { can } = useAuth();
+  const canEdit = can('admin.sessions.edit');
   const [generating, setGenerating] = useState(false);
   const [cal, setCal] = useState(null); // term-calendar settings modal
   async function generate() {
@@ -88,6 +75,13 @@ export function AdminSessionsManagePage() {
   }
   async function act(row, action, extra) {
     try { await api.sessionAction(row._id, action, extra); flash('Done'); load(); } catch (err) { flash(err.message); }
+  }
+  function activate(row) {
+    const active = items.filter((s) => s.status === 'Active' && s._id !== row._id).map((s) => s.name);
+    const warning = active.length
+      ? `${active.join(' and ')} ${active.length > 1 ? 'are' : 'is'} active now. Activating ${row.name} adds one more active term; normally the current term is ended first with "End session".\n\nActivate ${row.name} anyway?`
+      : `Activate ${row.name}? It becomes the current term.`;
+    if (window.confirm(warning)) act(row, 'activate');
   }
   async function openCalendar() {
     try {
@@ -192,8 +186,8 @@ export function AdminSessionsManagePage() {
         actions={(
           <>
             {can('admin.settings.edit') && <button type="button" className="tdash-btn-ghost" onClick={openCalendar}>Term calendar</button>}
-            <button type="button" className="tdash-btn-ghost" onClick={generate} disabled={generating}>{generating ? 'Generating…' : 'Generate next terms'}</button>
-            <PrimaryAdd label="Add Session" onClick={() => open()} />
+            {can('admin.sessions.create') && <button type="button" className="tdash-btn-ghost" onClick={generate} disabled={generating}>{generating ? 'Generating…' : 'Generate next terms'}</button>}
+            {can('admin.sessions.create') && <PrimaryAdd label="Add Session" onClick={() => open()} />}
           </>
         )}
       />
@@ -227,28 +221,30 @@ export function AdminSessionsManagePage() {
             label: 'Actions',
             render: (r) => (
               <RowActions>
-                <button type="button" className="afac-view" onClick={() => open(r)}>Edit</button>
-                {r.status === 'Upcoming' && <button type="button" className="tdash-btn-ghost" onClick={() => act(r, 'activate')}>Activate</button>}
-                {r.status === 'Upcoming' && <button type="button" className="tdash-btn-ghost" onClick={() => { const d = window.prompt('Postpone by how many days? (negative brings it forward)', '14'); if (d) act(r, 'postpone', { days: Number(d) }); }}>Postpone</button>}
-                {r.status === 'Active' && !r.rolledOverAt && <button type="button" className="tdash-btn-ghost" onClick={() => act(r, 'deactivate')}>Deactivate</button>}
-                {['Upcoming', 'Active'].includes(r.status) && <button type="button" className="tdash-btn-ghost" onClick={() => { if (window.confirm(`Cancel ${r.name}? It stays in the history.`)) act(r, 'cancel'); }}>Cancel term</button>}
-                {r.season && !r.rolledOverAt && (
+                {canEdit && <button type="button" className="afac-view" onClick={() => open(r)}>Edit</button>}
+                {canEdit && r.status === 'Upcoming' && <button type="button" className="tdash-btn-ghost" onClick={() => activate(r)}>Activate</button>}
+                {canEdit && r.status === 'Upcoming' && <button type="button" className="tdash-btn-ghost" onClick={() => { const d = window.prompt('Postpone by how many days? (negative brings it forward)', '14'); if (d) act(r, 'postpone', { days: Number(d) }); }}>Postpone</button>}
+                {canEdit && r.status === 'Active' && !r.rolledOverAt && <button type="button" className="tdash-btn-ghost" onClick={() => act(r, 'deactivate')}>Deactivate</button>}
+                {canEdit && ['Upcoming', 'Active'].includes(r.status) && <button type="button" className="tdash-btn-ghost" onClick={() => { if (window.confirm(`Cancel ${r.name}? It stays in the history.`)) act(r, 'cancel'); }}>Cancel term</button>}
+                {canEdit && r.season && !r.rolledOverAt && (
                   <button type="button" className="tdash-btn-ghost" onClick={() => openEnd(r)} title="End this session now and move its students to the next semester">End session</button>
                 )}
-                <button
-                  type="button"
-                  className="tdash-btn-ghost"
-                  onClick={async () => {
-                    if (!window.confirm(`Delete ${r.name}? A session that already has sections or offerings is archived instead.`)) return;
-                    try {
-                      const res = await api.deleteSession(r._id);
-                      flash(res.archived ? res.message : 'Deleted');
-                      load();
-                    } catch (err) { flash(err.message); }
-                  }}
-                >
-                  Delete
-                </button>
+                {can('admin.sessions.delete') && (
+                  <button
+                    type="button"
+                    className="tdash-btn-ghost"
+                    onClick={async () => {
+                      if (!window.confirm(`Delete ${r.name}? A session that already has sections or offerings is archived instead.`)) return;
+                      try {
+                        const res = await api.deleteSession(r._id);
+                        flash(res.archived ? res.message : 'Deleted');
+                        load();
+                      } catch (err) { flash(err.message); }
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
               </RowActions>
             ),
           },
@@ -427,6 +423,9 @@ export function AdminSessionsManagePage() {
 export function AdminSectionsPage() {
   const { toast, flash } = useFlash();
   const { can } = useAuth();
+  const [dividing, setDividing] = useState(null);
+  const [joining, setJoining] = useState(null);
+  const [showClosed, setShowClosed] = useState(false);
   const [lookups, setLookups] = useState({});
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
@@ -450,7 +449,7 @@ export function AdminSectionsPage() {
         status: row.status,
       }
       : {
-        name: 'A',
+        name: defaultSectionName(lookups.programs?.[0]?.code, 1),
         programId: lookups.programs?.[0]?._id || '',
         sessionId: lookups.semesters?.[0]?.sessionId || '',
         semesterId: lookups.semesters?.[0]?._id || '',
@@ -477,14 +476,38 @@ export function AdminSectionsPage() {
     }
   }
 
+  /** A new section's name follows its program and semester ("BSCS Sem 1") until the office types its own. */
+  function setPlace(patch) {
+    const next = { ...form, ...patch };
+    if (editing === 'new') {
+      const code = (p) => (lookups.programs || []).find((x) => x._id === p)?.code;
+      if (!form.name || form.name === defaultSectionName(code(form.programId), form.semesterNumber)) next.name = defaultSectionName(code(next.programId), next.semesterNumber);
+    }
+    setForm(next);
+  }
+
+  const closed = (items || []).filter((x) => x.status !== 'Active');
+  const rows = showClosed ? items : (items || []).filter((x) => x.status === 'Active');
+
+  /** Other active sections of the same program, term, program semester and shift (a section can join one of them). */
+  const siblingsOf = (r) => (items || []).filter((x) => x._id !== r._id && x.status === 'Active'
+    && selectValue(x.programId) === selectValue(r.programId) && selectValue(x.semesterId) === selectValue(r.semesterId)
+    && (x.semesterNumber || 1) === (r.semesterNumber || 1) && (x.shift || 'Regular') === (r.shift || 'Regular'));
+
   return (
     <AcademicShell>
-      <PageHead title="Class Sections" subtitle="Program + semester sections (A, B, C…)." actions={<PrimaryAdd label="Add Section" onClick={() => open()} />} />
+      <PageHead title="Class Sections" subtitle="Every program semester is one section (e.g. BSCS Sem 1). Divide it in two, under names you choose, only when a class needs it; join the parts back any time." actions={can('admin.sections.create') ? <PrimaryAdd label="Add Section" onClick={() => open()} /> : null} />
       <Toast message={toast} />
       {error && <ErrorState message={error} onRetry={load} />}
+      {closed.length > 0 && (
+        <div className="mb-3 flex items-center justify-end gap-2 text-sm tdash-muted">
+          <span>{showClosed ? `Showing ${closed.length} closed section(s) too (joined or archived; kept for their course history).` : `${closed.length} closed section(s) hidden.`}</span>
+          <button type="button" className="tdash-btn-ghost" onClick={() => setShowClosed((v) => !v)}>{showClosed ? 'Hide closed' : 'Show closed'}</button>
+        </div>
+      )}
       <DataTable
         loading={loading}
-        rows={items}
+        rows={rows}
         columns={[
           { key: 'sectionId', label: 'ID', render: (r) => <strong>{r.sectionId}</strong> },
           { key: 'name', label: 'Section' },
@@ -492,6 +515,7 @@ export function AdminSectionsPage() {
           { key: 'session', label: 'Session', render: (r) => labelOf(r.semesterId) || labelOf(r.sessionId) },
           { key: 'level', label: 'Program semester', render: (r) => r.semesterNumber || 1 },
           { key: 'shift', label: 'Shift', render: (r) => r.shift || 'Regular' },
+          { key: 'students', label: 'Students', render: (r) => <span className={r.students > r.maxCapacity ? 'text-red-700 font-semibold' : ''}>{r.students ?? 0}</span> },
           { key: 'cap', label: 'Capacity', render: (r) => r.maxCapacity },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status} /> },
           {
@@ -499,7 +523,13 @@ export function AdminSectionsPage() {
             label: 'Actions',
             render: (r) => (
               <RowActions>
-                <button type="button" className="afac-view" onClick={() => open(r)}>Edit</button>
+                {can('admin.sections.edit') && <button type="button" className="afac-view" onClick={() => open(r)}>Edit</button>}
+                {r.status === 'Active' && can('admin.sections.create') && can('admin.sections.edit') && (r.students || 0) > 1 && (
+                  <button type="button" className="tdash-btn-ghost" title="Move some students to a new section" onClick={() => setDividing(r)}>Divide</button>
+                )}
+                {r.status === 'Active' && can('admin.sections.edit') && can('admin.sections.delete') && siblingsOf(r).length > 0 && (
+                  <button type="button" className="tdash-btn-ghost" title="Move every student into another section of the same semester" onClick={() => setJoining({ section: r, others: siblingsOf(r) })}>Join</button>
+                )}
                 {can('admin.offerings.create') && (
                   <button
                     type="button"
@@ -515,18 +545,22 @@ export function AdminSectionsPage() {
                     Offer courses
                   </button>
                 )}
-                <button
-                  type="button"
-                  className="tdash-btn-ghost"
-                  onClick={async () => {
-                    if (!window.confirm('Delete or archive section?')) return;
-                    const res = await api.deleteSection(r._id);
-                    flash(res.archived ? res.message : 'Deleted');
-                    load();
-                  }}
-                >
-                  Delete
-                </button>
+                {can('admin.sections.delete') && (
+                  <button
+                    type="button"
+                    className="tdash-btn-ghost"
+                    onClick={async () => {
+                      if (!window.confirm('Delete or archive section?')) return;
+                      try {
+                        const res = await api.deleteSection(r._id);
+                        flash(res.archived ? res.message : 'Deleted');
+                        load();
+                      } catch (err) { flash(err.message); }
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
               </RowActions>
             ),
           },
@@ -543,7 +577,7 @@ export function AdminSectionsPage() {
                 <input className="feham-field" type="number" min="1" value={form.maxCapacity || 25} onChange={(e) => setForm({ ...form, maxCapacity: e.target.value })} />
               </Field>
               <Field label="Degree program" required>
-                <select className="feham-field" value={form.programId || ''} onChange={(e) => setForm({ ...form, programId: e.target.value })} required>
+                <select className="feham-field" value={form.programId || ''} onChange={(e) => setPlace({ programId: e.target.value })} required>
                   <option value="">Select</option>
                   {(lookups.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}</option>)}
                 </select>
@@ -564,7 +598,7 @@ export function AdminSectionsPage() {
                 </select>
               </Field>
               <Field label="Program semester (1–8)" required>
-                <input className="feham-field" type="number" min="1" max="20" value={form.semesterNumber || 1} onChange={(e) => setForm({ ...form, semesterNumber: Number(e.target.value) })} required />
+                <input className="feham-field" type="number" min="1" max="20" value={form.semesterNumber || 1} onChange={(e) => setPlace({ semesterNumber: Number(e.target.value) })} required />
               </Field>
               <Field label="Shift">
                 <select className="feham-field" value={form.shift || 'Regular'} onChange={(e) => setForm({ ...form, shift: e.target.value })}>
@@ -584,6 +618,12 @@ export function AdminSectionsPage() {
           </form>
         </Modal>
       )}
+      {dividing && (
+        <DivideSectionModal section={dividing} canAllocate={can('admin.allocation.manage')} onClose={() => setDividing(null)} onDone={(r) => { setDividing(null); flash(`${r.section.name} and ${r.newSection.name} are now separate sections`); load(); }} />
+      )}
+      {joining && (
+        <JoinSectionModal section={joining.section} others={joining.others} suggestedName={defaultSectionName(joining.section.programId?.code, joining.section.semesterNumber)} onClose={() => setJoining(null)} onDone={(r) => { setJoining(null); flash(`${r.removed.name} joined into ${r.section.name}`); load(); }} />
+      )}
     </AcademicShell>
   );
 }
@@ -597,46 +637,34 @@ const idOf = (v) => String(selectValue(v) || '');
 
 /** Faculty / department / program / semester-number cascade shared by the list filters and the form. */
 function useStructure(opts, sel) {
-  const depFaculty = new Map((opts.departments || []).map((d) => [String(d._id), String(d.facultyId)]));
   const departments = (opts.departments || []).filter((d) => !sel.facultyId || String(d.facultyId) === sel.facultyId);
   const programs = (opts.programs || []).filter((p) => (!sel.departmentId || String(p.departmentId) === sel.departmentId)
     && (!sel.facultyId || String(p.facultyId) === sel.facultyId));
   const program = (opts.programs || []).find((p) => String(p._id) === sel.programId) || null;
-  return { depFaculty, departments, programs, program };
+  return { departments, programs, program };
 }
 
 export function AdminOfferingsPage() {
   const { toast, flash } = useFlash();
+  const { can } = useAuth();
   const [opts, setOpts] = useState({ terms: [], faculties: [], departments: [], programs: [] });
-  const [filters, setFilters] = useState({ semesterId: '', facultyId: '', departmentId: '', programId: '', semesterNumber: '', status: '' });
+  const [filters, setFilters] = useState({ semesterId: '', facultyId: '', departmentId: '', programId: '', semesterNumber: '', status: 'open' });
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null);
-  const loader = useCallback(() => api.listOfferings(filters.semesterId ? { semesterId: filters.semesterId } : {}), [filters.semesterId]);
-  const { items, loading, error, load } = useCrudList(loader);
+  const needle = search.trim();
+  const fetchPage = useCallback((p) => api.listOfferings({ ...filters, search: needle, ...p }), [filters, needle]);
+  const { items, loading, error, load, pager } = usePagedList(fetchPage);
   useEffect(() => { ta.fetchOptions().then(setOpts).catch((e) => flash(e.message)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const { depFaculty, departments, programs, program } = useStructure(opts, filters);
+  const { departments, programs, program } = useStructure(opts, filters);
   const setF = (patch) => setFilters((f) => ({ ...f, ...patch }));
-  const needle = search.trim().toLowerCase();
-  const rows = items.filter((r) => {
-    const c = r.catalogCourseId || {};
-    const dep = String(r.programId?.departmentId || c.departmentId || '');
-    const fac = depFaculty.get(dep) || String(c.facultyId || '');
-    if (filters.facultyId && fac !== filters.facultyId) return false;
-    if (filters.departmentId && dep !== filters.departmentId) return false;
-    if (filters.programId && idOf(r.programId) !== filters.programId) return false;
-    if (filters.semesterNumber && String(offeringSemNo(r)) !== filters.semesterNumber) return false;
-    if (filters.status && r.status !== filters.status) return false;
-    if (needle && ![r.offeringId, c.code, c.title, r.teacherId?.name].some((x) => String(x || '').toLowerCase().includes(needle))) return false;
-    return true;
-  });
 
   return (
     <AcademicShell>
       <PageHead
         title="Course Offerings"
         subtitle="Offer a program's curriculum course to its sections in a term. Only teachers of the course's faculty and department are listed."
-        actions={<PrimaryAdd label="Add Offering" onClick={() => setEditing('new')} />}
+        actions={can('admin.offerings.create') ? <PrimaryAdd label="Add Offering" onClick={() => setEditing('new')} /> : null}
       />
       <Toast message={toast} />
       <Toolbar
@@ -666,6 +694,7 @@ export function AdminOfferingsPage() {
               {semNumbers(program).map((n) => <option key={n} value={n}>Semester {n}</option>)}
             </select>
             <select className="feham-field" value={filters.status} onChange={(e) => setF({ status: e.target.value })} aria-label="Status">
+              <option value="open">Running (not cancelled)</option>
               <option value="">Any status</option>
               {['Planned', 'Active', 'Completed', 'Cancelled', 'Archived'].map((s) => <option key={s}>{s}</option>)}
             </select>
@@ -675,8 +704,8 @@ export function AdminOfferingsPage() {
       {error && <ErrorState message={error} onRetry={load} />}
       <DataTable
         loading={loading}
-        rows={rows}
-        empty={items.length ? 'No offerings match these filters.' : 'No offerings yet.'}
+        rows={items}
+        empty={needle || Object.entries(filters).some(([k, v]) => v && k !== 'status') ? 'No offerings match these filters.' : 'No offerings yet.'}
         columns={[
           { key: 'offeringId', label: 'ID', render: (r) => <strong>{r.offeringId}</strong> },
           {
@@ -704,28 +733,31 @@ export function AdminOfferingsPage() {
             label: 'Actions',
             render: (r) => (
               <RowActions>
-                <button type="button" className="afac-view" onClick={() => setEditing(r)}>Edit</button>
-                <button
-                  type="button"
-                  className="tdash-btn-ghost"
-                  onClick={async () => {
-                    if (!window.confirm('Delete or archive offering?')) return;
-                    try {
-                      const res = await api.deleteOffering(r._id);
-                      flash(res.archived ? res.message : 'Deleted');
-                      load();
-                    } catch (err) {
-                      flash(err.message);
-                    }
-                  }}
-                >
-                  Delete
-                </button>
+                {can('admin.offerings.edit') && <button type="button" className="afac-view" onClick={() => setEditing(r)}>Edit</button>}
+                {can('admin.offerings.delete') && (
+                  <button
+                    type="button"
+                    className="tdash-btn-ghost"
+                    onClick={async () => {
+                      if (!window.confirm('Delete or archive offering?')) return;
+                      try {
+                        const res = await api.deleteOffering(r._id);
+                        flash(res.archived ? res.message : 'Deleted');
+                        load();
+                      } catch (err) {
+                        flash(err.message);
+                      }
+                    }}
+                  >
+                    Delete
+                  </button>
+                )}
               </RowActions>
             ),
           },
         ]}
       />
+      <Pager {...pager} />
       {editing && (
         <OfferingForm
           opts={opts}
@@ -995,8 +1027,8 @@ function OfferingForm({ opts, row, defaults, onClose, onSaved }) {
 
 export function AdminAllocationPage() {
   const { toast, flash } = useFlash();
-  const loader = useCallback(() => api.listAllocations(), []);
-  const { items, loading, error, load } = useCrudList(loader);
+  const { can } = useAuth();
+  const { items, loading, error, load, pager } = usePagedList(api.listAllocations);
 
   return (
     <AcademicShell>
@@ -1032,7 +1064,7 @@ export function AdminAllocationPage() {
           {
             key: 'a',
             label: 'Actions',
-            render: (r) => (
+            render: (r) => can('admin.allocation.manage') ? (
               <RowActions>
                 <button
                   type="button"
@@ -1052,10 +1084,11 @@ export function AdminAllocationPage() {
                   Cancel
                 </button>
               </RowActions>
-            ),
+            ) : '—',
           },
         ]}
       />
+      <Pager {...pager} />
     </AcademicShell>
   );
 }
@@ -1068,15 +1101,19 @@ export function AdminEnrollmentPage() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ studentId: '', offeringId: '' });
   const [saving, setSaving] = useState(false);
-  const loader = useCallback(() => api.listEnrollments({ search }), [search]);
-  const { items, loading, error, load } = useCrudList(loader);
+  const { can } = useAuth();
+  const canManage = can('admin.enrollment.manage');
+  const fetchPage = useCallback((p) => api.listEnrollments({ search, ...p }), [search]);
+  const { items, loading, error, load, pager } = usePagedList(fetchPage);
 
+  // The student and course lists are long, so they are read when the form is first opened.
   useEffect(() => {
+    if (!open || offerings.length) return;
     Promise.all([api.fetchLookups(), api.listOfferings()]).then(([l, o]) => {
       setLookups(l);
       setOfferings(o.items || []);
-    }).catch(() => {});
-  }, []);
+    }).catch((err) => flash(err.message));
+  }, [open]);
 
   async function save(e) {
     e.preventDefault();
@@ -1095,12 +1132,13 @@ export function AdminEnrollmentPage() {
 
   return (
     <AcademicShell>
-      <PageHead title="Course Enrollment" subtitle="Enroll students into course offerings." actions={<PrimaryAdd label="Enroll Student" onClick={() => setOpen(true)} />} />
+      <PageHead title="Course Enrollment" subtitle="Enroll students into course offerings." actions={canManage ? <PrimaryAdd label="Enroll Student" onClick={() => setOpen(true)} /> : null} />
       <Toast message={toast} />
       {error && <ErrorState message={error} onRetry={load} />}
       <Toolbar search={search} setSearch={setSearch} searchPlaceholder="Search student name or email…" />
       <DataTable
         loading={loading}
+        filtered={!!search.trim()}
         rows={items}
         columns={[
           { key: 'enrollmentId', label: 'ID', render: (r) => <strong>{r.enrollmentId}</strong> },
@@ -1117,16 +1155,20 @@ export function AdminEnrollmentPage() {
           {
             key: 'a',
             label: 'Actions',
-            render: (r) => r.status === 'Enrolled' ? (
+            render: (r) => r.status === 'Enrolled' && canManage ? (
               <RowActions>
                 <button
                   type="button"
                   className="tdash-btn-ghost"
                   onClick={async () => {
                     if (!window.confirm('Drop this enrollment?')) return;
-                    await api.dropEnrollment(r._id);
-                    flash('Enrollment dropped');
-                    load();
+                    try {
+                      await api.dropEnrollment(r._id);
+                      flash('Enrollment dropped');
+                      load();
+                    } catch (err) {
+                      flash(err.message);
+                    }
                   }}
                 >
                   Drop
@@ -1136,6 +1178,7 @@ export function AdminEnrollmentPage() {
           },
         ]}
       />
+      <Pager {...pager} />
       {open && (
         <Modal title="Enroll Student" onClose={() => setOpen(false)}>
           <form onSubmit={save}>

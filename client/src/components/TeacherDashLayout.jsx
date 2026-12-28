@@ -1,40 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
-  Bell,
   BookOpen,
   CalendarDays,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardList,
   Clock3,
-  FileText,
   GraduationCap,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   MessageSquare,
   Search,
   Settings,
-  Sparkles,
-  Trophy,
-  Users,
-  BarChart3,
-  Clock,
   X,
-  CalendarPlus,
-  ListChecks,
-  Wand2,
-  FileSpreadsheet,
-  Combine,
-  FolderOpen,
-  Plug,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import BrandMark from './BrandMark';
 import NotificationBell from './comm/NotificationBell';
+import PortalSidebar, { useSidebarCollapsed } from './portal/PortalSidebar';
+import EmbeddedBody from './portal/EmbeddedBody';
+import { useEmbedded } from './admin/embed';
+import { useInPortal } from './portal/frame';
+import { hubsFor, hubPrefixes } from '../lib/portalHubs';
 import { fetchDashboardExtras, fetchTeacherProfile } from '../lib/teacherStore';
 import useUniversityCalendar from './calendar/useUniversityCalendar';
 import { eventsOn, fmtRange, fmtTime, toneOf, ymd } from '../lib/calendarStore';
@@ -206,9 +195,24 @@ function markNow(items) {
   return items.map((row, i) => ({ ...row, now: i === best }));
 }
 
-export default function TeacherDashLayout({
+/**
+ * Teacher portal chrome, built like the admin portal: a collapsible sidebar with menu search, the teacher's courses,
+ * and one link per job (each job is a hub page with tabs); a top bar with search, notifications and Feham AI.
+ * The right column (calendar, today's schedule, reminders) is shown on the dashboard, or when a page passes its own
+ * panel; other pages use the full width. Inside a hub tab the hub draws all of this, so only the content is rendered.
+ */
+export default function TeacherDashLayout(props) {
+  // Inside a hub tab, or a page already framed by the portal, the outer layout is drawn once only.
+  const embedded = useEmbedded();
+  const framed = useInPortal();
+  if (embedded || framed) return <EmbeddedBody rightPanel={props.rightPanel} bodyClassName={props.bodyClassName}>{props.children}</EmbeddedBody>;
+  return <FullTeacherDashLayout {...props} />;
+}
+
+function FullTeacherDashLayout({
   children,
   courses = [],
+  coursesLoading = false,
   schedule: scheduleProp,
   reminders: remindersProp,
   rightPanel = null,
@@ -218,7 +222,7 @@ export default function TeacherDashLayout({
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [coursesOpen, setCoursesOpen] = useState(true);
+  const [collapsed, setCollapsed] = useSidebarCollapsed('tdash');
   const [query, setQuery] = useState('');
   const [faculty, setFaculty] = useState(null);
   const [extras, setExtras] = useState({
@@ -330,54 +334,22 @@ export default function TeacherDashLayout({
     return list.slice(0, 4);
   }, [remindersProp, extras.stats, schedule]);
 
-  // Grouped like the admin sidebar; the course list sits under Dashboard.
-  const navGroups = [
-    { title: 'Teaching', items: [
-      { to: '/teacher/classes', label: 'My Classes', icon: GraduationCap },
-      { to: '/teacher/merged-classes', label: 'Combined Classes', icon: Combine },
-      { to: '/teacher/lessons', label: 'Lesson Plans', icon: BookOpen },
-      { to: '/teacher/syllabus', label: 'Course Syllabus', icon: ListChecks },
-      { to: '/teacher/students', label: 'Students & Roster', icon: Users },
-      { to: '/teacher/ai', label: 'AI Teaching Assistant', icon: Wand2 },
+  // Same structure as the admin sidebar: Dashboard, the teacher's courses, then one link per hub.
+  const sections = useMemo(() => [
+    { items: [{ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true }] },
+    {
+      title: 'Your Courses',
+      icon: GraduationCap,
+      emptyText: coursesLoading ? 'Loading…' : query.trim() && courses?.length ? `No course matches “${query.trim()}”` : 'No courses yet',
+      items: filteredCourses.map((c) => ({ to: `/courses/${c._id}`, key: c._id, label: c.title, icon: BookOpen })),
+    },
+    { items: [
+      ...hubsFor('Teacher').map((h) => ({ to: h.path, label: h.label, icon: h.icon, also: hubPrefixes(h).slice(1) })),
+      { to: '/teacher/settings', label: 'Settings', icon: Settings },
     ] },
-    { title: 'Attendance & Schedule', items: [
-      { to: '/teacher/attendance', label: 'Attendance', icon: ClipboardList },
-      { to: '/teacher/timetable', label: 'Timetable', icon: Clock },
-      { to: '/teacher/makeup', label: 'Makeup Class Requests', icon: CalendarPlus },
-      { to: '/calendar', label: 'University Calendar', icon: CalendarDays },
-    ] },
-    { title: 'Assessment & Grading', items: [
-      { to: '/quiz/create', label: 'Quiz Builder (live & AI)', icon: Sparkles },
-      { to: '/quizzes', label: 'My Quizzes', icon: FileText },
-      { to: '/teacher/exams', label: 'Exams & Marks', icon: ClipboardList },
-      { to: '/teacher/gradebook', label: 'Course Gradebooks', icon: BarChart3 },
-      { to: '/teacher/class-reports', label: 'Class Reports', icon: FileSpreadsheet },
-      { to: '/teacher/reports', label: 'Teaching Analytics', icon: Trophy },
-    ] },
-    { title: 'AI Tools', items: [
-      { to: '/workspace', label: 'Workspace', icon: FolderOpen },
-      { to: '/skills', label: 'AI Skills', icon: Sparkles },
-      { to: '/integrations', label: 'Connected Apps', icon: Plug },
-      { to: '/schedules', label: 'Schedules', icon: Clock },
-    ] },
-    { title: 'Communication', items: [
-      { to: '/announcements', label: 'Announcements', icon: Bell },
-      { to: '/messages', label: 'Messages', icon: MessageSquare },
-    ] },
-    { title: 'Account', items: [{ to: '/teacher/settings', label: 'Settings', icon: Settings }] },
-  ];
-  const navLink = ({ to, label, icon: Icon, exact }) => (
-    <Link key={to} to={to} className={`tdash-side-link ${isActive(to, exact) ? 'is-active' : ''}`} aria-current={isActive(to, exact) ? 'page' : undefined}>
-      <Icon className="w-4 h-4 shrink-0" />
-      <span>{label}</span>
-    </Link>
-  );
+  ], [filteredCourses, coursesLoading, courses, query]);
 
-  function isActive(to, exact) {
-    if (exact) return pathname === to;
-    if (to === '/quiz/create') return pathname.startsWith('/quiz/');
-    return pathname === to || pathname.startsWith(`${to}/`);
-  }
+  const showRight = !!rightPanel || pathname === '/dashboard';
 
   const markedDays = extras.markedDays?.length
     ? extras.markedDays
@@ -386,72 +358,26 @@ export default function TeacherDashLayout({
       : [];
 
 
-  const sidebar = (
-    <>
-      <div className="tdash-brand">
-        <BrandMark size="sm" variant="light" className="rounded-lg" to="/dashboard" />
-        <div className="min-w-0">
-          <p className="tdash-brand-name">FEHAM</p>
-          <p className="tdash-brand-sub">Teacher Portal · Active module</p>
-        </div>
-      </div>
-
-      <nav className="tdash-side-nav" aria-label="Teacher">
-        {navLink({ to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, exact: true })}
-
-        <button type="button" className={`tdash-side-link tdash-side-toggle ${coursesOpen ? 'is-open' : ''}`} onClick={() => setCoursesOpen((v) => !v)} aria-expanded={coursesOpen}>
-          <GraduationCap className="w-4 h-4 shrink-0" />
-          <span className="flex-1 text-left">Your Courses</span>
-          <ChevronDown className={`w-4 h-4 shrink-0 transition-transform ${coursesOpen ? 'rotate-180' : ''}`} />
-        </button>
-        {coursesOpen && (
-          <div className="tdash-side-sub">
-            {filteredCourses.length === 0 ? (
-              <p className="tdash-side-empty">No courses yet</p>
-            ) : (
-              filteredCourses.map((c) => (
-                <Link
-                  key={c._id}
-                  to={`/courses/${c._id}`}
-                  className={`tdash-side-sublink ${pathname.startsWith(`/courses/${c._id}`) ? 'is-active' : ''}`}
-                  title={c.title}
-                  aria-current={pathname.startsWith(`/courses/${c._id}`) ? 'page' : undefined}
-                >
-                  {c.title}
-                </Link>
-              ))
-            )}
-          </div>
-        )}
-
-        {navGroups.map((g) => (
-          <div key={g.title} className="adash-nav-section">
-            <p className="adash-nav-label">{g.title}</p>
-            {g.items.map(navLink)}
-          </div>
-        ))}
-      </nav>
-
-      <div className="tdash-ai-card">
-        <img src="/feham-ai-bot.png" alt="" className="tdash-ai-robot" width={56} height={56} />
-        <p className="tdash-ai-title">Meet Feham AI</p>
-        <p className="tdash-ai-copy">Your teaching co-pilot for quizzes, plans, and questions.</p>
-        <button type="button" className="tdash-ai-btn" onClick={openAssistant}>
-          Chat with Feham AI
-        </button>
-      </div>
-    </>
-  );
-
   return (
-    <div className="tdash">
+    <div className={`tdash adash ${collapsed ? 'is-sidebar-collapsed' : ''}`.trim()}>
       {mobileOpen && <button type="button" className="tdash-backdrop" aria-label="Close menu" onClick={() => setMobileOpen(false)} />}
 
-      <aside className={`tdash-sidebar ${mobileOpen ? 'is-open' : ''}`}>
+      <aside className={`tdash-sidebar ${mobileOpen ? 'is-open' : ''} ${collapsed ? 'is-collapsed' : ''}`.trim()}>
         <button type="button" className="tdash-sidebar-close lg:hidden" aria-label="Close menu" onClick={() => setMobileOpen(false)}>
           <X className="w-5 h-5" />
         </button>
-        {sidebar}
+        <PortalSidebar
+          prefix="tdash"
+          portal="Teacher"
+          brandSub={`Teacher Portal${faculty?.designation ? ` · ${faculty.designation}` : ''}`}
+          sections={sections}
+          collapsed={collapsed}
+          setCollapsed={setCollapsed}
+          setMobileOpen={setMobileOpen}
+          defaultOpen="Your Courses"
+          forceOpen={query.trim() ? ['Your Courses'] : []}
+          aiCopy="Your teaching co-pilot for quizzes, plans, and questions."
+        />
       </aside>
 
       <div className="tdash-center">
@@ -460,11 +386,18 @@ export default function TeacherDashLayout({
             <Menu className="w-5 h-5" />
           </button>
 
-          <form className="tdash-search" role="search" onSubmit={(e) => e.preventDefault()}>
+          <form
+            className="tdash-search"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setCollapsed(false);
+              if (window.innerWidth < 1024) setMobileOpen(true);
+            }}
+          >
             <Search className="w-4 h-4" aria-hidden="true" />
-            <label className="sr-only" htmlFor="tdash-search">Search</label>
-            <input id="tdash-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search students, courses…" />
-            <kbd className="tdash-kbd" aria-hidden="true">⌘K</kbd>
+            <label className="sr-only" htmlFor="tdash-search">Search your courses</label>
+            <input id="tdash-search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search your courses…" />
           </form>
 
           <div className="tdash-top-actions">
@@ -472,18 +405,19 @@ export default function TeacherDashLayout({
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>
-            <span className="tdash-user">
+            <span className="tdash-user adash-user" title={user?.email}>
               <TeacherAvatar
                 name={faculty?.displayName || user?.name}
                 photo={faculty?.photo}
               />
-              <span className="tdash-user-meta">
+              <span className="adash-user-meta">
                 <span className="tdash-user-name">{faculty?.displayName || user?.name || 'Teacher'}</span>
-                {faculty?.facultyId && (
-                  <span className="tdash-user-sub">{faculty.facultyId}{faculty.designation ? ` · ${faculty.designation}` : ''}</span>
-                )}
+                <span className="adash-role">{faculty?.facultyId ? `${faculty.facultyId}${faculty.designation ? ` · ${faculty.designation}` : ''}` : 'Teacher'}</span>
               </span>
             </span>
+            <Link to="/change-password" className="tdash-icon-btn" aria-label="Change password" title="Change password">
+              <KeyRound className="w-4 h-4" />
+            </Link>
             {headerActions}
             <button type="button" className="tdash-logout" onClick={logout}>
               <LogOut className="w-4 h-4" />
@@ -492,11 +426,12 @@ export default function TeacherDashLayout({
           </div>
         </header>
 
-        <div className={`tdash-body ${bodyClassName}`.trim()}>
+        <div className={`tdash-body ${bodyClassName} ${showRight ? '' : 'afac-body'}`.trim()}>
           <main className="tdash-main" data-enter>
             {children}
           </main>
 
+          {showRight && (
           <aside className="tdash-right" aria-label={rightPanel ? 'Class insights' : 'Schedule'}>
             {rightPanel || (
               <>
@@ -553,6 +488,7 @@ export default function TeacherDashLayout({
               </>
             )}
           </aside>
+          )}
         </div>
       </div>
     </div>

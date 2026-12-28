@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable, Modal, ErrorState,
 } from '../../components/admin/AcademicUI';
@@ -27,13 +27,15 @@ export default function AdminAuditLogsPage() {
   const [detail, setDetail] = useState(null);
 
   const params = { ...filters, search, page, limit: 50 };
+  const latest = useRef(0); // a slow older search never replaces the newest one
   const load = useCallback(() => {
+    const id = ++latest.current;
     setLoading(true);
     setError('');
     api.listAuditLogs({ ...filters, search, page, limit: 50 })
-      .then(setData)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((d) => { if (id === latest.current) setData(d); })
+      .catch((e) => { if (id === latest.current) setError(e.message); })
+      .finally(() => { if (id === latest.current) setLoading(false); });
   }, [filters, search, page]);
 
   useEffect(() => { load(); }, [load]);

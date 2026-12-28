@@ -136,7 +136,7 @@ def _sent_message_id(data):
 async def send_gmail(body: EmailRequest, user=Depends(verify_token)):
     """Sends an email the user reviewed and confirmed, from their own connected Gmail account.
 
-    The EduPulse API calls this when the user clicks Send on a chat draft; the assistant has no tool
+    The Feham API calls this when the user clicks Send on a chat draft; the assistant has no tool
     that reaches it."""
     user_id = _user_id(user)
     if not composio.configured:

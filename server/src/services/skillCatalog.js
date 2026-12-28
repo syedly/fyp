@@ -18,7 +18,7 @@ const BUILT_IN_SKILLS = [
   },
   {
     id: 'get_my_learning_data',
-    name: 'My EduPulse Data',
+    name: 'My Feham Data',
     description: 'Answer questions about your courses, quizzes, and learning progress using your account data.',
     category: 'Personal learning',
     audience: ['Teacher', 'Student'],

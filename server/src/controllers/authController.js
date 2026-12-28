@@ -15,13 +15,14 @@ const COOKIE_OPTS = {
   maxAge: 7 * 24 * 60 * 60 * 1000,
 };
 
-function signAccess(user) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'access' }, process.env.JWT_SECRET, { expiresIn: '15m' });
+// sid = the login session both tokens belong to; logging out ends that session (User.endedSessions).
+function signAccess(user, sid) {
+  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'access', sid }, process.env.JWT_SECRET, { expiresIn: '15m' });
 }
 
 // remember = "Keep me signed in": a 7-day cookie. Otherwise the cookie ends with the browser session (and the token after 12h).
-function signRefresh(user, remember = true) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'refresh', rem: remember }, process.env.JWT_SECRET, { expiresIn: remember ? '7d' : '12h' });
+function signRefresh(user, remember, sid) {
+  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'refresh', rem: remember, sid }, process.env.JWT_SECRET, { expiresIn: remember ? '7d' : '12h' });
 }
 
 /** The "Keep me signed in" choice of the current session (default: yes). */
@@ -82,9 +83,9 @@ function authAudit(req, user, action, success, extra = {}) {
   });
 }
 
-async function startSession(res, user, remember = true) {
-  const accessToken = signAccess(user);
-  const refreshToken = signRefresh(user, remember);
+async function startSession(res, user, remember = true, sid = crypto.randomUUID()) {
+  const accessToken = signAccess(user, sid);
+  const refreshToken = signRefresh(user, remember, sid);
   user.refreshTokenHash = hashToken(refreshToken);
   await user.save();
   const { maxAge, ...sessionOpts } = COOKIE_OPTS;
@@ -171,9 +172,16 @@ async function refresh(req, res, next) {
     }
     catch { return res.status(401).json({ error: 'Invalid or expired refresh token' }); }
 
-    const user = await User.findById(payload.sub);
-    if (!user || user.refreshTokenHash !== hashToken(token))
-      return res.status(401).json({ error: 'Token mismatch — please log in again' });
+    const user = await User.findById(payload.sub).select('+endedSessions');
+    if (!user || !user.refreshTokenHash || (payload.sid && user.endedSessions?.includes(payload.sid)))
+      return res.status(401).json({ error: 'Your session has ended. Please log in again.', code: 'SESSION_ENDED' });
+    // One session per account: a newer login (or a password change) replaced this one.
+    if (user.refreshTokenHash !== hashToken(token)) {
+      return res.status(401).json({
+        error: 'You were logged out because this account was used to log in on another device or browser. Please log in again.',
+        code: 'SESSION_REPLACED',
+      });
+    }
     if (user.status && user.status !== 'Active') {
       user.refreshTokenHash = null;
       await user.save();
@@ -181,14 +189,17 @@ async function refresh(req, res, next) {
       return res.status(401).json({ error: `Account is ${user.status.toLowerCase()}`, code: 'ACCOUNT_INACTIVE' });
     }
 
-    const accessToken = await startSession(res, user, payload.rem !== false);
+    const accessToken = await startSession(res, user, payload.rem !== false, payload.sid);
     res.json({ accessToken });
   } catch (err) { next(err); }
 }
 
 async function logout(req, res, next) {
   try {
-    await User.findByIdAndUpdate(req.user.sub, { refreshTokenHash: null });
+    await User.findByIdAndUpdate(req.user.sub, {
+      $set: { refreshTokenHash: null },
+      ...(req.user.sid ? { $push: { endedSessions: { $each: [req.user.sid], $slice: -20 } } } : {}),
+    });
     res.clearCookie('refreshToken');
     res.json({ success: true });
   } catch (err) { next(err); }

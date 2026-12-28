@@ -25,12 +25,6 @@ function initials(name = '') {
   return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
 }
 
-function studentCode(id = '') {
-  const hex = String(id).replace(/[^a-f0-9]/gi, '');
-  const n = Number.parseInt(hex.slice(-5) || '0', 16) % 1000;
-  return `#FE-${202000 + n}`;
-}
-
 function letterGrade(score) {
   if (score == null) return null;
   if (score >= 85) return 'A';
@@ -42,6 +36,10 @@ function letterGrade(score) {
 function riskStatus(row) {
   const att = row.attendancePercent;
   const avg = row.averageScore;
+  // Official classes: the same early-warning level as the At-Risk Students tab.
+  if (row.risk?.level === 'High') return 'high';
+  if (row.risk?.level === 'Watch') return 'attention';
+  if (row.risk) return avg != null && avg >= 85 && (att == null || att >= 85) ? 'top' : 'ok';
   // No measured attendance/grades yet — treat as on track, not at risk.
   if (att == null && avg == null) return 'ok';
   if (avg != null && avg >= 85 && (att == null || att >= 85)) return 'top';
@@ -91,12 +89,12 @@ function PerformanceDonut({ top, average, risk }) {
 }
 
 function exportCsv(rows) {
-  const header = ['Name', 'Student ID', 'Email', 'Course', 'Attendance %', 'Class Average %', 'Status'];
+  const header = ['Name', 'Roll Number', 'Email', 'Course', 'Attendance %', 'Class Average %', 'Status'];
   const lines = rows.map((r) => {
     const status = statusMeta(r.status).label;
     return [
       r.name,
-      studentCode(r._id),
+      r.rollNumber || '',
       r.email,
       r.courseTitle,
       r.attendancePercent ?? '',
@@ -150,6 +148,7 @@ export default function TeacherStudentsDashboard() {
           return (data.students || []).map((s) => {
             const row = {
               ...s,
+              averageScore: s.courseAverage ?? s.averageScore,
               courseTitle: c.title,
               courseId: c._id,
             };
@@ -227,7 +226,7 @@ export default function TeacherStudentsDashboard() {
         String(r.name || '').toLowerCase().includes(q)
         || String(r.email || '').toLowerCase().includes(q)
         || String(r.courseTitle || '').toLowerCase().includes(q)
-        || studentCode(r._id).toLowerCase().includes(q));
+        || String(r.rollNumber || '').toLowerCase().includes(q));
     }
     return list;
   }, [rows, courseFilter, levelFilter, tab, attFilter, tableQuery]);
@@ -312,9 +311,11 @@ export default function TeacherStudentsDashboard() {
         list.push({
           id: `risk-${r.courseId}-${r._id}`,
           name: r.name,
-          detail: r.attendancePercent != null && r.attendancePercent < 75
-            ? `attendance below 75% in ${r.courseTitle}`
-            : `needs attention in ${r.courseTitle}`,
+          detail: r.risk?.reasons?.length
+            ? `${r.risk.reasons[0]} in ${r.courseTitle}`
+            : r.attendancePercent != null && r.attendancePercent < 75
+              ? `attendance below 75% in ${r.courseTitle}`
+              : `needs attention in ${r.courseTitle}`,
           tone: 'risk',
         });
       });
@@ -476,7 +477,7 @@ export default function TeacherStudentsDashboard() {
               <p className="value">{metrics.avgAtt == null ? '—' : `${metrics.avgAtt}%`}</p>
               <p className="hint">
                 {metrics.avgAtt == null ? 'No sessions yet' : (
-                  <span className="tstud-pill is-ok">On Track</span>
+                  metrics.avgAtt < 75 ? <span className="tstud-pill is-attention">Below 75%</span> : <span className="tstud-pill is-ok">On Track</span>
                 )}
               </p>
             </div>
@@ -580,7 +581,7 @@ export default function TeacherStudentsDashboard() {
                         <input type="checkbox" checked={allPageSelected} onChange={toggleAllPage} aria-label="Select all on page" />
                       </th>
                       <th>Student</th>
-                      <th>Student ID</th>
+                      <th>Roll Number</th>
                       <th>Email</th>
                       <th>Enrolled Course</th>
                       <th>Attendance</th>
@@ -614,7 +615,7 @@ export default function TeacherStudentsDashboard() {
                               </div>
                             </div>
                           </td>
-                          <td className="tstud-mono">{studentCode(r._id)}</td>
+                          <td className="tstud-mono">{r.rollNumber || '—'}</td>
                           <td className="tstud-email">{r.email}</td>
                           <td>
                             <div className="tstud-course-cell">
@@ -635,7 +636,7 @@ export default function TeacherStudentsDashboard() {
                             </strong>
                           </td>
                           <td>
-                            <span className={`tstud-status ${status.className}`}>
+                            <span className={`tstud-status ${status.className}`} title={r.risk?.reasons?.join('. ') || undefined}>
                               {r.status === 'top' && <Star className="w-3 h-3" />}
                               {status.label}
                             </span>

@@ -5,6 +5,7 @@ import jwt
 import pytest
 from fastapi import HTTPException
 
+from app.core import auth
 from app.core.auth import require_ai, verify_token
 from app.core.config import settings
 from app.core.errors import AIError
@@ -93,3 +94,69 @@ def test_require_ai_with_several_features():
     assert check(f"Bearer {_ai_token('practice')}")["ai"] == "practice"
     with pytest.raises(HTTPException):
         check(f"Bearer {_ai_token('reports')}")
+
+
+class _Answer:
+    def __init__(self, status_code, code=None):
+        self.status_code = status_code
+        self.is_success = 200 <= status_code < 300
+        self.code = code
+
+    def json(self):
+        return {"code": self.code}
+
+
+def _session_token(sid):
+    return "Bearer " + jwt.encode({"sub": "user-1", "type": "access", "sid": sid}, settings.JWT_SECRET, algorithm="HS256")
+
+
+@pytest.mark.parametrize("code", ["SESSION_ENDED", "ACCOUNT_INACTIVE"])
+def test_logged_out_session_is_refused(monkeypatch, code):
+    monkeypatch.setattr(auth, "_open_sessions", {})
+    monkeypatch.setattr(auth.httpx, "get", lambda *args, **kwargs: _Answer(401, code))
+    with pytest.raises(HTTPException) as exc:
+        verify_token(_session_token("ended"))
+    assert exc.value.status_code == 401
+
+
+def test_open_session_is_asked_once_then_again_after_the_window(monkeypatch):
+    calls = []
+    clock = [100.0]
+    monkeypatch.setattr(auth, "_open_sessions", {})
+    monkeypatch.setattr(auth.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(auth.httpx, "get", lambda url, **kwargs: calls.append(url) or _Answer(200))
+    for _ in range(3):
+        assert verify_token(_session_token("open"))["sub"] == "user-1"
+    assert len(calls) == 1 and calls[0].endswith("/auth/me")
+    clock[0] += auth.SESSION_CHECK_SECONDS + 1
+    monkeypatch.setattr(auth.httpx, "get", lambda *args, **kwargs: _Answer(401, "SESSION_ENDED"))
+    with pytest.raises(HTTPException):
+        verify_token(_session_token("open"))
+
+
+def test_unreachable_api_keeps_the_token_expiry_rule(monkeypatch):
+    def down(*args, **kwargs):
+        raise auth.httpx.ConnectError("down")
+
+    monkeypatch.setattr(auth, "_open_sessions", {})
+    monkeypatch.setattr(auth.httpx, "get", down)
+    assert verify_token(_session_token("any"))["sub"] == "user-1"
+
+
+@pytest.mark.parametrize("path", ["/generate/prompt", "/generate/url", "/generate/youtube"])
+def test_quiz_generation_takes_the_servers_ai_token_only(path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+
+    def send(payload):
+        token = jwt.encode({"sub": "user-1", **payload}, settings.JWT_SECRET, algorithm="HS256")
+        return client.post(path, json={}, headers={
+            "Authorization": f"Bearer {token}", "X-AI-Provider": "openai", "X-AI-API-Key": "test", "X-AI-Model": "test",
+        }).status_code
+
+    assert send({"type": "access"}) == 401
+    assert send({"type": "ai", "ai": "reports"}) == 403
+    assert send({"type": "ai", "ai": "quiz"}) == 422  # let in; only the empty request is refused
+    assert send({"type": "ai", "ai": "practice"}) == 422

@@ -47,6 +47,21 @@ async function listSkills(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/**
+ * Admin assistant tools the AI chat may use for this admin, from their permissions (the endpoints check again).
+ * They are not user toggles: an admin gets exactly the tools their role allows.
+ */
+function adminSkills(authUser) {
+  if (authUser?.role !== 'Admin') return [];
+  const { accessFor, canSearch } = require('../services/personDossier');
+  const { hasPermission } = require('../constants/permissions');
+  const out = [];
+  if (canSearch(accessFor(authUser))) out.push('admin_people_records');
+  if (hasPermission(authUser, 'admin.allocation.view', 'admin.allocation.manage')) out.push('admin_teacher_allocation');
+  if (hasPermission(authUser, 'admin.calendar.manage')) out.push('admin_calendar_events');
+  return out;
+}
+
 async function listActiveSkills(req, res, next) {
   try {
     const user = await findUser(req.user.sub);
@@ -56,7 +71,7 @@ async function listActiveSkills(req, res, next) {
       .limit(MAX_CUSTOM_SKILLS)
       .lean();
     res.json({
-      enabledBuiltIns: enabledBuiltIns(user),
+      enabledBuiltIns: [...enabledBuiltIns(user), ...adminSkills(req.authUser)],
       customSkills: customSkills.map(customSkillDto),
     });
   } catch (err) { next(err); }

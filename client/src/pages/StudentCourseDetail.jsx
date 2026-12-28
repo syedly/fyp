@@ -173,7 +173,7 @@ export default function StudentCourseDetailPage() {
                   ))}
                 </ul>
               )}
-              <Link to="/student/exams?tab=results" className="text-sm text-[#0d8f84] font-semibold">Results &amp; marks</Link>
+              <Link to="/student/academics?tab=exams&view=results" className="text-sm text-[#0d8f84] font-semibold">Results &amp; marks</Link>
             </div>
           )}
 

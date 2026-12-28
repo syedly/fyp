@@ -13,7 +13,6 @@ function policyText(p = DEFAULT_POLICY) {
   if (p.requireSymbol) needs.push('one symbol');
   return `Password must be ${p.minLength}–128 characters with at least ${needs.join(', ').replace(/, ([^,]*)$/, ' and $1')}`;
 }
-const POLICY_TEXT = policyText();
 
 function passwordProblem(password, policy = DEFAULT_POLICY) {
   const p = { ...DEFAULT_POLICY, ...(policy || {}) };
@@ -44,4 +43,4 @@ function generateTempPassword() {
   return pw;
 }
 
-module.exports = { POLICY_TEXT, policyText, passwordProblem, currentPolicy, generateTempPassword, DEFAULT_POLICY };
+module.exports = { policyText, passwordProblem, currentPolicy, generateTempPassword, DEFAULT_POLICY };

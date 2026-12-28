@@ -557,10 +557,6 @@ export default function AdminAddFaculty() {
     }));
   }
 
-  function removeChip(listKey, value) {
-    setAcademic((a) => ({ ...a, [listKey]: a[listKey].filter((x) => x !== value) }));
-  }
-
   const nextLabel = [
     'Save & Next: Professional Details →',
     'Save & Next: Qualifications →',

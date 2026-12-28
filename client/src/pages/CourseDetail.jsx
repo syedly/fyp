@@ -6,23 +6,12 @@ import { useAuth } from '../context/AuthContext';
 import { EmptyState, ErrorState, LiveBadge, LoadingState, PageNav, formatDate } from '../components/ui';
 import { toYouTubeEmbedUrl } from '../lib/youtube';
 import TeacherCourseDashboard from './TeacherCourseDashboard';
+import PortalFrame from '../components/portal/PortalFrame';
 import { AnnouncementsPanel, AssignmentsPanel, AttendanceSummaryPanel, MaterialsPanel } from '../components/course/Coursework';
 import ForumPanel from '../components/course/Forum';
+import { useLazyJSON } from '../hooks/useLazyJSON';
 
 const EMPTY_LECTURE = { title: '', type: 'video', contentUrl: '', richTextBody: '' };
-
-// Loads `path` when `enabled` becomes true; returns { data, loading, error, reload }.
-function useLazyJSON(path, enabled) {
-  const [state, setState] = useState({ data: null, loading: false, error: '' });
-  function reload() {
-    setState(s => ({ ...s, loading: true, error: '' }));
-    apiJSON(path)
-      .then(data => setState({ data, loading: false, error: '' }))
-      .catch(err => setState({ data: null, loading: false, error: friendlyError(err) }));
-  }
-  useEffect(() => { if (enabled && !state.data && !state.loading) reload(); }, [enabled, path]);
-  return { ...state, reload };
-}
 
 function LectureForm({ initial, onSave, onCancel, saveLabel }) {
   const [lecture, setLecture] = useState(initial);
@@ -185,7 +174,7 @@ function RosterTab({ courseId }) {
             <tr key={s._id} className="border-t">
               <td className="px-5 py-2 font-medium">{s.name}</td>
               <td className="px-5 py-2 text-gray-600">{s.email}</td>
-              <td className="px-5 py-2 text-right">{s.attendancePercent === null ? '–' : `${s.attendancePercent}% (${s.attendedSessions}/${data.totalSessions})`}</td>
+              <td className="px-5 py-2 text-right">{s.attendancePercent === null ? '–' : `${s.attendancePercent}% (${s.attendedSessions}/${s.heldSessions})`}</td>
               <td className="px-5 py-2 text-right">{s.averageScore === null ? '–' : `${s.averageScore}% (${s.gradedQuizzes} quiz${s.gradedQuizzes === 1 ? '' : 'zes'})`}</td>
             </tr>
           ))}
@@ -239,8 +228,13 @@ function AttendanceTab({ courseId }) {
   );
 }
 
-export default function CourseDetail() {
+/** One page per course: moving to another course starts fresh, so nothing of the previous one stays on screen. */
+export default function CourseDetailPage() {
   const { id } = useParams();
+  return <CourseDetail key={id} id={id} />;
+}
+
+function CourseDetail({ id }) {
   const { user } = useAuth();
   const [course, setCourse] = useState(null);
   const [error, setError] = useState('');
@@ -285,13 +279,17 @@ export default function CourseDetail() {
     } catch (err) { setError(friendlyError(err)); }
   }
 
-  if (loading) return <div className="feham-shell"><PageNav /><LoadingState text="Loading course…" /></div>;
+  // The course's own teacher gets the teacher course dashboard (its own layout); everyone else sees this page inside
+  // their portal (sidebar and top bar).
+  if (loading) return <PortalFrame><div className="feham-shell"><PageNav /><LoadingState text="Loading course…" /></div></PortalFrame>;
   if (!course) {
     return (
-      <div className="feham-shell">
-        <PageNav />
-        <div className="feham-page"><ErrorState message={error || 'Course not found'} /></div>
-      </div>
+      <PortalFrame>
+        <div className="feham-shell">
+          <PageNav />
+          <div className="feham-page"><ErrorState message={error || 'Course not found'} /></div>
+        </div>
+      </PortalFrame>
     );
   }
 
@@ -336,6 +334,7 @@ export default function CourseDetail() {
   const TABS = [['lectures', 'Lectures'], ['quizzes', 'Quizzes'], ['roster', 'Roster'], ['attendance', 'Attendance']];
 
   return (
+    <PortalFrame>
     <div className="feham-shell">
       <PageNav title={course.title} />
 
@@ -393,5 +392,6 @@ export default function CourseDetail() {
         )}
       </div>
     </div>
+    </PortalFrame>
   );
 }

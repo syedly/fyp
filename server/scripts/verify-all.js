@@ -1,39 +1,41 @@
 #!/usr/bin/env node
 /**
- * EduPulse end-to-end API verification (`npm run verify` in server/).
+ * End-to-end checks of the LMS and AI assistant part (`npm run verify:lms` in server/); the university part is verify-ums.js.
  *
- * - Uses a SEPARATE database on the same cluster ("edupulse_verify", or VERIFY_DB_NAME), derived from MONGODB_URI.
+ * - Uses a SEPARATE database on the same cluster ("feham_verify_lms", or VERIFY_DB_NAME), derived from MONGODB_URI.
  *   It refuses to run against the main database or when NODE_ENV=production.
- * - Starts its own server on VERIFY_PORT (default 5055) pointed at that database, with Stripe and SMTP switched off
- *   (so demo payments are used and no email is sent), creates everything it needs, and deletes it all afterwards.
+ * - Starts its own server on VERIFY_PORT (default 5055) pointed at that database, with SMTP switched off
+ *   (no email is sent), creates everything it needs, and deletes it all afterwards.
  * - The AI engine must be running (AI_ENGINE_URL) for the AI checks; otherwise they are SKIPPED.
  * - Prints PASS / FAIL / SKIPPED per check and exits with code 1 if anything failed.
  * Never prints .env values.
  */
 const path = require('path');
-const fs = require('fs');
 const { spawn } = require('child_process');
 
 const SERVER_DIR = path.join(__dirname, '..');
 require('dotenv').config({ path: path.join(SERVER_DIR, '.env'), quiet: true });
 const dns = require('dns');
 const mongoose = require('mongoose');
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 
 const User = require('../src/models/User');
 const Quiz = require('../src/models/Quiz');
 const QuizSubmission = require('../src/models/QuizSubmission');
-const Product = require('../src/models/Product');
-const PurchaseLedger = require('../src/models/PurchaseLedger');
 const Attendance = require('../src/models/Attendance');
 const AIProfile = require('../src/models/AIProfile');
+const UserMemory = require('../src/models/UserMemory');
 const { decryptSecret } = require('../src/services/secretEncryption');
 const { loadUserAISettings } = require('../src/services/userAIProfile');
 
-const VERIFY_DB = process.env.VERIFY_DB_NAME || 'edupulse_verify';
+// A throw-away key, shared with the test server: users' own AI keys are stored encrypted.
+process.env.OPENROUTER_ENCRYPTION_KEY = crypto.randomBytes(32).toString('hex');
+
+const VERIFY_DB = process.env.VERIFY_DB_NAME || 'feham_verify_lms';
 const PORT = process.env.VERIFY_PORT || '5055';
 const API = `http://localhost:${PORT}/api`;
 const AI_URL = process.env.AI_ENGINE_URL || 'http://localhost:8000';
-const SAMPLE_FILE = 'cs-illustrated-sample.pdf';
 const PASSWORD = 'Password123';
 
 // ---------------------------------------------------------------------------- helpers
@@ -86,8 +88,10 @@ function startServer(uri) {
       MONGODB_URI: uri,
       PORT,
       NODE_ENV: 'development',
-      STRIPE_SECRET_KEY: '',
       SMTP_HOST: '',
+      SMTP_USER: '',
+      SMTP_PASS: '',
+      AUTH_RATE_LIMIT_MAX: '1000',
       SCHEDULES_ENABLED: 'false',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -121,15 +125,21 @@ async function dropVerifyDatabase() {
 
 async function runChecks() {
   const stamp = Date.now();
-  const email = (who) => `verify-${who}-${stamp}@edupulse.test`;
-  const register = (who, role) => call('POST', '/auth/register', null, { name: `Verify ${who}`, email: email(who), password: PASSWORD, role });
+  const email = (who) => `verify-${who}-${stamp}@feham.test`;
+  // The university creates every account (nobody signs up), so they go straight into the verify database.
+  const passwordHash = await bcrypt.hash(PASSWORD, 12);
+  const register = async (who, role) => {
+    // Written directly: these checks need no degree program, which a student account otherwise requires.
+    await User.collection.insertOne({ ...new User({ name: `Verify ${who}`, email: email(who), passwordHash, role }).toObject(), registrationNo: `VLMS-${who}` });
+    return call('POST', '/auth/login', null, { email: email(who), password: PASSWORD });
+  };
   const ctx = {};
 
   // ----- auth
-  await check('auth: register teacher, second teacher, 2 students and an outsider', async () => {
+  await check('auth: teacher, second teacher, 2 students and an outsider log in', async () => {
     const r = await Promise.all([register('teacher', 'Teacher'), register('teacher2', 'Teacher'), register('s1', 'Student'), register('s2', 'Student'), register('outsider', 'Student')]);
     [ctx.teacher, ctx.teacher2, ctx.s1, ctx.s2, ctx.outsider] = r.map((x) => x.data.accessToken);
-    return pass(r.every((x) => x.status === 201 && x.data.accessToken), r.map((x) => x.status).join(' '));
+    return pass(r.every((x) => x.status === 200 && x.data.accessToken), r.map((x) => x.status).join(' '));
   });
   await check('auth: login sets a refresh cookie; refresh works', async () => {
     const login = await call('POST', '/auth/login', null, { email: email('s1'), password: PASSWORD });
@@ -345,32 +355,22 @@ async function runChecks() {
       `insecure/credentials/valid ${insecure.status}/${embeddedCredentials.status}/${valid.status}`);
   });
   await check('AI BYOK: chat and quiz requests explain when the selected provider key is missing', async () => {
-    const [chat, quiz] = await Promise.all([
-      call('POST', '/ai/chat', ctx.s1, {
-        message: 'Hello',
-        contextView: { type: 'general', id: '/' },
-      }),
-      call('POST', '/quizzes/generate', ctx.s1, {
-        sourceType: 'prompt',
-        prompt: 'photosynthesis',
-        difficulty: 'easy',
-        numQuestions: 3,
-      }),
-    ]);
-    return pass(chat.status === 400 && chat.data.code === 'AI_KEY_REQUIRED'
-      && quiz.status === 400 && quiz.data.code === 'AI_KEY_REQUIRED',
-      `chat ${chat.status}/${chat.data.code}, quiz ${quiz.status}/${quiz.data.code}`);
-  });
-  await check('chat quiz skill: requires a topic and question count before creation', async () => {
-    const [missingTopic, missingCount, completeWithoutKey] = await Promise.all([
-      call('POST', '/quizzes/assistant', ctx.s1, { numQuestions: 3 }),
-      call('POST', '/quizzes/assistant', ctx.s1, { topic: 'photosynthesis' }),
+    await call('PATCH', '/ai/profile', ctx.s1, { provider: 'openai' }); // Gemini would answer with the university's key
+    const [chat, quiz, skill] = await Promise.all([
+      call('POST', '/ai/chat', ctx.s1, { message: 'Hello', contextView: { type: 'general', id: '/' } }),
+      call('POST', '/quizzes/generate', ctx.s1, { sourceType: 'prompt', prompt: 'photosynthesis', difficulty: 'easy', numQuestions: 3 }),
       call('POST', '/quizzes/assistant', ctx.s1, { topic: 'photosynthesis', numQuestions: 3 }),
     ]);
-    return pass(missingTopic.status === 400 && missingTopic.data.code === 'VALIDATION_ERROR'
-      && missingCount.status === 400 && missingCount.data.code === 'VALIDATION_ERROR'
-      && completeWithoutKey.status === 400 && completeWithoutKey.data.code === 'AI_KEY_REQUIRED',
-      `missing topic/count ${missingTopic.status}/${missingCount.status}; complete request ${completeWithoutKey.status}/${completeWithoutKey.data.code}`);
+    await call('PATCH', '/ai/profile', ctx.s1, { provider: 'gemini' });
+    return pass([chat, quiz, skill].every((x) => x.status === 400 && x.data.code === 'AI_KEY_REQUIRED'),
+      `chat ${chat.status}/${chat.data.code}, quiz ${quiz.status}/${quiz.data.code}, chat skill ${skill.status}/${skill.data.code}`);
+  });
+  await check('chat quiz skill: requires a topic and question count', async () => {
+    const [missingTopic, missingCount] = await Promise.all([
+      call('POST', '/quizzes/assistant', ctx.s1, { numQuestions: 3 }),
+      call('POST', '/quizzes/assistant', ctx.s1, { topic: 'photosynthesis' }),
+    ]);
+    return pass([missingTopic, missingCount].every((x) => x.status === 400 && x.data.code === 'VALIDATION_ERROR'), `missing topic/count ${missingTopic.status}/${missingCount.status}`);
   });
   await check('auth: validation and injection ({"email":{"$gt":""}} -> 400, bad email -> 400)', async () => {
     const inj = await call('POST', '/auth/login', null, { email: { $gt: '' }, password: 'x' });
@@ -379,53 +379,44 @@ async function runChecks() {
   });
 
   // ----- courses, catalogue, enrolment
-  await check('courses: teacher creates a sold course and a free course', async () => {
+  await check('courses: a teacher creates two courses', async () => {
     const [paid, free] = await Promise.all([
-      call('POST', '/courses', ctx.teacher, { title: `Verify Paid ${stamp}`, description: 'sold in the marketplace' }),
-      call('POST', '/courses', ctx.teacher, { title: `Verify Free ${stamp}` }),
+      call('POST', '/courses', ctx.teacher, { title: `Verify Other ${stamp}`, description: 'the second course' }),
+      call('POST', '/courses', ctx.teacher, { title: `Verify Course ${stamp}` }),
     ]);
-    ctx.paid = paid.data.course?._id;
-    ctx.free = free.data.course?._id;
-    // No product-create endpoint exists, so products go straight into the verify database.
-    ctx.accessProduct = await Product.create({ title: `Verify access ${stamp}`, type: 'course-access', priceCents: 1500, courseAccessGranted: ctx.paid });
-    ctx.book = await Product.create({ title: `Verify book ${stamp}`, type: 'textbook', priceCents: 500, downloadFile: SAMPLE_FILE });
-    return pass(paid.status === 201 && free.status === 201, `paid ${paid.status}, free ${free.status}`);
+    ctx.other = paid.data.course?._id;
+    ctx.main = free.data.course?._id;
+    return pass(paid.status === 201 && free.status === 201, `${paid.status}, ${free.status}`);
   });
-  await check('catalogue: sold vs free and isEnrolled flags; teachers get 403', async () => {
+  await check('catalogue: a student sees the courses and that they are not enrolled; teachers get 403', async () => {
     const c = await call('GET', '/courses/catalog', ctx.s1);
     const t = await call('GET', '/courses/catalog', ctx.teacher);
-    const paid = c.data.courses?.find((x) => x._id === ctx.paid);
-    const free = c.data.courses?.find((x) => x._id === ctx.free);
-    return pass(c.status === 200 && paid?.sold && paid.productId === ctx.accessProduct._id.toString() && paid.priceCents === 1500 && !paid.isEnrolled
-      && free && !free.sold && !free.isEnrolled && t.status === 403, `paid ${short(paid)} | teacher ${t.status}`);
+    const mine = c.data.courses?.filter((x) => [ctx.other, ctx.main].includes(x._id)) || [];
+    return pass(c.status === 200 && mine.length === 2 && mine.every((x) => !x.isEnrolled) && t.status === 403, `courses ${mine.length} | teacher ${t.status}`);
   });
-  await check('enrolment: free course -> 200 (two students); sold course -> 403 PURCHASE_REQUIRED', async () => {
-    const a = await call('POST', `/courses/${ctx.free}/enroll`, ctx.s1);
-    const b = await call('POST', `/courses/${ctx.free}/enroll`, ctx.s2);
-    const c = await call('POST', `/courses/${ctx.paid}/enroll`, ctx.s1);
-    return pass(a.status === 200 && b.status === 200 && c.status === 403 && c.data.code === 'PURCHASE_REQUIRED', `free ${a.status}/${b.status}, sold ${c.status} ${c.data.code}`);
+  await check('enrolment: two students join the course; joining again is harmless; a teacher 403', async () => {
+    const a = await call('POST', `/courses/${ctx.main}/enroll`, ctx.s1);
+    const b = await call('POST', `/courses/${ctx.main}/enroll`, ctx.s2);
+    const again = await call('POST', `/courses/${ctx.main}/enroll`, ctx.s1);
+    const t = await call('POST', `/courses/${ctx.main}/enroll`, ctx.teacher2);
+    return pass(a.status === 200 && b.status === 200 && again.status < 500 && t.status === 403, `s1 ${a.status}, s2 ${b.status}, again ${again.status}, teacher ${t.status}`);
   });
   await check('course access: enrolled 200 (no student list), outsider/other teacher 403, bad id 400, unknown 404', async () => {
-    const s = await call('GET', `/courses/${ctx.free}`, ctx.s1);
-    const o = await call('GET', `/courses/${ctx.free}`, ctx.outsider);
-    const t2 = await call('GET', `/courses/${ctx.free}`, ctx.teacher2);
+    const s = await call('GET', `/courses/${ctx.main}`, ctx.s1);
+    const o = await call('GET', `/courses/${ctx.main}`, ctx.outsider);
+    const t2 = await call('GET', `/courses/${ctx.main}`, ctx.teacher2);
     const bad = await call('GET', '/courses/not-an-id', ctx.s1);
     const unknown = await call('GET', `/courses/${new mongoose.Types.ObjectId()}`, ctx.teacher);
     return pass(s.status === 200 && s.data.course.enrolledStudents === undefined && o.status === 403 && t2.status === 403 && bad.status === 400 && unknown.status === 404,
       `enrolled ${s.status}, outsider ${o.status}, other teacher ${t2.status}, bad id ${bad.status}, unknown ${unknown.status}`);
   });
   await check('assignments: teacher creates; only course members can list and open details', async () => {
-    const created = await call('POST', `/courses/${ctx.free}/assignments`, ctx.teacher, {
-      title: 'Verify assignment',
-      instructions: 'Submit a short written response for this test.',
-    });
+    const brief = { title: 'Verify assignment', description: 'Submit a short written response.', totalMarks: 10, dueAt: new Date(Date.now() + 864e5).toISOString() };
+    const created = await call('POST', `/courses/${ctx.main}/assignments`, ctx.teacher, brief);
     ctx.assignment = created.data.assignment?._id;
-    const second = await call('POST', `/courses/${ctx.free}/assignments`, ctx.teacher2, {
-      title: 'Not allowed',
-      instructions: 'This must not be created.',
-    });
-    const list = await call('GET', `/courses/${ctx.free}/assignments`, ctx.s1);
-    const outsider = await call('GET', `/courses/${ctx.free}/assignments`, ctx.outsider);
+    const second = await call('POST', `/courses/${ctx.main}/assignments`, ctx.teacher2, brief);
+    const list = await call('GET', `/courses/${ctx.main}/assignments`, ctx.s1);
+    const outsider = await call('GET', `/courses/${ctx.main}/assignments`, ctx.outsider);
     const detail = await call('GET', `/assignments/${ctx.assignment}`, ctx.s1);
     const privateDetail = await call('GET', `/assignments/${ctx.assignment}`, ctx.outsider);
     return pass(created.status === 201 && second.status === 403 && list.status === 200
@@ -433,57 +424,66 @@ async function runChecks() {
       && detail.status === 200 && privateDetail.status === 403,
       `create ${created.status}, other teacher ${second.status}, enrolled list/detail ${list.status}/${detail.status}, outsider ${outsider.status}/${privateDetail.status}`);
   });
-  await check('assignments: student submits text; teacher sees submissions; review is teacher-only and assignment-scoped', async () => {
-    const text = 'The quick brown fox jumps over the lazy dog while students carefully review this paragraph and discuss each important detail in class today.';
-    const first = await call('POST', `/assignments/${ctx.assignment}/submissions`, ctx.s1, { content: text });
-    const second = await call('POST', `/assignments/${ctx.assignment}/submissions`, ctx.s2, { content: text });
-    const otherAssignment = await call('POST', `/courses/${ctx.free}/assignments`, ctx.teacher, {
-      title: 'Another verify assignment',
-      instructions: 'This is a separate assignment for scope testing.',
-    });
-    const outsideScope = await call('POST', `/assignments/${otherAssignment.data.assignment?._id}/submissions`, ctx.s2, { content: text });
-    const own = await call('GET', `/assignments/${ctx.assignment}`, ctx.s1);
-    const teacherView = await call('GET', `/assignments/${ctx.assignment}`, ctx.teacher);
-    const otherTeacher = await call('GET', `/assignments/${ctx.assignment}`, ctx.teacher2);
-    const studentReview = await call('POST', `/assignments/${ctx.assignment}/submissions/${first.data.submission?._id}/review`, ctx.s1);
-    const forbiddenReview = await call('POST', `/assignments/${ctx.assignment}/submissions/${first.data.submission?._id}/review`, ctx.teacher2);
-    const review = await call('POST', `/assignments/${ctx.assignment}/submissions/${first.data.submission?._id}/review`, ctx.teacher, undefined, { timeoutMs: 300000 });
-    const reviewed = review.data.submission;
-    const redacted = own.data.submission && !('aiReview' in own.data.submission) && !('similarityReview' in own.data.submission);
-    return pass(first.status === 201 && second.status === 201 && outsideScope.status === 201
-      && own.status === 200 && redacted && teacherView.status === 200 && teacherView.data.submissions.length === 2
-      && otherTeacher.status === 403 && studentReview.status === 403 && forbiddenReview.status === 403
-      && review.status === 200 && reviewed?.similarityReview?.comparedCount === 1
-      && reviewed.similarityReview.overlapPercent === 100
-      && ['complete', 'unavailable'].includes(reviewed.aiReview?.status),
-      `submit ${first.status}/${second.status}, other assignment ${outsideScope.status}, reports hidden ${redacted}, teacher submissions ${teacherView.data.submissions?.length}, non-owner ${otherTeacher.status}, student/other-teacher review ${studentReview.status}/${forbiddenReview.status}, review ${review.status} (compared ${reviewed?.similarityReview?.comparedCount}, overlap ${reviewed?.similarityReview?.overlapPercent}%, AI ${reviewed?.aiReview?.status})`);
+  await check('assignments: students submit text; the teacher sees both and grades; another teacher and students cannot', async () => {
+    const first = await call('POST', `/assignments/${ctx.assignment}/submit`, ctx.s1, { text: 'First answer of student one.' });
+    const second = await call('POST', `/assignments/${ctx.assignment}/submit`, ctx.s2, { text: 'Answer of student two.' });
+    const outsider = await call('POST', `/assignments/${ctx.assignment}/submit`, ctx.outsider, { text: 'x' });
+    const rows = await call('GET', `/assignments/${ctx.assignment}/submissions`, ctx.teacher);
+    const [otherTeacher, student] = await Promise.all([ctx.teacher2, ctx.s1].map((t) => call('GET', `/assignments/${ctx.assignment}/submissions`, t)));
+    const id = first.data.submission?._id;
+    const wrong = await call('PATCH', `/submissions/${id}/grade`, ctx.teacher2, { marks: 9 });
+    const graded = await call('PATCH', `/submissions/${id}/grade`, ctx.teacher, { marks: 9, feedback: 'Good' });
+    const names = JSON.stringify(rows.data);
+    return pass([200, 201].includes(first.status) && [200, 201].includes(second.status) && outsider.status === 403 && rows.status === 200
+      && names.includes('Verify s1') && names.includes('Verify s2') && otherTeacher.status === 403 && student.status === 403 && wrong.status === 403 && graded.status === 200,
+      `submit ${first.status}/${second.status}, outsider ${outsider.status}, list ${rows.status}, other teacher/student ${otherTeacher.status}/${student.status}, grade ${wrong.status}/${graded.status}`);
+  });
+  await check('submission check: copied text is found (typed text and TXT file); the student and another teacher cannot see or run it', async () => {
+    const work = 'Water boils when its vapour pressure reaches the pressure of the air around it, so on a high mountain it boils at a lower temperature than at sea level.';
+    const made = await call('POST', `/courses/${ctx.main}/assignments`, ctx.teacher, { title: 'Verify check', description: 'Why does water boil?', totalMarks: 10, dueAt: new Date(Date.now() + 864e5).toISOString() });
+    const url = `/assignments/${made.data.assignment?._id}/submit`;
+    const file = new FormData();
+    file.append('file', new Blob([`${work} That is all.`], { type: 'text/plain' }), 'work.txt');
+    const [a, b] = await Promise.all([call('POST', url, ctx.s1, { text: work }), call('POST', url, ctx.s2, file)]);
+    const id = b.data.submission?._id;
+    const denied = await Promise.all([ctx.teacher2, ctx.s2, null].map((t) => call('POST', `/submissions/${id}/review`, t)));
+    const done = await call('POST', `/submissions/${id}/review`, ctx.teacher, undefined, { timeoutMs: 120000 });
+    const { similarityReview: sim, aiReview: ai } = done.data.submission || {};
+    const mine = await call('GET', '/assignments/mine', ctx.s2);
+    const again = await call('POST', url, ctx.s2, { text: 'I wrote something new.' });
+    const rows = await call('GET', url.replace('/submit', '/submissions'), ctx.teacher);
+    const cleared = !rows.data.rows?.some((r) => r.submission?.similarityReview);
+    return pass(a.status === 201 && b.status === 201 && denied.map((r) => r.status).join() === '403,403,401' && done.status === 200
+      && sim?.overlapPercent === 100 && sim.matchingStudentId?.name === 'Verify s1' && ['complete', 'unavailable'].includes(ai?.status)
+      && !/similarityReview|aiReview|extractedText/.test(JSON.stringify(mine.data)) && again.status === 200 && cleared,
+      `denied ${denied.map((r) => r.status)}, check ${done.status} overlap ${sim?.overlapPercent}% with ${sim?.matchingStudentId?.name}, AI ${ai?.status} ${ai?.errorMessage || ''}, cleared by new work ${cleared}`);
   });
   await check('mass assignment: PATCH course ignores teacherId / enrolledStudents', async () => {
-    const r = await call('PATCH', `/courses/${ctx.free}`, ctx.teacher, { description: 'updated', teacherId: new mongoose.Types.ObjectId().toString(), enrolledStudents: [] });
-    const owner = await call('GET', `/courses/${ctx.free}`, ctx.teacher);
+    const r = await call('PATCH', `/courses/${ctx.main}`, ctx.teacher, { description: 'updated', teacherId: new mongoose.Types.ObjectId().toString(), enrolledStudents: [] });
+    const owner = await call('GET', `/courses/${ctx.main}`, ctx.teacher);
     return pass(r.status === 200 && owner.data.course.description === 'updated' && owner.data.course.enrolledStudents.length === 2, `PATCH ${r.status}, students still ${owner.data.course?.enrolledStudents?.length}`);
   });
 
   // ----- lectures
   await check('lectures: owner creates; enrolled reads; outsider 403; other teacher cannot edit/delete; owner edits (courseId ignored) and deletes', async () => {
-    const c = await call('POST', `/courses/${ctx.free}/lectures`, ctx.teacher, { title: 'Verify lecture', type: 'richtext', richTextBody: 'hello' });
+    const c = await call('POST', `/courses/${ctx.main}/lectures`, ctx.teacher, { title: 'Verify lecture', type: 'richtext', richTextBody: 'hello' });
     const id = c.data.lecture?._id;
-    const list = await call('GET', `/courses/${ctx.free}/lectures`, ctx.s1);
+    const list = await call('GET', `/courses/${ctx.main}/lectures`, ctx.s1);
     const one = await call('GET', `/lectures/${id}`, ctx.outsider);
     const p2 = await call('PATCH', `/lectures/${id}`, ctx.teacher2, { title: 'x' });
     const d2 = await call('DELETE', `/lectures/${id}`, ctx.teacher2);
-    const p = await call('PATCH', `/lectures/${id}`, ctx.teacher, { title: 'Verify lecture 2', courseId: ctx.paid });
+    const p = await call('PATCH', `/lectures/${id}`, ctx.teacher, { title: 'Verify lecture 2', courseId: ctx.other });
     const d = await call('DELETE', `/lectures/${id}`, ctx.teacher);
     return pass(c.status === 201 && list.status === 200 && list.data.lectures.length === 1 && one.status === 403 && p2.status === 403 && d2.status === 403
-      && p.status === 200 && p.data.lecture.courseId === ctx.free && d.status === 200,
+      && p.status === 200 && p.data.lecture.courseId === ctx.main && d.status === 200,
       `create ${c.status}, list ${list.status}, outsider ${one.status}, other PATCH/DELETE ${p2.status}/${d2.status}, owner PATCH ${p.status} (course kept), DELETE ${d.status}`);
   });
 
   // ----- attendance
   await check('attendance: open, student gets session without the code, check-in, wrong code 400, outsider 403', async () => {
-    const open = await call('POST', `/courses/${ctx.free}/attendance/open`, ctx.teacher, { durationMinutes: 5 });
+    const open = await call('POST', `/courses/${ctx.main}/attendance/open`, ctx.teacher, { durationMinutes: 5 });
     ctx.session = open.data.attendance;
-    const active = await call('GET', `/courses/${ctx.free}/attendance/active`, ctx.s1);
+    const active = await call('GET', `/courses/${ctx.main}/attendance/active`, ctx.s1);
     const ok = await call('POST', `/attendance/${ctx.session._id}/checkin`, ctx.s1, { sessionCode: ctx.session.sessionCode });
     const wrong = await call('POST', `/attendance/${ctx.session._id}/checkin`, ctx.s2, { sessionCode: ctx.session.sessionCode === '0000' ? '1111' : '0000' });
     const out = await call('POST', `/attendance/${ctx.session._id}/checkin`, ctx.outsider, { sessionCode: ctx.session.sessionCode });
@@ -497,7 +497,7 @@ async function runChecks() {
   });
   await check('attendance with geofence: inside -> 200, outside -> 403, no location -> 400', async () => {
     const centre = { centerLat: 24.8607, centerLng: 67.0011 };
-    const open = await call('POST', `/courses/${ctx.free}/attendance/open`, ctx.teacher, { durationMinutes: 5, geoFence: { enabled: true, ...centre, radiusMeters: 100 } });
+    const open = await call('POST', `/courses/${ctx.main}/attendance/open`, ctx.teacher, { durationMinutes: 5, geoFence: { enabled: true, ...centre, radiusMeters: 100 } });
     const s = open.data.attendance;
     const inside = await call('POST', `/attendance/${s._id}/checkin`, ctx.s1, { sessionCode: s.sessionCode, lat: centre.centerLat + 0.0003, lng: centre.centerLng });
     const outside = await call('POST', `/attendance/${s._id}/checkin`, ctx.s2, { sessionCode: s.sessionCode, lat: centre.centerLat + 0.009, lng: centre.centerLng });
@@ -506,9 +506,9 @@ async function runChecks() {
       `inside ${inside.status}, outside ${outside.status}, no location ${noLoc.status}`);
   });
   await check('roster and attendance history (owner): numbers; other teacher 403', async () => {
-    const roster = await call('GET', `/courses/${ctx.free}/roster`, ctx.teacher);
-    const hist = await call('GET', `/courses/${ctx.free}/attendance`, ctx.teacher);
-    const other = await call('GET', `/courses/${ctx.free}/roster`, ctx.teacher2);
+    const roster = await call('GET', `/courses/${ctx.main}/roster`, ctx.teacher);
+    const hist = await call('GET', `/courses/${ctx.main}/attendance`, ctx.teacher);
+    const other = await call('GET', `/courses/${ctx.main}/roster`, ctx.teacher2);
     const byName = Object.fromEntries((roster.data.students || []).map((s) => [s.name, s.attendancePercent]));
     return pass(roster.status === 200 && roster.data.totalSessions === 2 && byName['Verify s1'] === 100 && byName['Verify s2'] === 0
       && hist.status === 200 && hist.data.records.length === 2 && hist.data.records.every((r) => r.checkedInCount === 1) && other.status === 403,
@@ -517,8 +517,8 @@ async function runChecks() {
 
   // ----- teacher-led quiz
   await check('quiz: manual create validates (3 options -> 400) and creates a teacher-led quiz with a code', async () => {
-    const bad = await call('POST', '/quizzes', ctx.teacher, { title: 'x', courseId: ctx.free, questions: [{ questionText: 'q', options: ['a', 'b', 'c'], correctOptionIndex: 0 }] });
-    const ok = await call('POST', '/quizzes', ctx.teacher, { title: 'Verify quiz', courseId: ctx.free, mode: 'peer-to-peer', questions: [
+    const bad = await call('POST', '/quizzes', ctx.teacher, { title: 'x', courseId: ctx.main, questions: [{ questionText: 'q', options: ['a', 'b', 'c'], correctOptionIndex: 0 }] });
+    const ok = await call('POST', '/quizzes', ctx.teacher, { title: 'Verify quiz', courseId: ctx.main, mode: 'peer-to-peer', questions: [
       { questionText: '2+2?', options: ['3', '4', '5', '6'], correctOptionIndex: 1 },
       { questionText: '3+3?', options: ['6', '7', '8', '9'], correctOptionIndex: 0 },
     ] });
@@ -539,8 +539,10 @@ async function runChecks() {
   await check('quiz: submit -> score, streak and study minutes (125 s -> +2)', async () => {
     const r = await call('POST', `/quizzes/${ctx.quiz._id}/submit`, ctx.s1, { answers: [{ questionIndex: 0, selectedOptionIndex: 1 }, { questionIndex: 1, selectedOptionIndex: 2 }], durationSeconds: 125 });
     const r2 = await call('POST', `/quizzes/${ctx.quiz._id}/submit`, ctx.s2, { answers: [{ questionIndex: 0, selectedOptionIndex: 1 }, { questionIndex: 1, selectedOptionIndex: 0 }], durationSeconds: 999999 });
-    return pass(r.status === 200 && r.data.score === 50 && r.data.streak === 1 && r.data.studyMinutesAdded === 2 && r2.status === 200 && r2.data.score === 100 && r2.data.studyMinutesAdded === 180,
-      `s1 ${r.status} score ${r.data.score} streak ${r.data.streak} +${r.data.studyMinutesAdded} min | s2 score ${r2.data.score} +${r2.data.studyMinutesAdded} min (clamped)`);
+    // Both results are remembered for the AI chat: 50% as a weak topic, 100% as a strong one.
+    const memories = (await UserMemory.find({ source: 'quiz' }).lean()).map((m) => m.category).sort().join();
+    return pass(memories === 'strong_topic,weak_topic' && r.status === 200 && r.data.score === 50 && r.data.streak === 1 && r.data.studyMinutesAdded === 2 && r2.status === 200 && r2.data.score === 100 && r2.data.studyMinutesAdded === 180,
+      `s1 ${r.status} score ${r.data.score} streak ${r.data.streak} +${r.data.studyMinutesAdded} min | s2 score ${r2.data.score} +${r2.data.studyMinutesAdded} min (clamped) | remembered ${memories}`);
   });
   await check('quiz: duplicate submission -> 409; after submitting the student sees answers', async () => {
     const dup = await call('POST', `/quizzes/${ctx.quiz._id}/submit`, ctx.s1, { answers: [] });
@@ -560,36 +562,28 @@ async function runChecks() {
       `summary ${short(r.data.summary)}, student ${s.status}, outsider ${o.status}`);
   });
   await check('gradebook: manual override by owner shows as "manual-override" for the student; other teacher 403', async () => {
-    const gb = await call('GET', `/courses/${ctx.free}/gradebook`, ctx.teacher);
+    const gb = await call('GET', `/courses/${ctx.main}/gradebook`, ctx.teacher);
     const entry = gb.data.entries?.find((e) => e.studentId?.name === 'Verify s1');
     const other = await call('PATCH', `/gradebook/${entry?._id}`, ctx.teacher2, { score: 10 });
     const ov = await call('PATCH', `/gradebook/${entry?._id}`, ctx.teacher, { score: 90 });
-    const mine = await call('GET', `/courses/${ctx.free}/gradebook/me`, ctx.s1);
+    const mine = await call('GET', `/courses/${ctx.main}/gradebook/me`, ctx.s1);
     const bad = await call('PATCH', `/gradebook/${entry?._id}`, ctx.teacher, { score: 150 });
     return pass(gb.status === 200 && gb.data.entries.length === 2 && other.status === 403 && ov.status === 200 && mine.data.entries[0].score === 90 && mine.data.entries[0].source === 'manual-override' && bad.status === 400,
       `entries ${gb.data.entries?.length}, other teacher ${other.status}, override ${ov.status}, student sees ${mine.data.entries?.[0]?.score}% ${mine.data.entries?.[0]?.source}, score 150 -> ${bad.status}`);
   });
-  await check('leaderboard: course scope has only the course\'s students; outsider 403; no emails', async () => {
-    const lb = await call('GET', `/leaderboard?scope=course&courseId=${ctx.free}`, ctx.s1);
-    const out = await call('GET', `/leaderboard?scope=course&courseId=${ctx.free}`, ctx.outsider);
-    const names = lb.data.entries?.map((e) => `${e.user?.name} ${e.totalScore}`);
-    return pass(lb.status === 200 && JSON.stringify(names) === JSON.stringify(['Verify s2 100', 'Verify s1 50']) && !JSON.stringify(lb.data).includes('@') && out.status === 403,
-      `${short(names)}, outsider ${out.status}`);
-  });
-
-  // ----- AI generation (requires a user BYOK) + peer-to-peer quiz
+  // ----- AI generation (the student's own key, or the university's Gemini key) + peer-to-peer quiz
   const aiUp = await fetch(`${AI_URL}/health`, { signal: AbortSignal.timeout(3000) }).then((r) => r.ok).catch(() => false);
-  await check('AI: generate a practice quiz using the user provider key', async () => {
+  await check('AI: generate a practice quiz from a topic; the quiz skill of the chat does the same', async () => {
     if (!aiUp) return skip('AI engine is not running');
-    const profile = await call('GET', '/ai/profile', ctx.s1);
-    if (!profile.data.configuredProviders?.includes(profile.data.provider)) return skip('test account has no key configured for its selected provider');
     const t0 = Date.now();
     const r = await call('POST', '/quizzes/generate', ctx.s1, { sourceType: 'prompt', prompt: 'photosynthesis', difficulty: 'easy', numQuestions: 3 }, { timeoutMs: 300000 });
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     if (r.status === 400 && r.data.code === 'AI_KEY_REQUIRED') return skip('test account has no provider key configured');
     if (r.status === 503 && ['AI_BUSY', 'AI_ENGINE_DOWN'].includes(r.data.code)) return skip(`${r.data.code} after ${secs}s (provider busy or quota used up)`);
     ctx.peer = r.data.quiz;
-    return pass(r.status === 201 && ctx.peer.questions.length === 3 && ctx.peer.mode === 'peer-to-peer', `HTTP ${r.status} in ${secs}s, model ${ctx.peer?.aiModel}`);
+    const viaChat = await call('POST', '/quizzes/assistant', ctx.s2, { topic: 'binary numbers', numQuestions: 2 }, { timeoutMs: 300000 });
+    return pass(r.status === 201 && ctx.peer.questions.length === 3 && ctx.peer.mode === 'peer-to-peer' && viaChat.status === 201 && viaChat.data.quiz.questions.length === 2,
+      `HTTP ${r.status} in ${secs}s, model ${ctx.peer?.aiModel}; chat skill ${viaChat.status} ${viaChat.data.code || ''}`);
   });
   await check('AI: URL source blocks private addresses (http://127.0.0.1 -> 422 INVALID_URL)', async () => {
     if (!aiUp) return skip('AI engine is not running');
@@ -623,38 +617,14 @@ async function runChecks() {
       `listed ${list.data.quizzes?.length}, view ${view.status}, submit ${sub.status}, outsider ${outView.status}/${outSub.status}`);
   });
 
-  // ----- payments (demo mode) and downloads
-  await check('demo checkout: buyer completes; second complete changes nothing; another user 403; course access granted', async () => {
-    const co = await call('POST', '/payments/checkout-session', ctx.s2, { productId: ctx.accessProduct._id.toString() });
-    const sid = co.data.checkoutUrl?.split('/').pop();
-    const other = await call('POST', `/payments/demo/${sid}/complete`, ctx.s1);
-    const first = await call('POST', `/payments/demo/${sid}/complete`, ctx.s2);
-    const second = await call('POST', `/payments/demo/${sid}/complete`, ctx.s2);
-    const rows = await PurchaseLedger.find({ stripeCheckoutSessionId: sid });
-    const course = await call('GET', `/courses/${ctx.paid}`, ctx.s2);
-    return pass(co.data.demo === true && other.status === 403 && first.data.alreadyCompleted === false && second.data.alreadyCompleted === true
-      && rows.length === 1 && rows[0].status === 'completed' && course.status === 200,
-      `checkout ${co.status} demo=${co.data.demo}, other ${other.status}, complete ${first.status}/${second.status} (already ${second.data.alreadyCompleted}), ledger ${rows.length}x ${rows[0]?.status}, course ${course.status}`);
-  });
-  await check('download: buyer gets the PDF; non-buyer 403; logged out 401', async () => {
-    const co = await call('POST', '/payments/checkout-session', ctx.s2, { productId: ctx.book._id.toString() });
-    await call('POST', `/payments/demo/${co.data.checkoutUrl.split('/').pop()}/complete`, ctx.s2);
-    const dl = await call('GET', `/marketplace/products/${ctx.book._id}/download`, ctx.s2, undefined, { raw: true });
-    const other = await call('GET', `/marketplace/products/${ctx.book._id}/download`, ctx.s1);
-    const anon = await call('GET', `/marketplace/products/${ctx.book._id}/download`);
-    const same = dl.data.equals(fs.readFileSync(path.join(SERVER_DIR, 'storage', 'products', SAMPLE_FILE)));
-    return pass(dl.status === 200 && same && other.status === 403 && anon.status === 401, `buyer ${dl.status} (${dl.data.length} bytes, identical ${same}), non-buyer ${other.status}, anon ${anon.status}`);
-  });
-
   // ----- general hardening
   await check('hardening: helmet headers, JSON over 1 MB -> 413, validation errors use VALIDATION_ERROR', async () => {
     const h = await call('GET', '/health');
     const big = await call('POST', '/courses', ctx.teacher, JSON.stringify({ title: 'x', description: 'a'.repeat(1.2 * 1024 * 1024) }));
     const v = await Promise.all([
       call('POST', '/quizzes/join', ctx.s1, { accessCode: '12' }),
-      call('GET', '/leaderboard?scope=course', ctx.s1),
-      call('POST', '/payments/checkout-session', ctx.s1, { productId: 'x' }),
-      call('POST', `/courses/${ctx.free}/attendance/open`, ctx.teacher, { durationMinutes: 999 }),
+      call('POST', '/quizzes/join', ctx.s1, { accessCode: { $gt: '' } }),
+      call('POST', `/courses/${ctx.main}/attendance/open`, ctx.teacher, { durationMinutes: 999 }),
     ]);
     return pass(h.headers.get('x-content-type-options') === 'nosniff' && !h.headers.get('x-powered-by') && big.status === 413 && v.every((r) => r.status === 400 && r.data.code === 'VALIDATION_ERROR'),
       `nosniff ${h.headers.get('x-content-type-options')}, 1.2 MB -> ${big.status}, validation ${v.map((r) => r.status).join('/')}`);
@@ -672,12 +642,12 @@ async function runChecks() {
     process.exit(1);
   }
   const uri = withDatabase(process.env.MONGODB_URI, VERIFY_DB);
-  console.log(`EduPulse verification — database "${VERIFY_DB}" (main database "${mainDb}" is not touched), test server on port ${PORT}\n`);
+  console.log(`Feham LMS verification — database "${VERIFY_DB}" (main database "${mainDb}" is not touched), test server on port ${PORT}\n`);
 
   dns.setServers(['8.8.8.8', '8.8.4.4']);
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000 });
   await dropVerifyDatabase(); // leftovers from an interrupted run
-  await Promise.all([User.init(), Quiz.init(), QuizSubmission.init(), PurchaseLedger.init()]); // unique indexes (409 / duplicates)
+  await Promise.all([User.init(), Quiz.init(), QuizSubmission.init()]); // unique indexes (409 / duplicates)
 
   const server = startServer(uri);
   let exitCode = 1;

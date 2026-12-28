@@ -46,6 +46,7 @@ function Problems({ items, tone }) {
 function Breakdown({ rows }) {
   if (!rows?.length) return null;
   return (
+    <div className="overflow-x-auto">
     <table className="afac-table w-full mrg-breakdown">
       <thead><tr><th>Program</th><th>Department</th><th>Sections</th><th className="tasg-num">Students</th></tr></thead>
       <tbody>
@@ -59,6 +60,7 @@ function Breakdown({ rows }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 

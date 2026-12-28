@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
+const { contentMatchesExtension } = require('./fileSignatures');
 
 const STORAGE_ROOT = path.join(__dirname, '..', '..', 'storage');
 const AREAS = ['materials', 'assignments', 'submissions', 'applications'];
@@ -41,9 +42,17 @@ function badFile(message) {
   return err;
 }
 
+/** Runs a multer handler, then checks that each file's bytes are what its extension says. */
+const withContentCheck = (handler) => (req, res, next) => handler(req, res, (err) => {
+  if (err) return next(err);
+  const bad = [req.file, ...(Array.isArray(req.files) ? req.files : [])]
+    .find((f) => f?.buffer?.length && !contentMatchesExtension(f.buffer, extOf(f.originalname)));
+  return bad ? next(badFile('The file does not match its extension')) : next();
+});
+
 /** multer middleware for one optional file field (default "file"), kept in memory until saveUpload(). */
 function uploadOne(field = 'file') {
-  return multer({
+  return withContentCheck(multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: MAX_BYTES, files: 1, fields: 30 },
     fileFilter: (req, file, cb) => {
@@ -52,7 +61,7 @@ function uploadOne(field = 'file') {
       if (!types.includes(file.mimetype) && !GENERIC.includes(file.mimetype)) return cb(badFile('The file does not match its extension'));
       cb(null, true);
     },
-  }).single(field);
+  }).single(field));
 }
 
 /**
@@ -61,7 +70,7 @@ function uploadOne(field = 'file') {
  */
 function uploadMany(field, { max = 3, exts = Object.keys(ALLOWED), maxBytes = MAX_BYTES } = {}) {
   const allowedText = exts.map((e) => `.${e}`).join(', ');
-  const handler = multer({
+  const handler = withContentCheck(multer({
     storage: multer.memoryStorage(),
     limits: { fileSize: maxBytes, files: max, fields: 30 },
     fileFilter: (req, file, cb) => {
@@ -71,7 +80,7 @@ function uploadMany(field, { max = 3, exts = Object.keys(ALLOWED), maxBytes = MA
       if (!types.includes(file.mimetype) && !GENERIC.includes(file.mimetype)) return cb(badFile('The file does not match its extension'));
       cb(null, true);
     },
-  }).array(field, max);
+  }).array(field, max));
   return (req, res, next) => { req.uploadLimitMb = Math.round(maxBytes / 1048576); handler(req, res, next); };
 }
 
@@ -113,6 +122,12 @@ function sendStoredFile(res, area, file) {
   return fs.createReadStream(p).pipe(res);
 }
 
+/** The content of a stored file, or null when it is gone. */
+async function readStored(area, file) {
+  const p = storedPath(area, file?.storedName);
+  return p ? fs.promises.readFile(p).catch(() => null) : null;
+}
+
 /** Public part of the file metadata (never the stored name). */
 const fileInfo = (file) => (file?.originalName ? { originalName: file.originalName, mimeType: file.mimeType, size: file.size } : null);
 
@@ -124,4 +139,4 @@ const fileSchemaDef = {
   size: Number,
 };
 
-module.exports = { uploadOne, uploadMany, saveUpload, removeStored, sendStoredFile, fileInfo, fileSchemaDef, MAX_BYTES, ALLOWED_TEXT, STORAGE_ROOT };
+module.exports = { uploadOne, uploadMany, saveUpload, removeStored, sendStoredFile, readStored, fileInfo, fileSchemaDef, MAX_BYTES, ALLOWED_TEXT, STORAGE_ROOT };

@@ -1,17 +1,19 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { apiJSON } from '../lib/api';
-import AuthShell from '../components/AuthShell';
+import { apiJSON, getSessionNotice } from '../lib/api';
+import LoginBackdrop from '../components/LoginBackdrop';
+import '../login.css';
 
 export default function Login() {
-  const { login } = useAuth();
+  const { login, loading: checkingSession } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ email: '', password: '' });
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const notice = !checkingSession && !error ? getSessionNotice() : '';
   const [selfRegistration, setSelfRegistration] = useState(false);
 
   useEffect(() => {
@@ -33,46 +35,35 @@ export default function Login() {
   }
 
   return (
-    <AuthShell
-      title="Welcome back!"
-      subtitle="Log in to your Feham account."
-      footer={selfRegistration ? (
-        <p>
-          No account?{' '}
-          <Link to="/register" className="feham-auth-link">Create one</Link>
-        </p>
-      ) : (
-        <p>Accounts are created by the university. New student? <Link to="/apply" className="feham-auth-link">Apply for admission</Link>.</p>
-      )}
-    >
-      {error && (
-        <p className="feham-alert feham-alert-error text-sm mb-4" role="alert">
-          {error}
-        </p>
-      )}
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <label className="feham-label">
-          Email
-          <span className="feham-auth-input mt-1.5">
-            <Mail className="feham-auth-input-icon" aria-hidden="true" />
-            <input
-              className="feham-field feham-auth-field"
-              type="email"
-              autoComplete="email"
-              placeholder="Enter your email"
-              value={form.email}
-              onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
-              required
-            />
-          </span>
-        </label>
+    <div className="fl-page">
+      <LoginBackdrop />
 
-        <label className="feham-label">
-          Password
-          <span className="feham-auth-input mt-1.5">
-            <Lock className="feham-auth-input-icon" aria-hidden="true" />
+      <main className="fl-card" aria-labelledby="fl-title">
+        <img className="fl-logo" src="/feham-logo.png" alt="Feham" width="176" height="149" />
+        <h1 id="fl-title" className="fl-title">University Portal</h1>
+
+        {error && <p className="fl-error" role="alert">{error}</p>}
+        {notice && <p className="fl-error" role="status">{notice}</p>}
+
+        <form onSubmit={handleSubmit} className="fl-form">
+          <label className="fl-label" htmlFor="fl-email">Email</label>
+          <input
+            id="fl-email"
+            className="fl-input"
+            type="text"
+            inputMode="email"
+            autoComplete="username"
+            placeholder="Enter your email"
+            value={form.email}
+            onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+            required
+          />
+
+          <label className="fl-label" htmlFor="fl-password">Password</label>
+          <span className="fl-pass">
             <input
-              className="feham-field feham-auth-field feham-auth-field-password"
+              id="fl-password"
+              className="fl-input"
               type={showPassword ? 'text' : 'password'}
               autoComplete="current-password"
               placeholder="Enter your password"
@@ -82,22 +73,27 @@ export default function Login() {
             />
             <button
               type="button"
-              className="feham-auth-eye"
+              className="fl-eye"
               onClick={() => setShowPassword((v) => !v)}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
-              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
             </button>
           </span>
-        </label>
-        <p className="text-right text-xs -mt-1">
-          <Link to="/forgot-password" className="feham-auth-link">Forgot password?</Link>
-        </p>
 
-        <button className="feham-btn feham-auth-submit w-full" type="submit" disabled={loading}>
-          {loading ? 'Logging in…' : 'Log in →'}
-        </button>
-      </form>
-    </AuthShell>
+          <button className="fl-submit" type="submit" disabled={loading}>
+            {loading ? 'Logging in…' : 'Login'}
+          </button>
+        </form>
+
+        <p className="fl-links">
+          <Link to="/forgot-password">Forgot password?</Link>
+          <span aria-hidden="true">·</span>
+          {selfRegistration
+            ? <Link to="/register">Create account</Link>
+            : <Link to="/apply">Apply for admission</Link>}
+        </p>
+      </main>
+    </div>
   );
 }

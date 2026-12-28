@@ -8,7 +8,8 @@
  * - syncStudent(): a student is enrolled in all live offerings of their section, and auto-enrollments in
  *   offerings of a section they left are dropped (manual enrollments, e.g. a repeated course, are never touched);
  * - syncOffering(): every student of the offering's sections is enrolled (and LMS course membership follows);
- * - placeStudent(): picks a section with free seats for a program + semester, creating one when all are full.
+ * - placeStudent(): picks the section of a program + semester (the emptiest one once the office has divided it),
+ *   creating the first section when there is none. A cohort stays in one section until the office divides it.
  * Every function is idempotent: running it twice changes nothing the second time.
  */
 const mongoose = require('mongoose');
@@ -31,12 +32,8 @@ const DEFAULT_SECTION_SIZE = 50;
 const sectionsOfOffering = (o) => [o.sectionId, ...(o.sectionIds || [])].filter(Boolean).map((x) => String(x._id || x))
   .filter((x, i, a) => a.indexOf(x) === i);
 
-/** Unique sequential id; falls back to a random suffix if the count-based id is already taken (deleted rows). */
-async function freshId(Model, field, prefix) {
-  const base = await nextSimpleId(Model, field, prefix);
-  if (!(await Model.exists({ [field]: base }))) return base;
-  return `${prefix}-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 1e4)}`;
-}
+/** Unique sequential id (services/idGen never hands out a number twice). */
+const freshId = nextSimpleId;
 
 /** Semesters running now (Active, else covering today, else the next Upcoming one). */
 async function currentSemesters() {
@@ -153,7 +150,11 @@ async function syncOffering(offeringOrId, by = null) {
   const students = live && sections.length
     ? await User.find({ role: 'Student', status: 'Active', sectionId: t({ $in: sections }) }).select('_id sectionId programId').lean()
     : [];
-  for (const s of students) if (await enrollOne(offering, s, by)) added += 1;
+  // Students already enrolled need no row; their LMS / merged-class membership is refreshed in bulk below.
+  const enrolled = students.length
+    ? new Set((await CourseEnrollment.find({ offeringId: offering._id, status: 'Enrolled' }).distinct('studentId')).map(String))
+    : new Set();
+  for (const s of students) if (!enrolled.has(String(s._id)) && await enrollOne(offering, s, by)) added += 1;
   if (live) {
     const members = sections.length ? await User.find({ role: 'Student', sectionId: t({ $in: sections }) }).distinct('_id') : [];
     const inSections = new Set(members.map(String));
@@ -207,12 +208,14 @@ async function syncProgramSemester(programId, semesterNumber, by = null) {
   return { sections: sections.length, created, added };
 }
 
-const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/** The name a program semester's one section gets when it is opened: "BSCS Sem 1". The office renames or divides it. */
+const defaultSectionName = (code, semNo) => `${code} Sem ${Number(semNo) || 1}`;
 
 /**
  * Section for a new/moved student of `programId` in degree semester `semesterNumber`: the running section with the
- * fewest students that still has a free seat; when every one is full (or none exists) a new section is created in
- * the current term. Returns { section, created } or { error }.
+ * fewest students (one with a free seat first). Only when the program semester has no section yet is one created in
+ * the current term: a full section is never divided automatically, the office divides it (services/sectionSplit).
+ * Returns { section, created, overCapacity } or { error }.
  */
 async function placeStudent(programId, semesterNumber, { ignoreStudentId = null, terms: forcedTerms = null } = {}) {
   const program = await DegreeProgram.findById(programId).select('code name totalSemesters status').lean();
@@ -229,23 +232,26 @@ async function placeStudent(programId, semesterNumber, { ignoreStudentId = null,
     const q = { role: 'Student', status: 'Active', sectionId: s._id };
     if (ignoreStudentId) q._id = t({ $ne: ignoreStudentId });
     const count = await User.countDocuments(q);
-    if (count < (s.maxCapacity || DEFAULT_SECTION_SIZE) && (!best || count < best.count)) best = { section: s, count };
+    const full = count >= (s.maxCapacity || DEFAULT_SECTION_SIZE);
+    if (!best || (best.full && !full) || (best.full === full && count < best.count)) best = { section: s, count, full };
   }
-  if (best) return { section: best.section, created: false };
+  if (best) return { section: best.section, created: false, overCapacity: best.full };
 
-  // All full (or none yet): open the next section, e.g. BSCS-1A, BSCS-1B …
+  // None yet: open the program semester's one section, "BSCS Sem 1" (an old section may hold that name: then "(2)"…).
   const term = terms[0];
-  const taken = new Set((await ClassSection.find({ programId, semesterId: term._id }).select('name').lean()).map((s) => s.name));
-  const letter = [...LETTERS].find((l) => !taken.has(`${program.code}-${semNo}${l}`)) || String(Date.now() % 1000);
+  const taken = new Set((await ClassSection.find({ programId, semesterId: term._id }).select('name').lean()).map((s) => s.name.toLowerCase()));
+  const base = defaultSectionName(program.code, semNo);
+  let name = base;
+  for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${base} (${n})`;
   try {
     const section = await ClassSection.create({
-      sectionId: await freshId(ClassSection, 'sectionId', 'SEC'), name: `${program.code}-${semNo}${letter}`, programId,
+      sectionId: await freshId(ClassSection, 'sectionId', 'SEC'), name, programId,
       sessionId: term.sessionId, semesterId: term._id, semesterNumber: semNo, maxCapacity: DEFAULT_SECTION_SIZE, shift: 'Regular', status: 'Active',
     });
     return { section: section.toObject(), created: true };
   } catch (err) {
     if (err.code === 11000) {
-      const again = await ClassSection.findOne({ programId, semesterId: term._id, name: `${program.code}-${semNo}${letter}` }).lean();
+      const again = await ClassSection.findOne({ programId, semesterId: term._id, name }).lean();
       if (again) return { section: again, created: false };
     }
     throw err;
@@ -253,5 +259,5 @@ async function placeStudent(programId, semesterNumber, { ignoreStudentId = null,
 }
 
 module.exports = {
-  offerSectionCurriculum, syncStudent, syncOffering, syncSection, syncProgramSemester, placeStudent, enrollOne, currentSemesters, LIVE,
+  offerSectionCurriculum, syncStudent, syncOffering, syncSection, syncProgramSemester, placeStudent, enrollOne, currentSemesters, freshId, defaultSectionName, LIVE,
 };

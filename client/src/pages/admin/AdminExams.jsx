@@ -169,7 +169,8 @@ function ScheduleTab({ can, flash }) {
     ex.listExams(filters).then((d) => setItems(d.items || [])).catch((e) => setErr(friendlyError(e))).finally(() => setLoading(false));
   }, [filters]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => { if (canManage) academic.listOfferings().then((d) => setOfferings((d.items || []).filter((o) => !['Cancelled', 'Archived'].includes(o.status)))).catch(() => {}); }, [canManage]);
+  const adding = editing === 'new';
+  useEffect(() => { if (adding && !offerings.length) academic.listOfferings({ status: 'open' }).then((d) => setOfferings(d.items || [])).catch((e) => setErr(friendlyError(e))); }, [adding, offerings.length]);
 
   async function remove(e) {
     if (!window.confirm(`Delete "${e.title}" for ${e.course}?`)) return;

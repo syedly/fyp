@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const authCache = require('../services/authCache');
 
 // Verifies an ACCESS token (refresh tokens are rejected even though they share the secret).
 function verifyAccessToken(token) {
@@ -8,7 +9,13 @@ function verifyAccessToken(token) {
   return payload;
 }
 
-const AUTH_USER_FIELDS = 'name email role adminType subAdminOffice permissions departmentId status mustChangePassword';
+// sectionId / programId let student-facing endpoints (exam schedules, calendar) skip re-reading the account.
+const AUTH_USER_FIELDS = 'name email role adminType subAdminOffice permissions departmentId sectionId programId status mustChangePassword';
+/** The account fields plus the logged-out sessions, needed only for the check below. */
+const SESSION_CHECK_FIELDS = `${AUTH_USER_FIELDS} +endedSessions`;
+
+/** True when the token's login session was logged out. Tokens without a session id are judged by their expiry only. */
+const sessionEnded = (payload, user) => !!payload.sid && !!user?.endedSessions?.includes(payload.sid);
 
 // While a password change is pending, only these endpoints work.
 const PASSWORD_CHANGE_ALLOWED = [/^\/api\/auth\/(me|change-password|logout)$/];
@@ -28,9 +35,12 @@ async function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
   try {
-    const user = await User.findById(payload.sub).select(AUTH_USER_FIELDS).lean();
+    const user = await authCache.lookup(payload.sub, () => User.findById(payload.sub).select(SESSION_CHECK_FIELDS).lean());
     if (!user || user.role !== payload.role) {
       return res.status(401).json({ error: 'Session is no longer valid — please log in again', code: 'SESSION_INVALID' });
+    }
+    if (sessionEnded(payload, user)) {
+      return res.status(401).json({ error: 'You have logged out. Please log in again.', code: 'SESSION_ENDED' });
     }
     if (user.status && user.status !== 'Active') {
       return res.status(401).json({ error: `Account is ${user.status.toLowerCase()}`, code: 'ACCOUNT_INACTIVE' });
@@ -49,4 +59,5 @@ async function requireAuth(req, res, next) {
 
 module.exports = requireAuth;
 module.exports.verifyAccessToken = verifyAccessToken;
+module.exports.sessionEnded = sessionEnded;
 module.exports.AUTH_USER_FIELDS = AUTH_USER_FIELDS;

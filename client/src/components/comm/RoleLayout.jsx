@@ -7,6 +7,8 @@ import AppShell from '../AppShell';
 import TeacherDashLayout, { useTeacherCourses } from '../TeacherDashLayout';
 import { AcademicShell, PageHead } from '../admin/AcademicUI';
 import { useAuth } from '../../context/AuthContext';
+import { useEmbedded } from '../admin/embed';
+import EmbeddedBody from '../portal/EmbeddedBody';
 
 const STUDENT_LINKS = [
   { to: '/announcements', label: 'Announcements', icon: <Megaphone className="w-4 h-4" /> },
@@ -15,9 +17,9 @@ const STUDENT_LINKS = [
 ];
 
 function TeacherFrame({ title, subtitle, actions, children }) {
-  const { courses } = useTeacherCourses();
+  const { courses, loading } = useTeacherCourses();
   return (
-    <TeacherDashLayout courses={courses}>
+    <TeacherDashLayout courses={courses} coursesLoading={loading}>
       <div className="tdash-page-head">
         <div>
           <h1 className="tdash-page-title">{title}</h1>
@@ -32,6 +34,9 @@ function TeacherFrame({ title, subtitle, actions, children }) {
 
 export default function RoleLayout({ title, subtitle, actions, children }) {
   const { user } = useAuth();
+  const embedded = useEmbedded();
+  // Inside a student or teacher hub tab the hub draws the portal; the page keeps its heading as a section heading.
+  if (embedded && user?.role !== 'Admin') return <EmbeddedBody title={title} subtitle={subtitle} actions={actions}>{children}</EmbeddedBody>;
   if (user?.role === 'Teacher') return <TeacherFrame title={title} subtitle={subtitle} actions={actions}>{children}</TeacherFrame>;
   if (user?.role === 'Admin') {
     return (

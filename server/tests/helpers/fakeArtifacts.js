@@ -3,6 +3,13 @@
 // app.js's sanitizeFilter, so an untrusted operator fails here as it would in production.
 const mongoose = require('mongoose');
 const Artifact = require('../../src/models/Artifact');
+const AuditLog = require('../../src/models/AuditLog');
+const authCache = require('../../src/services/authCache');
+
+// These tests run without a database: requireAuth reads the account of every test token (role Student) from here,
+// and the audit log is not written.
+authCache.lookup = async (userId) => ({ _id: userId, name: 'Test Student', role: 'Student', status: 'Active' });
+AuditLog.create = async () => null;
 
 // Mongoose's own find (tests replace Model.find), so filters are cast by the real query code.
 function castLike(Model, filter) {

@@ -2,9 +2,29 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, Copy, Inbox, Loader2 } from 'lucide-react';
 import BrandMark from './BrandMark';
+import { useInPortal } from './portal/frame';
+import { useEmbedded } from './admin/embed';
 
 // Same nav bar as the other inner pages: back link on the left, optional title/actions on the right.
 export function PageNav({ back = '/dashboard', backLabel = 'Dashboard', children, title }) {
+  const inPortal = useInPortal();
+  const embedded = useEmbedded();
+  // Inside the portal the sidebar and top bar already give the way around: keep a slim bar with the back link (unless
+  // it only goes to the dashboard), the title and the page's actions. Inside a hub tab, only the actions.
+  if (inPortal || embedded) {
+    const showBack = !embedded && back !== '/dashboard';
+    const showTitle = !embedded && title;
+    if (!showBack && !showTitle && !children) return null;
+    return (
+      <div className="portal-pagebar" aria-label="Page">
+        <div className="portal-pagebar-start">
+          {showBack && <Link to={back} className="portal-pagebar-back">← {backLabel}</Link>}
+          {showTitle && <span className="portal-pagebar-title">{title}</span>}
+        </div>
+        {children && <div className="portal-pagebar-actions">{children}</div>}
+      </div>
+    );
+  }
   return (
     <nav className="feham-nav" aria-label="Page">
       <div className="feham-nav-inner">

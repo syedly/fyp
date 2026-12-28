@@ -13,16 +13,8 @@ import { friendlyError } from '../lib/api';
 import * as ex from '../lib/examStore';
 import * as es from '../lib/examScheduleStore';
 
-function Schedule() {
-  const [items, setItems] = useState(null);
-  const [err, setErr] = useState('');
-  useEffect(() => { ex.studentSchedule().then((d) => setItems(d.items || [])).catch((e) => setErr(friendlyError(e))); }, []);
-  if (err) return <ErrorState message={err} />;
-  if (!items) return <LoadingState />;
-  const now = Date.now();
-  const upcoming = items.filter((e) => new Date(e.endsAt).getTime() >= now);
-  const past = items.filter((e) => new Date(e.endsAt).getTime() < now);
-  const Table = ({ rows }) => (
+function ExamTable({ rows }) {
+  return (
     <div className="feham-card p-4 overflow-x-auto mb-6">
       <table className="w-full text-sm">
         <thead><tr className="text-left text-gray-500 border-b"><th className="py-2">Date and time</th><th>Course</th><th>Exam</th><th>Room</th><th>Marks</th></tr></thead>
@@ -40,12 +32,24 @@ function Schedule() {
       </table>
     </div>
   );
+}
+
+function Schedule() {
+  const [items, setItems] = useState(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { ex.studentSchedule().then((d) => setItems(d.items || [])).catch((e) => setErr(friendlyError(e))); }, []);
+  if (err) return <ErrorState message={err} />;
+  if (!items) return <LoadingState />;
+  const now = Date.now();
+  const upcoming = items.filter((e) => new Date(e.endsAt).getTime() >= now);
+  const past = items.filter((e) => new Date(e.endsAt).getTime() < now);
+
   return (
     <>
       <ExamScheduleList title="Exam periods for your class" />
       <h3 className="font-display font-bold text-lg text-gray-700 mb-2">Upcoming</h3>
-      {upcoming.length ? <Table rows={upcoming} /> : <EmptyState title="No upcoming exams" />}
-      {past.length > 0 && (<><h3 className="font-display font-bold text-lg text-gray-700 mb-2 mt-4">Past</h3><Table rows={past} /></>)}
+      {upcoming.length ? <ExamTable rows={upcoming} /> : <EmptyState title="No upcoming exams" />}
+      {past.length > 0 && (<><h3 className="font-display font-bold text-lg text-gray-700 mb-2 mt-4">Past</h3><ExamTable rows={past} /></>)}
     </>
   );
 }
@@ -183,7 +187,9 @@ const TABS = [['schedule', 'Exam schedule'], ['results', 'Results & GPA'], ['imp
 
 export default function StudentExamsPage() {
   const [params, setParams] = useSearchParams();
-  const tab = TABS.some(([k]) => k === params.get('tab')) ? params.get('tab') : 'schedule';
+  // ?view= (not ?tab=): this screen is a tab of the Academics hub, which owns ?tab.
+  const tab = TABS.some(([k]) => k === params.get('view')) ? params.get('view') : 'schedule';
+  const pick = (k) => setParams((p) => { const n = new URLSearchParams(p); if (k === 'schedule') n.delete('view'); else n.set('view', k); return n; });
   return (
     <AppShell
       kicker="Student"
@@ -191,12 +197,12 @@ export default function StudentExamsPage() {
       subtitle="Your exam timetable, published marks, grades and transcript."
       links={[
         { to: '/student/exams', label: 'Exam schedule', icon: <CalendarClock className="w-4 h-4" /> },
-        { to: '/student/exams?tab=results', label: 'Results', icon: <GraduationCap className="w-4 h-4" /> },
+        { to: '/student/academics?tab=exams&view=results', label: 'Results', icon: <GraduationCap className="w-4 h-4" /> },
       ]}
     >
       <div className="feham-tabs mb-5" role="tablist">
         {TABS.map(([k, label]) => (
-          <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => setParams(k === 'schedule' ? {} : { tab: k })}>{label}</button>
+          <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => pick(k)}>{label}</button>
         ))}
       </div>
       {tab === 'schedule' && <Schedule />}

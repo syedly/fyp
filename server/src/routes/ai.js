@@ -21,6 +21,9 @@ const {
   getThread,
   appendMessage,
   compactThread,
+  renameThread,
+  deleteThread,
+  deleteAllThreads,
 } = require('../controllers/chatThreadController');
 const { sendEmailDraft } = require('../controllers/emailController');
 const { emailDraft } = require('../services/emailDrafts');
@@ -121,6 +124,13 @@ const threadMessageRules = [
 router.get('/threads', requireAuth, listThreads);
 router.post('/threads', requireAuth, validate(threadCreateRules), createThread);
 router.get('/threads/:threadId', requireAuth, validate(param('threadId').isMongoId()), getThread);
+router.patch('/threads/:threadId', requireAuth, validate(
+  param('threadId').isMongoId(),
+  body('title').isString().withMessage('must be text').bail().trim()
+    .isLength({ min: 1, max: 80 }).withMessage('must be 1–80 characters'),
+), renameThread);
+router.delete('/threads', requireAuth, deleteAllThreads);
+router.delete('/threads/:threadId', requireAuth, validate(param('threadId').isMongoId()), deleteThread);
 router.post('/threads/:threadId/messages', requireAuth, validate(
   param('threadId').isMongoId(),
   ...threadMessageRules,

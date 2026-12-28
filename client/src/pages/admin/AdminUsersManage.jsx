@@ -3,10 +3,11 @@ import { useSearchParams } from 'react-router-dom';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable,
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
-  ErrorState,
+  ErrorState, Pager,
 } from '../../components/admin/AcademicUI';
 import { CopyButton } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
+import { usePagedList } from '../../hooks/useCrudList';
 import { adminTitle, isSuperAdmin } from '../../lib/permissions';
 import * as api from '../../lib/academicStore';
 
@@ -129,20 +130,13 @@ export function AdminUsersManagePage() {
   const [saving, setSaving] = useState(false);
   const [creds, setCreds] = useState(null);
   const [plan, setPlan] = useState({ key: '', courses: [], credits: 0, loading: false });
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError('');
-    api.listUsers({ search, role: roleFilter, status: statusFilter, subAdminOffice: officeFilter })
-      .then((d) => setItems(d.items || []))
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [search, roleFilter, statusFilter, officeFilter]);
+  const fetchPage = useCallback(
+    (p) => api.listUsers({ search, role: roleFilter, status: statusFilter, subAdminOffice: officeFilter, ...p }),
+    [search, roleFilter, statusFilter, officeFilter],
+  );
+  const { items, loading, error, load, pager } = usePagedList(fetchPage);
 
-  useEffect(() => { load(); }, [load]);
   useEffect(() => {
     Promise.all([api.fetchPermissionCatalog(), api.fetchLookups()])
       .then(([c, l]) => { setCatalog({ ...EMPTY_CATALOG, ...c }); setLookups(l); })
@@ -405,6 +399,7 @@ export function AdminUsersManagePage() {
           },
         ]}
       />
+      <Pager {...pager} />
 
       {creds && <CredentialsModal creds={creds} onClose={() => setCreds(null)} />}
 

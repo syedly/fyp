@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { BookOpen, Combine, UserRound, Video, Clock3 } from 'lucide-react';
+import { BookOpen, Combine, UserRound, Video, Clock3, CalendarClock, DoorOpen } from 'lucide-react';
 import StudentDashLayout from '../components/StudentDashLayout';
 import { useAuth } from '../context/AuthContext';
-import { studentDashboard } from '../lib/dashboardStore';
+import { studentDashboard, DAYS } from '../lib/dashboardStore';
+import { courseLook, usePreferences } from '../lib/preferencesStore';
 
 /**
  * My Courses: every course of the student's section this session (enrolled automatically from the curriculum).
@@ -12,6 +13,7 @@ import { studentDashboard } from '../lib/dashboardStore';
 export default function StudentCoursesPage() {
   const { user } = useAuth();
   const { hash } = useLocation();
+  const { preferences } = usePreferences();
   const [dash, setDash] = useState(null);
   const [error, setError] = useState('');
 
@@ -56,23 +58,30 @@ export default function StudentCoursesPage() {
             </div>
           ) : (
             <div className="stu-courses-grid">
-              {courses.map((c) => (
+              {courses.map((c) => ({ ...c, look: courseLook(preferences, c.offeringId, c.title) })).map((c) => (
                 <article
                   key={c.offeringId || c.courseId}
                   id={`course-${c.offeringId || c.courseId}`}
-                  className={`tdash-card stu-course ${hash === `#${c.offeringId}` ? 'is-target' : ''}`}
+                  className={`tdash-card stu-course ${c.look.color ? `pc-${c.look.color}` : ''} ${hash === `#${c.offeringId}` ? 'is-target' : ''}`}
                 >
                   <div className="stu-course-top">
                     {c.code && <span className="stu-course-code">{c.code}</span>}
-                    {c.creditHours != null && <span className="tdash-muted text-xs font-bold">{c.creditHours} credit hours</span>}
+                    {c.creditHours != null && <span className="tdash-muted text-xs font-bold">{c.creditHours} credit hour{c.creditHours === 1 ? '' : 's'}</span>}
                   </div>
                   <h2 className="stu-course-title">
-                    <Link to={c.offeringId ? `/student/courses/${c.offeringId}` : `/courses/${c.courseId}`} className="stu-course-link">{c.title}</Link>
+                    <Link to={c.offeringId ? `/student/courses/${c.offeringId}` : `/courses/${c.courseId}`} className="stu-course-link">{c.look.name}</Link>
                   </h2>
+                  {c.look.renamed && <p className="tdash-muted text-xs">{c.title}</p>}
                   {c.combined && <span className="mrg-badge" title={`Taught together with ${c.combined.label}`}><Combine className="w-3 h-3" aria-hidden="true" /> Combined · {c.combined.label}</span>}
                   <p className="tdash-muted text-sm flex items-center gap-1">
                     <UserRound className="w-3.5 h-3.5" aria-hidden="true" /> {c.teacher ? c.teacher.name : 'Teacher not assigned yet'}
                   </p>
+                  {c.offeringId && (c.slot ? (
+                    <p className="stu-course-when">
+                      <span><CalendarClock className="w-3.5 h-3.5" aria-hidden="true" /> {DAYS[c.slot.day]} · {c.slot.time}</span>
+                      {c.slot.room && <span className="sdash-room"><DoorOpen className="w-3.5 h-3.5" aria-hidden="true" /> Room {c.slot.room}</span>}
+                    </p>
+                  ) : <p className="tdash-muted text-xs">Class time and room not published yet</p>)}
                   {c.scheduleNote && <p className="tdash-muted text-xs">{c.scheduleNote}</p>}
                   <div className="stu-course-actions">
                     <Link to={c.offeringId ? `/student/courses/${c.offeringId}` : `/courses/${c.courseId}`} className="tdash-btn-primary">Open course</Link>

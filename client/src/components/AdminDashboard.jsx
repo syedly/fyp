@@ -115,7 +115,7 @@ export default function AdminDashboard() {
               <Plus className="w-4 h-4" /> Add Student
             </Link>
           )}
-          {show('/admin/courses') && (
+          {show('/admin/courses') && can('admin.courses.create') && (
             <Link to="/admin/courses" className="tdash-btn-ghost">
               <Plus className="w-4 h-4" /> New Course
             </Link>

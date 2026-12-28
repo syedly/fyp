@@ -1,6 +1,6 @@
 """Workspace items a user pinned to a chat message with "@", given to the model as grounded context.
 
-Each item is read from the EduPulse API with the user's own token, so only items the user may open
+Each item is read from the Feham API with the user's own token, so only items the user may open
 (their own, or shared with them) can be pinned. Uploaded PDF, DOCX, and PPTX files are read from where they are stored (this app's
 server or Cloudinary) for their text; images and diagrams are described by their caption and URL.
 """

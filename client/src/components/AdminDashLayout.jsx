@@ -26,6 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
 import { fetchAdminExtras } from '../lib/adminStore';
 import BrandMark from './BrandMark';
+import AdminQuickSearch from './admin/AdminQuickSearch';
 import NotificationBell from './comm/NotificationBell';
 import { MiniCalendar } from './TeacherDashLayout';
 import { useEmbedded } from './admin/embed';
@@ -134,7 +135,6 @@ function FullAdminDashLayout({
   const menuSearchRef = useRef(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(readSidebarCollapsed);
-  const [query, setQuery] = useState('');
   const [liveSchedule, setLiveSchedule] = useState([]);
   const [liveReminders, setLiveReminders] = useState([]);
   const [liveMarkedDays, setLiveMarkedDays] = useState([]);
@@ -162,7 +162,6 @@ function FullAdminDashLayout({
         setLiveSchedule([]);
         setLiveReminders([]);
         setLiveMarkedDays([]);
-        setPendingLeaves(0);
       });
     return () => { cancelled = true; };
   }, [rightPanel, pathname]);
@@ -344,17 +343,7 @@ function FullAdminDashLayout({
             <Menu className="w-5 h-5" />
           </button>
 
-          <form className="tdash-search" role="search" onSubmit={(e) => e.preventDefault()}>
-            <Search className="w-4 h-4" aria-hidden="true" />
-            <label className="sr-only" htmlFor="adash-search">Search</label>
-            <input
-              id="adash-search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search students, faculty, courses…"
-            />
-            <kbd className="tdash-kbd" aria-hidden="true">⌘K</kbd>
-          </form>
+          <AdminQuickSearch />
 
           <div className="tdash-top-actions">
             <NotificationBell />

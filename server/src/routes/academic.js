@@ -2,7 +2,7 @@ const express = require('express');
 const requireAuth = require('../middleware/auth');
 const requireRole = require('../middleware/rbac');
 const { requirePermission, requireActiveAdmin } = require('../middleware/requirePermission');
-const { validate, body, query, idParam, oneOf } = require('../middleware/validate');
+const { validate, body, query, idParam, oneOf, intIn } = require('../middleware/validate');
 const { plainQuery, str, id, ids, strs, num, date, bool, status } = require('../middleware/fieldRules');
 const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
 const ac = require('../controllers/academicController');
@@ -161,6 +161,12 @@ router.get('/sections', requirePermission('admin.sections.view'), ac.listSection
 router.post('/sections', requirePermission('admin.sections.create'), validate(...sectionRules), ac.createSection);
 router.patch('/sections/:id', requirePermission('admin.sections.edit'), withId(...sectionRules), ac.updateSection);
 router.delete('/sections/:id', requirePermission('admin.sections.delete'), withId(), ac.deleteSection);
+// One section per program semester by default; the office divides a section in two, or joins two back into one.
+router.get('/sections/:id/split', requirePermission('admin.sections.view'), withId(oneOf('order', ['roll', 'name'], { optional: true, location: query })), ac.sectionSplitPreview);
+router.post('/sections/:id/split', requirePermission('admin.sections.create'), requirePermission('admin.sections.edit'),
+  withId(intIn('moveCount', 1, 1000, { optional: true }), oneOf('order', ['roll', 'name'], { optional: true }), bool('keepTeachers'), str('keepName', 60), str('newName', 60)), ac.splitSection);
+router.post('/sections/:id/join', requirePermission('admin.sections.edit'), requirePermission('admin.sections.delete'),
+  withId(body('intoSectionId').isMongoId().withMessage('must be a valid id'), str('name', 60)), ac.joinSection);
 
 /* Offerings */
 router.get('/offerings', requirePermission('admin.offerings.view', 'dept.offerings.view'), ac.listOfferings);

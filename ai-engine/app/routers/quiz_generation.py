@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, UploadFile, File, Form
 from pydantic import BaseModel, Field
 
-from ..core.auth import verify_token
+from ..core.auth import require_ai
 from ..core.errors import AIError
 from ..core.provider_credentials import AIProviderCredentials, get_ai_credentials
 from ..services.pdf_parser import extract_text_from_pdf
@@ -46,7 +46,7 @@ async def generate_from_pdf(
     pdfFile: UploadFile = File(...),
     difficulty: Difficulty = Form("medium"),
     num_questions: int = Form(10, ge=1, le=20),
-    user=Depends(verify_token),
+    user=Depends(require_ai("quiz", "practice")),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     file_bytes = await pdfFile.read()
@@ -57,7 +57,7 @@ async def generate_from_pdf(
 @router.post("/url", response_model=GeneratedQuiz)
 async def generate_from_url(
     body: URLRequest,
-    user=Depends(verify_token),
+    user=Depends(require_ai("quiz", "practice")),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     text = _require_text(await asyncio.to_thread(extract_text_from_url, body.url), "web page")
@@ -67,7 +67,7 @@ async def generate_from_url(
 @router.post("/youtube", response_model=GeneratedQuiz)
 async def generate_from_youtube(
     body: YouTubeRequest,
-    user=Depends(verify_token),
+    user=Depends(require_ai("quiz", "practice")),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     text = _require_text(await asyncio.to_thread(extract_text_from_youtube, body.youtube_url), "video transcript")
@@ -77,7 +77,7 @@ async def generate_from_youtube(
 @router.post("/prompt", response_model=GeneratedQuiz)
 async def generate_from_prompt(
     body: PromptRequest,
-    user=Depends(verify_token),
+    user=Depends(require_ai("quiz", "practice")),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     return await generate_quiz(body.prompt.strip(), body.difficulty, body.num_questions, credentials, is_topic=True)

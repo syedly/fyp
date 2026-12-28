@@ -149,7 +149,7 @@ export default function Integrations() {
         <div className="mb-6">
           <p className="text-sm font-semibold uppercase tracking-wide text-blue-700">Personal connections</p>
           <h1 className="text-3xl font-bold text-gray-900 mt-1">Connected apps</h1>
-          <p className="text-gray-600 mt-2">Connect your own accounts so the EduPulse assistant can look up information when you ask.</p>
+          <p className="text-gray-600 mt-2">Connect your own accounts so the Feham assistant can look up information when you ask.</p>
         </div>
 
         <ErrorState message={error} />
@@ -215,7 +215,7 @@ export default function Integrations() {
             <div>
               <h2 className="text-lg font-semibold text-gray-900">Private PDF knowledge base</h2>
               <p className="mt-1 text-sm text-gray-600">
-                Add PDFs for future chats. EduPulse stores account-scoped text passages and retrieves relevant passages for your account only.
+                Add PDFs for future chats. Feham stores account-scoped text passages and retrieves relevant passages for your account only.
               </p>
             </div>
           </div>

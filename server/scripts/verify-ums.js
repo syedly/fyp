@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Feham end-to-end API verification (`npm run verify` in server/): terms, roll numbers, exam schedules, improvements.
- * (The older, wider suite is scripts/verify-legacy.js — it still checks modules that were removed and is retired.)
+ * (The wider suite is scripts/verify-legacy.js: `npm run verify:legacy`, about 8 minutes.)
  *
  * - Uses a SEPARATE database on the same cluster ("feham_verify", or VERIFY_DB_NAME), derived from MONGODB_URI.
  *   It refuses to run against the main database or when NODE_ENV=production.
@@ -12,7 +12,6 @@
  * Never prints .env values.
  */
 const path = require('path');
-const fs = require('fs');
 const { spawn } = require('child_process');
 
 const SERVER_DIR = path.join(__dirname, '..');
@@ -32,8 +31,6 @@ const CourseResult = require('../src/models/CourseResult');
 const VERIFY_DB = process.env.VERIFY_DB_NAME || 'feham_verify';
 const PORT = process.env.VERIFY_PORT || '5055';
 const API = `http://localhost:${PORT}/api`;
-const AI_URL = process.env.AI_ENGINE_URL || 'http://localhost:8000';
-const SAMPLE_FILE = 'cs-illustrated-sample.pdf';
 const PASSWORD = 'Password123';
 
 // ---------------------------------------------------------------------------- helpers
@@ -74,7 +71,6 @@ async function call(method, p, token, body, { raw = false, headers = {}, timeout
   const data = raw ? Buffer.from(await res.arrayBuffer()) : await res.json().catch(() => ({}));
   return { status: res.status, data, headers: res.headers };
 }
-const short = (v) => JSON.stringify(v).slice(0, 120);
 const refreshCookie = (res) => (res.headers.getSetCookie?.() || []).find((c) => c.startsWith('refreshToken='))?.split(';')[0];
 
 function startServer(uri) {
@@ -406,6 +402,7 @@ async function runChecks() {
     const repaired = await require('../src/services/teacherAcademics').reconcileAssignments();
     const back = await mongoose.connection.db.collection('courseofferings').findOne({ _id: off._id });
     const healed = repaired >= 1 && String(back.teacherId) === String(tId) && back.status === 'Active';
+    ctx.asg = { teacherId: tId, teacher: tl.data.accessToken, studentId: String(fresh.data.user._id), student: stuLogin.data.accessToken, offeringId: String(off._id), courseId: String(back.lmsCourseId || ''), semesterId: String(sem._id), roll: stuDoc.rollNumber };
     return pass(healed && a.status === 201 && String(off?.teacherId) === String(tId) && off?.status === 'Active' && row?.teacher?.name === mk.data.user?.name
       && prof?.courses?.some((c) => c.code === cat.code) && mine,
     `assign ${a.status}${a.data.error ? ' ' + a.data.error : ''}, offering teacher ${off?.teacherId ? 'set' : 'EMPTY'} status ${off?.status}, student sees teacher ${row?.teacher?.name || 'NO'}, admin profile courses ${prof?.courses?.length ?? 'none'}, teacher dashboard ${mine}, repair ${healed}`);
@@ -420,6 +417,40 @@ async function runChecks() {
     const r = await call('POST', '/ai/chat', lg.data.accessToken, { message: 'Reply with only the word: pong', contextView: { type: 'page', id: 'dashboard' }, history: [] }, { raw: true, timeoutMs: 120000 });
     const text = r.data.toString('utf8');
     return pass(r.status === 200 && /pong/i.test(text), `status ${r.status}, ${/pong/i.test(text) ? 'answer received' : text.slice(0, 200).replace(/\s+/g, ' ')}`);
+  });
+
+  await check('ai quiz: a student gets a practice quiz from a topic, from the quiz page and from the chat skill; wrong input 400', async () => {
+    const up = await fetch('http://localhost:8000/health', { signal: AbortSignal.timeout(4000) }).then((r) => r.ok).catch(() => false);
+    if (!up) return skip('the AI engine is not running on port 8000');
+    const st = await mkStudent('Quizzy', { programId: ctx.cs, admissionSessionId: ctx.f27._id });
+    const token = (await call('POST', '/auth/login', null, { email: st.data.user?.email, password: PASSWORD })).data.accessToken;
+    const [page, chat, bad] = await Promise.all([
+      call('POST', '/quizzes/generate', token, { sourceType: 'prompt', prompt: 'binary numbers', numQuestions: 2 }, { timeoutMs: 120000 }),
+      call('POST', '/quizzes/assistant', token, { topic: 'photosynthesis', numQuestions: 2 }, { timeoutMs: 120000 }),
+      call('POST', '/quizzes/assistant', token, { numQuestions: 2 }),
+    ]);
+    if ([page, chat].some((r) => r.status === 503 && r.data.code === 'AI_BUSY')) return skip('the AI provider is busy or its quota is used up');
+    return pass([page, chat].every((r) => r.status === 201 && r.data.quiz?.questions?.length === 2 && r.data.quiz.mode === 'peer-to-peer') && bad.status === 400,
+      `page ${page.status} ${page.data.code || ''}, chat ${chat.status} ${chat.data.code || ''}, no topic ${bad.status}`);
+  });
+
+  // ----- long admin lists, one page at a time
+  await check('lists by page: users, offerings and allocations give the same rows page by page; the offering filters work on the server', async () => {
+    const rows = await Promise.all(['users', 'offerings', 'allocations'].map(async (name) => {
+      const all = (await su('GET', `/${name}`)).data.items;
+      const first = (await su('GET', `/${name}?page=1&limit=5`)).data;
+      const last = (await su('GET', `/${name}?page=${first.pages}&limit=5`)).data;
+      const ids = all.map((x) => String(x._id));
+      return { name, n: ids.length, ok: ids.length > 0 && first.total === ids.length && first.items.map((x) => String(x._id)).join() === ids.slice(0, 5).join()
+        && last.items.map((x) => String(x._id)).join() === ids.slice((first.pages - 1) * 5).join() };
+    }));
+    const all = (await su('GET', '/offerings')).data.items;
+    const one = all.find((o) => o.programId && o.sectionId?.semesterNumber);
+    const q = `departmentId=${one.programId.departmentId}&semesterNumber=${one.sectionId.semesterNumber}&status=open&search=${encodeURIComponent(one.catalogCourseId.code)}`;
+    const found = (await su('GET', `/offerings?page=1&${q}`)).data;
+    const want = all.filter((o) => String(o.programId?.departmentId) === String(one.programId.departmentId) && (o.sectionIds?.[0] || o.sectionId)?.semesterNumber === one.sectionId.semesterNumber
+      && !['Cancelled', 'Archived'].includes(o.status) && [o.offeringId, o.catalogCourseId?.code, o.catalogCourseId?.title, o.teacherId?.name].some((x) => String(x || '').toLowerCase().includes(one.catalogCourseId.code.toLowerCase())));
+    return pass(rows.every((r) => r.ok) && found.total === want.length && want.length > 0, `${rows.map((r) => `${r.name} ${r.n} ${r.ok ? 'same' : 'DIFFERENT'}`).join(', ')}; filter ${found.total}/${want.length}`);
   });
 
   // ----- admin hub summary cards
@@ -470,7 +501,625 @@ async function runChecks() {
       `extras ${extras.status}, teacher /ai/me ${tMe.status} ${JSON.stringify(tMe.data.features)}, student ${sMe.status}, drafts ${drafts.status}`);
   });
 
+  // ----- early warning (at-risk students)
+  await check('early warning: 1 absence and 2 missed assignments make a student "High" with the reasons and classes-to-recover; teacher, admin and the student see it, nobody else; a warning is sent once a day', async () => {
+    const A = ctx.asg;
+    if (!A?.courseId) return pass(false, 'the assignment check did not leave a teacher, student and LMS course');
+    const db = mongoose.connection.db;
+    const past = new Date(Date.now() - 3 * DAY);
+    await db.collection('assignments').insertMany([1, 2].map((i) => ({ courseId: oid(A.courseId), title: `Verify overdue ${i}`, description: '', dueAt: past, totalMarks: 10, allowLate: false, createdBy: oid(A.teacherId), targetOfferingIds: [], createdAt: past, updatedAt: past })));
+    await db.collection('classattendances').insertOne({ offeringId: oid(A.offeringId), semesterId: oid(A.semesterId), date: new Date(`${ymd(past)}T00:00:00Z`), status: 'Submitted', records: [{ studentId: oid(A.studentId), status: 'Absent', source: 'teacher', markedAt: past }], takenBy: oid(A.teacherId), submittedAt: past, overrides: [] });
+    const me = await call('GET', '/watch/me', A.student);
+    const course = (me.data.courses || []).find((c) => String(c.offering._id) === A.offeringId);
+    const tw = await call('GET', '/watch/teacher', A.teacher);
+    const trow = (tw.data.students || []).find((r) => String(r.student._id) === A.studentId);
+    const adm = await call('GET', `/watch/admin?q=${encodeURIComponent(A.roll)}`, ctx.super);
+    const arow = (adm.data.students || []).find((r) => String(r.student._id) === A.studentId);
+    const other = await call('GET', '/watch/me', ctx.stu);
+    const otherSees = (other.data.courses || []).some((c) => String(c.offering._id) === A.offeringId);
+    const w1 = await call('POST', '/watch/warnings', A.teacher, { offeringId: A.offeringId, studentIds: [A.studentId] });
+    const w2 = await call('POST', '/watch/warnings', A.teacher, { offeringId: A.offeringId, studentIds: [A.studentId] });
+    const notes = await db.collection('notifications').countDocuments({ userId: oid(A.studentId), type: 'academic-warning' });
+    const [outsider, stuAsTeacher, stuAsAdmin, badLevel, badBody] = await Promise.all([
+      call('POST', '/watch/warnings', ctx.teacher, { offeringId: A.offeringId, studentIds: [A.studentId] }),
+      call('GET', '/watch/teacher', A.student),
+      call('GET', '/watch/admin', A.student),
+      call('GET', '/watch/teacher?level=Bad', A.teacher),
+      call('POST', '/watch/warnings', A.teacher, { offeringId: A.offeringId, studentIds: { $ne: null } }),
+    ]);
+    const reasons = (course?.reasons || []).map((r) => r.text).join(' | ');
+    return pass(me.status === 200 && course?.level === 'High' && course.attendance.percent === 0 && course.attendance.recoverIn === 3 && course.coursework.missed === 2
+      && /Attendance 0%/.test(reasons) && /Missed 2 of 2/.test(reasons) && me.data.level === 'High'
+      && trow?.level === 'High' && arow?.level === 'High' && !otherSees
+      && w1.status === 200 && w1.data.sent === 1 && w2.data.sent === 0 && w2.data.alreadyWarnedToday === 1 && notes === 1
+      && outsider.status === 403 && stuAsTeacher.status === 403 && stuAsAdmin.status === 403 && badLevel.status === 400 && badBody.status === 400,
+    `student ${me.status} ${course?.level} att ${course?.attendance?.percent}% recover ${course?.attendance?.recoverIn} missed ${course?.coursework?.missed} [${reasons}]; teacher ${trow?.level}; admin ${adm.status} ${arow?.level}; other student sees ${otherSees}; warn ${w1.data.sent}/${w2.data.sent}+${w2.data.alreadyWarnedToday} notes ${notes}; refused ${[outsider, stuAsTeacher, stuAsAdmin, badLevel, badBody].map((r) => r.status).join(' ')}`);
+  });
+
+  // ----- fixes of the 2026-12-28 website test
+  await check('teacher roster: real roll number, term, and the same attendance and risk level as the at-risk list; another teacher is refused', async () => {
+    const A = ctx.asg;
+    const [r, w, other] = await Promise.all([call('GET', `/courses/${A.courseId}/roster`, A.teacher), call('GET', '/watch/teacher', A.teacher), call('GET', `/courses/${A.courseId}/roster`, ctx.teacher)]);
+    const row = (r.data.students || []).find((s) => String(s._id) === A.studentId);
+    const risk = (w.data.students || []).find((x) => String(x.student._id) === A.studentId);
+    return pass(r.status === 200 && row?.rollNumber === A.roll && row.risk?.level === 'High' && row.risk.level === risk?.level
+      && row.attendancePercent === risk.attendance.percent && row.courseAverage === risk.average && r.data.terms?.length === 1 && r.data.totalSessions >= 1 && other.status === 403,
+    `${row?.rollNumber}, ${row?.attendancePercent}% / ${risk?.attendance?.percent}%, ${row?.risk?.level} / ${risk?.level}, term ${r.data.terms}, sessions ${r.data.totalSessions}, other teacher ${other.status}`);
+  });
+  await check('logout: the access token stops working at once; other sessions keep working; a replaced session gets a clear reason', async () => {
+    const { email } = await User.findById(ctx.asg.studentId).select('email').lean();
+    const login = () => call('POST', '/auth/login', null, { email, password: PASSWORD });
+    const cookie = (r) => ({ headers: { Cookie: refreshCookie(r) } });
+    const first = await login();
+    if (first.status !== 200) return pass(false, `login ${first.status} ${first.data.error}`);
+    const second = await login();
+    const replaced = await call('POST', '/auth/refresh', null, undefined, cookie(first));
+    const renewed = await call('POST', '/auth/refresh', null, undefined, cookie(second));
+    const before = await call('GET', '/auth/me', renewed.data.accessToken);
+    const out = await call('POST', '/auth/logout', renewed.data.accessToken);
+    const [renewedAfter, secondAfter, firstAfter, cookieAfter] = await Promise.all([
+      call('GET', '/auth/me', renewed.data.accessToken), call('GET', '/auth/me', second.data.accessToken), // the same session, both of its tokens
+      call('GET', '/auth/me', first.data.accessToken), call('POST', '/auth/refresh', null, undefined, cookie(renewed)),
+    ]);
+    const again = await login();
+    const me = await call('GET', '/auth/me', again.data.accessToken);
+    return pass(replaced.status === 401 && replaced.data.code === 'SESSION_REPLACED' && /another device/.test(replaced.data.error)
+      && renewed.status === 200 && before.status === 200 && out.status === 200
+      && renewedAfter.status === 401 && renewedAfter.data.code === 'SESSION_ENDED' && secondAfter.status === 401 && firstAfter.status === 200
+      && cookieAfter.status === 401 && cookieAfter.data.code === 'SESSION_ENDED' && me.status === 200 && !JSON.stringify(me.data).includes('endedSessions'),
+    `replaced ${replaced.data.code}; me ${before.status} → logout ${out.status} → ${renewedAfter.status}/${secondAfter.status}, other session ${firstAfter.status}, cookie ${cookieAfter.data.code}; new login ${me.status}`);
+  });
+  await check('messages: no open check-in is a normal answer; wrong ids and logins are explained in plain words', async () => {
+    const A = ctx.asg;
+    const [open, id, mail, long, body] = await Promise.all([
+      call('GET', `/courses/${A.courseId}/attendance/active`, A.student),
+      call('GET', '/courses/not-an-id', A.student),
+      call('POST', '/auth/login', null, { email: 'not an email@', password: 'x' }),
+      call('POST', '/auth/login', null, { email: `${'a'.repeat(290)}@feham.edu`, password: 'x' }),
+      call('POST', '/watch/warnings', A.teacher, { offeringId: 'nope', studentIds: [A.studentId] }),
+    ]);
+    const all = [id, mail, long, body];
+    return pass(open.status === 200 && open.data.session === null && all.every((r) => r.status === 400 && r.data.code === 'VALIDATION_ERROR' && r.data.details?.[0]?.field && !/valid id|^\w+: /.test(r.data.error))
+      && /could not be found/.test(id.data.error) && /^Email must be/.test(mail.data.error) && /^Email is too/.test(long.data.error) && /^Offering is not a valid choice/.test(body.data.error),
+    `check-in ${open.status} ${JSON.stringify(open.data)}; ${all.map((r) => r.data.error).join(' | ')}`);
+  });
+
+  // ----- course feedback
+  await check('course feedback: a student rates their own course once; results stay hidden below the minimum, then show averages and comments without student ids; closing stops new answers; only the right roles get in', async () => {
+    const A = ctx.asg;
+    if (!A?.offeringId) return pass(false, 'the assignment check did not leave a teacher, student and offering');
+    const db = mongoose.connection.db;
+    const setMin = await call('PATCH', '/feedback/settings', ctx.super, { minResponses: 2, open: true });
+    const tSet = await call('PATCH', '/feedback/settings', A.teacher, { open: false });
+    const stuDoc = await User.findById(A.studentId).lean();
+    const second = await mkStudent('Feedback', { programId: stuDoc.programId, admissionSessionId: stuDoc.admissionSessionId });
+    const secondDoc = await User.findById(second.data.user?._id).lean();
+    await require('../src/services/autoEnroll').syncStudent(secondDoc._id, null);
+    const enrolledB = await db.collection('courseenrollments').countDocuments({ offeringId: oid(A.offeringId), studentId: secondDoc._id, status: 'Enrolled' });
+    const B = (await call('POST', '/auth/login', null, { email: second.data.user?.email, password: PASSWORD })).data.accessToken;
+    const ratings = (v) => ({ content: v, teaching: v, engagement: v, assessment: v, overall: v });
+    const mine = await call('GET', '/feedback/me', A.student);
+    const listed = (mine.data.courses || []).find((c) => String(c.offering._id) === A.offeringId);
+    const s1 = await call('POST', '/feedback', A.student, { offeringId: A.offeringId, ratings: ratings(5), comment: 'Clear lectures' });
+    const dup = await call('POST', '/feedback', A.student, { offeringId: A.offeringId, ratings: ratings(4) });
+    const t1 = await call('GET', '/feedback/teacher', A.teacher);
+    const o1 = (t1.data.offerings || []).find((o) => String(o.offering._id) === A.offeringId);
+    const s2 = await call('POST', '/feedback', B, { offeringId: A.offeringId, ratings: ratings(3), comment: 'More examples please' });
+    const outsider = await call('POST', '/feedback', ctx.stu, { offeringId: A.offeringId, ratings: ratings(1) });
+    const t2 = await call('GET', '/feedback/teacher', A.teacher);
+    const o2 = (t2.data.offerings || []).find((o) => String(o.offering._id) === A.offeringId);
+    const leaks = JSON.stringify(t2.data).includes(A.studentId) || JSON.stringify(t2.data).includes(String(secondDoc._id));
+    const teacherName = (await User.findById(A.teacherId).lean()).name;
+    const adm = await call('GET', `/feedback/admin?q=${encodeURIComponent(teacherName)}`, ctx.super);
+    const arow = (adm.data.teachers || []).find((x) => String(x.teacher._id) === String(A.teacherId));
+    const close = await call('PATCH', '/feedback/settings', ctx.super, { open: false });
+    const third = await mkStudent('Late', { programId: stuDoc.programId, admissionSessionId: stuDoc.admissionSessionId });
+    await require('../src/services/autoEnroll').syncStudent(third.data.user?._id, null);
+    const C = (await call('POST', '/auth/login', null, { email: third.data.user?.email, password: PASSWORD })).data.accessToken;
+    const closed = await call('POST', '/feedback', C, { offeringId: A.offeringId, ratings: ratings(2) });
+    await call('PATCH', '/feedback/settings', ctx.super, { open: true, minResponses: 3 });
+    const [badRating, stuAdmin, stuTeacher, teacherSubmit] = await Promise.all([
+      call('POST', '/feedback', C, { offeringId: A.offeringId, ratings: { ...ratings(3), overall: 9 } }),
+      call('GET', '/feedback/admin', A.student), call('GET', '/feedback/teacher', A.student), call('POST', '/feedback', A.teacher, { offeringId: A.offeringId, ratings: ratings(3) }),
+    ]);
+    return pass(setMin.status === 200 && tSet.status === 403 && enrolledB === 1 && listed && !listed.submitted
+      && s1.status === 201 && dup.status === 409 && o1?.count === 1 && o1?.locked === true && !o1?.averages
+      && s2.status === 201 && outsider.status === 404 && o2?.locked === false && o2?.averages?.content === 4 && o2?.score === 4 && o2?.comments?.length === 2 && !leaks
+      && arow?.responses === 2 && arow?.score === 4 && close.status === 200 && close.data.open === false && closed.status === 409
+      && badRating.status === 400 && stuAdmin.status === 403 && stuTeacher.status === 403 && teacherSubmit.status === 403,
+    `settings ${setMin.status}/teacher ${tSet.status}; B enrolled ${enrolledB}; listed ${!!listed}; submit ${s1.status} dup ${dup.status}; after 1: count ${o1?.count} locked ${o1?.locked}; second ${s2.status} outsider ${outsider.status}; after 2: locked ${o2?.locked} content ${o2?.averages?.content} score ${o2?.score} comments ${o2?.comments?.length} leaks ${leaks}; admin ${adm.status} responses ${arow?.responses} score ${arow?.score}; closed ${closed.status}; refused ${[badRating, stuAdmin, stuTeacher, teacherSubmit].map((r) => r.status).join(' ')}`);
+  });
+
+  // ----- GPA planner (what-if)
+  await check('gpa planner: a planned grade replaces a repeated course in the CGPA; semester GPA and target CGPA (reachable / not) are right; only the student\'s own courses and real grades are accepted', async () => {
+    const A = ctx.asg;
+    if (!A?.offeringId) return pass(false, 'the assignment check did not leave a student and offering');
+    const db = mongoose.connection.db;
+    const off = await db.collection('courseofferings').findOne({ _id: oid(A.offeringId) });
+    // The setup course was created without credit hours; give it 3 so the GPA has weight.
+    if (!(await db.collection('catalogcourses').findOne({ _id: off.catalogCourseId })).creditHours) await db.collection('catalogcourses').updateOne({ _id: off.catalogCourseId }, { $set: { creditHours: 3 } });
+    const cat = await db.collection('catalogcourses').findOne({ _id: off.catalogCourseId });
+    const ch = cat.creditHours || 0;
+    const pastSem = new mongoose.Types.ObjectId();
+    const base = { studentId: oid(A.studentId), semesterId: pastSem, publishedAt: new Date(), breakdown: [] };
+    await db.collection('courseresults').insertMany([
+      { ...base, offeringId: new mongoose.Types.ObjectId(), catalogCourseId: new mongoose.Types.ObjectId(), courseCode: `VPAST${tag}`, courseTitle: 'Verify Past', creditHours: 3, percentage: 62, grade: 'C', gradePoints: 2, passed: true },
+      { ...base, offeringId: new mongoose.Types.ObjectId(), catalogCourseId: cat._id, courseCode: cat.code, courseTitle: cat.title, creditHours: ch, percentage: 51, grade: 'D', gradePoints: 1, passed: true },
+    ]);
+    const r2 = (n) => Math.round(n * 100) / 100;
+    const plan = await call('GET', '/gpa/planner', A.student);
+    const row = (plan.data.courses || []).find((c) => String(c.offeringId) === A.offeringId);
+    const wA = await call('POST', '/gpa/what-if', A.student, { grades: [{ offeringId: A.offeringId, grade: 'A' }] });
+    const tHigh = await call('POST', '/gpa/what-if', A.student, { grades: [], targetCgpa: 4 });
+    const tOk = await call('POST', '/gpa/what-if', A.student, { grades: [], targetCgpa: 2 });
+    const [badGrade, notMine, teacher, badTarget] = await Promise.all([
+      call('POST', '/gpa/what-if', A.student, { grades: [{ offeringId: A.offeringId, grade: 'Z' }] }),
+      call('POST', '/gpa/what-if', ctx.stu, { grades: [{ offeringId: A.offeringId, grade: 'A' }] }),
+      call('GET', '/gpa/planner', A.teacher),
+      call('POST', '/gpa/what-if', A.student, { grades: [], targetCgpa: 7 }),
+    ]);
+    const expectNow = r2((2 * 3 + 1 * ch) / (3 + ch));
+    const expectA = r2((2 * 3 + 4 * ch) / (3 + ch));
+    return pass(ch > 0 && plan.status === 200 && plan.data.currentCgpa === expectNow && row?.previous?.grade === 'D'
+      && wA.status === 200 && wA.data.semesterGpa === 4 && wA.data.cgpa === expectA && wA.data.currentCgpa === expectNow
+      && tHigh.data.target?.reachable === false && tOk.data.target?.reachable === true && tOk.data.target?.neededGpa === 2 && tOk.data.target?.grade === 'C'
+      && badGrade.status === 400 && notMine.status === 404 && teacher.status === 403 && badTarget.status === 400,
+    `credits ${ch}; planner ${plan.status} cgpa ${plan.data.currentCgpa} (expect ${expectNow}) repeat ${row?.previous?.grade}; with A: gpa ${wA.data.semesterGpa} cgpa ${wA.data.cgpa} (expect ${expectA}); target 4 reachable ${tHigh.data.target?.reachable}; target 2 needs ${tOk.data.target?.neededGpa} ${tOk.data.target?.grade}; refused ${[badGrade, notMine, teacher, badTarget].map((r) => r.status).join(' ')}`);
+  });
+
+  // ----- admin AI: person lookup and complete records (the AI chat's retrieval step)
+  await check('admin ai: a request sentence or a misspelt name still finds the person; the AI tools are listed for admins only; any id or name finds the person; the full record and PDF come from the database; teachers and students are refused; every record view is logged', async () => {
+    const A = ctx.asg;
+    if (!A?.studentId) return pass(false, 'the assignment check did not leave a student');
+    const db = mongoose.connection.db;
+    const [stu, tch] = await Promise.all([
+      db.collection('users').findOne({ _id: oid(A.studentId) }),
+      db.collection('users').findOne({ _id: oid(A.teacherId) }),
+    ]);
+    const off = await db.collection('courseofferings').findOne({ _id: oid(A.offeringId) });
+    const cat = await db.collection('catalogcourses').findOne({ _id: off.catalogCourseId });
+    const [skSuper, skTeacher] = await Promise.all([call('GET', '/skills/active', ctx.super), call('GET', '/skills/active', A.teacher)]);
+    const adminTools = ['admin_people_records', 'admin_teacher_allocation', 'admin_calendar_events'];
+    const byRoll = await call('GET', `/admin-ai/people?q=${encodeURIComponent(A.roll)}`, ctx.super);
+    const byCompact = await call('GET', `/admin-ai/people?q=${encodeURIComponent(A.roll.replace(/-/g, '').toLowerCase())}`, ctx.super);
+    const lastWord = stu.name.split(' ').pop();
+    const byName = await call('GET', `/admin-ai/people?q=${encodeURIComponent(lastWord)}&role=Student`, ctx.super);
+    const tName = await call('GET', `/admin-ai/people?q=${encodeURIComponent(tch.name.split(' ')[0])}&role=Teacher`, ctx.super);
+    // A whole request sentence, and a misspelt name (close match), still find the student.
+    const nameWords = stu.name.split(' ').filter((w) => /^[a-z]{4,}$/i.test(w));
+    const bySentence = await call('GET', `/admin-ai/people?q=${encodeURIComponent(`show me the report of ${stu.name}`)}&role=Student`, ctx.super);
+    const misspelt = nameWords.map((w) => `${w.slice(0, 3)}zq${w.slice(3)}`).join(' ');
+    const byClose = await call('GET', `/admin-ai/people?q=${encodeURIComponent(misspelt)}&role=Student&limit=25`, ctx.super);
+    const closeHit = (byClose.data.items || []).find((i) => String(i._id) === String(A.studentId));
+    const rec = await call('GET', `/admin-ai/people/${A.studentId}`, ctx.super);
+    const recT = await call('GET', `/admin-ai/people/${A.teacherId}?view=sections`, ctx.super);
+    const pdf = await call('GET', `/admin-ai/people/${A.studentId}/pdf`, ctx.super, undefined, { raw: true });
+    const superId = (await db.collection('users').findOne({ role: 'Admin', adminType: 'SuperAdmin' }))._id;
+    const [asTeacher, asStudent, adminTarget, tooShort, badId] = await Promise.all([
+      call('GET', `/admin-ai/people?q=${encodeURIComponent(A.roll)}`, A.teacher),
+      call('GET', `/admin-ai/people/${A.studentId}`, A.student),
+      call('GET', `/admin-ai/people/${superId}`, ctx.super),
+      call('GET', '/admin-ai/people?q=a', ctx.super),
+      call('GET', '/admin-ai/people/nope', ctx.super),
+    ]);
+    const logged = await db.collection('auditlogs').countDocuments({ resource: 'person-record', resourceId: String(A.studentId) });
+    const r = rec.data.record || {};
+    const found = (res, id) => (res.data.items || []).some((i) => String(i._id) === String(id));
+    const subject = (r.performance?.subjects || []).find((x) => x.code === cat.code);
+    const tAssign = (recT.data.record?.teaching?.assignments || []).some((x) => x.code === cat.code);
+    return pass(
+      adminTools.every((x) => skSuper.data.enabledBuiltIns?.includes(x)) && !adminTools.some((x) => skTeacher.data.enabledBuiltIns?.includes(x))
+      && found(byRoll, A.studentId) && byRoll.data.items[0]?.rollNumber === A.roll && found(byCompact, A.studentId) && found(byName, A.studentId) && found(tName, A.teacherId)
+      && found(bySentence, A.studentId) && nameWords.length > 0 && closeHit?.match === 'close'
+      && rec.status === 200 && r.type === 'Student' && r.academic?.rollNumber === A.roll && !!subject && r.fees?.recorded === false && rec.data.reportPage === `/admin/people/report/${A.studentId}`
+      && recT.status === 200 && recT.data.record?.type === 'Teacher' && tAssign && Array.isArray(recT.data.sections) && recT.data.sections.length > 3
+      && pdf.status === 200 && /application\/pdf/.test(pdf.headers.get('content-type')) && pdf.data.slice(0, 4).toString() === '%PDF'
+      && asTeacher.status === 403 && asStudent.status === 403 && adminTarget.status === 404 && tooShort.status === 400 && badId.status === 400 && logged >= 2,
+      `tools super ${adminTools.filter((x) => skSuper.data.enabledBuiltIns?.includes(x)).length}/3 teacher ${adminTools.filter((x) => skTeacher.data.enabledBuiltIns?.includes(x)).length}; roll ${found(byRoll, A.studentId)} compact ${found(byCompact, A.studentId)} name ${found(byName, A.studentId)} teacher ${found(tName, A.teacherId)} sentence ${found(bySentence, A.studentId)} close "${misspelt}" ${closeHit?.match}; record ${rec.status} ${r.type} subject ${!!subject} fees ${r.fees?.recorded}; teacher record ${recT.status} assignment ${tAssign} sections ${recT.data.sections?.length}; pdf ${pdf.status} ${pdf.headers.get('content-type')}; refused ${[asTeacher, asStudent, adminTarget, tooShort, badId].map((x) => x.status).join(' ')}; logged ${logged}`,
+    );
+  });
+
+  // ----- speed caches never serve stale data
+  await check('speed caches: a repeated dashboard read is served from the cache; any write clears it; a deactivated account is refused at once', async () => {
+    const A = ctx.asg;
+    const d1 = await call('GET', '/dashboard/student', A.student);
+    const d2 = await call('GET', '/dashboard/student', A.student);
+    const otherUser = await call('GET', '/dashboard/teacher', A.teacher);
+    const thread = (await call('POST', '/ai/threads', A.student, { message: 'cache check' })).data.thread?._id;
+    const d3 = await call('GET', '/dashboard/student', A.student);
+    const off = await call('PATCH', `/academic/users/${A.studentId}/status`, ctx.super, { status: 'Inactive', reason: 'cache check' });
+    const refused = await call('GET', '/dashboard/student', A.student);
+    const on = await call('PATCH', `/academic/users/${A.studentId}/status`, ctx.super, { status: 'Active', reason: 'cache check' });
+    const back = await call('GET', '/dashboard/student', A.student);
+    if (thread) await call('DELETE', `/ai/threads/${thread}`, A.student);
+    const same = JSON.stringify(d1.data) === JSON.stringify(d2.data);
+    return pass(
+      d1.status === 200 && d1.headers.get('x-cache') === 'MISS' && d2.headers.get('x-cache') === 'HIT' && same
+      && otherUser.status === 200 && otherUser.headers.get('x-cache') === 'MISS'
+      && !!thread && d3.headers.get('x-cache') === 'MISS'
+      && off.status === 200 && refused.status === 401 && on.status === 200 && back.status === 200,
+      `first ${d1.status}/${d1.headers.get('x-cache')} again ${d2.headers.get('x-cache')} same ${same}; teacher ${otherUser.status}/${otherUser.headers.get('x-cache')}; after write ${d3.headers.get('x-cache')}; deactivate ${off.status} → ${refused.status}; reactivate ${on.status} → ${back.status}`,
+    );
+  });
+
+  // ----- AI chat history delete
+  await check('ai chat history: a user renames or deletes one of their own chats or all of them; another user cannot delete it; bad ids are 400', async () => {
+    const A = ctx.asg;
+    const make = async (token, message) => (await call('POST', '/ai/threads', token, { message })).data.thread?._id;
+    const [s1, s2, t1] = [await make(A.student, 'first chat'), await make(A.student, 'second chat'), await make(A.teacher, 'teacher chat')];
+    if (!s1 || !s2 || !t1) return pass(false, `threads not created: ${s1} ${s2} ${t1}`);
+    const renamed = await call('PATCH', `/ai/threads/${s2}`, A.student, { title: '  Exam   prep  notes ' });
+    const renameForeign = await call('PATCH', `/ai/threads/${s2}`, A.teacher, { title: 'hijack' });
+    const renameEmpty = await call('PATCH', `/ai/threads/${s2}`, A.student, { title: '   ' });
+    const renameLong = await call('PATCH', `/ai/threads/${s2}`, A.student, { title: 'x'.repeat(81) });
+    const s2Title = (await call('GET', `/ai/threads/${s2}`, A.student)).data.thread?.title;
+    const foreign = await call('DELETE', `/ai/threads/${s1}`, A.teacher);
+    const own = await call('DELETE', `/ai/threads/${s1}`, A.student);
+    const again = await call('DELETE', `/ai/threads/${s1}`, A.student);
+    const bad = await call('DELETE', '/ai/threads/nope', A.student);
+    const all = await call('DELETE', '/ai/threads', A.student);
+    const left = (await call('GET', '/ai/threads', A.student)).data.threads || [];
+    const teacherLeft = (await call('GET', '/ai/threads', A.teacher)).data.threads || [];
+    const teacherKept = teacherLeft.some((t) => String(t._id) === String(t1));
+    await call('DELETE', `/ai/threads/${t1}`, A.teacher);
+    return pass(
+      foreign.status === 404 && own.status === 200 && again.status === 404 && bad.status === 400 && all.status === 200 && all.data.deleted >= 1
+      && left.length === 0 && teacherKept
+      && renamed.status === 200 && s2Title === 'Exam prep notes' && renameForeign.status === 404 && renameEmpty.status === 400 && renameLong.status === 400,
+      `rename ${renamed.status} "${s2Title}" foreign ${renameForeign.status} empty ${renameEmpty.status} long ${renameLong.status}; foreign ${foreign.status} own ${own.status} again ${again.status} bad ${bad.status} all ${all.status}/${all.data.deleted} left ${left.length} teacher kept ${teacherKept}`,
+    );
+  });
+
+  // ----- admin AI: teacher allocation
+  await check('admin ai allocation: a course without a teacher shows up with ranked eligible teachers; assigning through the AI endpoint follows the normal rules; teachers and students are refused', async () => {
+    const A = ctx.asg;
+    if (!A?.offeringId) return pass(false, 'the assignment check did not leave an offering');
+    const db = mongoose.connection.db;
+    const off = await db.collection('courseofferings').findOne({ _id: oid(A.offeringId) });
+    const cat = await db.collection('catalogcourses').findOne({ _id: off.catalogCourseId });
+    const alloc = await db.collection('courseallocations').findOne({ offeringId: off._id, status: 'Active', instructorRole: { $ne: 'Assistant' } });
+    if (!alloc) return pass(false, 'no active allocation to free');
+    const freed = await call('DELETE', `/teacher-assignments/${alloc._id}`, ctx.super);
+    await db.collection('courseofferings').updateOne({ _id: off._id }, { $set: { teacherId: null } });
+    const gaps = await call('GET', `/admin-ai/allocation/gaps?q=${encodeURIComponent(cat.code)}`, ctx.super);
+    const item = (gaps.data.items || []).find((i) => String(i.offeringId) === A.offeringId);
+    const cand = item?.candidates?.find((c) => String(c.teacherId) === A.teacherId) || item?.candidates?.[0];
+    const [asTeacher, asStudent, badBody] = await Promise.all([
+      call('GET', '/admin-ai/allocation/gaps', A.teacher),
+      call('POST', '/admin-ai/allocation/assign', A.student, { offeringId: A.offeringId, teacherId: A.teacherId }),
+      call('POST', '/admin-ai/allocation/assign', ctx.super, { offeringId: { $ne: null }, teacherId: A.teacherId }),
+    ]);
+    const assigned = cand ? await call('POST', '/admin-ai/allocation/assign', ctx.super, { offeringId: A.offeringId, teacherId: String(cand.teacherId) }) : { status: 0, data: {} };
+    const again = cand ? await call('POST', '/admin-ai/allocation/assign', ctx.super, { offeringId: A.offeringId, teacherId: String(cand.teacherId) }) : { status: 0 };
+    const after = await call('GET', `/admin-ai/allocation/gaps?q=${encodeURIComponent(cat.code)}`, ctx.super);
+    const stillOpen = (after.data.items || []).some((i) => String(i.offeringId) === A.offeringId);
+    return pass(freed.status === 200 && gaps.status === 200 && gaps.data.canAssign === true && !!item && item.candidates.length > 0
+      && assigned.status === 201 && assigned.data.item?.course?.code === cat.code && again.status >= 400 && again.status < 500 && !stillOpen
+      && asTeacher.status === 403 && asStudent.status === 403 && badBody.status === 400,
+    `freed ${freed.status}; gap listed ${!!item} candidates ${item?.candidates?.length} (${cand?.name}); assign ${assigned.status} ${assigned.data.item?.course?.code || assigned.data.error || ''}; repeat ${again.status}; still open ${stillOpen}; refused ${asTeacher.status} ${asStudent.status} ${badBody.status}`);
+  });
+
+  // ----- program timetable sheet + auto-generate + merges
+  await check('timetable sheet: auto-generate merges one teacher\'s sections of a course, suggests a merge when teachers differ, places every class as a clash-free draft nobody sees; the admin moves one, accepts the suggestion and publishes; the sheet lists all 8 semesters; others are refused', async () => {
+    const A = ctx.asg;
+    if (!A?.semesterId) return pass(false, 'the assignment check did not leave a term');
+    const db = mongoose.connection.db;
+    const sem = await db.collection('semesters').findOne({ _id: oid(A.semesterId) });
+    const mkTeacher = async (last) => {
+      const r = await call('POST', '/admin/faculty', ctx.super, {
+        personal: { firstName: 'Sheet', lastName: `${last}${tag}` }, professional: { designation: 'Lecturer', empType: 'Permanent' },
+        facultyDepartmentAssignments: [{ facultyId: ctx.facId, departmentIds: [ctx.depId] }],
+      });
+      const id = r.data.faculty?.userId;
+      await User.updateOne({ _id: id }, { passwordHash: await bcrypt.hash(PASSWORD, 12), mustChangePassword: false });
+      const l = await call('POST', '/auth/login', null, { email: r.data.loginEmail, password: PASSWORD });
+      return { id: String(id), token: l.data.accessToken };
+    };
+    const t1 = await mkTeacher('One'); const t2 = await mkTeacher('Two');
+    // One after the other: the course endpoint numbers new courses in sequence.
+    const cx = await su('POST', '/courses', { code: `SHX${tag}`, title: 'Sheet Data Structures', facultyId: ctx.facId, departmentId: ctx.depId });
+    const cy = await su('POST', '/courses', { code: `SHY${tag}`, title: 'Sheet Operating Systems', facultyId: ctx.facId, departmentId: ctx.depId });
+    const X = cx.data.item?._id; const Y = cy.data.item?._id;
+    for (const programId of [ctx.cs, ctx.se]) for (const catalogCourseId of [X, Y]) await su('POST', '/curriculum', { programId, catalogCourseId, semesterNumber: 3 });
+    const secErr = [];
+    const mkSec = (name, programId) => su('POST', '/sections', { name, programId, sessionId: String(sem.sessionId), semesterId: A.semesterId, semesterNumber: 3, shift: 'Regular' })
+      .then((r) => { if (!r.data.item?._id) secErr.push(`${name} ${r.status} ${r.data.error || ''}`); return String(r.data.item?._id || ''); });
+    const s3a = await mkSec(`BSCS-3A${tag}`, ctx.cs); const s3b = await mkSec(`BSCS-3B${tag}`, ctx.cs); const se3 = await mkSec(`BSSE-3A${tag}`, ctx.se);
+    if (!X || !Y || secErr.length || !t1.id || !t2.id) return pass(false, `setup: courses ${cx.status}/${cy.status} ${cx.data.error || ''}; teachers ${!!t1.id}/${!!t2.id}; sections ${secErr.join('; ')}`);
+    const give = (sectionId, catalogCourseId, teacherId) => call('POST', '/teacher-assignments', ctx.super, { semesterId: A.semesterId, sectionId, catalogCourseId, teacherId });
+    const gave = [await give(s3a, X, t1.id), await give(s3b, X, t1.id), await give(se3, X, t2.id), await give(s3a, Y, t1.id), await give(se3, Y, t2.id)]; // Y in BSCS-3B: no teacher
+    for (const n of ['3S1', '3S2']) await call('POST', '/timetable/classrooms', ctx.super, { roomNumber: `${n}${tag}`, capacity: 50, floor: 3 });
+    const offOf = (sectionId, cat) => db.collection('courseofferings').findOne({ catalogCourseId: oid(cat), sectionId: oid(sectionId) });
+    const [xa, xb, , ya, yb, ys] = await Promise.all([offOf(s3a, X), offOf(s3b, X), null, offOf(s3a, Y), offOf(s3b, Y), offOf(se3, Y)]);
+
+    const gen = await call('POST', '/timetable/auto-generate', ctx.super, { semesterId: A.semesterId, programId: String(ctx.cs) });
+    const mergedX = (gen.data.merges?.merged || []).find((m) => m.course.code === `SHX${tag}`);
+    const sugY = (gen.data.merges?.suggestions || []).find((s) => s.course.code === `SHY${tag}`);
+    const noTeacher = (gen.data.skipped || []).some((s) => String(s.offeringId) === String(yb._id) && /teacher/i.test(s.reason));
+    const sheet = await call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.cs}`, ctx.super);
+    const s3 = (sheet.data.semesters || []).find((s) => s.number === 3);
+    const rowOf = (off) => (s3?.rows || []).find((r) => String(r.offeringId) === String(off._id));
+    const rxa = rowOf(xa); const rxb = rowOf(xb); const rya = rowOf(ya); const ryb = rowOf(yb);
+    const sharedSlot = rxa?.schedule && rxb?.schedule && String(rxa.schedule._id) === String(rxb.schedule._id) && rxa.merged?.code === mergedX?.code
+      && rxa.merged.partners.includes(`BSCS-3B${tag}`);
+    // No two classes of the term share a teacher, a section or a room at the same time.
+    const drafts = await db.collection('classschedules').find({ semesterId: oid(A.semesterId) }).toArray();
+    const offs = await db.collection('courseofferings').find({ _id: { $in: drafts.map((d) => d.offeringId) } }).toArray();
+    const mcs = await db.collection('mergedclasses').find({ status: 'Active' }).toArray();
+    const keysOf = (d) => {
+      const o = offs.find((x) => String(x._id) === String(d.offeringId));
+      const m = mcs.find((x) => String(x.hostOfferingId) === String(o._id));
+      return [`room:${d.roomId}`, ...[o.teacherId, ...(m?.teacherIds || [])].map((x) => `t:${x}`), ...[o.sectionId, ...(m?.sectionIds || [])].map((x) => `s:${x}`)];
+    };
+    let clashes = 0;
+    drafts.forEach((a, i) => drafts.slice(i + 1).forEach((b) => {
+      if (a.day === b.day && a.startMin < b.endMin && b.startMin < a.endMin && keysOf(a).some((k) => keysOf(b).includes(k))) clashes += 1;
+    }));
+    const hidden = await call('GET', '/timetable/my', t1.token);
+
+    // The admin moves Y (BSCS-3A) to another free slot, accepts the merge suggestion, then publishes.
+    const grid = await call('GET', `/timetable/grid?offeringId=${ya._id}`, ctx.super);
+    const free = (grid.data.days || []).flatMap((d) => d.slots.map((s) => ({ ...s, day: d.day }))).find((s) => s.available && !(s.day === rya?.schedule?.day && s.key === rya?.schedule?.slotKey));
+    const moved = free ? await call('PATCH', `/timetable/schedule/${rya.schedule._id}`, ctx.super, { day: free.day, slotKey: free.key, roomId: String(free.rooms[0]._id) }) : { status: 0, data: {} };
+    const wrongTeacher = await call('POST', '/timetable/merge-suggestion', ctx.super, { offeringIds: [String(ya._id), String(ys._id)], teacherId: A.teacherId });
+    const accepted = await call('POST', '/timetable/merge-suggestion', ctx.super, { offeringIds: [String(ya._id), String(ys._id)], teacherId: t1.id });
+    const ysAfter = await db.collection('courseofferings').findOne({ _id: ys._id });
+    const pub = await call('POST', '/timetable/publish', ctx.super, { semesterId: A.semesterId, programId: String(ctx.cs) });
+    const seen = await call('GET', '/timetable/my', t1.token);
+    const after = await call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.cs}`, ctx.super);
+    const ryaAfter = (after.data.semesters || []).find((s) => s.number === 3)?.rows.find((r) => String(r.offeringId) === String(ya._id));
+    const [asTeacher, genTeacher, badId, badBody] = await Promise.all([
+      call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.cs}`, t1.token),
+      call('POST', '/timetable/auto-generate', t1.token, { semesterId: A.semesterId }),
+      call('GET', `/timetable/sheet?programId=nope`, ctx.super),
+      call('POST', '/timetable/merge-suggestion', ctx.super, { offeringIds: [{ $ne: null }, String(ys._id)], teacherId: t1.id }),
+    ]);
+    return pass(gave.every((g) => g.status === 201) && gen.status === 200 && !!mergedX && mergedX.sections.length === 2 && !!sugY && sugY.teachers.length === 2 && noTeacher
+      && sheet.status === 200 && sheet.data.semesters?.length === 8 && s3?.rows.length === 4 && sharedSlot && rya?.status === 'draft' && ryb?.status === 'unscheduled' && !ryb.teacher
+      && clashes === 0 && hidden.status === 200 && hidden.data.regular.length === 0
+      && moved.status === 200 && wrongTeacher.status === 400 && accepted.status === 201 && String(ysAfter.teacherId) === t1.id && String(ysAfter.mergedClassId || '') === String(accepted.data.item?._id)
+      && pub.status === 200 && pub.data.published >= 2 && after.data.summary?.drafts === 0 && seen.data.regular.length >= 2 && ryaAfter?.status === 'published' && ryaAfter?.merged?.partners.includes(`BSSE-3A${tag}`)
+      && asTeacher.status === 403 && genTeacher.status === 403 && badId.status === 400 && badBody.status === 400,
+    `assign ${gave.map((g) => g.status)}; generate ${gen.status}${gen.data.error ? ' ' + gen.data.error : ''} merged ${mergedX?.code || 'NONE'} (${mergedX?.sections.length}) suggestion ${!!sugY} skipped-no-teacher ${noTeacher}; sheet ${sheet.status} semesters ${sheet.data.semesters?.length} sem3 rows ${s3?.rows.length} shared slot ${!!sharedSlot} Y ${rya?.status}/${ryb?.status}; drafts ${drafts.length} clashes ${clashes}; teacher sees before publish ${hidden.data.regular?.length}; move ${moved.status}${moved.data.error ? ' ' + moved.data.error : ''}; wrong teacher ${wrongTeacher.status}; accept ${accepted.status}${accepted.data.error ? ' ' + accepted.data.error : ''}; publish ${pub.status} ${pub.data.published} drafts left ${after.data.summary?.drafts}; teacher sees ${seen.data.regular?.length}; Y after ${ryaAfter?.status} with ${ryaAfter?.merged?.partners}; refused ${asTeacher.status} ${genTeacher.status} ${badId.status} ${badBody.status}`);
+  });
+
+  // ----- one section per program semester; the office divides it in two and joins it back
+  await check('sections: a cohort stays in one section (a new student joins it even when full); the admin divides it in two under names they choose (students, enrollments and teachers follow), joins it back into one and renames it; missing, clashing and bad names, bad requests and other roles are refused', async () => {
+    const A = ctx.asg;
+    if (!A?.semesterId) return pass(false, 'the assignment check did not leave a term');
+    const db = mongoose.connection.db;
+    const sem = await db.collection('semesters').findOne({ _id: oid(A.semesterId) });
+    const f = await call('POST', '/admin/faculty', ctx.super, {
+      personal: { firstName: 'Divide', lastName: `Teacher${tag}` }, professional: { designation: 'Lecturer', empType: 'Permanent' },
+      facultyDepartmentAssignments: [{ facultyId: ctx.facId, departmentIds: [ctx.depId] }],
+    });
+    const tId = String(f.data.faculty?.userId || '');
+    const ca = await su('POST', '/courses', { code: `DVA${tag}`, title: 'Divide Compilers', facultyId: ctx.facId, departmentId: ctx.depId });
+    const cb = await su('POST', '/courses', { code: `DVB${tag}`, title: 'Divide Networks', facultyId: ctx.facId, departmentId: ctx.depId });
+    for (const catalogCourseId of [ca.data.item?._id, cb.data.item?._id]) await su('POST', '/curriculum', { programId: ctx.se, catalogCourseId, semesterNumber: 5 });
+    const made = await su('POST', '/sections', { name: `DV${tag} Sem 5`, programId: ctx.se, sessionId: String(sem.sessionId), semesterId: A.semesterId, semesterNumber: 5, shift: 'Regular', maxCapacity: 4 });
+    const secId = String(made.data.item?._id || '');
+    if (!tId || !secId || !ca.data.item || !cb.data.item) return pass(false, `setup: teacher ${!!tId}; section ${made.status} ${made.data.error || ''}; courses ${ca.status}/${cb.status}`);
+    for (const cat of [ca.data.item._id, cb.data.item._id]) await call('POST', '/teacher-assignments', ctx.super, { semesterId: A.semesterId, sectionId: secId, catalogCourseId: cat, teacherId: tId });
+    const studs = [];
+    for (let i = 0; i < 6; i += 1) studs.push(await mkStudent(`Div${i}`, { programId: ctx.se, admissionSessionId: String(sem.sessionId), currentSemester: 5, sectionId: secId }));
+    // Seventh student, no section chosen: the section is full (capacity 4) but no second section is opened.
+    const late = await mkStudent('DivLate', { programId: ctx.se, admissionSessionId: String(sem.sessionId), currentSemester: 5 });
+    const lateDoc = await User.findById(late.data.user?._id).select('sectionId').lean();
+    const sectionsBefore = await db.collection('classsections').countDocuments({ programId: oid(ctx.se), semesterId: oid(A.semesterId), semesterNumber: 5 });
+    const offsA = await db.collection('courseofferings').find({ sectionId: oid(secId) }).toArray();
+
+    const prev = await su('GET', `/sections/${secId}/split`);
+    const [asTeacher, tooMany, badCount, selfJoin, otherClass, noName, clash, sameName, objName] = await Promise.all([
+      call('POST', `/academic/sections/${secId}/split`, A.teacher, { moveCount: 3, newName: 'X' }),
+      su('POST', `/sections/${secId}/split`, { moveCount: 7, newName: `DV${tag} Sem 5 B` }),
+      su('POST', `/sections/${secId}/split`, { moveCount: { $gt: 0 }, newName: `DV${tag} Sem 5 B` }),
+      su('POST', `/sections/${secId}/join`, { intoSectionId: secId }),
+      su('POST', `/sections/${secId}/join`, { intoSectionId: String((await db.collection('classsections').findOne({ programId: oid(ctx.cs) }))._id) }),
+      su('POST', `/sections/${secId}/split`, { moveCount: 3 }),
+      su('POST', `/sections/${secId}/split`, { moveCount: 3, newName: `  dv${tag}   SEM 5 ` }),
+      su('POST', `/sections/${secId}/split`, { moveCount: 3, keepName: `DV${tag} Blue`, newName: `dv${tag} blue` }),
+      su('POST', `/sections/${secId}/split`, { moveCount: 3, newName: { $ne: '' } }),
+    ]);
+    const split = await su('POST', `/sections/${secId}/split`, { moveCount: 3, order: 'roll', keepTeachers: true, keepName: `DV${tag} Sem 5 Blue`, newName: `DV${tag} Sem 5 Green` });
+    const keptName = (await db.collection('classsections').findOne({ _id: oid(secId) }))?.name;
+    const newId = String(split.data.newSection?._id || '');
+    const inNew = await User.countDocuments({ sectionId: oid(newId || secId) });
+    const inOld = await User.countDocuments({ sectionId: oid(secId) });
+    const offsB = newId ? await db.collection('courseofferings').find({ sectionId: oid(newId) }).toArray() : [];
+    const movedIds = (await User.find({ sectionId: oid(newId || secId) }).select('_id').lean()).map((u) => u._id);
+    const enr = (q) => db.collection('courseenrollments').countDocuments({ status: 'Enrolled', ...q });
+    const newRows = await enr({ offeringId: { $in: offsB.map((o) => o._id) }, studentId: { $in: movedIds } });
+    const oldRowsOfMoved = await enr({ offeringId: { $in: offsA.map((o) => o._id) }, studentId: { $in: movedIds } });
+    const oldRows = await enr({ offeringId: { $in: offsA.map((o) => o._id) } });
+    const sheet = await call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.se}`, ctx.super);
+    const s5 = (sheet.data.semesters || []).find((x) => x.number === 5);
+
+    const join = await su('POST', `/sections/${newId}/join`, { intoSectionId: secId, name: `DV${tag} Sem 5` });
+    const back = await User.countDocuments({ sectionId: oid(secId) });
+    const joinedName = (await db.collection('classsections').findOne({ _id: oid(secId) }))?.name;
+    const renameClash = await su('PATCH', `/sections/${secId}`, { name: `dv${tag} sem 5 green (joined ${(await db.collection('classsections').findOne({ _id: oid(newId) }))?.sectionId})` });
+    const renamed = await su('PATCH', `/sections/${secId}`, { name: `DV${tag} Sem 5 Morning` });
+    const renamedBack = await su('PATCH', `/sections/${secId}`, { name: `DV${tag} Sem 5` });
+    const gone = await db.collection('classsections').findOne({ _id: oid(newId) });
+    const offsBAfter = await db.collection('courseofferings').find({ _id: { $in: offsB.map((o) => o._id) } }).toArray();
+    const liveAlloc = await db.collection('courseallocations').countDocuments({ offeringId: { $in: offsB.map((o) => o._id) }, status: 'Active' });
+    const oldRowsAfter = await enr({ offeringId: { $in: offsA.map((o) => o._id) } });
+    const sheet2 = await call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.se}`, ctx.super);
+    const s5b = (sheet2.data.semesters || []).find((x) => x.number === 5);
+    return pass(studs.every((x) => x.status === 201) && String(lateDoc?.sectionId) === secId && sectionsBefore === 1 && offsA.length === 2
+      && prev.status === 200 && prev.data.students === 7 && prev.data.suggested === 3 && prev.data.suggestedNames?.newName === `DV${tag} Sem 5 B` && prev.data.courses?.length === 2
+      && asTeacher.status === 403 && tooMany.status === 400 && badCount.status === 400 && selfJoin.status === 400 && otherClass.status === 400
+      && noName.status === 400 && noName.data.code === 'NAME_REQUIRED' && clash.status === 409 && clash.data.code === 'NAME_TAKEN' && sameName.status === 400 && sameName.data.code === 'SAME_NAME' && objName.status === 400
+      && split.status === 201 && split.data.newSection?.name === `DV${tag} Sem 5 Green` && split.data.section?.name === `DV${tag} Sem 5 Blue` && keptName === `DV${tag} Sem 5 Blue` && inNew === 3 && inOld === 4 && offsB.length === 2
+      && offsB.every((o) => String(o.teacherId) === tId) && split.data.kept?.length === 2 && newRows === 6 && oldRowsOfMoved === 0 && oldRows === 8
+      && s5?.sections.length === 2 && s5.rows.length === 4
+      && join.status === 200 && back === 7 && join.data.coursesJoined === 2 && gone?.status === 'Archived' && offsBAfter.every((o) => o.status === 'Cancelled') && liveAlloc === 0
+      && oldRowsAfter === 14 && s5b?.sections.length === 1 && s5b.rows.length === 2
+      && join.data.section?.name === `DV${tag} Sem 5` && joinedName === `DV${tag} Sem 5` && s5b.sections[0]?.name === `DV${tag} Sem 5`
+      && renameClash.status === 409 && renamed.status === 200 && renamed.data.item?.name === `DV${tag} Sem 5 Morning` && renamedBack.status === 200,
+    `students ${studs.map((x) => x.status).join(',')}; late in A ${String(lateDoc?.sectionId) === secId} (sections ${sectionsBefore}); preview ${prev.status} ${prev.data.students}/${prev.data.suggested} ${prev.data.suggestedNames?.newName}; refused ${asTeacher.status} ${tooMany.status} ${badCount.status} ${selfJoin.status} ${otherClass.status}; names ${noName.status}/${noName.data.code} ${clash.status}/${clash.data.code} ${sameName.status}/${sameName.data.code} ${objName.status}; split ${split.status}${split.data.error ? ' ' + split.data.error : ''} ${split.data.section?.name} + ${split.data.newSection?.name} (db ${keptName}) old ${inOld} new ${inNew} offerings ${offsB.length} kept ${split.data.kept?.length} rows new ${newRows} old-of-moved ${oldRowsOfMoved} old ${oldRows}; sheet sections ${s5?.sections.length} rows ${s5?.rows.length}; join ${join.status}${join.data.error ? ' ' + join.data.error : ''} back ${back} joined ${join.data.coursesJoined} gone ${gone?.status} copies ${offsBAfter.map((o) => o.status)} live alloc ${liveAlloc} rows ${oldRowsAfter}; sheet after ${s5b?.sections.length}/${s5b?.rows.length} ${s5b?.sections[0]?.name}; joined name ${joinedName}; rename clash ${renameClash.status} rename ${renamed.status} ${renamed.data.item?.name} back ${renamedBack.status}`);
+  });
+
+  // ----- timetable autopilot: empty semesters show their curriculum; open, assign teachers, generate (drafts only)
+  await check('timetable autopilot: an empty semester shows its curriculum; autopilot opens its section ("CODE Sem 7") with the courses, assigns an eligible teacher, generates drafts only; a second open is skipped; teachers and bad input are refused', async () => {
+    const db = mongoose.connection.db;
+    const A = ctx.asg;
+    const sem = await db.collection('semesters').findOne({ _id: oid(A.semesterId) });
+    const prog = await db.collection('degreeprograms').findOne({ _id: oid(ctx.se) });
+    const cc = await su('POST', '/courses', { code: `APC${tag}`, title: 'Autopilot Robotics', facultyId: ctx.facId, departmentId: ctx.depId, creditHours: 3 });
+    await su('POST', '/curriculum', { programId: ctx.se, catalogCourseId: cc.data.item?._id, semesterNumber: 7 });
+    const T = (body, tok = ctx.super) => call('POST', '/timetable/autopilot', tok, { semesterId: A.semesterId, programId: ctx.se, ...body });
+    const sheet0 = await call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.se}`, ctx.super);
+    const s7 = (sheet0.data.semesters || []).find((x) => x.number === 7);
+    const [asTeacher, badList, badBool, badId] = await Promise.all([
+      T({ openSemesters: [7] }, A.teacher), T({ openSemesters: ['x'] }), T({ assignTeachers: 'yes' }), call('POST', '/timetable/autopilot', ctx.super, { semesterId: A.semesterId, programId: { $ne: null } }),
+    ]);
+    const opened = await T({ openSemesters: [7] });
+    const sec7 = opened.data.steps?.open?.opened?.[0];
+    const again = await T({ openSemesters: [7] });
+    const noCourses = await T({ openSemesters: [8] }); // semester 8 of the verify program has no curriculum course
+    const off = await db.collection('courseofferings').findOne({ catalogCourseId: oid(cc.data.item?._id), semesterId: oid(A.semesterId) });
+    const run = await T({ assignTeachers: true, generate: true });
+    const offAfter = off ? await db.collection('courseofferings').findOne({ _id: off._id }) : null;
+    const alloc = off ? await db.collection('courseallocations').countDocuments({ offeringId: off._id, status: 'Active' }) : 0;
+    const slots = off ? await db.collection('classschedules').find({ offeringId: off._id }).toArray() : [];
+    const sheet1 = await call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.se}`, ctx.super);
+    const s7b = (sheet1.data.semesters || []).find((x) => x.number === 7);
+    const mine = (run.data.steps?.teachers?.assigned || []).find((x) => x.code === `APC${tag}`);
+    return pass(cc.status === 201 && s7 && s7.sections.length === 0 && s7.curriculum.some((c) => c.code === `APC${tag}`)
+      && asTeacher.status === 403 && badList.status === 400 && badBool.status === 400 && badId.status === 400
+      && opened.status === 200 && sec7?.section?.name === `${prog.code} Sem 7` && sec7.courses >= 1 && !!off && String(off.sectionId) === String(sec7.section._id)
+      && again.status === 200 && again.data.steps.open.opened.length === 0 && /already has a section/i.test(again.data.steps.open.skipped?.[0]?.reason || '')
+      && noCourses.status === 200 && noCourses.data.steps.open.opened.length === 0 && /no curriculum course/i.test(noCourses.data.steps.open.skipped?.[0]?.reason || '')
+      && run.status === 200 && !!mine && !!offAfter?.teacherId && alloc === 1 && Array.isArray(run.data.steps.generate?.scheduled)
+      && slots.every((x) => x.published === false) && s7b?.sections.length === 1 && s7b.curriculum.length === 0 && s7b.rows.some((r) => r.course.code === `APC${tag}` && r.teacher),
+    `sheet before: sections ${s7?.sections.length} curriculum ${s7?.curriculum?.map((c) => c.code).join(',')}; refused ${asTeacher.status} ${badList.status} ${badBool.status} ${badId.status}; open ${opened.status}${opened.data.error ? ' ' + opened.data.error : ''} ${sec7?.section?.name} courses ${sec7?.courses}; again ${again.data.steps?.open?.opened?.length} ${again.data.steps?.open?.skipped?.[0]?.reason}; sem 8 ${noCourses.data.steps?.open?.skipped?.[0]?.reason}; run ${run.status}${run.data.error ? ' ' + run.data.error : ''} assigned ${run.data.steps?.teachers?.assigned?.length} (APC ${mine?.teacher?.name}) unassigned ${run.data.steps?.teachers?.unassigned?.length}; teacher ${!!offAfter?.teacherId} alloc ${alloc}; placed ${run.data.steps?.generate?.scheduled?.length} slots ${slots.length} drafts ${slots.every((x) => x.published === false)}; sheet after ${s7b?.sections.length}/${s7b?.rows.length} term ${sem?.name}`);
+  });
+
+  // ----- timetable PDF: all semesters or a chosen list, A4 landscape, refused for teachers and bad lists
+  await check('timetable PDF: all opened semesters or a chosen list download as a PDF (A4 landscape, named after the degree, term and semesters); bad lists and teachers are refused', async () => {
+    const A = ctx.asg;
+    const q = (extra) => `/timetable/sheet/pdf?semesterId=${A.semesterId}&programId=${ctx.se}${extra}`;
+    const [all, some, one, badLayout, bad, asTeacher] = await Promise.all([
+      call('GET', q(''), ctx.super, undefined, { raw: true }),
+      call('GET', q('&semesters=5,7'), ctx.super, undefined, { raw: true }),
+      call('GET', q('&layout=one'), ctx.super, undefined, { raw: true }),
+      call('GET', q('&layout=poster'), ctx.super),
+      call('GET', q('&semesters=1;drop'), ctx.super),
+      call('GET', q(''), A.teacher),
+    ]);
+    const isPdf = (r) => r.status === 200 && r.headers.get('content-type') === 'application/pdf' && r.data.subarray(0, 5).toString() === '%PDF-';
+    const landscape = (r) => /\/MediaBox \[0 0 841\.89 595\.28\]/.test(r.data.toString('latin1'));
+    const pages = (r) => (r.data.toString('latin1').match(/\/Type \/Page\b/g) || []).length;
+    const name = (r) => r.headers.get('content-disposition') || '';
+    return pass(isPdf(all) && isPdf(some) && landscape(all) && /all-semesters\.pdf/.test(name(all)) && /sem-5-7\.pdf/.test(name(some)) && pages(some) >= 1 && pages(all) >= pages(some)
+      && isPdf(one) && pages(one) === 1 && /one-page\.pdf/.test(name(one)) && badLayout.status === 400
+      && /content-disposition/i.test(all.headers.get('access-control-expose-headers') || '')
+      && bad.status === 400 && asTeacher.status === 403,
+    `all ${all.status} ${all.headers.get('content-type')} ${pages(all)} page(s) landscape ${landscape(all)} ${name(all)}; 5,7 ${some.status} ${pages(some)} page(s) ${name(some)}; one page ${one.status} ${pages(one)} ${name(one)}; bad layout ${badLayout.status}; bad ${bad.status}; teacher ${asTeacher.status}`);
+  });
+
+  // ----- the student's own timetable sheet, PDF, calendar file and settings
+  await check('student timetable: the own sheet has the office layout with only the student\'s courses; drafts stay hidden until published, then class, time, room and strength equal the office sheet; own PDF and calendar file; other roles are refused', async () => {
+    const A = ctx.asg;
+    const S7 = (await call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.se}`, ctx.super)).data.semesters.find((x) => x.number === 7);
+    const made = await mkStudent('Ownsheet', { programId: ctx.se, sectionId: S7.sections[0]._id });
+    const row = await mongoose.connection.db.collection('users').findOne({ role: 'Student', name: 'Verify Ownsheet' });
+    ctx.own = { email: row.email, id: row._id };
+    ctx.own.token = (await call('POST', '/auth/login', null, { email: row.email, password: PASSWORD })).data.accessToken;
+    const T = ctx.own.token;
+    const [draft, dash0, ics0] = await Promise.all([call('GET', '/timetable/my/sheet', T), call('GET', '/dashboard/student', T), call('GET', '/timetable/my/calendar.ics', T)]);
+    const pub = await call('POST', '/timetable/publish', ctx.super, { semesterId: A.semesterId, programId: ctx.se });
+    const [office, mine, dash, pdf, ics, badTerm, ...refused] = await Promise.all([
+      call('GET', `/timetable/sheet?semesterId=${A.semesterId}&programId=${ctx.se}`, ctx.super), call('GET', '/timetable/my/sheet', T), call('GET', '/dashboard/student', T),
+      call('GET', `/timetable/my/sheet/pdf?semesterId=${A.semesterId}`, T, undefined, { raw: true }), call('GET', '/timetable/my/calendar.ics', T, undefined, { raw: true }), call('GET', '/timetable/my/sheet/pdf?semesterId=x', T),
+      call('GET', '/timetable/my/sheet', A.teacher), call('GET', '/timetable/my/sheet/pdf', ctx.super), call('GET', '/timetable/my/calendar.ics', A.teacher), call('GET', '/timetable/my/sheet'),
+    ]);
+    const officeRows = office.data.semesters.find((x) => x.number === 7).rows;
+    const block = mine.data.terms?.[0];
+    const rows = block?.semester.rows || [];
+    const same = rows.every((r) => { const o = officeRows.find((x) => x.offeringId === r.offeringId); return o && o.classTitle === r.classTitle && (o.schedule?.time || '') === (r.schedule?.time || '') && (o.schedule?.room?.roomNumber || '') === (r.schedule?.room?.roomNumber || ''); });
+    const text = ics.data.toString();
+    const placed = rows.filter((r) => r.schedule).length;
+    return pass(made.status === 201 && draft.status === 200 && draft.data.terms[0].summary.scheduled === 0 && !draft.data.terms[0].semester.rows.some((r) => r.schedule) && dash0.data.timetable.length === 0 && ics0.status === 404
+      && pub.status === 200 && mine.data.terms.length === 1 && rows.length === officeRows.length && placed > 0 && same && mine.data.student.rollNumber === row.rollNumber
+      && dash.data.timetable.length === placed && dash.data.timetable.every((x) => x.room) && dash.data.timetableStatus.scheduled === placed && dash.data.nextClasses.length > 0
+      && pdf.status === 200 && pdf.data.subarray(0, 5).toString() === '%PDF-' && /my-timetable-/.test(pdf.headers.get('content-disposition'))
+      && ics.status === 200 && (text.match(/BEGIN:VEVENT/g) || []).length >= placed && /LOCATION:Room/.test(text) && badTerm.status === 400 && refused.map((r) => r.status).join() === '403,403,403,401',
+    `draft: ${JSON.stringify(draft.data.terms?.[0]?.summary)}, calendar ${ics0.status}; published: ${JSON.stringify(block?.summary)}, equals office sheet ${same}; dashboard rooms ${dash.data.timetable.map((x) => x.room)}; PDF ${pdf.status} ${pdf.headers.get('content-disposition')}; calendar ${ics.status}; bad term ${badTerm.status}; refused ${refused.map((r) => r.status)}`);
+  });
+  await check('student settings: saved per student and checked on the server; a muted notification is not delivered, exam news cannot be muted; own course names only for own courses; contact details reach the office report; other roles are refused', async () => {
+    const T = ctx.own.token;
+    const other = ctx.asg.teacher;
+    const set = await call('PATCH', '/preferences', T, { mutedNotifications: ['timetable'], hiddenWidgets: ['streak'], textSize: 'large' });
+    const mineRows = (await call('GET', '/timetable/my/sheet', T)).data.terms[0].semester.rows;
+    const slot = mineRows.find((r) => r.schedule);
+    const count = () => mongoose.connection.db.collection('notifications').countDocuments({ userId: ctx.own.id, type: 'timetable' });
+    const before = await count();
+    const removed = await call('DELETE', `/timetable/schedule/${slot.schedule._id}`, ctx.super); // tells the class, except who muted it
+    await new Promise((r) => setTimeout(r, 800));
+    const after = await count();
+    const [bad1, bad2, bad3, bad4, foreign, course, contact, ...refused] = await Promise.all([
+      call('PATCH', '/preferences', T, { mutedNotifications: ['exam'] }), call('PATCH', '/preferences', T, { textSize: 'huge' }), call('PATCH', '/preferences', T, {}), call('PATCH', '/preferences/contact', T, { phone: 'abc' }),
+      call('PUT', `/preferences/courses/${ctx.asg.semesterId}`, T, { nickname: 'x' }), call('PUT', `/preferences/courses/${slot.offeringId}`, T, { nickname: ' Robo ', color: 'violet' }),
+      call('PATCH', '/preferences/contact', T, { phone: '0300 1234567', emergencyName: 'Akram', emergencyPhone: '0321 7654321', role: 'Admin' }),
+      call('GET', '/preferences', other), call('GET', '/preferences', ctx.super), call('GET', '/preferences'),
+    ]);
+    const back = await call('GET', '/preferences', T);
+    const p = back.data.preferences;
+    const user = await mongoose.connection.db.collection('users').findOne({ _id: ctx.own.id });
+    const report = await call('GET', `/admin-ai/people/${ctx.own.id}?view=sections`, ctx.super);
+    const inReport = JSON.stringify((report.data.sections || []).find((x) => /^Contact/.test(x.title)) || null);
+    return pass(set.status === 200 && removed.status === 200 && after === before && [bad1, bad2, bad3, bad4].every((r) => r.status === 400) && foreign.status === 404 && course.status === 200 && contact.status === 200
+      && p.textSize === 'large' && p.hiddenWidgets.join() === 'streak' && p.courses.length === 1 && p.courses[0].nickname === 'Robo' && back.data.account.contact.phone === '0300 1234567' && user.role === 'Student' && /0300 1234567/.test(inReport) && refused.map((r) => r.status).join() === '403,403,401',
+    `saved ${JSON.stringify(p)}; muted: ${before} → ${after}; bad ${[bad1, bad2, bad3, bad4].map((r) => r.status)}; foreign course ${foreign.status}; contact ${contact.status} role ${user.role}; report ${report.status} ${inReport}; refused ${refused.map((r) => r.status)}`);
+  });
+
   // ----- input validation on the new routes
+  await check('record ids: after an older record is deleted a new one can be made; four made at the same moment all succeed; the same code three times gives one 201 and two 409', async () => {
+    const mk = (code) => su('POST', '/faculties', { name: `Verify ids ${code}`, code });
+    const first = await mk(`I1${tag}`); const second = await mk(`I2${tag}`);
+    await su('DELETE', `/faculties/${first.data.item._id}`);
+    const next = await mk(`I3${tag}`);
+    const many = await Promise.all([4, 5, 6, 7].map((n) => mk(`I${n}${tag}`)));
+    const same = await Promise.all([1, 2, 3].map(() => mk(`I8${tag}`)));
+    const made = [second, next, ...many, ...same].map((r) => r.data.item).filter(Boolean);
+    const distinct = new Set(made.map((i) => i.facultyId)).size === made.length;
+    const gone = await Promise.all(made.map((i) => su('DELETE', `/faculties/${i._id}`)));
+    return pass(next.status === 201 && many.every((r) => r.status === 201) && same.map((r) => r.status).sort().join() === '201,409,409' && distinct && gone.every((r) => r.data.success),
+      `next ${next.status} ${next.data.error || ''}, together ${many.map((r) => r.status)}, same code ${same.map((r) => r.status)}, distinct ids ${distinct}`);
+  });
+  await check('deletes keep references: a department with a course, a course in a curriculum, a program with a curriculum and an offering of a finished term are archived; an unused department is really deleted', async () => {
+    const mkDep = (n) => su('POST', '/departments', { name: `Verify ref ${n} ${tag}`, code: `R${n}${tag}`, facultyId: ctx.facId });
+    const [dep, empty] = [await mkDep(1), await mkDep(2)].map((r) => r.data.item._id);
+    const course = (await su('POST', '/courses', { code: `VR${tag}`, title: 'Verify reference', facultyId: ctx.facId, departmentId: dep })).data.item._id;
+    const program = (await su('POST', '/programs', { name: `Verify ref ${tag}`, code: `RP${tag}`, departmentId: dep })).data.item._id;
+    await su('POST', '/curriculum', { programId: program, catalogCourseId: course, semesterNumber: 1 });
+    const kept = []; for (const p of [`/courses/${course}`, `/programs/${program}`, `/departments/${dep}`]) kept.push(await su('DELETE', p));
+    const really = await su('DELETE', `/departments/${empty}`);
+    const db = mongoose.connection.db; const off = oid(ctx.asg.offeringId); const before = await db.collection('courseofferings').findOne({ _id: off });
+    const enrolled = (await db.collection('courseenrollments').find({ offeringId: off, status: 'Enrolled' }).project({ _id: 1 }).toArray()).map((x) => x._id);
+    await db.collection('courseenrollments').updateMany({ _id: { $in: enrolled } }, { $set: { status: 'Completed' } });
+    const finished = await su('DELETE', `/offerings/${ctx.asg.offeringId}`);
+    const still = await db.collection('courseofferings').findOne({ _id: off });
+    await db.collection('courseenrollments').updateMany({ _id: { $in: enrolled } }, { $set: { status: 'Enrolled' } });
+    await db.collection('courseofferings').updateOne({ _id: off }, { $set: { status: before.status } });
+    return pass(kept.every((r) => r.data.archived) && really.data.success && finished.data.archived && still?.status === 'Archived',
+      `course/program/department archived ${kept.map((r) => !!r.data.archived)}, unused deleted ${!!really.data.success}, finished offering archived ${!!finished.data.archived}`);
+  });
+  await check('structure rules: a course cannot sit in a department of another faculty; a teacher cannot delete an office course but can delete their own', async () => {
+    const other = (await su('POST', '/faculties', { name: `Verify other ${tag}`, code: `VX${tag}` })).data.item._id;
+    const wrong = await su('POST', '/courses', { code: `VW${tag}`, title: 'Wrong place', facultyId: other, departmentId: ctx.depId });
+    const cat = (await mongoose.connection.db.collection('catalogcourses').findOne({ code: `VC${tag}1` }))._id;
+    const move = await su('PATCH', `/courses/${cat}`, { facultyId: other });
+    const official = await call('DELETE', `/courses/${ctx.asg.courseId}`, ctx.asg.teacher);
+    const own = await call('POST', '/courses', ctx.asg.teacher, { title: `Own course ${tag}`, description: 'x' });
+    const removed = await call('DELETE', `/courses/${own.data.course?._id}`, ctx.asg.teacher);
+    return pass(wrong.status === 400 && move.status === 400 && official.status === 409 && own.status === 201 && removed.status === 200,
+      `create ${wrong.status}, move ${move.status}, office course ${official.status}, own ${own.status}/${removed.status}`);
+  });
+
   await check('validation: the new routes reject bad ids, operators and enums with 400', async () => {
     const r = await Promise.all([
       call('GET', '/academic/batches/not-an-id/students', ctx.super),

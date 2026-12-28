@@ -4,7 +4,9 @@ const User = require('../models/User');
 const CourseOffering = require('../models/CourseOffering');
 const Attendance = require('../models/Attendance');
 const GradebookEntry = require('../models/GradebookEntry');
+const MergedClass = require('../models/MergedClass');
 const { courseAccess } = require('../services/quizAccess');
+const { riskFor } = require('../services/riskSignals');
 
 /** LMS courses that belong to an official course offering. */
 async function officialCourseIds() {
@@ -92,6 +94,10 @@ async function deleteCourse(req, res, next) {
     const course = await Course.findById(req.params.id);
     if (!course) return res.status(404).json({ error: 'Course not found' });
     if (course.teacherId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your course' });
+    // A course given by the office carries the class's students, work and results: only the office ends it.
+    if (course.mergedClassId || course.archivedAt || await CourseOffering.exists({ lmsCourseId: course._id })) {
+      return res.status(409).json({ error: 'This course was assigned by the office and cannot be deleted', code: 'OFFICIAL_COURSE' });
+    }
     await course.deleteOne();
     res.json({ success: true });
   } catch (err) { next(err); }
@@ -112,32 +118,59 @@ async function enrollCourse(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/** The official offerings taught through this LMS course (its own, or those of its merged class), with their terms. */
+async function offeringsOfCourse(courseId) {
+  const merged = await MergedClass.find({ lmsCourseId: courseId }).select('courseOfferingIds').lean();
+  return CourseOffering.find({
+    $or: [{ lmsCourseId: courseId }, { _id: mongoose.trusted({ $in: merged.flatMap((m) => m.courseOfferingIds) }) }],
+    status: mongoose.trusted({ $ne: 'Cancelled' }),
+  }).select('sessionId').populate('sessionId', 'name startDate').lean();
+}
+
 async function getRoster(req, res, next) {
   try {
-    const course = await Course.findById(req.params.id).populate('enrolledStudents', 'name email');
+    const course = await Course.findById(req.params.id).populate('enrolledStudents', 'name email rollNumber');
     if (!course) return res.status(404).json({ error: 'Course not found' });
     if (course.teacherId.toString() !== req.user.sub) return res.status(403).json({ error: 'Not your course' });
 
     // Attendance % = sessions attended / sessions held; average = mean of the course gradebook (overrides included).
-    const [sessions, grades] = await Promise.all([
+    const [sessions, grades, offerings] = await Promise.all([
       Attendance.find({ courseId: course._id }).select('presentStudents.studentId').lean(),
       GradebookEntry.find({ courseId: course._id }).select('studentId score').lean(),
+      offeringsOfCourse(course._id),
     ]);
+    // An official class uses the same figures as the at-risk list: registers + makeup classes + check-ins, and the
+    // average of assignments, quizzes and published exams. A class the teacher made alone has check-ins and quizzes only.
+    const official = offerings.length
+      ? new Map((await riskFor(offerings, { studentIds: course.enrolledStudents.map((s) => s._id) })).rows.map((r) => [r.studentId, r]))
+      : new Map();
     const students = course.enrolledStudents.map((s) => {
       const id = s._id.toString();
       const attended = sessions.filter((a) => a.presentStudents.some((p) => p.studentId?.toString() === id)).length;
       const scores = grades.filter((g) => g.studentId.toString() === id).map((g) => g.score);
+      const risk = official.get(id);
+      const quizAverage = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
       return {
         _id: s._id,
         name: s.name,
         email: s.email,
-        attendedSessions: attended,
-        attendancePercent: sessions.length ? Math.round((attended / sessions.length) * 100) : null,
+        rollNumber: s.rollNumber || '',
+        attendedSessions: risk ? risk.attendance.attended : attended,
+        heldSessions: risk ? risk.attendance.held : sessions.length,
+        attendancePercent: risk ? risk.attendance.percent : (sessions.length ? Math.round((attended / sessions.length) * 100) : null),
         gradedQuizzes: scores.length,
-        averageScore: scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null,
+        averageScore: quizAverage,
+        courseAverage: risk ? risk.average : quizAverage,
+        risk: risk ? { level: risk.level, reasons: risk.reasons.map((r) => r.text) } : null,
       };
     });
-    res.json({ students, totalSessions: sessions.length });
+    const terms = [...new Map(offerings.filter((o) => o.sessionId?.name).sort((a, b) => a.sessionId.startDate - b.sessionId.startDate)
+      .map((o) => [o.sessionId.name, true])).keys()];
+    res.json({
+      students,
+      totalSessions: Math.max(sessions.length, ...students.map((s) => s.heldSessions)),
+      terms,
+    });
   } catch (err) { next(err); }
 }
 

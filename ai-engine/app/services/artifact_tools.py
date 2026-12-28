@@ -1,6 +1,6 @@
 """Workspace tools for the chat model: find, read, save, and update a user's saved items in place.
 
-Each call goes to the EduPulse API with the signed-in user's own token, so the model can only
+Each call goes to the Feham API with the signed-in user's own token, so the model can only
 reach that user's Workspace. Updates change the same item and raise its version; they never copy it.
 """
 import json
@@ -119,7 +119,7 @@ ARTIFACT_TOOLS = [
     },
 ]
 
-_INSTRUCTIONS = """Workspace tools are available. The Workspace is the user's own EduPulse storage for saved notes, quizzes, diagrams, summaries, code, and uploaded files, and you may change it with these tools.
+_INSTRUCTIONS = """Workspace tools are available. The Workspace is the user's own Feham storage for saved notes, quizzes, diagrams, summaries, code, and uploaded files, and you may change it with these tools.
 - To change, extend, fix, or rename something the user already has (for example "add 2 hard questions to my Python quiz"), never make a copy: call list_artifacts to find it, get_artifact to read its content and version, then update_artifact on that exact artifact_id with expected_version set to the version you read. Use append_content to add material; send content only to rewrite the whole text, and then include everything that should remain.
 - If several items could match, ask which one the user means. If none matches, say so and offer to save a new one instead of creating it unasked.
 - Call create_artifact only when the user asks to save something new, such as "save this to my Workspace". Save the complete material in Markdown with a short, descriptive title.

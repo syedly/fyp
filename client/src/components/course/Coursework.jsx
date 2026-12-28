@@ -262,11 +262,51 @@ function AssignmentForm({ courseId, initial, combined, onDone, onCancel }) {
   );
 }
 
+/** Result of the teacher's "Check": text overlap inside this assignment and the AI writing review. */
+function SubmissionCheck({ similarity, ai }) {
+  if (!similarity?.checkedAt) return null;
+  return (
+    <div className="grid gap-3 md:grid-cols-2 py-3 text-sm">
+      <div className="rounded-lg border border-teal-200 bg-teal-50 p-3">
+        <h5 className="font-semibold text-teal-900">Text overlap: {similarity.overlapPercent}%</h5>
+        <p className="mt-1 text-teal-900">
+          {similarity.comparedCount
+            ? <>Compared with {similarity.comparedCount} other submission{similarity.comparedCount === 1 ? '' : 's'} of this assignment.{similarity.overlapPercent > 0 && similarity.matchingStudentId?.name ? ` Closest: ${similarity.matchingStudentId.name}.` : ''}</>
+            : 'There is no other readable submission to compare with yet.'}
+        </p>
+        {similarity.matchingExcerpts?.length > 0 && <ul className="mt-2 list-disc pl-5 text-teal-900">{similarity.matchingExcerpts.map((x) => <li key={x}><q>{x}</q></li>)}</ul>}
+        <p className="mt-2 text-xs text-teal-800">The share of equal five-word phrases. A lead for a conversation, not a plagiarism finding.</p>
+      </div>
+      <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+        <h5 className="font-semibold text-amber-900">AI writing review</h5>
+        {ai?.status === 'complete' ? (
+          <>
+            {ai.summary && <p className="mt-1 text-amber-900">{ai.summary}</p>}
+            {ai.observations?.length > 0 && <ul className="mt-2 list-disc pl-5 text-amber-900">{ai.observations.map((o) => <li key={o.evidence}><q>{o.evidence}</q> — {o.note}</li>)}</ul>}
+            <p className="mt-2 text-xs text-amber-800">{ai.caveat}</p>
+          </>
+        ) : <p className="mt-1 text-amber-900">Not available: {ai?.errorMessage || 'the AI did not answer.'}</p>}
+      </div>
+    </div>
+  );
+}
+
 function GradingView({ assignment, onClose, onChanged }) {
   const [group, setGroup] = useState('');
   const { data, loading, error, reload } = useData(`/assignments/${assignment._id}/submissions${group ? `?offeringId=${group}` : ''}`);
   const [drafts, setDrafts] = useState({});
   const [msg, setMsg] = useState('');
+  const [checking, setChecking] = useState('');
+  const [checks, setChecks] = useState({}); // results of this visit; they replace the loaded ones
+
+  async function check(sub) {
+    setMsg(''); setChecking(sub._id);
+    try {
+      const { submission } = await apiJSON(`/submissions/${sub._id}/review`, { method: 'POST' });
+      setChecks((c) => ({ ...c, [sub._id]: submission }));
+    } catch (err) { setMsg(friendlyError(err)); }
+    setChecking('');
+  }
 
   async function grade(sub) {
     const d = drafts[sub._id] || {};
@@ -302,7 +342,8 @@ function GradingView({ assignment, onClose, onChanged }) {
             <thead><tr className="text-left text-gray-500 border-b"><th className="py-2 pr-3">Student</th><th className="pr-3">Work</th><th className="pr-3">Submitted</th><th className="pr-3">Marks</th><th className="pr-3">Feedback</th><th /></tr></thead>
             <tbody>
               {data.rows.map(({ student, submission: s, leftCourse }) => (
-                <tr key={student._id} className="border-b align-top">
+                <React.Fragment key={student._id}>
+                <tr className="border-t align-top">
                   <td className="py-2 pr-3">{student.name}<div className="text-xs text-gray-400">{student.email}{leftCourse ? ' · left course' : ''}</div>{(student.program || student.section) && <div className="text-xs font-semibold text-teal-700">{[student.program, student.section].filter(Boolean).join(' · ')}</div>}</td>
                   <td className="pr-3">
                     {!s && <span className="text-gray-400">Not submitted</span>}
@@ -316,8 +357,15 @@ function GradingView({ assignment, onClose, onChanged }) {
                   <td className="pr-3">
                     {s && <textarea rows={1} maxLength={5000} className="feham-field !w-48 !py-1" defaultValue={s.feedback || ''} onChange={(e) => setDrafts({ ...drafts, [s._id]: { ...drafts[s._id], feedback: e.target.value } })} />}
                   </td>
-                  <td>{s && <button type="button" className="feham-btn text-xs px-3 py-1" onClick={() => grade(s)}>{s.status === 'Graded' ? 'Update' : 'Grade'}</button>}</td>
+                  <td className="whitespace-nowrap">
+                    {s && <button type="button" className="feham-btn text-xs px-3 py-1" onClick={() => grade(s)}>{s.status === 'Graded' ? 'Update' : 'Grade'}</button>}
+                    {s && <button type="button" className="ml-2 border rounded text-xs px-3 py-1" disabled={!!checking} title="Text overlap and AI writing review" onClick={() => check(s)}>{checking === s._id ? 'Checking…' : 'Check'}</button>}
+                  </td>
                 </tr>
+                {(checks[s?._id] || s)?.similarityReview && (
+                  <tr><td colSpan={6}><SubmissionCheck similarity={(checks[s._id] || s).similarityReview} ai={(checks[s._id] || s).aiReview} /></td></tr>
+                )}
+                </React.Fragment>
               ))}
             </tbody>
           </table>

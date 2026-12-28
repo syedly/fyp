@@ -1,5 +1,6 @@
 /** University calendar (events on every dashboard). Mounted at /api/calendar. */
 const router = require('express').Router();
+const { cacheGet } = require('../services/responseCache');
 const requireAuth = require('../middleware/auth');
 const { requirePermission } = require('../middleware/requirePermission');
 const { validate, body, query, idParam, oneOf } = require('../middleware/validate');
@@ -28,7 +29,7 @@ router.use(requireAuth, plainQuery);
 router.get('/events', validate(
   query('from').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date'),
   query('to').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date'),
-), c.listEvents);
+), cacheGet(), c.listEvents);
 
 // Super Admin, or staff holding the calendar permission.
 router.post('/events', requirePermission('admin.calendar.manage'), validate(...rules(true)), c.createEvent);

@@ -13,6 +13,7 @@ const mergedClasses = require('../services/mergedClasses');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const { generateQuiz } = require('../services/aiEngineClient');
 const { aiToken, logAi, currentPolicy } = require('../services/aiPolicy');
+const { recordQuizOutcomeMemory } = require('../services/userMemory');
 const { sendQuizShareEmail, isEmailConfigured } = require('../services/email');
 
 const BLUR_FLAG_THRESHOLD = 3;
@@ -120,7 +121,7 @@ async function generateQuizFromAI(req, res, next) {
     const started = Date.now();
     let aiResult;
     try {
-      aiResult = await generateQuiz({ sourceType, accessToken, body: aiBody, file: req.file });
+      aiResult = await generateQuiz({ sourceType, accessToken, userId: req.user.sub, body: aiBody, file: req.file });
     } catch (err) {
       await logAi(req.authUser, req.aiFeature, `Quiz from ${sourceType}`, { status: 'error', ms: Date.now() - started, error: err.message });
       throw err;
@@ -144,6 +145,12 @@ async function generateQuizFromAI(req, res, next) {
     await logAi(req.authUser, req.aiFeature, `Quiz from ${sourceType} (${numQuestions} questions)`, { model: aiResult.model || null, ms: Date.now() - started, refId: quiz._id });
     res.status(201).json({ quiz });
   } catch (err) { next(err); }
+}
+
+/** The AI chat's "create a quiz" skill: a topic instead of a source, otherwise the same rules, limits and review. */
+function createQuizFromAssistant(req, res, next) {
+  req.body = { ...req.body, sourceType: 'prompt', prompt: req.body.topic };
+  return generateQuizFromAI(req, res, next);
 }
 
 async function createQuizManual(req, res, next) {
@@ -427,6 +434,13 @@ async function submitQuiz(req, res, next) {
     user.totalStudyMinutes = (user.totalStudyMinutes || 0) + studyMinutesAdded;
     await user.save();
 
+    // Weak and strong topics for the Feham AI chat (the ai-engine reads them). Never fails the submission.
+    try {
+      await recordQuizOutcomeMemory(user._id, quiz, score);
+    } catch (memoryError) {
+      console.error('Automatic quiz memory update failed:', memoryError.message);
+    }
+
     // Live monitor updates go to the monitor room only (creator / course owner), never to other students.
     const io = req.app.get('io');
     if (io && quiz.isLive) {
@@ -549,6 +563,6 @@ async function endQuiz(req, res, next) {
 }
 
 module.exports = {
-  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz, uniqueAccessCode,
+  generateQuizFromAI, createQuizFromAssistant, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz, uniqueAccessCode,
   listMyQuizzes, listSharedWithMe, listCourseQuizzes,
 };

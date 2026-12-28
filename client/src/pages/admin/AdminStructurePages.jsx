@@ -1,35 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   AcademicShell, PageHead, Toast, useFlash, Toolbar, StatusPill, DataTable,
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
   ErrorState,
   StructureFilters,
 } from '../../components/admin/AcademicUI';
+import { useCrudList } from '../../hooks/useCrudList';
+import { useAuth } from '../../context/AuthContext';
 import * as api from '../../lib/academicStore';
 
-function useList(loader) {
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const latest = useRef(0);
-  const load = useCallback(() => {
-    // Ignore answers to older requests (fast typing or filter changes) so they never overwrite the newest list.
-    const id = ++latest.current;
-    setLoading(true);
-    setError('');
-    return loader()
-      .then((d) => { if (id === latest.current) setItems(d.items || d || []); })
-      .catch((e) => { if (id === latest.current) setError(e.message); })
-      .finally(() => { if (id === latest.current) setLoading(false); });
-  }, [loader]);
-  useEffect(() => { load(); }, [load]);
-  return { items, setItems, loading, error, load };
-}
+/** The search text the page opens with: ?q=… in the address (used by the search box in the top bar). */
+const startSearch = () => new URLSearchParams(window.location.search).get('q') || '';
 
 /* ───── Faculties ───── */
 export function AdminFacultiesManagePage() {
   const { toast, flash } = useFlash();
-  const [search, setSearch] = useState('');
+  const { can } = useAuth();
+  const [search, setSearch] = useState(startSearch);
   const [status, setStatus] = useState('');
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({ name: '', code: '', description: '', deanName: '', status: 'Active' });
@@ -40,7 +27,7 @@ export function AdminFacultiesManagePage() {
     () => api.listFaculties({ search, status }),
     [search, status],
   );
-  const { items, loading, error, load } = useList(loader);
+  const { items, loading, error, load } = useCrudList(loader);
 
   function openCreate() {
     setEditing('new');
@@ -93,7 +80,7 @@ export function AdminFacultiesManagePage() {
       <PageHead
         title="Faculties"
         subtitle="University organizational faculties (Computing, Engineering, Business…)."
-        actions={<PrimaryAdd label="Add Faculty" onClick={openCreate} />}
+        actions={can('admin.faculties.create') ? <PrimaryAdd label="Add Faculty" onClick={openCreate} /> : null}
       />
       <Toast message={toast} />
       {error && <ErrorState message={error} onRetry={load} />}
@@ -113,6 +100,7 @@ export function AdminFacultiesManagePage() {
       <DataTable
         loading={loading}
         rows={items}
+        filtered={!!(search || status)}
         columns={[
           { key: 'facultyId', label: 'Faculty ID', render: (r) => <strong>{r.facultyId}</strong> },
           { key: 'name', label: 'Name' },
@@ -125,8 +113,8 @@ export function AdminFacultiesManagePage() {
             render: (r) => (
               <RowActions>
                 <button type="button" className="afac-view" aria-label={`View faculty ${r.name}`} onClick={() => setViewing(r)}>View</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Edit faculty ${r.name}`} onClick={() => openEdit(r)}>Edit</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Delete faculty ${r.name}`} onClick={() => remove(r)}>Delete</button>
+                {can('admin.faculties.edit') && <button type="button" className="tdash-btn-ghost" aria-label={`Edit faculty ${r.name}`} onClick={() => openEdit(r)}>Edit</button>}
+                {can('admin.faculties.delete') && <button type="button" className="tdash-btn-ghost" aria-label={`Delete faculty ${r.name}`} onClick={() => remove(r)}>Delete</button>}
               </RowActions>
             ),
           },
@@ -168,7 +156,8 @@ export function AdminFacultiesManagePage() {
 /* ───── Departments ───── */
 export function AdminDepartmentsPage() {
   const { toast, flash } = useFlash();
-  const [search, setSearch] = useState('');
+  const { can } = useAuth();
+  const [search, setSearch] = useState(startSearch);
   const [facultyFilter, setFacultyFilter] = useState('');
   const [lookups, setLookups] = useState({ faculties: [], teachers: [] });
   const [editing, setEditing] = useState(null);
@@ -186,7 +175,7 @@ export function AdminDepartmentsPage() {
     () => api.listDepartments({ search, facultyId: facultyFilter }),
     [search, facultyFilter],
   );
-  const { items, loading, error, load } = useList(loader);
+  const { items, loading, error, load } = useCrudList(loader);
 
   function openCreate() {
     setEditing('new');
@@ -239,7 +228,7 @@ export function AdminDepartmentsPage() {
       <PageHead
         title="Departments"
         subtitle="Assign departments under university faculties and optional coordinators."
-        actions={<PrimaryAdd label="Add Department" onClick={openCreate} />}
+        actions={can('admin.departments.create') ? <PrimaryAdd label="Add Department" onClick={openCreate} /> : null}
       />
       <Toast message={toast} />
       {error && <ErrorState message={error} onRetry={load} />}
@@ -256,6 +245,7 @@ export function AdminDepartmentsPage() {
       <DataTable
         loading={loading}
         rows={items}
+        filtered={!!(search || facultyFilter)}
         columns={[
           { key: 'departmentId', label: 'ID', render: (r) => <strong>{r.departmentId}</strong> },
           { key: 'name', label: 'Department' },
@@ -269,8 +259,8 @@ export function AdminDepartmentsPage() {
             render: (r) => (
               <RowActions>
                 <button type="button" className="afac-view" aria-label={`View department ${r.name}`} onClick={() => setViewing(r)}>View</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Edit department ${r.name}`} onClick={() => openEdit(r)}>Edit</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Delete department ${r.name}`} onClick={() => remove(r)}>Delete</button>
+                {can('admin.departments.edit') && <button type="button" className="tdash-btn-ghost" aria-label={`Edit department ${r.name}`} onClick={() => openEdit(r)}>Edit</button>}
+                {can('admin.departments.delete') && <button type="button" className="tdash-btn-ghost" aria-label={`Delete department ${r.name}`} onClick={() => remove(r)}>Delete</button>}
               </RowActions>
             ),
           },
@@ -321,7 +311,8 @@ export function AdminDepartmentsPage() {
 /* ───── Degree Programs ───── */
 export function AdminProgramsManagePage() {
   const { toast, flash } = useFlash();
-  const [search, setSearch] = useState('');
+  const { can } = useAuth();
+  const [search, setSearch] = useState(startSearch);
   const [where, setWhere] = useState({ facultyId: '', departmentId: '' });
   const [lookups, setLookups] = useState({ departments: [] });
   const [editing, setEditing] = useState(null);
@@ -339,7 +330,7 @@ export function AdminProgramsManagePage() {
     () => api.listPrograms({ search: search.trim(), facultyId: where.facultyId, departmentId: where.departmentId }),
     [search, where],
   );
-  const { items, loading, error, load } = useList(loader);
+  const { items, loading, error, load } = useCrudList(loader);
 
   function openCreate() {
     setEditing('new');
@@ -394,7 +385,7 @@ export function AdminProgramsManagePage() {
       <PageHead
         title="Degree Programs"
         subtitle="BS / MS / PhD programs linked to departments."
-        actions={<PrimaryAdd label="Add Program" onClick={openCreate} />}
+        actions={can('admin.programs.create') ? <PrimaryAdd label="Add Program" onClick={openCreate} /> : null}
       />
       <Toast message={toast} />
       {error && <ErrorState message={error} onRetry={load} />}
@@ -408,6 +399,7 @@ export function AdminProgramsManagePage() {
       <DataTable
         loading={loading}
         rows={items}
+        filtered={!!(search.trim() || where.facultyId || where.departmentId)}
         columns={[
           { key: 'programId', label: 'ID', render: (r) => <strong>{r.programId}</strong> },
           { key: 'name', label: 'Program' },
@@ -422,8 +414,8 @@ export function AdminProgramsManagePage() {
             render: (r) => (
               <RowActions>
                 <button type="button" className="afac-view" aria-label={`View program ${r.name}`} onClick={() => setViewing(r)}>View</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Edit program ${r.name}`} onClick={() => openEdit(r)}>Edit</button>
-                <button type="button" className="tdash-btn-ghost" aria-label={`Delete program ${r.name}`} onClick={() => remove(r)}>Delete</button>
+                {can('admin.programs.edit') && <button type="button" className="tdash-btn-ghost" aria-label={`Edit program ${r.name}`} onClick={() => openEdit(r)}>Edit</button>}
+                {can('admin.programs.delete') && <button type="button" className="tdash-btn-ghost" aria-label={`Delete program ${r.name}`} onClick={() => remove(r)}>Delete</button>}
               </RowActions>
             ),
           },

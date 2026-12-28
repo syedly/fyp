@@ -38,6 +38,8 @@ export function useFlash() {
   const [toast, setToast] = useState('');
   function flash(msg) {
     setToast(msg);
+    // The toast is on the page, behind an open form: the form shows the message itself (see Modal).
+    window.dispatchEvent(new CustomEvent('feham:flash', { detail: msg }));
     window.setTimeout(() => setToast(''), 2800);
   }
   return { toast, flash };
@@ -71,8 +73,10 @@ export function StatusPill({ status }) {
   return <span className={`afac-status ${cls}`}>{s}</span>;
 }
 
-export function DataTable({ columns, rows, rowKey = '_id', empty, loading }) {
+/** filtered: a search or filter is on, so an empty list means "nothing matches", not "nothing exists". */
+export function DataTable({ columns, rows, rowKey = '_id', empty, loading, filtered }) {
   if (loading) return <LoadingState text="Loading…" />;
+  if (!rows?.length && filtered) return <EmptyState title="Nothing found">No record matches your search or filters. Try other words, or clear the filters.</EmptyState>;
   if (!rows?.length) return empty || <EmptyState title="No records yet">Create the first record to get started.</EmptyState>;
   return (
     <div className="tdash-card afac-table-card overflow-x-auto p-0">
@@ -101,6 +105,16 @@ export function DataTable({ columns, rows, rowKey = '_id', empty, loading }) {
 }
 
 export function Modal({ title, subtitle, onClose, children, wide }) {
+  // A message sent while the form stays open (usually why it could not be saved) is shown inside the form.
+  const [note, setNote] = useState('');
+  const noteRef = useRef(null);
+  useEffect(() => {
+    const onFlash = (e) => setNote(String(e.detail || ''));
+    window.addEventListener('feham:flash', onFlash);
+    return () => window.removeEventListener('feham:flash', onFlash);
+  }, []);
+  useEffect(() => { if (note) noteRef.current?.scrollIntoView({ block: 'nearest' }); }, [note]);
+
   useEffect(() => {
     function onKey(e) {
       if (e.key === 'Escape') onClose?.();
@@ -126,7 +140,10 @@ export function Modal({ title, subtitle, onClose, children, wide }) {
             <X className="w-4 h-4" />
           </button>
         </header>
-        <div className="afac-modal-body">{children}</div>
+        <div className="afac-modal-body" onSubmitCapture={() => setNote('')}>
+          {note && <p ref={noteRef} className="afac-modal-note" role="alert">{note}</p>}
+          {children}
+        </div>
       </div>
     </div>,
     document.body,
@@ -199,6 +216,7 @@ export function RowActions({ children }) {
     setPos(below < 60 + more.length * 38 ? { left, bottom: window.innerHeight - r.top + 4 } : { left, top: r.bottom + 4 });
   }
 
+  if (!items.length) return <span className="tdash-muted">—</span>; // nothing this account may do here
   return (
     <div className="afac-row-actions">
       {inline}

@@ -55,12 +55,11 @@ const csvCell = (v) => {
 
 async function exportAuditLogs(req, res, next) {
   try {
-    const items = await AuditLog.find(buildFilter(req.query)).sort({ createdAt: -1 }).limit(5000).lean();
     const header = ['time', 'actor', 'email', 'role', 'adminType', 'action', 'method', 'resource', 'resourceId', 'status', 'success', 'ip', 'path', 'changes'];
-    const raw = items.map((l) => [
-      l.createdAt?.toISOString(), l.actorName, l.actorEmail, l.actorRole, l.actorAdminType, l.action, l.method,
-      l.resource, l.resourceId, l.statusCode, l.success, l.ip, l.path, l.changes,
-    ]);
+    // Only the values are read, as one array per row: the field names would repeat 5,000 times over a slow connection.
+    const fields = ['$createdAt', '$actorName', '$actorEmail', '$actorRole', '$actorAdminType', '$action', '$method', '$resource', '$resourceId', '$statusCode', '$success', '$ip', '$path', '$changes'];
+    const items = await AuditLog.find(buildFilter(req.query), { _id: 0, cells: fields }).sort({ createdAt: -1 }).limit(5000).lean();
+    const raw = items.map(({ cells: [time, ...rest] }) => [time?.toISOString(), ...rest]);
     if (req.query.format === 'xlsx') {
       const cells = raw.map((r) => r.map((v) => (v != null && typeof v === 'object' ? JSON.stringify(v) : v == null ? '' : String(v))));
       return require('../services/xlsx').sendXlsx(res, { filename: `feham-audit-${new Date().toISOString().slice(0, 10)}.xlsx`, title: 'Audit log', columns: header, rows: cells, sheet: 'Audit log' });

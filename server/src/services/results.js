@@ -125,8 +125,9 @@ async function transcriptFor(studentId) {
     const used = imp.countedAttempt(attempts, policy.resultPolicy);
     return { ...r, percentage: used.percentage, grade: used.grade, gradePoints: used.gradePoints, passed: used.passed, attempts, improved: used.attempt > 0, countedAttempt: used.attempt };
   });
-  const semesters = await Semester.find({ _id: mongoose.trusted({ $in: [...new Set(results.map((r) => String(r.semesterId)))] }) })
-    .select('name startDate').lean();
+  // No results yet (most current students): skip the extra round trip.
+  const semesters = results.length ? await Semester.find({ _id: mongoose.trusted({ $in: [...new Set(results.map((r) => String(r.semesterId)))] }) })
+    .select('name startDate').lean() : [];
   const semById = Object.fromEntries(semesters.map((s) => [String(s._id), s]));
   const groups = {};
   for (const r of results) (groups[String(r.semesterId)] ||= []).push(r);

@@ -1,16 +1,52 @@
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+
+const AUTH_MAX = Number(process.env.AUTH_RATE_LIMIT_MAX) || 20; // raised only by the verify suite (many logins from one IP)
+const NETWORK_MAX = Math.max(Number(process.env.AUTH_NETWORK_RATE_LIMIT_MAX) || 200, AUTH_MAX);
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: Number(process.env.AUTH_RATE_LIMIT_MAX) || 20, // raised only by the verify suite (many logins from one IP)
+  max: AUTH_MAX,
   message: { error: 'Too many requests, please try again later' },
   standardHeaders: true,
   legacyHeaders: false,
 });
 
+/**
+ * Login: only failed attempts count, so a whole campus behind one IP address can sign in at the same time.
+ * One account may be tried AUTH_MAX times from a network; a network may fail NETWORK_MAX times over all accounts
+ * (somebody trying many accounts).
+ */
+const failedLogins = (max, keyGenerator) => rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max,
+  keyGenerator,
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many failed login attempts. Please wait 15 minutes and try again.', code: 'TOO_MANY_LOGINS' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+const loginName = (req) => (typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase().slice(0, 254) : '');
+const loginLimiter = [
+  failedLogins(NETWORK_MAX, (req) => ipKeyGenerator(req.ip)),
+  failedLogins(AUTH_MAX, (req) => `${ipKeyGenerator(req.ip)}|${loginName(req)}`),
+];
+
+/** Change password (after requireAuth): wrong tries count per account. On the first day every student changes theirs. */
+const passwordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: AUTH_MAX,
+  keyGenerator: (req) => String(req.user.sub),
+  skipSuccessfulRequests: true,
+  message: { error: 'Too many requests, please try again later' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+/** AI generation: per account, not per network (after requireAuth). */
 const aiLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 10,
+  keyGenerator: (req) => String(req.user.sub),
   message: { error: 'AI generation rate limit reached, please try again in an hour' },
   standardHeaders: true,
   legacyHeaders: false,
@@ -34,4 +70,4 @@ const emailCodeLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-module.exports = { authLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };
+module.exports = { authLimiter, loginLimiter, passwordLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };

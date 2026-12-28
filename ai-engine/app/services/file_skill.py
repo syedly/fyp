@@ -1,5 +1,5 @@
 """The create_file tool: the assistant writes content and it becomes a downloadable file (PDF, Word,
-Markdown, text, CSV, or JSON) saved to the user's Workspace through the EduPulse API."""
+Markdown, text, CSV, or JSON) saved to the user's Workspace through the Feham API."""
 import asyncio
 import csv
 import io
@@ -30,7 +30,7 @@ MAX_UNSUPPORTED_PDF_CHARS = 20
 TOOL = {
     "name": "create_file",
     "description": (
-        "Create a downloadable file from content you write and save it to the user's EduPulse Workspace. "
+        "Create a downloadable file from content you write and save it to the user's Feham Workspace. "
         "Formats: pdf, docx (Word), md (Markdown), txt, csv, json. Use only when the user asks for a file, "
         "document, or export in one of these formats."
     ),

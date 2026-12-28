@@ -14,9 +14,9 @@ CONTENT = (
 )
 
 
-def access_token():
+def assistant_token(**claims):
     return jwt.encode(
-        {"sub": "student-1", "role": "Student", "type": "access"},
+        {"sub": "teacher-1", "role": "Teacher", "type": "ai", "ai": "assistant", **claims},
         settings.JWT_SECRET,
         algorithm="HS256",
     )
@@ -42,7 +42,7 @@ def test_review_only_returns_verbatim_submission_evidence(monkeypatch):
         response = client.post(
             "/assignments/review",
             headers={
-                "Authorization": f"Bearer {access_token()}",
+                "Authorization": f"Bearer {assistant_token()}",
                 "X-AI-Provider": "gemini",
                 "X-AI-API-Key": "test-provider-key",
                 "X-AI-Model": "gemini-test",
@@ -64,7 +64,7 @@ def test_review_only_returns_verbatim_submission_evidence(monkeypatch):
 def test_pdf_extraction_rejects_non_pdf_and_returns_extracted_text(monkeypatch):
     monkeypatch.setattr(assignment_review, "extract_text_from_pdf", lambda _: CONTENT)
     with TestClient(app) as client:
-        headers = {"Authorization": f"Bearer {access_token()}"}
+        headers = {"Authorization": f"Bearer {assistant_token()}"}
         invalid = client.post(
             "/assignments/extract-pdf",
             headers=headers,
@@ -82,7 +82,7 @@ def test_pdf_extraction_rejects_non_pdf_and_returns_extracted_text(monkeypatch):
     assert valid.json()["text"] == CONTENT
 
 
-def test_review_requires_access_token():
+def test_review_requires_token():
     with TestClient(app) as client:
         response = client.post(
             "/assignments/review",
@@ -93,11 +93,24 @@ def test_review_requires_access_token():
     assert response.status_code == 401
 
 
+def test_review_refuses_ordinary_tokens_and_other_ai_features():
+    with TestClient(app) as client:
+        def status(**claims):
+            return client.post(
+                "/assignments/review",
+                headers={"Authorization": f"Bearer {assistant_token(**claims)}"},
+                json={"title": "Short essay", "content": CONTENT},
+            ).status_code
+
+        assert status(type="access") == 401
+        assert status(role="Student", ai="practice") == 403
+
+
 def test_review_requires_user_provider_key():
     with TestClient(app) as client:
         response = client.post(
             "/assignments/review",
-            headers={"Authorization": f"Bearer {access_token()}"},
+            headers={"Authorization": f"Bearer {assistant_token()}"},
             json={"title": "Short essay", "content": CONTENT},
         )
 

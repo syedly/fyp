@@ -1,11 +1,14 @@
 /**
- * Student: official timetable (regular + MAKEUP classes), upcoming classes, makeup attendance and the syllabus
+ * Student: official timetable (the office's printed sheet with only their own courses, a week view, MAKEUP classes),
+ * print / PDF / calendar file, upcoming classes, makeup attendance and the syllabus
  * coverage of their courses (spec v2 Phase 9). The server returns only the student's own enrolled offerings.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BookOpenCheck, Clock } from 'lucide-react';
+import { BookOpenCheck, CalendarPlus, Clock, FileDown, Loader2, Printer } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
+import StudentSheet from '../components/timetable/StudentSheet';
+import { courseLook, savePreferences, usePreferences } from '../lib/preferencesStore';
 import WeekGrid, { MakeupBadge, StatusTag, ProgressBar } from '../components/timetable/WeekGrid';
 import { friendlyError } from '../lib/api';
 import * as tt from '../lib/timetableStore';
@@ -17,10 +20,24 @@ const LINKS = [
 ];
 
 export function StudentTimetablePage() {
+  const { preferences } = usePreferences();
   const [data, setData] = useState(null);
+  const [sheet, setSheet] = useState(null);
   const [err, setErr] = useState('');
-  const [tab, setTab] = useState('week');
-  const load = useCallback(() => { setErr(''); tt.myTimetable().then(setData).catch((e) => setErr(friendlyError(e))); }, []);
+  const [picked, setPicked] = useState('');
+  const [busy, setBusy] = useState('');
+  const tab = picked || preferences.timetableView;
+  // The view chosen last opens first next time (also on another device).
+  const setTab = (k) => { setPicked(k); if (k !== 'makeup' && k !== preferences.timetableView) savePreferences({ timetableView: k }).catch(() => {}); };
+  const load = useCallback(() => {
+    setErr('');
+    Promise.all([tt.myTimetable(), tt.mySheet()]).then(([d, s]) => { setSheet(s); setData(d); }).catch((e) => setErr(friendlyError(e)));
+  }, []);
+  async function run(kind, fn) {
+    setBusy(kind);
+    setErr('');
+    try { await fn(); } catch (e) { setErr(friendlyError(e)); } finally { setBusy(''); }
+  }
   useEffect(() => { load(); }, [load]);
 
   const week = useMemo(() => {
@@ -28,8 +45,9 @@ export function StudentTimetablePage() {
     const today = new Date(`${tt.isoToday()}T00:00:00Z`);
     const monday = new Date(today.getTime() - ((today.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
     const sunday = new Date(today.getTime() + (6 - ((today.getUTCDay() + 6) % 7)) * 86400000).toISOString().slice(0, 10);
-    return [...data.regular, ...data.makeup.filter((m) => m.date >= monday && m.date <= sunday && m.status !== 'Cancelled')];
-  }, [data]);
+    return [...data.regular, ...data.makeup.filter((m) => m.date >= monday && m.date <= sunday && m.status !== 'Cancelled')]
+      .map((x) => { const look = courseLook(preferences, x.offeringId, x.course.title); return { ...x, course: { ...x.course, title: look.name }, color: look.color }; });
+  }, [data, preferences]);
   const days = useMemo(() => {
     const set = new Set([1, 2, 3, 4, 5, 6]);
     week.forEach((x) => set.add(x.day));
@@ -47,11 +65,24 @@ export function StudentTimetablePage() {
       {!data ? !err && <LoadingState /> : (
         <>
           <WeekBanner semesters={data.semesters} />
-          <div className="feham-tabs mb-3" role="tablist">
-            {[['week', 'This week'], ['upcoming', 'Next 7 days'], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
+          <div className="stt-bar">
+          <div className="feham-tabs" role="tablist" aria-label="Timetable view">
+            {[['sheet', 'Timetable'], ['week', 'This week'], ['upcoming', 'Next 7 days'], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
+          <div className="stt-actions">
+            <button type="button" className="tdash-btn-ghost" disabled={!!busy || !sheet.terms.length} onClick={() => run('print', () => tt.printMySheet(sheet.terms[0].term._id))}>{busy === 'print' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} Print</button>
+            <button type="button" className="tdash-btn-ghost" disabled={!!busy || !data.regular.length} title="A file for Google Calendar, Outlook or your phone" onClick={() => run('ics', tt.downloadMyCalendar)}>{busy === 'ics' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarPlus className="w-4 h-4" />} Add to calendar</button>
+            <button type="button" className="tdash-btn-primary" disabled={!!busy || !sheet.terms.length} onClick={() => run('pdf', () => tt.downloadMySheet(sheet.terms[0].term._id))}>{busy === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />} Download PDF</button>
+          </div>
+          </div>
+          {tab === 'sheet' && (sheet.terms.length ? sheet.terms.map((b, i) => (
+            <div key={b.term._id} className={i ? 'mt-4' : ''}>
+              <StudentSheet university={sheet.university} student={sheet.student} block={b} />
+              {i > 0 && <div className="stt-actions mt-2"><button type="button" className="tdash-btn-ghost" disabled={!!busy} onClick={() => run('pdf', () => tt.downloadMySheet(b.term._id))}><FileDown className="w-4 h-4" /> {b.term.name} as PDF</button></div>}
+            </div>
+          )) : <EmptyState title="No courses this term">Your timetable appears here once the office enrols you in the courses of your class.</EmptyState>)}
           {tab === 'week' && (week.length ? <div className="feham-card p-3"><WeekGrid items={week} days={days} highlightDay={new Date().getDay()} /></div>
             : <EmptyState title="No timetable yet">Your classes appear here once the timetable office schedules your courses.</EmptyState>)}
           {tab === 'upcoming' && <div className="feham-card p-4"><UpcomingList items={data.upcoming} /></div>}

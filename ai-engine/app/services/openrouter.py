@@ -51,7 +51,7 @@ def _headers(api_key):
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
         "HTTP-Referer": settings.CLIENT_URL,
-        "X-OpenRouter-Title": "EduPulse",
+        "X-OpenRouter-Title": "Feham",
     }
 
 

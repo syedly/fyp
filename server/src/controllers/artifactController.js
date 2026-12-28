@@ -332,7 +332,7 @@ async function deleteArtifact(req, res, next) {
 }
 
 // POST /api/artifacts/:id/share { email, permission } — the owner shares the item with another
-// EduPulse user, or changes the permission of someone it is already shared with.
+// Feham user, or changes the permission of someone it is already shared with.
 async function shareArtifact(req, res, next) {
   try {
     const userId = req.user.sub;
@@ -346,7 +346,7 @@ async function shareArtifact(req, res, next) {
     const recipient = await User.findOne({ email }).select('name email').lean();
     if (!recipient) {
       return res.status(404).json({
-        error: `No EduPulse account uses ${email}. Ask them to sign up, then share it again.`,
+        error: `No Feham account uses ${email}. Ask them to sign up, then share it again.`,
         code: 'SHARE_USER_NOT_FOUND',
       });
     }

@@ -6,6 +6,9 @@ const AUTO_SUBMIT_THRESHOLD = 3;
 export function useBlurDetection({ onWarning, onAutoSubmitTrigger, active }) {
   const [blurCount, setBlurCount] = useState(0);
   const countRef = useRef(0);
+  // The listener lives as long as the quiz is open, so it reads the latest callbacks (they hold the current answers).
+  const callbacks = useRef({});
+  useEffect(() => { callbacks.current = { onWarning, onAutoSubmitTrigger }; });
 
   useEffect(() => {
     if (!active) return;
@@ -15,9 +18,9 @@ export function useBlurDetection({ onWarning, onAutoSubmitTrigger, active }) {
         countRef.current += 1;
         setBlurCount(countRef.current);
         if (countRef.current >= AUTO_SUBMIT_THRESHOLD) {
-          onAutoSubmitTrigger();
+          callbacks.current.onAutoSubmitTrigger(countRef.current);
         } else if (countRef.current >= WARNING_THRESHOLD) {
-          onWarning(countRef.current);
+          callbacks.current.onWarning(countRef.current);
         }
       }
     }

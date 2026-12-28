@@ -41,7 +41,7 @@ def test_follow_ups_to_an_email_request_keep_the_draft_tool():
     ]
     offered = [
         chatbot.ChatTurn(role="user", text="share this file you made right now with hassan@valery.ca"),
-        chatbot.ChatTurn(role="assistant", text="hassan@valery.ca has no EduPulse account. Want me to send it through Gmail instead?"),
+        chatbot.ChatTurn(role="assistant", text="hassan@valery.ca has no Feham account. Want me to send it through Gmail instead?"),
     ]
 
     assert email_skill.email_request_is_explicit("ab check kro k kr skty hoo", asked)
@@ -70,21 +70,21 @@ def test_the_reported_request_gets_the_draft_tool_and_the_chats_file_ids(monkeyp
     assert "Never send, edit, delete, share" not in system
     assert "unless read-only\ntools are provided" not in system
     assert "Read-only connected-app tools never stop you from using these." in system
-    assert "Recipients do not need an EduPulse account" in system
+    assert "Recipients do not need a Feham account" in system
 
 
 def test_in_app_sharing_and_gmail_have_separate_instructions():
-    assert "needs an EduPulse account" in share_tools.INSTRUCTIONS
+    assert "needs a Feham account" in share_tools.INSTRUCTIONS
     assert "use draft_email with the file attached instead of share_artifact" in share_tools.INSTRUCTIONS
     assert "offer to send the file through Gmail instead" in share_tools.INSTRUCTIONS
-    assert "Recipients do not need an EduPulse account" in email_skill.INSTRUCTIONS
+    assert "Recipients do not need a Feham account" in email_skill.INSTRUCTIONS
     assert "Never say you cannot send or attach because of read-only access" in email_skill.INSTRUCTIONS
     assert "Never paste Workspace or /uploads links into the email" in email_skill.INSTRUCTIONS
 
 
 def test_sharing_with_an_unregistered_email_offers_gmail_instead(monkeypatch):
     async def no_account(*_args, **_kwargs):
-        raise AIError(404, "SHARE_USER_NOT_FOUND", "No EduPulse account uses hassan@valery.ca.")
+        raise AIError(404, "SHARE_USER_NOT_FOUND", "No Feham account uses hassan@valery.ca.")
 
     monkeypatch.setattr(artifact_tools, "api_request", no_account)
 

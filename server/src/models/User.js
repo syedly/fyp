@@ -19,6 +19,14 @@ const userSchema = new Schema({
   // Teachers and students sign in with an official address made from their name (services/officialEmail);
   // their own address (e.g. the one they applied with) is kept here for contact.
   personalEmail: { type: String, lowercase: true, trim: true, default: '' },
+  // Kept by the student on their Settings page (the office reads it in the person report).
+  contact: {
+    phone: { type: String, trim: true, maxlength: 30, default: undefined },
+    address: { type: String, trim: true, maxlength: 300, default: undefined },
+    emergencyName: { type: String, trim: true, maxlength: 100, default: undefined },
+    emergencyRelation: { type: String, trim: true, maxlength: 40, default: undefined },
+    emergencyPhone: { type: String, trim: true, maxlength: 30, default: undefined },
+  },
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ['Student', 'Teacher', 'Admin'], required: true, index: true },
   roles: [{ type: String, trim: true }],
@@ -60,6 +68,8 @@ const userSchema = new Schema({
   teachingCourses: [{ type: Schema.Types.ObjectId, ref: 'Course' }],
   enabledSkills: { type: [String], default: () => [...DEFAULT_ENABLED_SKILLS] },
   refreshTokenHash: { type: String, default: null },
+  // Ids of the last sessions that were logged out: their access tokens are refused at once (middleware/auth.js).
+  endedSessions: { type: [String], default: undefined, select: false },
   streak: { type: Number, default: 0 },
   lastActivityDate: { type: Date, default: null },
   totalStudyMinutes: { type: Number, default: 0 },
@@ -100,5 +110,16 @@ userSchema.pre('save', function ensureRoles() {
     this.subAdminOffice = undefined;
   }
 });
+
+// Any write to an account clears the auth cache, so status / role / permission changes apply at once.
+const authCache = require('../services/authCache');
+const clearAuthCache = () => authCache.clear();
+userSchema.pre('save', clearAuthCache);
+userSchema.post('save', clearAuthCache);
+for (const op of ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace', 'deleteOne', 'deleteMany', 'findOneAndDelete']) {
+  userSchema.pre(op, clearAuthCache);
+  userSchema.post(op, clearAuthCache);
+}
+userSchema.post('insertMany', clearAuthCache);
 
 module.exports = model('User', userSchema);

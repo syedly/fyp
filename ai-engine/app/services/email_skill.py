@@ -1,7 +1,7 @@
 """Email drafting for chat, and sending a reviewed draft through the user's connected Gmail.
 
 The assistant can only draft (the draft_email tool sends nothing). A draft appears in the chat as a
-card; it is sent only when the user clicks Send, which calls the EduPulse API and then
+card; it is sent only when the user clicks Send, which calls the Feham API and then
 POST /integrations/gmail/send here. So an email, document, or web page the assistant reads cannot
 make it send mail.
 """
@@ -60,7 +60,7 @@ TOOL = {
 }
 
 INSTRUCTIONS = """An email tool is available: draft_email prepares an email that the user sends from their connected Gmail with the Send button on the draft card. Use it whenever the user asks to email, mail, or Gmail something, or to send, share, or attach a file by email or Gmail, in any language (for example "send this to ali@example.com", "email this file", "gmail pr share kr do", "mail bhej do").
-- Recipients do not need an EduPulse account: any email address can receive it. (Sharing inside EduPulse with share_artifact is different and needs an account.)
+- Recipients do not need a Feham account: any email address can receive it. (Sharing inside Feham with share_artifact is different and needs an account.)
 - Sending works through this tool even when connected-app (Gmail) lookup tools are read-only. Never say you cannot send or attach because of read-only access, permissions, or security policies: draft the email. If Gmail is not connected, the Send button tells the user how to connect it.
 - Call draft_email with the recipients, a subject, and the complete plain-text body (greeting, message, sign-off; sign with the user's name only if you know it). Write the email in the language the user asks for, or English if they don't say.
 - Use only email addresses the user wrote in this conversation. If an address is missing or unclear, ask for it instead of guessing.

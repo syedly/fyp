@@ -14,7 +14,7 @@ const EMPTY_FORM = {
 const ACTION_LABELS = {
   none: 'Chat-only workflow',
   create_quiz: 'Quiz Builder',
-  get_my_learning_data: 'My EduPulse Data',
+  get_my_learning_data: 'My Feham Data',
   build_study_plan: 'Study Plan Builder',
   create_lesson_plan: 'Lesson Plan Maker',
 };
@@ -167,7 +167,7 @@ export default function Skills() {
               <Sparkles className="h-6 w-6 text-teal-600" /> AI Skills
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-600">
-              Choose what your EduPulse assistant can do. Enabled skills are available while chatting.
+              Choose what your Feham assistant can do. Enabled skills are available while chatting.
             </p>
           </div>
         </div>
@@ -255,7 +255,7 @@ export default function Skills() {
                   placeholder="Describe the steps the assistant should follow. Skills are instructions only; they do not run code." />
               </label>
               <label className="grid gap-1 text-sm font-medium text-slate-700">
-                EduPulse capability
+                Feham capability
                 <select value={form.action} onChange={(event) => setForm({ ...form, action: event.target.value })}
                   className="rounded-lg border bg-white px-3 py-2 font-normal">
                   {Object.entries(ACTION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

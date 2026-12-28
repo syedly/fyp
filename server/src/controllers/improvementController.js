@@ -1,6 +1,5 @@
 const mongoose = require('mongoose');
 const ImprovementRequest = require('../models/ImprovementRequest');
-const User = require('../models/User');
 const svc = require('../services/improvements');
 const { notify, officeStaff } = require('../services/notify');
 

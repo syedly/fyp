@@ -1,4 +1,4 @@
-"""Reading files kept in EduPulse storage: this app's /uploads/ folders or Cloudinary.
+"""Reading files kept in Feham storage: this app's /uploads/ folders or Cloudinary.
 
 Only those locations can be read, so a stored URL cannot be used to reach other hosts."""
 import re

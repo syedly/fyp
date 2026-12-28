@@ -6,7 +6,7 @@ const MAX_ARTIFACT_CONTENT_CHARS = 100000;
 const SHARE_PERMISSIONS = ['view', 'edit'];
 const MAX_SHARES = 50;
 
-// Another EduPulse user this item is shared with: "view" can open, download, pin, and attach it;
+// Another Feham user this item is shared with: "view" can open, download, pin, and attach it;
 // "edit" can also change it in place. Only the owner deletes it or changes its sharing.
 const shareSchema = new Schema({
   userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },

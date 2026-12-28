@@ -5,6 +5,7 @@ import {
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
   ErrorState, LoadingState, StructureFilters, Pager,
 } from '../../components/admin/AcademicUI';
+import { useAuth } from '../../context/AuthContext';
 import * as api from '../../lib/academicStore';
 import SyllabusEditor from '../../components/admin/SyllabusEditor';
 
@@ -210,6 +211,7 @@ function EmptyNote({ filtered }) {
 
 export function AdminCatalogCoursesPage() {
   const { toast, flash } = useFlash();
+  const { can } = useAuth();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState({ facultyId: '', departmentId: '', programId: '', semester: '', archived: '' });
@@ -346,7 +348,7 @@ export function AdminCatalogCoursesPage() {
         actions={(
           <>
             <Link to="/admin/courses/archived" className="tdash-btn-ghost">Archived</Link>
-            <PrimaryAdd label="Add Course" onClick={openCreate} />
+            {(can('admin.courses.create') || can('dept.courses.manage')) && <PrimaryAdd label="Add Course" onClick={openCreate} />}
           </>
         )}
       />
@@ -393,10 +395,10 @@ export function AdminCatalogCoursesPage() {
             render: (r) => (
               <RowActions>
                 <button type="button" className="afac-view" onClick={() => navigate(`/admin/courses/${r._id}`)}>View</button>
-                <button type="button" className="tdash-btn-ghost" onClick={() => openEdit(r)}>Edit</button>
-                <button type="button" className="tdash-btn-ghost" onClick={() => duplicate(r)}>Duplicate</button>
-                <button type="button" className="tdash-btn-ghost" onClick={() => archive(r)}>Archive</button>
-                <button type="button" className="tdash-btn-ghost" onClick={() => remove(r)}>Delete</button>
+                {(can('admin.courses.edit') || can('dept.courses.manage')) && <button type="button" className="tdash-btn-ghost" onClick={() => openEdit(r)}>Edit</button>}
+                {can('admin.courses.create') && <button type="button" className="tdash-btn-ghost" onClick={() => duplicate(r)}>Duplicate</button>}
+                {can('admin.courses.edit') && <button type="button" className="tdash-btn-ghost" onClick={() => archive(r)}>Archive</button>}
+                {can('admin.courses.delete') && <button type="button" className="tdash-btn-ghost" onClick={() => remove(r)}>Delete</button>}
               </RowActions>
             ),
           },

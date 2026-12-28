@@ -12,11 +12,27 @@ const teacherAcademics = require('../services/teacherAcademics');
 const { ensureLmsCourse } = teacherAcademics;
 const CourseEnrollment = require('../models/CourseEnrollment');
 const Course = require('../models/Course');
+const ProgramCourse = require('../models/ProgramCourse');
+const AdmissionBatch = require('../models/AdmissionBatch');
+const FacultyMember = require('../models/FacultyMember');
+const ExamSchedule = require('../models/ExamSchedule');
+const CourseResult = require('../models/CourseResult');
+const Exam = require('../models/Exam');
+const ClassAttendance = require('../models/ClassAttendance');
+const ClassSchedule = require('../models/ClassSchedule');
+const MakeupRequest = require('../models/MakeupRequest');
 const User = require('../models/User');
 const { nextCodedId, nextSimpleId } = require('../services/idGen');
+const { listPage } = require('../services/listPage');
 const autoEnroll = require('../services/autoEnroll');
 const mergedClasses = require('../services/mergedClasses');
 const { calendarChanged } = require('../services/calendarBus');
+
+/** True when any of the [Model, filter] pairs has a record: the item is then archived instead of deleted (no broken references). */
+async function inUse(...uses) {
+  const found = await Promise.all(uses.map(([Model, filter]) => Model.exists(filter)));
+  return found.some(Boolean);
+}
 
 function escapeRegex(s = '') {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -86,11 +102,10 @@ async function deleteFaculty(req, res, next) {
   try {
     const item = await AcademicFaculty.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Faculty not found' });
-    const deps = await Department.countDocuments({ facultyId: item._id });
-    if (deps > 0) {
+    if (await inUse([Department, { facultyId: item._id }], [CatalogCourse, { facultyId: item._id }], [FacultyMember, { 'facultyDepartmentAssignments.facultyId': item._id }])) {
       item.status = 'Archived';
       await item.save();
-      return res.json({ item, archived: true, message: 'Faculty has departments — archived instead of deleted' });
+      return res.json({ item, archived: true, message: 'Faculty has departments, courses or teachers — archived instead of deleted' });
     }
     await item.deleteOne();
     res.json({ success: true });
@@ -173,11 +188,10 @@ async function deleteDepartment(req, res, next) {
   try {
     const item = await Department.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Department not found' });
-    const programs = await DegreeProgram.countDocuments({ departmentId: item._id });
-    if (programs > 0) {
+    if (await inUse([DegreeProgram, { departmentId: item._id }], [CatalogCourse, { departmentId: item._id }], [User, { departmentId: item._id }], [FacultyMember, { 'facultyDepartmentAssignments.departmentIds': item._id }])) {
       item.status = 'Archived';
       await item.save();
-      return res.json({ item, archived: true, message: 'Department has programs — archived' });
+      return res.json({ item, archived: true, message: 'Department has programs, courses or people — archived' });
     }
     await item.deleteOne();
     res.json({ success: true });
@@ -270,9 +284,8 @@ async function deleteProgram(req, res, next) {
   try {
     const item = await DegreeProgram.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Program not found' });
-    const linked = await CatalogCourse.countDocuments({ programIds: item._id });
-    const sections = await ClassSection.countDocuments({ programId: item._id });
-    if (linked > 0 || sections > 0) {
+    const mine = { programId: item._id };
+    if (await inUse([CatalogCourse, { programIds: item._id }], [ProgramCourse, mine], [ClassSection, mine], [CourseOffering, mine], [User, mine], [AdmissionBatch, mine])) {
       item.status = 'Archived';
       await item.save();
       return res.json({ item, archived: true, message: 'Program in use — archived' });
@@ -359,12 +372,21 @@ function parseCourseBody(body = {}) {
   };
 }
 
+/** The department must exist and belong to the chosen faculty. Returns a message, or '' when it fits. */
+async function structureProblem({ facultyId, departmentId }) {
+  const dep = await Department.findById(departmentId).select('facultyId').lean();
+  if (!dep) return 'Department not found';
+  return String(dep.facultyId) === String(facultyId) ? '' : 'That department belongs to another faculty';
+}
+
 async function createCatalogCourse(req, res, next) {
   try {
     const data = parseCourseBody(req.body);
     if (!data.code || !data.title || !data.facultyId || !data.departmentId) {
       return res.status(400).json({ error: 'Code, title, faculty, and department are required' });
     }
+    const problem = await structureProblem(data);
+    if (problem) return res.status(400).json({ error: problem, code: 'VALIDATION_ERROR' });
     const courseId = await nextCodedId(CatalogCourse, 'courseId', 'CRS');
     const item = await CatalogCourse.create({ ...data, courseId });
     const populated = await CatalogCourse.findById(item._id)
@@ -385,6 +407,10 @@ async function updateCatalogCourse(req, res, next) {
     const item = await CatalogCourse.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Course not found' });
     const data = parseCourseBody({ ...item.toObject(), ...req.body });
+    if (req.body?.facultyId || req.body?.departmentId) {
+      const problem = await structureProblem(data);
+      if (problem) return res.status(400).json({ error: problem, code: 'VALIDATION_ERROR' });
+    }
     Object.assign(item, data);
     await item.save();
     const populated = await CatalogCourse.findById(item._id)
@@ -439,11 +465,10 @@ async function deleteCatalogCourse(req, res, next) {
   try {
     const item = await CatalogCourse.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Course not found' });
-    const offerings = await CourseOffering.countDocuments({ catalogCourseId: item._id });
-    if (offerings > 0) {
+    if (await inUse([CourseOffering, { catalogCourseId: item._id }], [ProgramCourse, { catalogCourseId: item._id }], [CatalogCourse, { prerequisites: item._id }], [CourseResult, { catalogCourseId: item._id }])) {
       item.status = 'Archived';
       await item.save();
-      return res.json({ item, archived: true, message: 'Course has offerings — archived' });
+      return res.json({ item, archived: true, message: 'Course has offerings or is in a curriculum — archived' });
     }
     await item.deleteOne();
     res.json({ success: true });
@@ -625,13 +650,13 @@ async function deleteSession(req, res, next) {
       // A Fall/Spring session and its term go together: archived when sections or offerings use them.
       const terms = await Semester.find({ sessionId: item._id }).select('_id').lean();
       const termIds = mongoose.trusted({ $in: terms.map((t) => t._id) });
-      const used = await ClassSection.countDocuments({ semesterId: termIds }) + await CourseOffering.countDocuments({ semesterId: termIds });
-      if (used > 0) {
+      const used = await inUse([ClassSection, { semesterId: termIds }], [CourseOffering, { semesterId: termIds }], [User, { admissionSessionId: item._id }], [AdmissionBatch, { sessionId: item._id }], [ExamSchedule, { sessionId: item._id }]);
+      if (used) {
         item.status = 'Archived';
         await item.save();
         await Semester.updateMany({ sessionId: item._id }, { status: 'Archived' });
         calendarChanged(req);
-        return res.json({ item, archived: true, message: 'Session has sections or offerings — archived' });
+        return res.json({ item, archived: true, message: 'Session has students, sections or offerings — archived' });
       }
       await Semester.deleteMany({ sessionId: item._id });
       await item.deleteOne();
@@ -773,6 +798,11 @@ async function deleteSemester(req, res, next) {
   } catch (err) { next(err); }
 }
 
+const sectionSplit = require('../services/sectionSplit');
+const sectionFail = (res, err, next) => (err instanceof sectionSplit.SectionError
+  ? res.status(err.status).json({ error: err.message, code: err.code })
+  : next(err));
+
 async function listSections(req, res, next) {
   try {
     const q = {};
@@ -786,7 +816,12 @@ async function listSections(req, res, next) {
       .populate('semesterId', 'name')
       .sort({ name: 1 })
       .lean();
-    res.json({ items });
+    const counts = items.length ? await User.aggregate([
+      { $match: { role: 'Student', status: 'Active', sectionId: mongoose.trusted({ $in: items.map((x) => x._id) }) } },
+      { $group: { _id: '$sectionId', n: { $sum: 1 } } },
+    ]) : [];
+    const studentsOf = new Map(counts.map((c) => [String(c._id), c.n]));
+    res.json({ items: items.map((x) => ({ ...x, students: studentsOf.get(String(x._id)) || 0 })) });
   } catch (err) { next(err); }
 }
 
@@ -796,10 +831,11 @@ async function createSection(req, res, next) {
     if (!name?.trim() || !programId || !sessionId || !semesterId) {
       return res.status(400).json({ error: 'Name, program, session, and semester are required' });
     }
+    const clean = await sectionSplit.checkName(name, { programId, semesterId });
     const sectionId = await nextSimpleId(ClassSection, 'sectionId', 'SEC');
     const item = await ClassSection.create({
       sectionId,
-      name: name.trim(),
+      name: clean,
       programId,
       sessionId,
       semesterId,
@@ -818,7 +854,7 @@ async function createSection(req, res, next) {
     res.status(201).json({ item: populated, offeringsCreated: synced.created });
   } catch (err) {
     if (err.code === 11000) return res.status(409).json({ error: 'Section already exists for this program/semester' });
-    next(err);
+    sectionFail(res, err, next);
   }
 }
 
@@ -835,6 +871,8 @@ async function updateSection(req, res, next) {
     if (body.semesterNumber != null) item.semesterNumber = Number(body.semesterNumber) || 1;
     if (body.shift) item.shift = body.shift;
     if (body.status) item.status = body.status;
+    // Two sections of one program and term never share a name (case ignored).
+    if (item.isModified('name') || item.isModified('programId') || item.isModified('semesterId')) item.name = await sectionSplit.checkName(item.name, item, [item._id]);
     const structural = item.isModified('programId') || item.isModified('semesterNumber') || item.isModified('semesterId') || item.isModified('status');
     await item.save();
     if (structural) await autoEnroll.syncSection(item.toObject(), req.user.sub);
@@ -844,22 +882,53 @@ async function updateSection(req, res, next) {
       .populate('semesterId', 'name')
       .lean();
     res.json({ item: populated });
-  } catch (err) { next(err); }
+  } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ error: 'Another section of this program and term has that name', code: 'NAME_TAKEN' });
+    sectionFail(res, err, next);
+  }
 }
 
 async function deleteSection(req, res, next) {
   try {
     const item = await ClassSection.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Section not found' });
-    const used = await CourseOffering.countDocuments({ $or: mongoose.trusted([{ sectionId: item._id }, { sectionIds: item._id }]) });
-    if (used > 0) {
+    if (await inUse([CourseOffering, { $or: mongoose.trusted([{ sectionId: item._id }, { sectionIds: item._id }]) }], [User, { sectionId: item._id }], [CourseEnrollment, { sectionId: item._id }])) {
       item.status = 'Archived';
       await item.save();
-      return res.json({ item, archived: true, message: 'Section has offerings — archived' });
+      return res.json({ item, archived: true, message: 'Section has students or offerings — archived' });
     }
     await item.deleteOne();
     res.json({ success: true });
   } catch (err) { next(err); }
+}
+
+/* ───────── Divide / join sections (services/sectionSplit) ───────── */
+
+
+async function sectionSplitPreview(req, res, next) {
+  try {
+    res.json(await sectionSplit.splitPreview(req.params.id, { order: req.query.order === 'name' ? 'name' : 'roll' }));
+  } catch (err) { sectionFail(res, err, next); }
+}
+
+async function splitSection(req, res, next) {
+  try {
+    const actor = req.adminUser || null;
+    const body = req.body || {};
+    // Copying the teachers is an allocation: without that right the new section's courses start unassigned.
+    const keepTeachers = body.keepTeachers !== false && hasPermission(actor, 'admin.allocation.manage');
+    const result = await sectionSplit.splitSection({
+      sectionId: req.params.id, moveCount: body.moveCount == null ? null : Number(body.moveCount),
+      order: body.order === 'name' ? 'name' : 'roll', keepTeachers, keepName: body.keepName ?? null, newName: body.newName ?? null, actor,
+    });
+    res.status(201).json({ ...result, teachersCopied: keepTeachers });
+  } catch (err) { sectionFail(res, err, next); }
+}
+
+async function joinSection(req, res, next) {
+  try {
+    res.json(await sectionSplit.joinSections({ sourceId: req.params.id, targetId: req.body.intoSectionId, name: req.body.name ?? null, actor: req.adminUser || null }));
+  } catch (err) { sectionFail(res, err, next); }
 }
 
 /* ───────── Offerings / Allocation / Enrollment ───────── */
@@ -897,6 +966,33 @@ async function resolveOfferingSections(item, body, previousPrimary = null) {
 }
 
 
+/**
+ * Conditions of the Course Offerings page: faculty, department and program semester of the offering, and the
+ * search text (offering id, course code or title, teacher). An offering without a program counts for the
+ * department of its course.
+ */
+async function offeringConditions({ facultyId, departmentId, semesterNumber, search }) {
+  const and = [];
+  const idsOf = (Model, filter) => Model.find(filter).distinct('_id');
+  const inList = (ids) => mongoose.trusted({ $in: ids });
+  if (facultyId || departmentId) {
+    const deps = await idsOf(Department, { ...(facultyId ? { facultyId } : {}), ...(departmentId ? { _id: departmentId } : {}) });
+    const [programs, courses] = await Promise.all([
+      idsOf(DegreeProgram, { departmentId: inList(deps) }), idsOf(CatalogCourse, { departmentId: inList(deps) }),
+    ]);
+    and.push({ $or: [{ programId: inList(programs) }, { programId: null, catalogCourseId: inList(courses) }] });
+  }
+  if (semesterNumber) and.push({ sectionId: inList(await idsOf(ClassSection, { semesterNumber: Number(semesterNumber) || 0 })) });
+  if (typeof search === 'string' && search.trim()) {
+    const r = new RegExp(escapeRegex(search.trim()), 'i');
+    const [courses, teachers] = await Promise.all([
+      idsOf(CatalogCourse, { $or: mongoose.trusted([{ code: r }, { title: r }]) }), idsOf(User, { role: 'Teacher', name: r }),
+    ]);
+    and.push({ $or: [{ offeringId: r }, { catalogCourseId: inList(courses) }, { teacherId: inList(teachers) }] });
+  }
+  return and;
+}
+
 async function listOfferings(req, res, next) {
   try {
     const q = {};
@@ -905,9 +1001,12 @@ async function listOfferings(req, res, next) {
     if (req.query.programId) q.programId = req.query.programId;
     if (req.query.sectionId) q.$or = mongoose.trusted([{ sectionId: req.query.sectionId }, { sectionIds: req.query.sectionId }]);
     if (req.query.catalogCourseId) q.catalogCourseId = req.query.catalogCourseId;
-    if (req.query.status) q.status = req.query.status;
-    // Faculty / department / semester number come along so the page can filter (e.g. BSCS → semester 1).
-    const items = await CourseOffering.find(q)
+    // 'open' hides cancelled and archived offerings, e.g. the courses of a section that was joined into another.
+    if (req.query.status === 'open') q.status = mongoose.trusted({ $nin: ['Cancelled', 'Archived'] });
+    else if (req.query.status) q.status = req.query.status;
+    const and = await offeringConditions(req.query);
+    if (and.length) q.$and = mongoose.trusted(and);
+    const query = CourseOffering.find(q)
       .populate('catalogCourseId', 'code title courseId creditHours facultyId departmentId')
       .populate('sessionId', 'name')
       .populate('semesterId', 'name')
@@ -915,9 +1014,9 @@ async function listOfferings(req, res, next) {
       .populate('sectionId', 'name semesterNumber')
       .populate('sectionIds', 'name semesterNumber')
       .populate('teacherId', 'name email')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .lean();
-    res.json({ items });
+    res.json(await listPage(query, req.query));
   } catch (err) { next(err); }
 }
 
@@ -1043,11 +1142,12 @@ async function deleteOffering(req, res, next) {
   try {
     const item = await CourseOffering.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Offering not found' });
-    const enrolled = await CourseEnrollment.countDocuments({ offeringId: item._id, status: 'Enrolled' });
-    if (enrolled > 0) {
+    // Finished courses count too: their enrollments are Completed, and results, exams and attendance point here.
+    const mine = { offeringId: item._id };
+    if (item.mergedClassId || await inUse([CourseEnrollment, mine], [CourseAllocation, mine], [CourseResult, mine], [Exam, mine], [ClassAttendance, mine], [MakeupRequest, mine], [ClassSchedule, mine])) {
       item.status = 'Archived';
       await item.save();
-      return res.json({ item, archived: true, message: 'Offering has enrollments — archived' });
+      return res.json({ item, archived: true, message: 'Offering has students, a teacher or records — archived' });
     }
     await item.deleteOne();
     res.json({ success: true });
@@ -1061,16 +1161,16 @@ async function listAllocations(req, res, next) {
     if (req.query.semesterId) q.semesterId = req.query.semesterId;
     if (req.query.teacherId) q.teacherId = req.query.teacherId;
     if (req.query.status) q.status = req.query.status;
-    const items = await CourseAllocation.find(q)
+    const query = CourseAllocation.find(q)
       .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
       .populate('teacherId', 'name email')
       .populate('sessionId', 'name')
       .populate('semesterId', 'name')
       .populate('programId', 'name code')
       .populate('sectionId', 'name')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .lean();
-    res.json({ items });
+    res.json(await listPage(query, req.query));
   } catch (err) { next(err); }
 }
 
@@ -1127,16 +1227,17 @@ async function listEnrollments(req, res, next) {
       }).select('_id').lean();
       q.studentId = mongoose.trusted({ $in: users.map((u) => u._id) });
     }
-    const items = await CourseEnrollment.find(q)
+    // A university has thousands of enrollments: the page asks for one page at a time.
+    const query = CourseEnrollment.find(q)
       .populate('studentId', 'name email')
       .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
       .populate('sessionId', 'name')
       .populate('semesterId', 'name')
       .populate('programId', 'name code')
       .populate('sectionId', 'name')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .lean();
-    res.json({ items });
+    res.json(await listPage(query, req.query));
   } catch (err) { next(err); }
 }
 
@@ -1241,7 +1342,7 @@ module.exports = {
   archiveCatalogCourse, duplicateCatalogCourse, deleteCatalogCourse,
   listSessions, generateTerms, sessionAction, createSession, updateSession, deleteSession, rolloverPreview, rolloverNow,
   listSemesters, createSemester, updateSemester, deleteSemester,
-  listSections, createSection, updateSection, deleteSection,
+  listSections, createSection, updateSection, deleteSection, sectionSplitPreview, splitSection, joinSection,
   listOfferings, createOffering, updateOffering, deleteOffering,
   listAllocations, createAllocation, deleteAllocation,
   listEnrollments, createEnrollment, dropEnrollment,

@@ -4,9 +4,10 @@ const requireRole = require('../middleware/rbac');
 const { aiLimiter } = require('../middleware/rateLimiter');
 const { requireAi } = require('../services/aiPolicy');
 const multer = require('multer');
+const { cacheGet } = require('../services/responseCache');
 const { validate, body, idParam, optionalId, text, oneOf, intIn } = require('../middleware/validate');
 const {
-  generateQuizFromAI, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz,
+  generateQuizFromAI, createQuizFromAssistant, createQuizManual, getQuiz, joinQuiz, shareQuiz, submitQuiz, getResults, goLive, endQuiz, updateQuiz, approveQuiz,
   listMyQuizzes, listSharedWithMe,
 } = require('../controllers/quizController');
 
@@ -33,6 +34,11 @@ const generateRules = [
   body('youtubeUrl').optional().isString().withMessage('must be text').bail().isLength({ max: 500 }).withMessage('is too long'),
   body('prompt').optional().isString().withMessage('must be text').bail().isLength({ max: 2000 }).withMessage('must be at most 2000 characters'),
 ];
+const assistantRules = [
+  text('topic', { min: 3, max: 2000 }),
+  intIn('numQuestions', 1, 20),
+  oneOf('difficulty', ['easy', 'medium', 'hard'], { optional: true }),
+];
 const manualRules = [
   text('title', { max: 200 }),
   optionalId('courseId'),
@@ -53,8 +59,9 @@ const submitRules = [
 
 // Spec v2 Phase 13: the Super Admin's AI settings decide who may generate (teachers: quiz, students: practice).
 router.post('/generate', requireAuth, requireAi('quiz', 'practice'), aiLimiter, upload.single('pdfFile'), validate(generateRules), generateQuizFromAI);
+router.post('/assistant', requireAuth, requireAi('quiz', 'practice'), aiLimiter, validate(assistantRules), createQuizFromAssistant);
 router.post('/', requireAuth, requireRole('Teacher'), validate(manualRules), createQuizManual);
-router.get('/mine', requireAuth, listMyQuizzes);
+router.get('/mine', requireAuth, cacheGet(), listMyQuizzes);
 router.get('/shared-with-me', requireAuth, listSharedWithMe);
 router.get('/:id', requireAuth, validate(idParam()), getQuiz);
 router.post('/join', requireAuth, requireRole('Student'),

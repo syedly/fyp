@@ -5,7 +5,7 @@ from app.core.errors import AIError
 
 TOOL = {
     "name": "create_quiz",
-    "description": "Create and save an EduPulse quiz from a topic after the user has specified the topic and question count.",
+    "description": "Create and save a Feham quiz from a topic after the user has specified the topic and question count.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -64,7 +64,7 @@ async def execute(arguments, authorization):
     except httpx.TimeoutException as exc:
         raise AIError(504, "SKILL_CREATE_QUIZ_TIMEOUT", "Quiz creation took too long. Please try again.") from exc
     except httpx.RequestError as exc:
-        raise AIError(503, "SKILL_CREATE_QUIZ_UNAVAILABLE", "The EduPulse quiz service is unavailable.") from exc
+        raise AIError(503, "SKILL_CREATE_QUIZ_UNAVAILABLE", "The Feham quiz service is unavailable.") from exc
 
     if not response.is_success:
         try:

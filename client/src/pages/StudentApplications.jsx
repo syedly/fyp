@@ -1,5 +1,5 @@
 /** Student applications: leave, complaint, certificate or general request, routed to the right office. */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FilePlus2, FileSignature, Inbox, Megaphone, MessageSquare } from 'lucide-react';
 import AppShell from '../components/AppShell';
@@ -21,14 +21,17 @@ function NewApplication({ onDone, onCancel }) {
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const sending = useRef(false); // set at once, so a second press in the same instant cannot submit twice
   async function submit(e) {
     e.preventDefault();
+    if (sending.current) return;
+    sending.current = true;
     setSaving(true); setErr('');
     const b = { type: f.type, subject: f.subject, details: f.details };
     if (f.type === 'Leave') Object.assign(b, { fromDate: f.fromDate, toDate: f.toDate, leaveType: f.leaveType });
     if (f.type === 'Certificate') b.certificateType = f.certificateType;
     if (f.type === 'Complaint' || f.type === 'General') b.office = f.office;
-    try { const r = await comm.submitApplication(b); onDone(r.application); } catch (e2) { setErr(friendlyError(e2)); } finally { setSaving(false); }
+    try { const r = await comm.submitApplication(b); onDone(r.application); } catch (e2) { setErr(friendlyError(e2)); } finally { sending.current = false; setSaving(false); }
   }
   return (
     <form onSubmit={submit} className="feham-card p-5 mb-6 space-y-3">

@@ -369,3 +369,318 @@ Reuses the existing models (`AcademicSession` + its `Semester` term, `ExamSchedu
 - **Large screens / TVs:** `client/src/screens.css` (loaded last) raises the root font size from 2400px (19px), 3000px (22px) and 3600px (26px), so rem-sized UI scales on 2K/4K screens; Tailwind breakpoints are unchanged. Pager and "…" buttons are at least 40px on phones.
 - **AI memory never saved:** `ai-engine/app/routers/chatbot.py` passed `(user_id, message, key, answer)` to `_schedule_automatic_memory(user_id, user_message, answer, gemini_api_key)`, so the answer text was sent to Gemini as the API key ("API key not valid"). The parameter order now matches the callers; extraction saves memories again.
 - **Demo data:** 200 teachers and 1000 students (Spring 2028, 12 programs × semesters 1–2 × sections A/B) were added through the app's own services; every added id is listed in `feham-demo-seed-manifest.json` (next to the repo, not in it) for removal.
+
+## Data audit, early warning, course feedback, GPA planner (24 Dec 2026)
+
+- **Audit:** 61 read-only integrity rules ran across all academic collections. The only gap was in demo data (an interrupted seed sync left 302 missing auto-enrollments). The app's `autoEnroll.syncSection` repaired it. No app bug was found.
+- **Shared scope:** `server/src/services/offeringScope.js` holds `OFFERING_POP`, `offeringView`, `officeAccess(user, allPerms, deptPerms)` (all offerings, or the coordinator's own department), `scopedOfferings` and `canSeeOffering`. The early-warning and feedback controllers both use it.
+- **Early warning:** `services/riskSignals.js` `riskFor(offerings, { studentIds })` computes everything from live data and stores nothing:
+  - Attendance comes from `classAttendance.entriesFor` under the attendance policy.
+  - Coursework counts past-due assignments of the offering's LMS course(s), via `lmsTargets`, so merged classes and `targetOfferingIds` are honoured.
+  - Scores are graded assignment marks, gradebook quiz scores and published exam marks.
+  - `classesToRecover` gives how many classes in a row bring attendance back to the threshold.
+  - Routes, at `/api/watch`:
+    - `GET /me` (Student)
+    - `GET /teacher` (own offerings)
+    - `GET /admin` (attendance or report permissions; coordinators see their own department)
+    - `POST /warnings`: in-app `academic-warning` notifications, only to students who are still flagged, at most one per course per day.
+- **Course feedback:** a new `CourseFeedback` model, unique per offering + student.
+  - The five questions are in `FEEDBACK_QUESTIONS`.
+  - New settings: `courseFeedbackOpen` and `feedbackMinResponses` (default 3). Results below the minimum are `locked`. Comments are shuffled and returned without dates or ids.
+  - Routes, at `/api/feedback`:
+    - `GET /me`
+    - `POST /` (enrolled, live offering only; 409 if already given or if feedback is closed)
+    - `GET /teacher`
+    - `GET /admin` (teacher or report permissions)
+    - `PATCH /settings` (`admin.settings.edit`)
+- **GPA planner:** `services/gpaPlanner.js` `whatIf(transcript, planned, scale, target)` uses the transcript's rules: weighted by credit hours, and the latest result per course counts. A planned grade replaces an earlier result of the same course. Routes, at `/api/gpa` (Student only):
+  - `GET /planner`: CGPA, current courses with the score so far and a suggested grade.
+  - `POST /what-if`: grades must be on the grading scale, for the student's own live courses only.
+- **Client:**
+  - Pages: `pages/AcademicStanding.jsx`, `pages/CourseFeedback.jsx`, `pages/GpaPlanner.jsx`, `pages/admin/AdminAtRisk.jsx` and `pages/admin/AdminFeedback.jsx`.
+  - Store: `lib/insightStore.js`. Styles: `insights.css`, loaded before `screens.css`.
+  - Sidebar links and hub tabs: `/admin/at-risk` and `/admin/feedback` in Teaching & Exams.
+  - Responsive check: 9 breakpoints with no overflow. The GPA list wraps on phones.
+- `npm run verify` has 30 checks; 3 are new: early warning, course feedback and GPA planner.
+
+## Student and teacher portals in the admin style (25 Dec 2026)
+
+- **Hub definitions:** `client/src/lib/portalHubs.js` `PORTAL_HUBS` lists each role's hubs.
+  - Hub fields: `path`, `label`, `icon`, `title`, `subtitle`, `also` (detail-page prefixes that keep the hub highlighted) and `tabs`.
+  - Tab format: `[key, label, screenPath, group?, aiFeature?]`.
+  - Helpers: `hubTabFor(role, path)`, `hubPrefixes(hub)` and `visibleTabs(hub, aiFeats)`.
+- **Components** (`client/src/components/portal/`):
+  - `PortalSidebar.jsx`: the shared sidebar, with the admin sidebar's markup and classes (`adash-*`), and `useSidebarCollapsed(prefix)`.
+  - `PortalHub.jsx`: a hub page with tabs (`?tab=`), with the same markup as `AdminHub` (`hub-tabs-wrap`). The tab screen renders under `EmbedContext`, and the open tab scrolls into view on phones.
+  - `PortalFrame.jsx`: puts any page inside the user's own portal (Student, Teacher or Admin layout) at full width. It sets `FrameContext` (`frame.js`), and `PageNav` then draws a slim `portal-pagebar` in place of its top nav.
+  - `EmbeddedBody.jsx`: what a layout renders inside a hub tab or an already-framed page. The page's title becomes an h2, and a `rightPanel` goes in a two-column split.
+- **Layouts:**
+  - `StudentDashLayout` and `TeacherDashLayout` render `EmbeddedBody` when embedded or framed, so the chrome is never drawn twice. Their right column is shown on `/dashboard`, or when a page passes `rightPanel`. Otherwise the body gets `afac-body` (full width, the same rule as the admin pages).
+  - `TeacherDashLayout` takes `coursesLoading`.
+  - `AppShell` gives teachers the teacher portal (it used to give them the top nav).
+  - `RoleLayout` renders `EmbeddedBody` inside student and teacher hubs.
+- **Routes (`App.jsx`):**
+  - Hub routes are generated from `PORTAL_HUBS`, guarded by role.
+  - `PORTAL_SCREENS` maps each screen path to its component.
+  - `<Hubbed>` wraps each screen route: for a role whose hub holds that screen, it redirects to `hub?tab=key` and keeps the other query values (`tab` becomes `view`). Admins still get the plain page.
+  - These pages are wrapped in `<PortalFrame>`:
+    - `/quizzes`, `/quiz/create`, `/quiz/join`, `/quiz/:id/manage`, `/quiz/:id/results`, `/quiz/:id/live-monitor`
+    - `/grades`, `/gradebook/:courseId`
+    - `/workspace`, `/skills`, `/integrations`, `/schedules`
+    - `/assignments/:id`, `/courses/:id/attendance`
+  - `CourseDetail` frames itself except for the course's own teacher, who gets the teacher course dashboard as before.
+- **Page changes:**
+  - `StudentExams` reads `?view=` (the hub owns `?tab=`); links to results now point to `/student/academics?tab=exams&view=results`.
+  - `Workspace` keeps the other query values when it selects an item.
+  - `QuizJoin` hides its own logo row inside the portal.
+- **Styles:** `client/src/portal.css`, loaded last. It removes the old page shells' full-screen height and padding inside the portal, and styles the page bar, the embedded split and the smaller hero titles inside tabs.
+
+## Admin AI assistant (25 Dec 2026)
+
+- **Retrieval design:** the AI looks people up in the live database, not in a vector index. A person's record is structured data that changes every day, so exact database retrieval with the admin's permissions is more accurate than embeddings. The tool result is the only source for the answer (the SKILL.md tells the model not to guess).
+- **`/api/admin-ai`** (requireAuth, plainQuery):
+  - `GET /people?q&role&limit`: `personDossier.searchPeople`. Every word of the name must match. Ids match without dashes or spaces (each character may be followed by a separator). It also searches FacultyMember (facultyId, employeeId, CNIC, mobile, displayName) and AdmissionApplication (CNIC, phone, applicationNo). Results are scoped by `accessFor(user)`: `officeAccess` for students and teachers, a coordinator's own department.
+  - `GET /people/:id[?view=sections]`: `dossierFor` gives the student or teacher record. `sections` (from `dossierPdf.dossierSections`) drives the report page.
+  - `GET /people/:id/pdf`: `dossierPdf.sendDossierPdf` (pdfkit, portrait A4).
+  - The record and PDF write an audit entry (`resource: 'person-record'`).
+  - `GET /allocation/gaps?q&limit` (allocation view/manage): `aiAllocation.allocationGaps` lists live offerings with no primary teacher, plus `ta.eligibleTeachers` (top 3) per offering.
+  - `POST /allocation/assign` (allocation manage): `ta.assignTeacher` plus a notification. Coordinators are limited to their own department.
+- **Skill enablement:** `skillController.listActiveSkills` adds `adminSkills(req.authUser)` to `enabledBuiltIns`, based on permissions. ai-engine `chatbot.py` `ADMIN_SKILLS` adds a skill when the server listed it.
+- **ai-engine skills:** `skills/admin_people_records`, `skills/admin_teacher_allocation` and `skills/admin_calendar_events` call the server with the admin's Authorization header. The calendar skill calls the existing `/api/calendar/events` and returns today's date in Pakistan time (UTC+5).
+- **Client:**
+  - `pages/admin/AdminPersonReport.jsx`: `AdminPeopleLookupPage` is the People hub tab `lookup` (TAB_PERMS `/admin/people-lookup`). `AdminPersonReportPage` is at `/admin/people/report/:id`.
+  - `MarkdownPreview` renders `[text](/path)` as a router `Link`.
+  - Styles: `pr-*` in `insights.css`.
+
+## AI chat roles and person search (25 Dec 2026)
+
+- **Role intro.** `chatbot.py` `SYSTEM_PROMPT` now begins with `{role_intro}` and `{today}`. `ROLE_INTROS[Admin|Teacher|Student]` is chosen by `_role_of(user)` from the verified JWT; an unknown role falls back to Student.
+- **Admin tools.** The admin skills are added only when the role is Admin. Learner skills are removed for admins. `_admin_person_prefetch` adds `admin_people_records find` results to the system context for short person-like admin messages. Allocation, calendar and list requests are skipped, and a failed search adds nothing.
+- **Search.** `searchPeople` removes the `FILLER` request words, then runs an exact all-words pass. If that finds nothing, it runs a close pass on three-letter word prefixes. Every result carries `match: 'exact' | 'close'`.
+- **Skill notes.** The `admin_people_records` skill adds a `note` for close matches and for no matches.
+- **Client.** `client/src/lib/chatRoles.js` holds the badge, greeting, scope and starter prompts for each role. It is display only; the server still decides which tools each user gets and checks permissions on every call.
+
+## AI chat PDF actions, theme, history delete (25 Dec 2026)
+
+- `client/src/components/ChatReportActions.jsx`: for Admin users, finds `/admin/people/report/<id>` links in an assistant reply (at most 5) and shows Download PDF (`apiDownload('/admin-ai/people/:id/pdf')`) and Open report. The server checks the permission again for each download.
+- `MarkdownPreview` link pattern now accepts `[label](<url>)`.
+- `chatThreadController.deleteThread` / `deleteAllThreads`, routed as `DELETE /api/ai/threads[/:threadId]`. Both are filtered by `userId: req.user.sub`.
+- The chat theme is an override block at the end of `index.css`: logo navy #1E3150 with teal #14B8A6 / #2DD4BF.
+- (later) `FloatingChatbot` no longer auto-loads `threads[0]`. Each time it is opened from closed it calls `startNewChat()`, except for a `?threadId=` link or while streaming.
+- `chatThreadController.renameThread` is routed as `PATCH /api/ai/threads/:threadId`, filtered by the owner, with `timestamps: false`.
+
+## Speed caches and fewer DB rounds (26 Dec 2026)
+
+- `config/db.js`: `maxPoolSize 50, minPoolSize 10, maxConnecting 8, family 4`.
+- `services/authCache.js`: TTL 5 s, at most 5000 entries, with a generation counter. `middleware/auth.js` uses `lookup(sub, loader)`. `AUTH_USER_FIELDS` adds `sectionId programId`. The User model's save, query-write and insertMany hooks call `clear()`.
+- `services/settingsVersion.js` and the `SystemSetting` hooks bump the version. `services/settings.getSettings` is cached for 30 s against that version, and upserts only when the document is missing.
+- `services/responseCache.js`:
+  - `cacheGet(ttl = 60 s)` is keyed by `userId|originalUrl`, holds at most 3000 entries and has a generation guard.
+  - `clearOnWrite` (in `app.js`) clears the cache when any non-GET request finishes, except login, refresh and logout.
+  - A global Mongoose plugin clears it after save, query writes and insertMany. It skips subdocuments, `AuditLog`, and saves that change only `refreshTokenHash` / `lastLoginAt`.
+  - `Model.bulkWrite` is wrapped so it also clears the cache.
+  - It must be required before any model loads.
+- Handlers changed to run independent queries together:
+  - `dashboardController` (student, teacher);
+  - `timetableController.my`;
+  - `academicWatchController.myStanding` and `teacherWatch`;
+  - `riskSignals`, `calendarController.listEvents`;
+  - `examSchedules.visibleFor` and `audienceOfSections` (one aggregate with `$lookup`);
+  - `applicationController.letterDetails`;
+  - `results.transcriptFor`, which skips the Semester query when there are no results.
+- `app.js`: CORS `maxAge: 7200`.
+- `client/src/lib/api.js`: `apiJSON` shares identical concurrent GETs by `token+path`, handing each caller a `structuredClone`. Non-GET requests, and requests with a body or a signal, are not shared.
+
+## Login page redesign (26 Dec 2026)
+
+- `client/src/pages/Login.jsx` is standalone and does not use `AuthShell`. Its styles are in `client/src/login.css` (prefix `fl-`, Inter font).
+- `client/src/components/LoginBackdrop.jsx` holds the SVG pieces, drawn in the design's 1344×756 coordinates. Each piece's `viewBox` crops its own region, and CSS anchors each piece to a corner.
+- `client/public/feham-login-bg.webp` is the background colour field, fitted from the design with a 2D polynomial. The CSS gradient is its fallback.
+
+## Program timetable sheet and auto-generate (26 Dec 2026)
+
+- `server/src/services/timetableSheet.js`:
+  - `programSheet({ semesterId, programId })` builds the rows of each semester, each section's offerings, the merged partners, the schedule (the host's slot for merged members), strength and status.
+  - `autoMerge(...)` groups by shift, normalised title and credit hours, then by teacher. First-fit decreasing packs each group into bins no larger than the largest active room, and `mergedClasses.createMerge` merges each bin. Different-teacher groups become suggestions.
+  - `mergeWithTeacher(...)` runs `evaluate` first, ignoring the teacher problems, then `teacherAcademics.assignTeacher` for each offering, then `createMerge`.
+- `timetableController`:
+  - The auto-schedule core was split into `placeClasses` / `placeOfferings`. They take a section or program scope, and also place merged hosts that lie outside the scope.
+  - New handlers: `programSheet`, `autoGenerate`, `mergeSuggestion`.
+  - `publishSchedule` accepts `programId`.
+  - Department coordinators are limited to programs of their own department.
+- Routes (`/api/timetable`):
+  - `GET /sheet` (timetable view);
+  - `POST /auto-generate` (timetable manage; merging needs `admin.merged.manage`);
+  - `POST /merge-suggestion` (timetable, merged and allocation manage);
+  - `programId` on `/publish` and `/auto-schedule`.
+- Client:
+  - `pages/admin/TimetableSheet.jsx`, styled by `timetable-sheet.css`;
+  - `AdminTimetable.jsx` adds the `program` mode (the default) and reuses `SlotPicker` for edits;
+  - new `timetableStore` functions `programSheet`, `autoGenerate`, `mergeSuggestion`, `unmerge`.
+
+## One section per program semester; divide and join (28 Dec 2026)
+
+- `server/src/services/sectionSplit.js`:
+  - `splitPreview(sectionId, { order })` returns the section, suggested names for the two parts (see the next section; the office types its own), its students in split order and its live courses.
+  - `splitSection({ sectionId, moveCount, order, keepTeachers, actor })` does four things:
+    1. It creates the new section with the same program, term, program semester, shift and capacity.
+    2. It copies every live offering of the section (status Planned, no slot).
+    3. It moves the last `moveCount` students (by roll number or by name). Their `Enrolled` rows are re-pointed to the copies, and they leave the old LMS course unless they are still enrolled through another offering that shares it.
+    4. With `keepTeachers`, `teacherAcademics.assignTeacher` gives each copy the old teacher. A refusal such as `WORKLOAD_LIMIT` leaves that copy unassigned and is reported.
+    - It writes `SectionChanged` record events.
+  - `joinSections({ sourceId, targetId, actor })` only joins sections with the same program, term, program semester and shift. It refuses with 409 when a course is in an active merged class.
+    - It moves every student.
+    - For a course both sections take: duplicate enrollments are dropped, the rest move to the target's offering, the source's slot is deleted, its allocations are `Cancelled`, and the offering becomes `Cancelled`. Its lectures, quizzes and marks are kept. Its LMS course is handed over unless another live offering uses it.
+    - A course only the source takes moves to the target.
+    - The source section is deleted, or archived as `"<name> (joined SEC-…)"` when cancelled offerings still point at it.
+- `autoEnroll.placeStudent` no longer opens a second section when the first is full. It picks the emptiest section (one with free seats first) and returns `overCapacity`. Only a program semester with no section gets a new one.
+- `autoEnroll.syncOffering` now skips students already enrolled: one `distinct` query instead of one lookup per student. LMS and merged-class membership is still refreshed in bulk. `freshId` is exported.
+- Routes (`/api/academic`):
+  - `GET /sections/:id/split` (sections view);
+  - `POST /sections/:id/split` (sections create + edit; `moveCount` 1–1000, `order` roll|name, `keepTeachers`; copying teachers also needs `admin.allocation.manage`);
+  - `POST /sections/:id/join` (sections edit + delete; `intoSectionId`);
+  - `GET /sections` now also returns `students` per section.
+- `timetableSheet.programSheet` lists only active sections and adds `maxCapacity`.
+- Client:
+  - `components/admin/SectionDivide.jsx` (`DivideSectionModal`, `JoinSectionModal`), used on the timetable sheet and on Class Sections.
+  - `TimetableSheet.jsx` is redesigned: a Generate / Check & fix / Publish step bar with progress, semester pills, a legend, one block per semester with its section chips (students/capacity, Divide, Join), and empty semesters folded into one line.
+  - `AdminTimetable.jsx` opens on the first program that has a section this term, and the program list shows section counts.
+- `server/scripts/one-section.js` (dry run by default, `--apply`) joins every extra section into the first, using `joinSections`.
+
+### Section names chosen by the office (28 Dec 2026)
+
+- A program semester's single section is named after it: `autoEnroll.defaultSectionName(code, n)` gives `"BSCS Sem 1"`. `placeStudent` opens new sections under that name (`"… (2)"` if an old section holds it). Nothing is lettered automatically any more.
+- `sectionSplit.checkName(raw, section, except)`: trims and collapses spaces, 1–60 characters, and refuses a name another section of the same program and term already uses, case ignored (400 `NAME_REQUIRED`, 409 `NAME_TAKEN`).
+- `splitSection` takes `newName` (required) and `keepName` (optional, the staying part's new name); the two must differ (400 `SAME_NAME`). `splitPreview` returns `suggestedNames` (`"<name> A"` / `"<name> B"`, or `1/2`, `Morning/Evening` when those are taken) instead of `keepAs` / `newName`.
+- `joinSections` takes an optional `name` for the section that stays (e.g. back to `"BSCS Sem 1"`).
+- `createSection` and `updateSection` use `checkName` too; a clash is 409 instead of a 500.
+- Routes: `POST /sections/:id/split` accepts `keepName`, `newName` (text ≤ 60); `POST /sections/:id/join` accepts `name`.
+- `admissionController.sectionsFor` lists only active sections.
+- Client:
+  - Divide dialog: two name fields (the new one required, with a one-click suggestion), shown on the roster preview.
+  - Join dialog: "Name of the joined section", offering `"BSCS Sem 1"` when one section will remain.
+  - `RenameSectionModal`: a Rename button on every section chip of the timetable sheet.
+  - Class Sections: closed (archived) sections are hidden behind "Show closed"; Add Section fills `"<code> Sem <n>"` as the program and semester change.
+  - Course Offerings: the status filter defaults to "Running (not cancelled)".
+- `server/scripts/section-names.js` (dry run by default, `--apply`) renames lettered single sections (`BSCS-1A` → `BSCS Sem 1`, Weekend ones get `" Weekend"`) and old joined ones (`BSCS-1B (joined SEC-015)` → `BSCS Sem 1 (closed SEC-015)`).
+
+## Timetable: all 8 semesters, autopilot, 3D design (28 Dec 2026)
+
+- `timetableSheet.programSheet`:
+  - A semester without an active section this term now carries `curriculum: [{ code, title, creditHours, type }]`, taken from the active `ProgramCourse` rows.
+  - The summary adds `emptySemesters` and `plannedCourses`.
+  - Rows and sections are unchanged.
+- New `server/src/services/timetableAutopilot.js`:
+  - `openSemesters({ program, semester, numbers, by })`:
+    - Opens one section `"<code> Sem <n>"` for each listed semester that has no active section, through `autoEnroll.syncSection`, so the curriculum courses come with it.
+    - Skips a semester that already has a section, and one with no curriculum course.
+  - `assignMissingTeachers({ programId, semesterId, actor })`:
+    - For every live course of the program's active sections without a primary teacher, ranks teachers with `teacherAcademics.eligibleTeachers` (fresh for each course) and assigns the first available one.
+    - Tries up to 3 candidates, through `assignTeacher`, so eligibility, duplicates and workload are enforced. Nothing is overridden.
+- `POST /api/timetable/autopilot`:
+  - Body: `{ semesterId, programId, openSemesters: [1–20], assignTeachers, generate }`. Requires `admin.timetable.manage`.
+  - Each step also needs its own right: `admin.sections.create` and `admin.allocation.manage`. A missing right reports `denied` for that step.
+  - Coordinators are limited to their department's programs.
+  - Assigned teachers get one notification each.
+  - `generate` runs the same `generateFor` (merge, then place as drafts) that Auto-generate now uses. Nothing is published.
+- Client `TimetableSheet.jsx`:
+  - An Autopilot panel: a rotating 3D cube, three toggle steps with hints and permission states, and a Run button. A result modal shows counts, assigned and unassigned teachers, and links to the timetable details.
+  - Semesters that are not opened show their curriculum as course cards, with an "Open Semester N" button. They are hidden when printing.
+  - Pills show planned course counts, and the legend has "Not opened".
+  - Pointer-following 3D tilt (`.tts-3d`) on step cards, autopilot steps and course cards.
+  - Semester blocks and cards enter one after another, the logo floats and the header shines, and the draft progress bar has moving stripes. All motion is switched off under `prefers-reduced-motion`.
+  - Below 640px, each timetable row becomes a card (`data-label` per cell, and only the teaching day is shown).
+- CSS fix: the `font: <w> <size>/<lh> inherit` shorthands were invalid and ignored. They are replaced with longhands.
+
+
+## Timetable print and PDF (28 Dec 2026)
+
+- New `server/src/services/timetablePdf.js`, `sendTimetablePdf(res, { sheet, term, numbers, onePage, university })` (pdfkit):
+  - A4 landscape. Every page has the Feham header, the degree and term band, a legend, the date and "Page n of m".
+  - One block per semester. A semester that fits on a page is never cut; a longer one continues with its column headings repeated.
+  - `onePage` scales the chosen semesters to a single A4 page, portrait or landscape, whichever prints larger.
+  - Published slots are green, drafts amber. Classes without a slot say "not scheduled".
+- `GET /api/timetable/sheet/pdf` (timetable view permissions): `programId`, optional `semesterId`, `semesters` (`all` or `1,3`), `layout` (`pages` or `one`).
+- Client:
+  - The sheet's "Print / PDF" button opens a dialog: All or any of semesters I–VIII, the layout, then Print or Download PDF.
+  - Print sends the same PDF to the browser's print dialog, so paper and download match.
+  - `timetable-sheet.css` has a new `@media print` block, so Ctrl+P on the page prints only the sheet, without the blank first page.
+- `server/src/app.js`: CORS now exposes `Content-Disposition`, so every download (PDF, xlsx, CSV) keeps the file name the server gives it. Before, the browser could not read it and fell back to a generic name.
+
+## Every course gets a teacher (28 Dec 2026)
+
+- `server/scripts/assign-all.js` (dry run by default, `--apply`, `--term "<name>"`) opens every program semester that has curriculum but no section in the main running term. It then assigns a teacher to every live course without one, in all running terms.
+- It uses the Autopilot's own services, so eligibility and workload limits hold. It sends no notifications, and schedules and publishes nothing.
+
+## Fixes from the full website test (28 Dec 2026)
+
+The 24 bugs of `test-screenshots/run-2026-12-28-1845/report.md`. What changed in the design:
+
+- **Sessions.** Access and refresh tokens carry a session id (`sid`), kept across refreshes. Logging out adds it to `User.endedSessions` (last 20, never selected by default). `requireAuth`, the refresh route and the socket login refuse a token of an ended session (`SESSION_ENDED`). Tokens without a `sid` are judged by their expiry only.
+  - The rule "one session per account" is unchanged. A session replaced by a newer login now answers `SESSION_REPLACED` with a sentence, which the login page shows.
+  - The ai-engine checks tokens on its own and does not know this list, so a logged-out access token still works there until it expires (at most 15 minutes).
+  - Client `main.jsx`: a page restored by the browser's Back button is hidden and loaded again, so the login check runs first.
+- **Validation messages.** `middleware/validate.js` turns a failed rule into a sentence ("Email must be …"). `details` keeps the exact field and rule.
+- **Teacher roster** (`GET /courses/:id/roster`) adds `rollNumber`, `heldSessions`, `courseAverage`, `risk { level, reasons }` and `terms`. For official classes attendance and risk come from `services/riskSignals`, the same source as the At-Risk tab.
+- **`GET /courses/:id/attendance/active`** answers `200 { session: null }` when nothing is open (was 404).
+- **Admin top search** (`components/admin/AdminQuickSearch.jsx`): people, courses, programs, departments and faculties, limited by the admin's permissions. It uses the existing endpoints. The structure lists open with `?q=`.
+- **`ErrorBoundary`** around the routes: a screen that fails shows a message and the rest keeps working.
+- **`/assignments/:id`** now opens the Assignments tab of its course. The old page called submission and review endpoints that no longer exist.
+- **Forms:** `useFlash` messages are also shown inside an open `Modal`, so a failed save is visible.
+- **Lists:** `DataTable` has `filtered`, for "Nothing found" instead of "No records yet".
+
+## Full testing, debugging and code audit (28 Dec 2026)
+
+No feature, role, endpoint or field was renamed or removed. What works differently inside:
+
+- **Readable record ids** (`services/idGen.js`: `FAC-2026-005`, `OFF-120`). The next number is one above the highest in use and is taken from an atomic counter (`counters` collection). Before, it was "number of records + 1", so after a delete the next create failed with "code already exists", and only one of several creates at the same moment succeeded.
+- **Deletes.** The rule "in use → archived, unused → deleted" is unchanged, but "in use" now looks at everything that points to the record:
+  - faculty: departments, courses, teacher profiles;
+  - department: programs, courses, people;
+  - program: courses, curriculum, sections, offerings, students, admission batches;
+  - catalog course: offerings, curriculum, prerequisites, results;
+  - session: sections, offerings, students, batches, exam schedules;
+  - section: offerings, students, enrollments;
+  - offering: enrollments of any status, teacher allocations, results, exams, attendance, makeup requests, timetable.
+- **`DELETE /api/courses/:id`** (teacher) answers `409 OFFICIAL_COURSE` for a course that belongs to an offering or a merged class. Teachers can still delete a course they made themselves.
+- **Catalog course** create/update: the department must belong to the chosen faculty (400).
+- **`GET /api/academic/enrollments`** accepts `page` and `limit` (5–100) and then also returns `total`, `page` and `pages`. Without `page` it returns the whole list as before. The Enrollment page uses 25 rows a page and reads the student and course lists when the form is opened.
+- **`errorHandler`**: a duplicate key that a controller did not handle is `409 DUPLICATE` (was 500 with database text).
+- **`GET /api/admin-ai/allocation/gaps`** ranks the shown courses in parallel.
+- **Quiz page:** the auto-submit after three tab switches sends the current answers and the right number of switches (before: no answers, so 0%, and no flag). When the connection fails, the answers stay and Submit can be pressed again.
+- **`/courses/:id`** starts fresh for each course, so nothing of the previous course stays on screen.
+- **Shared hooks** replace copies: `hooks/useCrudList.js` (admin lists; an older, slower answer never replaces a newer one) and `hooks/useLazyJSON.js`.
+- **Removed, because nothing used it:** `components/AssignmentsSection.jsx`, four semester calls in `academicStore.js`, `chatToken` in `aiStore.js`, `notifyTeacherStore`, and a few unused constants and imports.
+- **Packages:** `npm audit fix` inside the existing version ranges (mongoose, axios, multer, socket.io, vite and others). `package.json` is unchanged.
+
+## Open points of the audit, solved (28 Dec 2026)
+
+- **AI quiz (was broken since the merge).** The server sent the AI engine a token of type "ai", but `/generate/*` wanted an access token, so every AI quiz answered 401. The engine now uses `require_ai("quiz", "practice")`. `POST /api/quizzes/assistant` (used by the quiz skill of the AI chat) was lost in the merge and is back.
+- **Submission check (was lost in the merge).** In the grading list of an assignment the teacher can press **Check**: `POST /api/submissions/:id/review` (course owner only, AI limit applies).
+  - Text overlap with the other submissions of the assignment (`services/assignmentSimilarity`), from typed text and PDF, TXT or MD files. The text of a file is read once and kept in `Submission.extractedText`.
+  - A writing review by the AI engine (`/assignments/review`), only when the AI settings allow the teacher the assistant. Without AI the overlap still works.
+  - The result is stored on the `Submission` in fields that are never selected by default, so the student does not see it. New work clears it. `models/AssignmentSubmission.js` (unused, empty collection) was replaced by these fields.
+- **Quiz results for the AI chat (was lost in the merge).** After a submission `services/userMemory` keeps a weak (up to 50%) or strong (from 80%) topic, which the AI chat reads.
+- **Limits** (`middleware/rateLimiter.js`). Only failed logins count: 20 per account and network, and 200 per network, in 15 minutes (`AUTH_RATE_LIMIT_MAX`, `AUTH_NETWORK_RATE_LIMIT_MAX`). Changing a password has its own limit per account. The AI limit (10 per hour) counts per account, not per IP address.
+- **Uploads** (`services/fileSignatures.js`). The content must match the extension; an HTML file named `.pdf` is refused with 400.
+- **Lists by page** (`services/listPage.js`). Users, offerings, allocations and enrollments accept `page` and `limit` and then return `total`, `page` and `pages`; without `page` they return the whole list as before. The admin pages show 25 rows a page and filter on the server.
+- **Audit export** reads only the exported values (about 4 seconds, before 8 to 15).
+- **View-only staff.** Admin pages show add, edit and delete buttons only with the matching permission. The server check is unchanged.
+- **AI engine and logout.** The engine asks the server (`EDUPULSE_API_URL` in `ai-engine/.env`) whether the login session is still open and remembers the answer for 15 seconds. When the server cannot be reached, the token's own expiry (15 minutes) decides. Texts say "Feham"; internal names such as `EDUPULSE_API_URL` are unchanged.
+- **Course code index.** `catalogcourses.code_1` is now unique in the main database (313 courses, no duplicate).
+- **Packages.** nodemailer 11; `overrides` give exceljs and nodemon patched versions of their own dependencies. `npm audit`: 0 in server and client.
+- **Test suites.** `verify:lms` (own database `feham_verify_lms`) and `verify:legacy` (`feham_verify_legacy`) run again; checks of removed modules are gone.
+
+## Student portal: rooms, own timetable, settings (29 Dec 2026)
+
+- **Dashboard** (`GET /api/dashboard/student`). New fields: `courses[].slot` (day, time, room), `timetable[]` with offering, end time and building, `timetableStatus`, `nextClasses` and `terms`. `nextClasses` counts from the first day of the term and skips holidays.
+- **Own timetable** (`services/studentTimetable.js`, role Student):
+  - `GET /api/timetable/my/sheet`: the rows of the office sheet, only for the student's enrolled courses. Drafts are never included. A merged class shows the slot of its host class.
+  - `GET /api/timetable/my/sheet/pdf`: the admin PDF design (`services/timetablePdf.js`) with the student's name and roll number.
+  - `GET /api/timetable/my/calendar.ics`: weekly classes and makeup classes (`services/ics.js`). Times have no time zone, so a calendar shows the time printed on the timetable.
+- **Preferences** (`models/StudentPreference.js`, `/api/preferences`, role Student): `GET /`, `PATCH /`, `PATCH /contact`, `PUT /courses/:offeringId` (only a course the student is enrolled in, else 404).
+  - Allowed values are in `constants/studentPreferences.js`.
+  - `services/notify.js` leaves out students who muted that kind of notification. Exam schedules, improvement results, academic warnings and decisions on applications cannot be muted.
+- **Contact** (`User.contact`): phone, address and emergency contact, entered by the student. The person report of the office shows it.
+- **Client:** `pages/StudentSettings.jsx`, `components/timetable/StudentSheet.jsx`, `lib/preferencesStore.js`, `student.css`. Display settings are attributes on `<html>` (`data-text-size`, `data-contrast`, `data-motion`).
+- **PDF:** a class time breaks after the dash ("12:30pm-" / "3:30pm"), in the admin PDF too.

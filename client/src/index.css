@@ -2067,6 +2067,7 @@
 .feham-ai-mark img { width: 84%; height: 84%; object-fit: contain; }
 .adash-ai-title .feham-ai-mark { width: 1.6rem; height: 1.6rem; border-radius: .5rem; }
 .feham-ai-mark.is-lg { width: 2.75rem; height: 2.75rem; border-radius: .8rem; }
+.tdash-page-actions > .feham-ai-mark { flex: none; }
 .tdash-ai-robot { animation: feham-bob 3.2s ease-in-out infinite; }
 
 /* Phones: the chat becomes a bottom sheet over the whole width. */
@@ -2494,10 +2495,11 @@
 /* �-��-� My Classes dashboard �-��-� */
 .tclasses {
   display: grid;
+  grid-template-columns: minmax(0, 1fr); /* long class names shorten instead of widening the page under the side panel */
   gap: 1rem;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 1440px) {
   .tclasses .tdash-page-head {
     flex-wrap: nowrap;
     align-items: flex-start;
@@ -2680,10 +2682,13 @@
 
 .tclasses-main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 
 .tclasses-card {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
   background: #fff;
   border: 1px solid rgba(30, 47, 77, 0.08);
   border-radius: 1.1rem;
@@ -5549,11 +5554,14 @@
   }
 }
 
-@media (max-width: 1099px) {
-  .tdash-body,
-  .feham-page {
-    padding-bottom: 5.5rem;
-  }
+/* Every width: the end of a page can be scrolled clear of the launcher, so it never covers Save or the page numbers. */
+.tdash-body,
+.feham-page {
+  padding-bottom: 6.5rem;
+}
+
+.tdash-body .feham-page {
+  padding-bottom: 1rem;
 }
 
 /* Phones: tables inside a scroll wrapper keep readable columns and scroll sideways instead of squeezing. */
@@ -6288,3 +6296,122 @@ p.mrg-notes > svg { flex: none; margin-top: .15rem; }
 .stu-cd-links a:hover { color: #0d8f84; box-shadow: 0 0 0 2px rgba(13, 143, 132, 0.3); }
 .stu-course-link { color: inherit; text-decoration: none; }
 .stu-course-link:hover .stu-course-title { color: #0d8f84; }
+
+/* Feham AI: role badge, scope list and in-chat report links */
+.feham-ai-role { display: inline-flex; align-items: center; gap: .25rem; margin-right: .45rem; padding: .05rem .45rem; border-radius: 999px; border: 1px solid rgba(94, 234, 212, .35); background: rgba(45, 212, 191, .12); color: var(--ai-accent); font-size: .68rem; font-weight: 700; letter-spacing: .02em; vertical-align: 1px; }
+.feham-ai-role.is-lg { margin-right: 0; padding: .15rem .6rem; font-size: .72rem; }
+.feham-ai-scope { display: grid; gap: .4rem; margin: 0 0 .6rem; padding: .65rem .75rem; list-style: none; border-radius: .8rem; border: 1px solid var(--ai-line); background: rgba(255, 255, 255, .035); }
+.feham-ai-scope li { display: flex; align-items: flex-start; gap: .55rem; color: var(--ai-text); font-size: .82rem; line-height: 1.35; }
+.feham-ai-scope li svg { flex: none; margin-top: .1rem; color: var(--ai-accent); }
+.feham-ai-limit { margin: 0 0 .85rem; padding-left: .6rem; border-left: 2px solid rgba(251, 191, 36, .55); color: var(--ai-muted); font-size: .76rem; line-height: 1.4; }
+.feham-ai-row.is-bot a[href^="/admin/people/report/"] { display: inline-flex; align-items: center; gap: .35rem; margin: .25rem 0; padding: .4rem .75rem; border-radius: .6rem; background: linear-gradient(135deg, #0f766e, #0d9488); color: #fff !important; font-weight: 700; text-decoration: none !important; box-shadow: 0 4px 14px -6px rgba(13, 148, 136, .8); }
+.feham-ai-row.is-bot a[href^="/admin/people/report/"]::before { content: "📄"; }
+.feham-ai-row.is-bot a[href^="/admin/people/report/"]:hover { filter: brightness(1.1); }
+@media (max-width: 640px) { .feham-ai-sub .feham-ai-role { display: none; } }
+
+/* ── Feham AI in the Feham logo colours: navy #1E3150 with the teal arrow (#14B8A6 / #2DD4BF) ── */
+.feham-ai-panel {
+  --ai-text: #eef3f9; --ai-muted: #a7b6cc; --ai-line: rgba(148, 163, 184, .16); --ai-glass: rgba(255, 255, 255, .06); --ai-accent: #2dd4bf;
+  border-color: rgba(45, 212, 191, .24);
+  background:
+    radial-gradient(90% 45% at 100% 0%, rgba(45, 212, 191, .16), transparent 65%),
+    radial-gradient(70% 40% at 0% 100%, rgba(20, 184, 166, .08), transparent 70%),
+    linear-gradient(170deg, #22385a 0%, #1a2d4a 45%, #132239 100%);
+  box-shadow: 0 30px 70px -20px rgba(10, 20, 38, .8), inset 0 1px 0 rgba(255, 255, 255, .07);
+}
+.feham-ai-head { background: linear-gradient(100deg, rgba(20, 184, 166, .14), rgba(30, 49, 80, 0) 70%); border-bottom-color: rgba(45, 212, 191, .18); }
+.feham-ai-avatar { background: linear-gradient(150deg, #ffffff, #e3f6f3); box-shadow: 0 0 0 2px rgba(45, 212, 191, .45), 0 8px 22px -6px rgba(20, 184, 166, .55); }
+.feham-ai-bubble-avatar { background: linear-gradient(150deg, #ffffff, #e3f6f3); box-shadow: 0 0 0 1.5px rgba(45, 212, 191, .45); }
+.feham-ai-mark { background: radial-gradient(circle at 30% 25%, #ffffff, #dff4f1 75%); box-shadow: 0 0 0 2px rgba(45, 212, 191, .45), 0 10px 24px -10px rgba(45, 212, 191, .8); }
+.feham-ai-icon-btn { border-color: rgba(148, 163, 184, .22); background: rgba(255, 255, 255, .05); }
+.feham-ai-icon-btn:hover { background: rgba(45, 212, 191, .14); border-color: rgba(45, 212, 191, .5); color: #fff; }
+.feham-ai-tabs button.is-active { background: #eafaf7; color: #1e3150; }
+.feham-ai-body { scrollbar-color: rgba(148, 163, 184, .3) transparent; }
+.feham-ai-row.is-bot .feham-ai-bubble { background: rgba(255, 255, 255, .065); border-color: rgba(148, 163, 184, .2); }
+.feham-ai-row.is-user .feham-ai-bubble { background: linear-gradient(135deg, #14b8a6, #0f8a82); box-shadow: 0 10px 20px -12px rgba(20, 184, 166, .95); }
+.feham-ai-suggest { background: linear-gradient(180deg, rgba(255, 255, 255, .045), rgba(255, 255, 255, .015)); border-color: rgba(148, 163, 184, .18); }
+.feham-ai-chips button { border-color: rgba(148, 163, 184, .2); background: rgba(255, 255, 255, .045); }
+.feham-ai-chips button svg { color: var(--ai-accent); }
+.feham-ai-chips button:hover:not(:disabled) { background: rgba(45, 212, 191, .12); border-color: rgba(45, 212, 191, .55); }
+.feham-ai-scope { background: rgba(30, 49, 80, .55); border-color: rgba(148, 163, 184, .2); }
+.feham-ai-composer { background: rgba(10, 20, 38, .35); border-top-color: rgba(148, 163, 184, .16); }
+.feham-ai-input-row { border-color: rgba(148, 163, 184, .26); background: rgba(255, 255, 255, .06); }
+.feham-ai-input-row:focus-within { border-color: rgba(45, 212, 191, .7); box-shadow: 0 0 0 3px rgba(45, 212, 191, .18); }
+.feham-ai-input-row input::placeholder { color: #94a6bf; }
+.feham-ai-send { background: linear-gradient(135deg, #2dd4bf, #14b8a6 45%, #1e3150 140%); }
+.feham-ai-brand { display: inline-flex; align-items: center; gap: .4rem; margin-top: .9rem; padding: .25rem .65rem .25rem .3rem; border-radius: 999px; background: #fff; color: #1e3150; font-size: .68rem; font-weight: 800; letter-spacing: .08em; }
+.feham-ai-brand img { width: 1.3rem; height: 1.3rem; object-fit: contain; }
+
+/* Report actions under an admin reply */
+.feham-ai-report { display: grid; gap: .45rem; margin-top: .65rem; padding-top: .6rem; border-top: 1px dashed rgba(148, 163, 184, .3); white-space: normal; }
+.feham-ai-report-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+.feham-ai-report-label { margin-right: auto; color: var(--ai-muted); font-size: .72rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.feham-ai-report-btn { display: inline-flex; align-items: center; gap: .35rem; padding: .38rem .7rem; border-radius: .55rem; border: 1px solid rgba(148, 163, 184, .3); background: rgba(255, 255, 255, .06); color: #eef3f9 !important; font-size: .8rem; font-weight: 700; text-decoration: none !important; transition: background-color .15s, border-color .15s, transform .15s; }
+.feham-ai-report-btn:hover { border-color: rgba(45, 212, 191, .6); background: rgba(45, 212, 191, .12); }
+.feham-ai-report-btn.is-primary { border-color: transparent; background: linear-gradient(135deg, #14b8a6, #0f8a82); color: #fff !important; box-shadow: 0 6px 16px -8px rgba(20, 184, 166, .9); }
+.feham-ai-report-btn.is-primary:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+.feham-ai-report-btn:disabled { opacity: .65; cursor: wait; }
+.feham-ai-report-error { margin: 0; color: #fecaca; font-size: .76rem; }
+
+/* Chat history: open, delete one, clear all */
+.feham-ai-thread { display: flex; align-items: center; gap: .35rem; border-radius: .7rem; border: 1px solid rgba(148, 163, 184, .18); background: rgba(255, 255, 255, .045); transition: background-color .15s, border-color .15s; }
+.feham-ai-thread:hover { background: rgba(255, 255, 255, .08); }
+.feham-ai-thread.is-current { background: rgba(45, 212, 191, .13); border-color: rgba(45, 212, 191, .45); }
+.feham-ai-thread-open { flex: 1; min-width: 0; padding: .7rem .8rem; text-align: left; }
+.feham-ai-thread-open:disabled { opacity: .55; }
+.feham-ai-thread-del { flex: none; width: 2rem; height: 2rem; margin-right: .4rem; display: grid; place-items: center; border-radius: .5rem; color: #94a6bf; transition: background-color .15s, color .15s; }
+.feham-ai-thread-del:hover:not(:disabled) { color: #fecaca; background: rgba(239, 68, 68, .16); }
+.feham-ai-thread-confirm, .feham-ai-clear-confirm span { display: inline-flex; gap: .3rem; flex: none; margin-right: .4rem; }
+.feham-ai-thread-confirm button, .feham-ai-clear-confirm button { padding: .3rem .55rem; border-radius: .45rem; border: 1px solid rgba(148, 163, 184, .3); color: #eef3f9; font-size: .75rem; font-weight: 700; }
+.feham-ai-thread-confirm button.is-danger, .feham-ai-clear-confirm button.is-danger { border-color: transparent; background: #dc2626; color: #fff; }
+.feham-ai-clear-all { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; width: 100%; margin-top: .35rem; padding: .5rem; border-radius: .6rem; border: 1px dashed rgba(248, 113, 113, .45); color: #fca5a5; font-size: .8rem; font-weight: 700; transition: background-color .15s; }
+.feham-ai-clear-all:hover:not(:disabled) { background: rgba(239, 68, 68, .12); }
+.feham-ai-clear-confirm { margin-top: .35rem; padding: .65rem .7rem; border-radius: .6rem; border: 1px solid rgba(248, 113, 113, .45); background: rgba(239, 68, 68, .1); }
+.feham-ai-clear-confirm p { margin: 0 0 .5rem; color: #fecaca; font-size: .8rem; line-height: 1.4; }
+.feham-ai-clear-confirm span { margin: 0; }
+.feham-ai-sub { display: flex; align-items: center; min-width: 0; }
+.feham-ai-role { flex: none; }
+.feham-ai-provider { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The panel is narrow: the provider is shown in Settings and as a hint on the badge. */
+.feham-ai-provider { display: none; }
+.feham-ai-thread-del.is-edit { margin-right: 0; }
+.feham-ai-thread-del.is-edit:hover:not(:disabled) { color: #5eead4; background: rgba(45, 212, 191, .14); }
+.feham-ai-thread-rename { flex: 1; display: flex; align-items: center; gap: .3rem; padding: .45rem .45rem .45rem .55rem; }
+.feham-ai-thread-rename input { flex: 1; min-width: 0; padding: .45rem .6rem; border-radius: .5rem; border: 1px solid rgba(45, 212, 191, .6); background: rgba(10, 20, 38, .45); color: #eef3f9; font-size: .85rem; outline: 0; box-shadow: 0 0 0 3px rgba(45, 212, 191, .15); }
+.feham-ai-thread-rename button { flex: none; width: 1.9rem; height: 1.9rem; display: grid; place-items: center; border-radius: .45rem; color: #a7b6cc; }
+.feham-ai-thread-rename button[type='submit'] { background: #14b8a6; color: #fff; }
+.feham-ai-thread-rename button:hover { filter: brightness(1.15); }
+
+/* ── AI replies in Feham colours: soft teal paper, navy text, teal accent line ── */
+.feham-ai-reply {
+  color: #1e3150;
+  background: linear-gradient(165deg, #f4fbfa 0%, #e6f6f3 100%);
+  border: 1px solid rgba(20, 184, 166, .32);
+  border-left: 3px solid #14b8a6;
+  box-shadow: 0 14px 30px -16px rgba(6, 14, 28, .75), inset 0 1px 0 rgba(255, 255, 255, .8);
+}
+.feham-ai-reply .text-slate-800, .feham-ai-reply .text-slate-900, .feham-ai-reply .text-slate-700 { color: #1e3150; }
+.feham-ai-reply .text-slate-600, .feham-ai-reply .text-slate-500 { color: #4a5f7d; }
+.feham-ai-reply h1, .feham-ai-reply h2, .feham-ai-reply h3, .feham-ai-reply h4 { color: #1e3150 !important; }
+.feham-ai-reply h1::after, .feham-ai-reply h2::after, .feham-ai-reply h3::after { content: ""; display: block; width: 2rem; height: 2px; margin-top: .25rem; border-radius: 2px; background: linear-gradient(90deg, #14b8a6, #2dd4bf); }
+.feham-ai-reply strong { color: #0f6f68; }
+.feham-ai-reply a { color: #0d8378; font-weight: 600; }
+.feham-ai-reply li::marker { color: #14b8a6; }
+.feham-ai-reply code { background: rgba(20, 184, 166, .14) !important; color: #0f5f58; }
+.feham-ai-reply pre { background: #1e3150 !important; }
+.feham-ai-reply pre code { background: transparent !important; color: #e6f6f3; }
+.feham-ai-reply blockquote { border-left-color: #14b8a6 !important; color: #4a5f7d !important; }
+.feham-ai-reply hr { border-color: rgba(20, 184, 166, .3) !important; }
+.feham-ai-reply table { border-radius: .5rem; overflow: hidden; }
+.feham-ai-reply th { background: #1e3150 !important; color: #fff; border-color: #2a4470 !important; }
+.feham-ai-reply td { border-color: rgba(30, 49, 80, .14) !important; background: rgba(255, 255, 255, .55); }
+.feham-ai-reply tr:nth-child(even) td { background: rgba(20, 184, 166, .06); }
+
+/* Report actions sit on the light reply card */
+.feham-ai-reply .feham-ai-report { border-top-color: rgba(20, 184, 166, .35); }
+.feham-ai-reply .feham-ai-report-label { color: #4a5f7d; }
+.feham-ai-reply .feham-ai-report-btn { border-color: rgba(30, 49, 80, .22); background: #fff; color: #1e3150 !important; }
+.feham-ai-reply .feham-ai-report-btn:hover { border-color: #14b8a6; background: #effaf8; }
+.feham-ai-reply .feham-ai-report-btn.is-primary { background: linear-gradient(135deg, #14b8a6, #0f8a82); color: #fff !important; border-color: transparent; }
+.feham-ai-reply .feham-ai-report-error { color: #b91c1c; }
+.feham-ai-reply a[href^="/admin/people/report/"] { color: #fff !important; }

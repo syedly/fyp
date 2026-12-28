@@ -3,7 +3,6 @@
  * Policy (SystemSetting.improvementPolicy): enabled, maxAttempts (improvement attempts per subject, default 1),
  * resultPolicy 'best' | 'latest', maxEligibleGradePoints (only subjects graded below it can be improved).
  */
-const mongoose = require('mongoose');
 const CourseResult = require('../models/CourseResult');
 const ImprovementRequest = require('../models/ImprovementRequest');
 const ExamSchedule = require('../models/ExamSchedule');
@@ -12,7 +11,6 @@ const User = require('../models/User');
 const examSvc = require('./examSchedules');
 const { getSettings } = require('./settings');
 
-const t = mongoose.trusted;
 const fail = (status, code, message) => Object.assign(new Error(message), { status, code });
 const DEFAULT_POLICY = { enabled: true, maxAttempts: 1, resultPolicy: 'best', maxEligibleGradePoints: 3.5 };
 const policyOf = (settings) => ({ ...DEFAULT_POLICY, ...(settings?.improvementPolicy || {}) });

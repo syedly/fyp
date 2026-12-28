@@ -6,7 +6,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel, Field
 
-from ..core.auth import verify_token
+from ..core.auth import require_ai
 from ..core.errors import AIError
 from ..core.provider_credentials import AIProviderCredentials, get_ai_credentials
 from ..services.pdf_parser import extract_text_from_pdf
@@ -113,7 +113,7 @@ async def review_writing(
 
 
 @router.post("/extract-pdf")
-async def extract_assignment_pdf(pdfFile: UploadFile = File(...), user=Depends(verify_token)):
+async def extract_assignment_pdf(pdfFile: UploadFile = File(...), user=Depends(require_ai("assistant"))):
     if not (pdfFile.filename or "").lower().endswith(".pdf"):
         raise AIError(400, "INVALID_PDF", "Only PDF submissions are supported.")
     file_bytes = await pdfFile.read(MAX_PDF_BYTES + 1)
@@ -130,7 +130,7 @@ async def extract_assignment_pdf(pdfFile: UploadFile = File(...), user=Depends(v
 @router.post("/review")
 async def review_assignment_submission(
     body: AssignmentReviewRequest,
-    user=Depends(verify_token),
+    user=Depends(require_ai("assistant")),
     credentials: AIProviderCredentials = Depends(get_ai_credentials),
 ):
     return await review_writing(body, credentials)

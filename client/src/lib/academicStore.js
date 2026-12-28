@@ -51,11 +51,6 @@ export const correctRollNumber = (id, rollNumber, reason) => apiJSON(`${base}/st
 export const sessionRolloverPreview = (id) => apiJSON(`${base}/sessions/${id}/rollover`);
 export const rolloverSession = (id) => apiJSON(`${base}/sessions/${id}/rollover`, { method: 'POST' });
 
-export const listSemesters = (p) => apiJSON(`${base}/semesters${qs(p)}`);
-export const createSemester = (body) => apiJSON(`${base}/semesters`, { method: 'POST', body: JSON.stringify(body) });
-export const updateSemester = (id, body) => apiJSON(`${base}/semesters/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
-export const deleteSemester = (id) => apiJSON(`${base}/semesters/${id}`, { method: 'DELETE' });
-
 export const getCurriculum = (programId) => apiJSON(`${base}/curriculum${qs({ programId })}`);
 export const addCurriculumCourse = (body) => apiJSON(`${base}/curriculum`, { method: 'POST', body: JSON.stringify(body) });
 export const updateCurriculumCourse = (id, body) => apiJSON(`${base}/curriculum/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -66,6 +61,10 @@ export const listSections = (p) => apiJSON(`${base}/sections${qs(p)}`);
 export const createSection = (body) => apiJSON(`${base}/sections`, { method: 'POST', body: JSON.stringify(body) });
 export const updateSection = (id, body) => apiJSON(`${base}/sections/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 export const deleteSection = (id) => apiJSON(`${base}/sections/${id}`, { method: 'DELETE' });
+/** Divide a section in two / join one section into another (see server services/sectionSplit). */
+export const sectionSplitPreview = (id, order = 'roll') => apiJSON(`${base}/sections/${id}/split${qs({ order })}`);
+export const splitSection = (id, body) => apiJSON(`${base}/sections/${id}/split`, { method: 'POST', body: JSON.stringify(body) });
+export const joinSection = (id, intoSectionId, name) => apiJSON(`${base}/sections/${id}/join`, { method: 'POST', body: JSON.stringify({ intoSectionId, ...(name ? { name } : {}) }) });
 
 export const listOfferings = (p) => apiJSON(`${base}/offerings${qs(p)}`);
 export const createOffering = (body) => apiJSON(`${base}/offerings`, { method: 'POST', body: JSON.stringify(body) });

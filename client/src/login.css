@@ -1,0 +1,219 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+
+/* Feham login: centred card on a teal → navy campus line-art backdrop.
+   Measurements come from the 1344 x 756 design frame. */
+
+.fl-page {
+  --fl-navy: #1b2740;
+  --fl-teal: #1d9b8b;
+  --fl-line: rgba(168, 234, 222, 0.42);
+  position: relative;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 16px;
+  overflow: hidden;
+  isolation: isolate;
+  /* colour field fitted from the design (5 KB); the gradient is the fallback */
+  background:
+    url("/feham-login-bg.webp") center / cover no-repeat,
+    linear-gradient(110deg, #199d92 0%, #187e80 40%, #154454 72%, #12203b 100%);
+  color: var(--fl-navy);
+  font-family: "Inter", var(--font-sans);
+}
+
+/* ── backdrop art ─────────────────────────────────────────── */
+.fl-art { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.fl-art svg { position: absolute; display: block; overflow: visible; }
+.fl-art g { stroke: var(--fl-line); stroke-width: 1.9px; stroke-linecap: round; stroke-linejoin: round; }
+.fl-geo { inset: 0; width: 100%; height: 100%; }
+.fl-geo g { stroke: rgba(168, 234, 222, 0.24); stroke-width: 1.5px; }
+.fl-geo .fl-horizon { stroke: rgba(168, 234, 222, 0.36); }
+.fl-lib-text {
+  fill: rgba(190, 240, 232, 0.55);
+  stroke: none;
+  font: 600 13px/1 "Inter", var(--font-sans);
+  letter-spacing: 2.2px;
+}
+
+/* each piece keeps its place from the design: top row stands on the
+   horizon (50 %), bottom row on the bottom edge; sized by width or height,
+   whichever is tighter, so nothing is cut off on wide or tall screens */
+.fl-piece { height: auto; }
+.fl-tl { left: 1.49%; bottom: 50%; width: min(32.74vw, 58vh); }
+.fl-tr { right: 1.79%; bottom: 50%; width: min(32.74vw, 58vh); }
+.fl-bl { left: 4.17%; bottom: 0; width: min(30.06vw, 53vh); }
+.fl-br { right: 1.04%; bottom: 0; width: min(37.95vw, 66vh); }
+
+/* ── card ─────────────────────────────────────────────────── */
+.fl-card {
+  width: 421px;
+  max-width: 100%;
+  background: #fff;
+  border-radius: 16px;
+  padding: 34px 34px 30px;
+  box-shadow:
+    0 1px 2px rgba(10, 30, 45, 0.08),
+    0 22px 54px rgba(8, 28, 44, 0.34);
+  text-align: left;
+  animation: fl-rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.fl-logo {
+  display: block;
+  width: 176px;
+  height: auto;
+  margin: 0 auto;
+}
+
+.fl-title {
+  margin: 24px 0 22px;
+  text-align: center;
+  font-family: "Inter", var(--font-display);
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--fl-navy);
+}
+
+.fl-error {
+  margin: -6px 0 14px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #f5c2c0;
+  background: #fdf0ef;
+  color: #b42318;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.fl-form { display: flex; flex-direction: column; }
+
+.fl-label {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.25;
+  color: var(--fl-navy);
+  margin-bottom: 8px;
+}
+.fl-input + .fl-label,
+.fl-pass + .fl-label { margin-top: 18px; }
+
+.fl-input {
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  border: 1.5px solid #cbd2db;
+  border-radius: 8px;
+  background: #fff;
+  color: var(--fl-navy);
+  font: 400 16px/1 "Inter", var(--font-sans);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.fl-input::placeholder { color: #6b7280; opacity: 1; }
+.fl-input:hover { border-color: #b3bdc9; }
+.fl-input:focus {
+  outline: none;
+  border-color: var(--fl-teal);
+  box-shadow: 0 0 0 3px rgba(29, 155, 139, 0.18);
+}
+.fl-input:-webkit-autofill {
+  -webkit-text-fill-color: var(--fl-navy);
+  -webkit-box-shadow: 0 0 0 40px #fff inset;
+}
+
+.fl-pass { position: relative; display: block; margin-top: 0; }
+.fl-label + .fl-pass { margin-top: 0; }
+.fl-pass .fl-input { padding-right: 42px; }
+.fl-pass .fl-input[type="password"]:not(:placeholder-shown) { letter-spacing: 0.18em; font-size: 18px; }
+.fl-eye {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #8a94a3;
+  cursor: pointer;
+}
+.fl-eye:hover { color: var(--fl-navy); background: #f1f4f7; }
+.fl-eye:focus-visible { outline: 2px solid var(--fl-teal); outline-offset: 1px; }
+
+.fl-submit {
+  margin-top: 21px;
+  height: 46px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(90deg, #1e9e8c 0%, #1b7f7c 38%, #1a4f62 72%, #16213a 100%);
+  color: #fff;
+  font: 600 18px/1 "Inter", var(--font-display);
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 6px 14px rgba(16, 40, 60, 0.28);
+  transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+}
+.fl-submit:hover { filter: brightness(1.08); box-shadow: 0 8px 18px rgba(16, 40, 60, 0.34); }
+.fl-submit:active { transform: translateY(1px); }
+.fl-submit:focus-visible { outline: 3px solid rgba(29, 155, 139, 0.45); outline-offset: 2px; }
+.fl-submit:disabled { cursor: wait; filter: saturate(0.7) brightness(0.95); }
+
+.fl-links {
+  margin: 16px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  font-size: 13.5px;
+  color: #8a94a3;
+}
+.fl-links a { color: #4b5768; text-decoration: none; font-weight: 500; }
+.fl-links a:hover { color: var(--fl-teal); text-decoration: underline; }
+
+@keyframes fl-rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ── responsive ───────────────────────────────────────────── */
+/* tablets in portrait: the card covers the middle, so the top row moves
+   up to the top edge to stay visible */
+@media (max-aspect-ratio: 4/5) {
+  .fl-tl, .fl-tr { bottom: auto; top: 3%; }
+  .fl-tl, .fl-tr, .fl-bl { width: 46vw; }
+  .fl-br { width: 54vw; }
+}
+
+@media (max-width: 480px) {
+  .fl-page { padding: 24px 14px; }
+  .fl-card { padding: 28px 22px 24px; border-radius: 14px; }
+  .fl-logo { width: 150px; }
+  .fl-title { font-size: 25px; margin: 20px 0 20px; }
+  .fl-input { height: 46px; } /* bigger touch target */
+  .fl-submit { height: 48px; }
+}
+
+@media (max-width: 360px) {
+  .fl-links { flex-direction: column; align-items: center; }
+  .fl-links span { display: none; }
+}
+
+/* short landscape phones: let the page scroll instead of squashing */
+@media (max-height: 560px) {
+  .fl-page { align-items: flex-start; overflow-y: auto; }
+  .fl-card { margin: auto; }
+  .fl-logo { width: 130px; }
+  .fl-title { margin: 14px 0 16px; font-size: 24px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fl-card { animation: none; }
+}

@@ -28,23 +28,10 @@ import { toYouTubeEmbedUrl, toYouTubeThumbUrl } from '../lib/youtube';
 import { fetchTimetable } from '../lib/teacherStore';
 import { AnnouncementsPanel, AssignmentsPanel, AttendanceSummaryPanel, MaterialsPanel } from '../components/course/Coursework';
 import ForumPanel from '../components/course/Forum';
+import { useLazyJSON } from '../hooks/useLazyJSON';
 
 const EMPTY_LECTURE = { title: '', type: 'youtube', contentUrl: '', richTextBody: '' };
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
-function useLazyJSON(path, enabled) {
-  const [state, setState] = useState({ data: null, loading: false, error: '' });
-  function reload() {
-    setState((s) => ({ ...s, loading: true, error: '' }));
-    apiJSON(path)
-      .then((data) => setState({ data, loading: false, error: '' }))
-      .catch((err) => setState({ data: null, loading: false, error: friendlyError(err) }));
-  }
-  useEffect(() => {
-    if (enabled && !state.data && !state.loading) reload();
-  }, [enabled, path]);
-  return { ...state, reload };
-}
 
 function LectureForm({ initial, onSave, onCancel, saveLabel }) {
   const [lecture, setLecture] = useState(initial);
@@ -242,10 +229,17 @@ function CompactLectureCard({ lec, index, onEdit, onDelete, onWatch }) {
           <span className="tcourse-tag is-live">Published</span>
         </div>
       </div>
-      <button type="button" className="tcourse-media tcourse-media-sm" onClick={onWatch}>
-        {thumb ? <img src={thumb} alt="" /> : <FolderOpen className="w-7 h-7 opacity-50" />}
-        <span className="tcourse-play"><Play className="w-5 h-5" fill="currentColor" /></span>
-      </button>
+      {lec.contentUrl ? (
+        <button type="button" className="tcourse-media tcourse-media-sm" onClick={onWatch} aria-label={`Open ${lec.title} in a new tab`}>
+          {thumb ? <img src={thumb} alt="" /> : <FolderOpen className="w-7 h-7 opacity-50" />}
+          <span className="tcourse-play"><Play className="w-5 h-5" fill="currentColor" /></span>
+        </button>
+      ) : (
+        // A text lecture has nothing to play: show the start of its text instead.
+        <div className="tcourse-media tcourse-media-sm tcourse-media-text">
+          <p>{(lec.richTextBody || 'Text lecture').slice(0, 180)}{(lec.richTextBody || '').length > 180 ? '…' : ''}</p>
+        </div>
+      )}
       <p className="tdash-muted text-xs mt-2">{lec.createdAt ? formatDate(lec.createdAt) : 'Ready for students'}</p>
       <div className="tcourse-lec-cta mt-3">
         <button type="button" className="tdash-btn-ghost" onClick={onEdit}>
@@ -326,10 +320,10 @@ function RosterPanel({ courseId }) {
           <tbody>
             {data.students.map((s) => (
               <tr key={s._id} className="border-t border-gray-100">
-                <td className="px-4 py-3 font-medium">{s.name}</td>
+                <td className="px-4 py-3 font-medium">{s.name}{s.rollNumber && <span className="block text-xs font-normal text-gray-500">{s.rollNumber}</span>}</td>
                 <td className="px-4 py-3 text-gray-600">{s.email}</td>
                 <td className="px-4 py-3">{s.attendancePercent == null ? '–' : `${s.attendancePercent}%`}</td>
-                <td className="px-4 py-3 font-bold">{s.averageScore == null ? '–' : `${s.averageScore}%`}</td>
+                <td className="px-4 py-3 font-bold">{s.courseAverage == null ? '–' : `${s.courseAverage}%`}</td>
               </tr>
             ))}
           </tbody>

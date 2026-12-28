@@ -22,6 +22,30 @@ const submissionSchema = new Schema(
     feedback: { type: String, default: '' },
     gradedAt: Date,
     gradedBy: { type: Schema.Types.ObjectId, ref: 'User' },
+    // For the teacher's "Check" (services/submissionReview). Never selected by default, so a student cannot see it.
+    extractedText: { type: String, default: null, select: false }, // text of an attached PDF, read once
+    similarityReview: {
+      type: new Schema({
+        comparedCount: Number,
+        matchingStudentId: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+        overlapPercent: Number,
+        matchingExcerpts: [String],
+        checkedAt: Date,
+      }, { _id: false }),
+      select: false,
+    },
+    aiReview: {
+      type: new Schema({
+        status: { type: String, enum: ['complete', 'unavailable'] },
+        reviewNeeded: Boolean,
+        summary: String,
+        observations: [{ _id: false, evidence: String, note: String }],
+        caveat: String,
+        errorMessage: String,
+        checkedAt: Date,
+      }, { _id: false }),
+      select: false,
+    },
   },
   { timestamps: true },
 );

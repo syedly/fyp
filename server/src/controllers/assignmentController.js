@@ -14,6 +14,8 @@ const Course = require('../models/Course');
 const { courseAccess } = require('../services/quizAccess');
 const merged = require('../services/mergedClasses');
 const { saveUpload, removeStored, sendStoredFile, fileInfo } = require('../services/fileStorage');
+const { checkSubmission } = require('../services/submissionReview');
+const { allowedFeatures, logAi } = require('../services/aiPolicy');
 
 const notFound = (res, what = 'Assignment') => res.status(404).json({ error: `${what} not found` });
 const forbidden = (res, msg = 'You do not have access to this course') => res.status(403).json({ error: msg });
@@ -23,7 +25,7 @@ function publicAssignment(a, extra = {}) {
   return { ...o, attachment: fileInfo(o.attachment), isOpen: new Date() <= new Date(o.dueAt), ...extra };
 }
 function publicSubmission(s) {
-  const o = s.toObject ? s.toObject() : { ...s };
+  const { extractedText: _text, ...o } = s.toObject ? s.toObject() : s;
   return { ...o, file: fileInfo(o.file) };
 }
 
@@ -195,6 +197,10 @@ async function submitAssignment(req, res, next) {
       const oldFile = existing.file?.toObject?.();
       existing.text = text;
       if (file) existing.file = file;
+      // New work: an earlier check no longer applies.
+      if (file) existing.extractedText = null;
+      existing.similarityReview = undefined;
+      existing.aiReview = undefined;
       existing.submittedAt = now;
       existing.isLate = isLate;
       if (myOfferingId) existing.offeringId = myOfferingId;
@@ -221,7 +227,8 @@ async function listSubmissions(req, res, next) {
     if (!course || !isOwner) return forbidden(res, 'Not your course');
     const [full, subs] = await Promise.all([
       Course.findById(course._id).select('enrolledStudents mergedClassId').populate('enrolledStudents', 'name email').lean(),
-      Submission.find({ assignmentId: assignment._id }).populate('studentId', 'name email').lean(),
+      Submission.find({ assignmentId: assignment._id }).select('+similarityReview +aiReview')
+        .populate('studentId', 'name email').populate('similarityReview.matchingStudentId', 'name').lean(),
     ]);
     const byStudent = Object.fromEntries(subs.map((s) => [String(s.studentId?._id), s]));
     // Combined course: each student with their own program/section; only the students the work is meant for.
@@ -276,6 +283,22 @@ async function gradeSubmission(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// Owner: compares the work with the other submissions of the assignment and asks the AI for a writing review.
+async function reviewSubmission(req, res, next) {
+  try {
+    const { submission, course, isOwner } = await loadSubmission(req, res);
+    if (!submission) return;
+    if (!course || !isOwner) return forbidden(res, 'Not your course');
+    const assignment = await Assignment.findById(submission.assignmentId).select('title description');
+    if (!assignment) return notFound(res);
+    const aiAllowed = (await allowedFeatures(req.authUser)).includes('assistant');
+    const review = await checkSubmission({ submission, assignment, user: req.authUser, aiAllowed });
+    if (aiAllowed) await logAi(req.authUser, 'assistant', 'Submission review', review.aiReview.status === 'complete' ? {} : { status: 'error' });
+    const saved = await Submission.findById(submission._id).select('+similarityReview +aiReview').populate('similarityReview.matchingStudentId', 'name');
+    res.json({ submission: publicSubmission(saved) });
+  } catch (err) { next(err); }
+}
+
 // The student who submitted, or the course owner.
 async function downloadSubmission(req, res, next) {
   try {
@@ -323,5 +346,5 @@ async function pendingGrading(req, res, next) {
 
 module.exports = {
   createAssignment, listAssignments, getAssignment, updateAssignment, deleteAssignment, downloadAttachment,
-  submitAssignment, listSubmissions, gradeSubmission, downloadSubmission, myAssignments, pendingGrading,
+  submitAssignment, listSubmissions, gradeSubmission, reviewSubmission, downloadSubmission, myAssignments, pendingGrading,
 };

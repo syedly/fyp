@@ -75,7 +75,7 @@ export default function LiveQuizMonitor() {
                   <div>
                     <p className="text-gray-600">{quiz.title}</p>
                     {quiz.isLive ? (
-                      <div className="flex items-center gap-3 mt-2">
+                      <div className="flex flex-wrap items-center gap-3 mt-2">
                         <span className="text-4xl font-mono font-bold tracking-widest text-blue-600">{quiz.accessCode}</span>
                         <CopyButton text={quiz.accessCode} label="Copy code" />
                         <LiveBadge />

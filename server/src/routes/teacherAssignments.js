@@ -6,6 +6,7 @@ const { requirePermission } = require('../middleware/requirePermission');
 const { validate, body, query, idParam, oneOf } = require('../middleware/validate');
 const { plainQuery } = require('../middleware/fieldRules');
 const c = require('../controllers/teacherAssignmentController');
+const { cacheGet } = require('../services/responseCache');
 
 router.use(requireAuth, plainQuery);
 
@@ -15,7 +16,7 @@ const LOOKUP = [...VIEW, 'admin.offerings.view', 'admin.offerings.create', 'admi
 const mongoQ = (f) => query(f).isMongoId().withMessage('must be a valid id');
 
 // A teacher reads their own assignments; nobody else's.
-router.get('/my', requireRole('Teacher'), c.mine);
+router.get('/my', requireRole('Teacher'), cacheGet(), c.mine);
 
 router.get('/options', requirePermission(...LOOKUP), c.options);
 router.get('/courses', requirePermission(...LOOKUP), validate(

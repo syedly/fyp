@@ -70,8 +70,13 @@ async function resolveMongoUri(uri = process.env.MONGODB_URI) {
 
 async function connectOnce() {
   const uri = await resolveMongoUri();
+  // Atlas is ~75 ms away and a new TLS connection costs several round trips, so keep a warm pool that is big
+  // enough for a page's burst of parallel requests (each page loads 10–25 API calls at once). With 10
+  // connections opened on demand, 20 parallel queries took ~2.1 s; with this pool ~0.6 s.
   await mongoose.connect(uri, {
-    maxPoolSize: 10,
+    maxPoolSize: 50,
+    minPoolSize: 10,
+    maxConnecting: 8,
     serverSelectionTimeoutMS: 15000,
     family: 4,
   });

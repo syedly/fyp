@@ -26,7 +26,7 @@ _mongo_client = None
 _collection = None
 _mongo_lock = threading.Lock()
 
-EXTRACTION_SYSTEM = """You maintain a small, private learning profile for one EduPulse user.
+EXTRACTION_SYSTEM = """You maintain a small, private learning profile for one Feham user.
 Extract only durable, useful facts explicitly supported by this chat turn: explanation or language
 preferences, learning goals/exam plans, and self-reported or clearly demonstrated topic strengths
 or difficulties. Ignore greetings, one-off requests, hypothetical scenarios, and facts about other
@@ -58,7 +58,7 @@ def _get_collection():
             _mongo_client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=5000)
             database = _mongo_client.get_default_database()
             if database is None:
-                raise AIError(503, "MEMORY_NOT_CONFIGURED", "MONGODB_URI must include the EduPulse database name.")
+                raise AIError(503, "MEMORY_NOT_CONFIGURED", "MONGODB_URI must include the Feham database name.")
             _collection = database["usermemories"]
             _collection.create_index(
                 [("userId", ASCENDING), ("key", ASCENDING)],

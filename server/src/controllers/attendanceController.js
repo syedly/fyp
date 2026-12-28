@@ -52,7 +52,7 @@ async function getActiveSession(req, res, next) {
     const session = await Attendance.findOne({ courseId: req.params.courseId, sessionExpiresAt: mongoose.trusted({ $gt: new Date() }) })
       .sort({ sessionOpenedAt: -1 })
       .select('_id sessionExpiresAt geoFence.enabled');
-    if (!session) return res.status(404).json({ error: 'No open attendance session' });
+    if (!session) return res.json({ session: null }); // nothing open right now is a normal answer, not an error
     res.json({
       session: { _id: session._id, sessionExpiresAt: session.sessionExpiresAt, geoFenceEnabled: !!session.geoFence?.enabled },
     });

@@ -7,7 +7,7 @@ from ..core.errors import AIError
 SCHEDULE_TOOLS = [
     {
         "name": "create_schedule",
-        "description": "Create a recurring user schedule and save it to EduPulse.",
+        "description": "Create a recurring user schedule and save it to Feham.",
         "parameters": {
             "type": "object",
             "properties": {

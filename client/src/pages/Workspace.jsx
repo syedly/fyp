@@ -21,7 +21,7 @@ export default function Workspace() {
         </header>
         <WorkspaceBrowser
           selectedId={selectedId}
-          onSelect={(id) => setParams(id ? { artifact: id } : {}, { replace: !id })}
+          onSelect={(id) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('artifact', id); else n.delete('artifact'); return n; }, { replace: !id })}
           onOpenChat={(threadId) => navigate(`/dashboard?threadId=${encodeURIComponent(threadId)}`)}
         />
       </main>

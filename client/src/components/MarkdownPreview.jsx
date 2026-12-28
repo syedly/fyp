@@ -1,8 +1,9 @@
 // Renders the Markdown that AI replies and saved notes use (headings, lists, code, quotes, tables,
 // emphasis, links) as React elements. It never inserts HTML, so saved content cannot run scripts.
 import { Fragment } from 'react';
+import { Link } from 'react-router-dom';
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))|((?<![\w*])\*[^*\n]+\*(?![\w*]))|((?<![\w])_[^_\n]+_(?![\w]))/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*|__[^_\n]+__)|(\[([^\]\n]+)\]\(<?(https?:\/\/[^\s)<>]+|\/(?![\/\\])[\w\-./?=&%#]*)>?\))|((?<![\w*])\*[^*\n]+\*(?![\w*]))|((?<![\w])_[^_\n]+_(?![\w]))/g;
 
 function inline(text, key) {
   const nodes = [];
@@ -16,6 +17,9 @@ function inline(text, key) {
       nodes.push(<code key={id} className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[0.85em]">{token.slice(1, -1)}</code>);
     } else if (match[2]) {
       nodes.push(<strong key={id}>{inline(token.slice(2, -2), id)}</strong>);
+    } else if (match[3] && match[5].startsWith('/')) {
+      // A link to a page of this app (e.g. an admin report the AI found) opens in the app itself.
+      nodes.push(<Link key={id} to={match[5]} className="text-teal-700 underline">{inline(match[4], id)}</Link>);
     } else if (match[3]) {
       nodes.push(
         <a key={id} href={match[5]} target="_blank" rel="noopener noreferrer" className="text-teal-700 underline">

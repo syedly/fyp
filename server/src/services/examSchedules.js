@@ -30,14 +30,18 @@ function phaseOf(s, today = todayUTC()) {
 
 /** Turns a list of sections into "audience" tuples: where a person sits in the structure. */
 async function audienceOfSections(sectionIds) {
-  const sections = await ClassSection.find({ _id: t({ $in: sectionIds }) }).select('programId shift').lean();
-  const progs = await DegreeProgram.find({ _id: t({ $in: sections.map((s) => s.programId).filter(Boolean) }) }).select('departmentId').lean();
-  const depts = await Department.find({ _id: t({ $in: progs.map((p) => p.departmentId).filter(Boolean) }) }).select('facultyId').lean();
-  const progOf = new Map(progs.map((p) => [String(p._id), p]));
-  const deptOf = new Map(depts.map((d) => [String(d._id), d]));
-  return sections.map((s) => {
-    const p = progOf.get(String(s.programId));
-    const d = p && deptOf.get(String(p.departmentId));
+  const ids = [...new Set((sectionIds || []).map(String))].filter((id) => mongoose.isValidObjectId(id)).map((id) => new mongoose.Types.ObjectId(id));
+  if (!ids.length) return [];
+  // Section → program → department in one round trip.
+  const rows = await ClassSection.aggregate([
+    { $match: { _id: { $in: ids } } },
+    { $project: { programId: 1, shift: 1 } },
+    { $lookup: { from: DegreeProgram.collection.name, localField: 'programId', foreignField: '_id', as: 'p', pipeline: [{ $project: { departmentId: 1 } }] } },
+    { $lookup: { from: Department.collection.name, localField: 'p.departmentId', foreignField: '_id', as: 'd', pipeline: [{ $project: { facultyId: 1 } }] } },
+  ]);
+  return rows.map((s) => {
+    const p = s.p?.[0];
+    const d = s.d?.[0];
     return { sectionId: String(s._id), programId: String(s.programId || ''), departmentId: String(p?.departmentId || ''), facultyId: String(d?.facultyId || ''), shift: s.shift || 'Regular' };
   });
 }
@@ -97,11 +101,14 @@ async function visibleFor(user, filter = {}) {
     q.status = 'Published';
     q.$or = [{ announcementDate: null }, { announcementDate: t({ $lte: new Date() }) }];
   }
-  const rows = await ExamSchedule.find(q).sort({ startDate: -1 })
-    .populate('sessionId', 'name sessionId status').populate('scope.facultyId', 'name').populate('scope.departmentId', 'name')
-    .populate('scope.programId', 'name code').populate('scope.sectionId', 'name').lean();
+  // The schedules and where this person belongs are read together.
+  const [rows, places] = await Promise.all([
+    ExamSchedule.find(q).sort({ startDate: -1 })
+      .populate('sessionId', 'name sessionId status').populate('scope.facultyId', 'name').populate('scope.departmentId', 'name')
+      .populate('scope.programId', 'name code').populate('scope.sectionId', 'name').lean(),
+    all || user.role === 'Admin' ? [] : audienceOf(user),
+  ]);
   if (all) return rows;
-  const places = user.role === 'Admin' ? [] : await audienceOf(user);
   // A non-exam admin (e.g. a department head) sees the university-wide Published ones only.
   if (user.role === 'Admin') return rows.filter((s) => (s.scope?.level || 'university') === 'university');
   return rows.filter((s) => appliesTo({ ...s, scope: { ...s.scope, facultyId: s.scope?.facultyId?._id, departmentId: s.scope?.departmentId?._id, programId: s.scope?.programId?._id, sectionId: s.scope?.sectionId?._id } }, places));

@@ -11,6 +11,7 @@ import WeekGrid, { MakeupBadge } from '../../components/timetable/WeekGrid';
 import { useAuth } from '../../context/AuthContext';
 import * as api from '../../lib/academicStore';
 import * as tt from '../../lib/timetableStore';
+import TimetableSheet from './TimetableSheet';
 
 const SHIFT_DAYS = { Regular: [1, 2, 3, 4, 5, 6], Weekend: [6, 0] };
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 0];
@@ -321,10 +322,14 @@ export function AdminTimetablePage() {
   const canManage = can('admin.timetable.manage');
   const canAllocate = can('admin.allocation.manage');
   const canMakeSection = can('admin.sections.create');
+  const canMerge = can('admin.merged.manage');
+  const canSplit = can('admin.sections.create') && can('admin.sections.edit');
+  const canJoin = can('admin.sections.edit') && can('admin.sections.delete');
+  const [sheetKey, setSheetKey] = useState(0);
   const { toast, flash } = useFlash();
   const [lookups, setLookups] = useState({ semesters: [], sections: [], teachers: [], programs: [] });
   const [rooms, setRooms] = useState([]);
-  const [view, setView] = useState({ mode: 'section', semesterId: '', programId: '', semesterNumber: '', sectionId: '', teacherId: '', roomId: '' });
+  const [view, setView] = useState({ mode: 'program', semesterId: '', programId: '', semesterNumber: '', sectionId: '', teacherId: '', roomId: '' });
   const [entries, setEntries] = useState([]);
   const [offerings, setOfferings] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -335,7 +340,15 @@ export function AdminTimetablePage() {
 
   const loadLookups = useCallback(() => api.fetchLookups().then((l) => {
     setLookups(l);
-    setView((v) => ({ ...v, semesterId: v.semesterId || l.semesters?.[0]?._id || '' }));
+    setView((v) => {
+      // Opens on the running term with the most sections (the newest one on a tie).
+      const busiest = [...(l.semesters || [])].sort((a, b) => (l.sections || []).filter((s) => String(s.semesterId) === String(b._id)).length
+        - (l.sections || []).filter((s) => String(s.semesterId) === String(a._id)).length)[0];
+      const semesterId = v.semesterId || busiest?._id || '';
+      // The program sheet opens on the first program that has a section this term.
+      const withSections = (l.programs || []).find((p) => (l.sections || []).some((s) => String(s.programId) === String(p._id) && String(s.semesterId) === String(semesterId)));
+      return { ...v, semesterId, programId: v.programId || (v.mode === 'program' ? (withSections || l.programs?.[0])?._id || '' : '') };
+    });
   }).catch((e) => setError(e.message)), []);
   useEffect(() => {
     loadLookups();
@@ -352,7 +365,7 @@ export function AdminTimetablePage() {
   const program = allPrograms.find((p) => p._id === view.programId);
 
   const load = useCallback(() => {
-    if (!view.semesterId) return undefined;
+    if (!view.semesterId || view.mode === 'program') return undefined;
     const filter = { semesterId: view.semesterId };
     if (view.mode === 'section') { if (!view.sectionId) { setEntries([]); setOfferings([]); return undefined; } filter.sectionId = view.sectionId; }
     if (view.mode === 'teacher') { if (!view.teacherId) { setEntries([]); return undefined; } filter.teacherId = view.teacherId; }
@@ -427,8 +440,10 @@ export function AdminTimetablePage() {
     <AcademicShell>
       <PageHead
         title="Timetable"
-        subtitle="Pick the program, semester and section, then place each course: a standard slot (Regular: Mon–Sat 9:00–12:00 and 12:30–3:30; Weekend: Sat–Sun 9:00–2:00 and 3:00–8:00) or a custom start time and duration. Teacher, section, student and room clashes and room capacity are checked. New classes stay drafts until you publish."
-        actions={canManage && view.semesterId && (
+        subtitle={view.mode === 'program'
+          ? 'All 8 semesters of a degree on one sheet. Run Autopilot (or Auto-generate), fix anything by clicking it, then Publish. A semester that is not opened yet shows the courses it will teach.'
+          : "Pick the program, semester and section, then place each course: a standard slot (Regular: Mon–Sat 9:00–12:00 and 12:30–3:30; Weekend: Sat–Sun 9:00–2:00 and 3:00–8:00) or a custom start time and duration. Teacher, section, student and room clashes and room capacity are checked. New classes stay drafts until you publish."}
+        actions={canManage && view.semesterId && view.mode !== 'program' && (
           <>
           <button type="button" className="tdash-btn-ghost" onClick={autoSchedule} disabled={busy} title="Give every unscheduled class a free slot and a room that fits its students">
             Auto-schedule
@@ -448,8 +463,8 @@ export function AdminTimetablePage() {
           </select>
         </label>
         <div className="tt-chip-row" role="tablist" aria-label="View by">
-          {[['section', 'By section'], ['teacher', 'By teacher'], ['room', 'By room']].map(([k, l]) => (
-            <button key={k} type="button" className={`tt-chip ${view.mode === k ? 'is-on' : ''}`} onClick={() => setView({ ...view, mode: k })}>{l}</button>
+          {[['program', 'Program sheet (all semesters)'], ['section', 'By section'], ['teacher', 'By teacher'], ['room', 'By room']].map(([k, l]) => (
+            <button key={k} type="button" className={`tt-chip ${view.mode === k ? 'is-on' : ''}`} onClick={() => setView({ ...view, mode: k, ...(k === 'program' && !view.programId ? { programId: allPrograms[0]?._id || '' } : {}) })}>{l}</button>
           ))}
         </div>
         {view.mode === 'section' && (
@@ -477,6 +492,17 @@ export function AdminTimetablePage() {
             )}
           </>
         )}
+        {view.mode === 'program' && (
+          <label className="text-xs">Degree program
+            <select className="feham-field" value={view.programId} onChange={(e) => setView({ ...view, programId: e.target.value })}>
+              {!allPrograms.length && <option value="">No program yet</option>}
+              {allPrograms.map((p) => {
+                const n = termSections.filter((s) => String(s.programId) === String(p._id)).length;
+                return <option key={p._id} value={p._id}>{p.code} · {p.name}{n ? ` (${n} section${n === 1 ? '' : 's'})` : ' (no section this term)'}</option>;
+              })}
+            </select>
+          </label>
+        )}
         {view.mode === 'teacher' && (
           <label className="text-xs">Teacher
             <select className="feham-field" value={view.teacherId} onChange={(e) => setView({ ...view, teacherId: e.target.value })}>
@@ -492,6 +518,25 @@ export function AdminTimetablePage() {
           </label>
         )}
       </div>
+      {view.mode === 'program' ? (
+        <TimetableSheet
+          semesterId={view.semesterId}
+          programId={view.programId}
+          termName={(lookups.semesters || []).find((s) => s._id === view.semesterId)?.name || ''}
+          canManage={canManage}
+          canMerge={canMerge}
+          canAllocate={canAllocate}
+          canSplit={canSplit}
+          canJoin={canJoin}
+          canRename={can('admin.sections.edit')}
+          canOpen={can('admin.sections.create')}
+          teachers={lookups.teachers || []}
+          reloadKey={sheetKey}
+          flash={flash}
+          onSectionsChanged={loadLookups}
+          onEdit={(r) => setPicking({ offeringId: r.merged ? r.merged.hostOfferingId : r.offeringId, current: r.schedule || null })}
+        />
+      ) : <>
       {error && <ErrorState message={error} onRetry={load} />}
       {loading && !entries.length && !offerings.length ? <LoadingState /> : (
         <>
@@ -531,9 +576,10 @@ export function AdminTimetablePage() {
           )}
         </>
       )}
+      </>}
       {picking && (
         <Modal title={picking.current ? 'Move regular class' : 'Schedule regular class'} subtitle="Standard slots: green = teacher, section, students and a big-enough room are free. Or choose your own time and duration." onClose={() => setPicking(null)} wide>
-          <SlotPicker offeringId={picking.offeringId} current={picking.current} onCancel={() => setPicking(null)} onDone={(m) => { flash(m); setPicking(null); load(); }} />
+          <SlotPicker offeringId={picking.offeringId} current={picking.current} onCancel={() => setPicking(null)} onDone={(m) => { flash(m); setPicking(null); if (view.mode === 'program') setSheetKey((k) => k + 1); else load(); }} />
         </Modal>
       )}
       {autoResult && (

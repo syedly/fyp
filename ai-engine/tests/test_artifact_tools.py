@@ -33,7 +33,7 @@ def python_quiz(**fields):
 
 
 class FakeWorkspace:
-    """Stands in for the EduPulse /api/artifacts endpoints and records every request."""
+    """Stands in for the Feham /api/artifacts endpoints and records every request."""
 
     def __init__(self, *artifacts):
         self.artifacts = {item["_id"]: dict(item) for item in artifacts}

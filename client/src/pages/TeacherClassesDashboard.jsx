@@ -20,7 +20,8 @@ import { toYouTubeThumbUrl } from '../lib/youtube';
 import { fetchTimetable } from '../lib/teacherStore';
 
 const DAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const TERM = 'Fall 2026';
+const LOW_ATTENDANCE = 75;
+const attendanceNote = (pct) => (pct == null ? 'No sessions yet' : pct < LOW_ATTENDANCE ? `Below ${LOW_ATTENDANCE}%` : 'On track');
 const SERIES_COLORS = ['#0d8f84', '#5b8def'];
 
 function heatCells(pct) {
@@ -118,7 +119,7 @@ function GradeArea({ buckets }) {
 }
 
 function ClassCard({ item }) {
-  const { course, quizCount, attendancePct, classAvg, classTop, nextLecture, lecturePreview } = item;
+  const { course, quizCount, attendancePct, classAvg, classTop, nextLecture, lecturePreview, terms } = item;
   const students = course.enrolledStudents?.length || 0;
   const lectures = course.lectures?.length || 0;
   const thumb = lecturePreview?.type === 'youtube' ? toYouTubeThumbUrl(lecturePreview.contentUrl) : null;
@@ -131,7 +132,7 @@ function ClassCard({ item }) {
         <div className="min-w-0">
           <h3 title={course.title}>{course.title}</h3>
           <div className="tclasses-tags">
-            <span className="is-active">Active · {TERM}</span>
+            <span className="is-active">{terms?.length ? `Active · ${terms.join(', ')}` : 'Active · Own class'}</span>
             {nextLecture && (
               <span className="is-next" title={nextLecture}>
                 Next Lecture · {nextLecture}
@@ -175,7 +176,7 @@ function ClassCard({ item }) {
                 <i key={i} className={on ? 'on' : ''} />
               ))}
             </div>
-            <p className="tclasses-pane-note">{hasAttendance ? 'On track' : 'No sessions yet'}</p>
+            <p className="tclasses-pane-note">{attendanceNote(attendancePct)}</p>
           </div>
         </div>
 
@@ -248,12 +249,12 @@ export default function TeacherClassesDashboard() {
         ]);
 
         const students = roster?.students || [];
-        const scored = students.filter((s) => s.averageScore != null);
+        const scored = students.filter((s) => s.courseAverage != null);
         const att = students.filter((s) => s.attendancePercent != null);
         const classAvg = scored.length
-          ? Math.round((scored.reduce((n, s) => n + s.averageScore, 0) / scored.length) * 10) / 10
+          ? Math.round((scored.reduce((n, s) => n + s.courseAverage, 0) / scored.length) * 10) / 10
           : null;
-        const classTop = scored.length ? Math.max(...scored.map((s) => s.averageScore)) : null;
+        const classTop = scored.length ? Math.max(...scored.map((s) => s.courseAverage)) : null;
         const attendancePct = att.length
           ? Math.round(att.reduce((n, s) => n + s.attendancePercent, 0) / att.length)
           : null;
@@ -300,6 +301,7 @@ export default function TeacherClassesDashboard() {
             lecturePreview,
             attendanceRecords: attendance?.records || [],
             rosterStudents: students,
+            terms: roster?.terms || [],
             quizzes,
             byDay,
           },
@@ -351,6 +353,7 @@ export default function TeacherClassesDashboard() {
       avgAtt,
       pending,
       names: courses.slice(0, 2).map((c) => c.title).join(', '),
+      terms: [...new Set(Object.values(details).flatMap((d) => d.terms || []))],
     };
   }, [courses, details]);
 
@@ -364,7 +367,7 @@ export default function TeacherClassesDashboard() {
 
   const gradeBuckets = useMemo(() => {
     const all = Object.values(details).flatMap((d) => d.rosterStudents || []);
-    const scores = all.map((s) => s.averageScore).filter((v) => v != null);
+    const scores = all.map((s) => s.courseAverage).filter((v) => v != null);
     return [
       { label: 'A', value: scores.filter((v) => v >= 85).length },
       { label: 'B', value: scores.filter((v) => v >= 70 && v < 85).length },
@@ -376,8 +379,8 @@ export default function TeacherClassesDashboard() {
   const topPerformers = useMemo(() => {
     return Object.values(details)
       .flatMap((d) => d.rosterStudents || [])
-      .filter((s) => (s.averageScore || 0) >= 85)
-      .sort((a, b) => (b.averageScore || 0) - (a.averageScore || 0))
+      .filter((s) => (s.courseAverage || 0) >= 85)
+      .sort((a, b) => (b.courseAverage || 0) - (a.courseAverage || 0))
       .slice(0, 2)
       .map((s) => s.name)
       .join(', ');
@@ -511,7 +514,7 @@ export default function TeacherClassesDashboard() {
             <p className="tdash-lead">Manage your active classes, track attendance, and oversee student grades.</p>
           </div>
           <div className="tdash-page-actions">
-            <span className="tclasses-term">Term: {TERM}</span>
+            {metrics.terms.length > 0 && <span className="tclasses-term">Term: {metrics.terms.join(', ')}</span>}
             <button type="button" className="tdash-btn-primary" onClick={() => setShowCreate((v) => !v)}>
               <Plus className="w-4 h-4" /> Create New Class
             </button>
@@ -578,7 +581,7 @@ export default function TeacherClassesDashboard() {
               <p className="value">
                 {metrics.avgAtt == null ? '—' : `${metrics.avgAtt}%`}
               </p>
-              <p className="hint">{metrics.avgAtt == null ? 'No sessions yet' : 'On track'}</p>
+              <p className="hint">{attendanceNote(metrics.avgAtt)}</p>
             </div>
           </article>
           <article>

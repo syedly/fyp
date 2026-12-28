@@ -4,7 +4,7 @@ const Quiz = require('../models/Quiz');
 const Attendance = require('../models/Attendance');
 const Course = require('../models/Course');
 const User = require('../models/User');
-const { verifyAccessToken } = require('../middleware/auth');
+const { verifyAccessToken, sessionEnded } = require('../middleware/auth');
 
 const userRoom = (id) => `user:${id}`;
 const { monitorRoom, canManage, quizAccess, loadAccessUser } = require('../services/quizAccess');
@@ -34,8 +34,8 @@ function initSockets(httpServer) {
   io.use(async (socket, next) => {
     try {
       socket.user = verifyAccessToken(socket.handshake.auth?.token); // refresh tokens are rejected
-      const user = await User.findById(socket.user.sub).select('status role').lean();
-      if (!user || user.role !== socket.user.role || (user.status && user.status !== 'Active')) {
+      const user = await User.findById(socket.user.sub).select('status role +endedSessions').lean();
+      if (!user || user.role !== socket.user.role || (user.status && user.status !== 'Active') || sessionEnded(socket.user, user)) {
         return next(new Error('unauthorized'));
       }
       next();

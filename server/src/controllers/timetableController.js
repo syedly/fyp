@@ -14,6 +14,16 @@ const tt = require('../services/timetable');
 const ProgramCourse = require('../models/ProgramCourse');
 const MergedClass = require('../models/MergedClass');
 const mergedClasses = require('../services/mergedClasses');
+const sheetSvc = require('../services/timetableSheet');
+const autopilotSvc = require('../services/timetableAutopilot');
+const { studentSheets } = require('../services/studentTimetable');
+const ics = require('../services/ics');
+const Exam = require('../models/Exam');
+const { sendTimetablePdf } = require('../services/timetablePdf');
+const { getSettings } = require('../services/settings');
+const ClassSection = require('../models/ClassSection');
+const DegreeProgram = require('../models/DegreeProgram');
+const { hasPermission } = require('../constants/permissions');
 const { SHIFTS, DAY_NAMES, DAY_START, DAY_END, clock, slotOf, overlaps, makeupBlocks } = require('../constants/timetable');
 
 const t = mongoose.trusted;
@@ -379,66 +389,230 @@ async function deleteSchedule(req, res, next) {
  * sections have the fewest classes first), in the smallest free room that seats all its students. Classes are
  * created as drafts: the admin reviews them in the grid and publishes. Returns what was placed and what was skipped.
  */
+/** Section ids of a program in a term (for the program-wide scope of auto-schedule and publish). */
+const programSectionIds = (programId, semesterId) => ClassSection.find({ programId, ...(semesterId ? { semesterId } : {}) }).distinct('_id').then((ids) => ids.map(String));
+
+/**
+ * Places the unscheduled classes of a term (or of one section, or of one program's sections). A merged class whose
+ * host offering is outside the scope is still placed, once, through that host.
+ */
+async function placeClasses(req, { semester, sectionId = null, programId = null }) {
+  const q = { semesterId: semester._id, status: t({ $in: tt.LIVE_OFFERING }) };
+  if (sectionId) q.$or = [{ sectionId }, { sectionIds: sectionId }];
+  if (programId) {
+    const ids = await programSectionIds(programId, semester._id);
+    q.$or = [{ sectionId: t({ $in: ids }) }, { sectionIds: t({ $in: ids }) }];
+  }
+  let offerings = await CourseOffering.find(q).populate('catalogCourseId', 'code departmentId').populate('programId', 'departmentId')
+    .populate('sectionId', 'name').populate('mergedClassId', 'status hostOfferingId').sort({ sectionId: 1, createdAt: 1 }).lean();
+  const missingHosts = [...new Set(offerings.filter((o) => o.mergedClassId?.status === 'Active').map((o) => String(o.mergedClassId.hostOfferingId)))]
+    .filter((id) => !offerings.some((o) => String(o._id) === id));
+  if (missingHosts.length) {
+    offerings = offerings.concat(await CourseOffering.find({ _id: t({ $in: missingHosts }) }).populate('catalogCourseId', 'code departmentId')
+      .populate('programId', 'departmentId').populate('sectionId', 'name').lean());
+  }
+  offerings = offerings.filter((o) => inScope(req, o));
+  return placeOfferings(req, semester, offerings);
+}
+
+async function placeOfferings(req, semester, offerings) {
+  const done = new Set((await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }) }).select('offeringId').lean()).map((s) => String(s.offeringId)));
+  const [rooms, existing] = await Promise.all([tt.activeRooms(), tt.weeklyBookings(semester)]);
+  const bookings = [...existing];
+  const scheduled = [];
+  const skipped = [];
+
+  for (const o of offerings) {
+    if (done.has(String(o._id))) continue;
+    const ctx = await tt.offeringContext(o._id);
+    if (!ctx || (ctx.merged && ctx.hostOfferingId !== String(o._id))) continue; // a merged class is placed once, on its host
+    const sections = ctx.sections.map((s) => s.name).join(' + ');
+    const skip = (reason) => skipped.push({ offeringId: o._id, label: ctx.label, sections, reason });
+    if (!ctx.teacherId) { skip('No teacher assigned yet'); continue; }
+    const notInCurriculum = await curriculumProblem(ctx);
+    if (notInCurriculum) { skip(notInCurriculum[1]); continue; }
+    if (!rooms.some((r) => r.capacity >= ctx.size)) { skip(`No active room seats ${ctx.size} students`); continue; }
+
+    const shift = SHIFTS[ctx.shift];
+    const load = (day) => bookings.filter((b) => b.day === day && b.sectionIds.some((s) => ctx.sectionIds.includes(s))).length;
+    const days = [...shift.days].sort((a, b) => load(a) - load(b) || shift.days.indexOf(a) - shift.days.indexOf(b));
+    let placed = null;
+    for (const day of days) {
+      const sameDay = bookings.filter((b) => b.day === day);
+      for (const slot of shift.slots) {
+        const conflicts = await tt.conflictsFor(ctx, sameDay, { startMin: slot.start, endMin: slot.end });
+        if (conflicts.length) continue;
+        const room = tt.freeRooms(rooms, sameDay, ctx.size, slot.start, slot.end)[0];
+        if (room) { placed = { day, slot, room }; break; }
+      }
+      if (placed) break;
+    }
+    if (!placed) { skip('No free slot this week without a clash (teacher, section or room)'); continue; }
+
+    const item = await ClassSchedule.create({
+      offeringId: o._id, semesterId: semester._id, shift: ctx.shift, day: placed.day, slotKey: placed.slot.key,
+      startMin: placed.slot.start, endMin: placed.slot.end, roomId: placed.room._id, createdBy: req.user.sub, published: false, publishedAt: null,
+    });
+    await mergedClasses.syncSchedule(o._id);
+    bookings.push({
+      kind: 'regular', id: String(item._id), offeringId: String(o._id), teacherId: ctx.teacherId, teacherIds: ctx.teacherIds, memberIds: ctx.memberIds,
+      sectionIds: ctx.sectionIds, roomId: String(placed.room._id), room: placed.room.roomNumber, day: placed.day, date: null,
+      startMin: placed.slot.start, endMin: placed.slot.end, semesterId: String(semester._id), slotKey: placed.slot.key, label: ctx.label,
+    });
+    scheduled.push({
+      offeringId: o._id, label: ctx.label, sections, teacher: ctx.offering.teacherId?.name || '', students: ctx.size,
+      day: DAY_NAMES[placed.day], time: `${clock(placed.slot.start)}–${clock(placed.slot.end)}`, room: placed.room.roomNumber, capacity: placed.room.capacity,
+    });
+  }
+  return { scheduled, skipped, alreadyScheduled: done.size };
+}
+
 async function autoSchedule(req, res, next) {
   try {
-    const { semesterId, sectionId } = req.body;
-    const semester = await Semester.findById(semesterId).lean();
+    const semester = await Semester.findById(req.body.semesterId).lean();
     if (!semester) return fail(res, 404, 'Term not found', 'NOT_FOUND');
-    const q = { semesterId, status: t({ $in: tt.LIVE_OFFERING }) };
-    if (sectionId) q.$or = [{ sectionId }, { sectionIds: sectionId }];
-    const offerings = (await CourseOffering.find(q).populate('catalogCourseId', 'code departmentId').populate('programId', 'departmentId')
-      .populate('sectionId', 'name').sort({ sectionId: 1, createdAt: 1 }).lean()).filter((o) => inScope(req, o));
-    const done = new Set((await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }) }).select('offeringId').lean()).map((s) => String(s.offeringId)));
-    const [rooms, existing] = await Promise.all([tt.activeRooms(), tt.weeklyBookings(semester)]);
-    const bookings = [...existing];
-    const scheduled = [];
-    const skipped = [];
-
-    for (const o of offerings) {
-      if (done.has(String(o._id))) continue;
-      const ctx = await tt.offeringContext(o._id);
-      if (!ctx || (ctx.merged && ctx.hostOfferingId !== String(o._id))) continue; // a merged class is placed once, on its host
-      const sections = ctx.sections.map((s) => s.name).join(' + ');
-      const skip = (reason) => skipped.push({ offeringId: o._id, label: ctx.label, sections, reason });
-      if (!ctx.teacherId) { skip('No teacher assigned yet'); continue; }
-      const notInCurriculum = await curriculumProblem(ctx);
-      if (notInCurriculum) { skip(notInCurriculum[1]); continue; }
-      if (!rooms.some((r) => r.capacity >= ctx.size)) { skip(`No active room seats ${ctx.size} students`); continue; }
-
-      const shift = SHIFTS[ctx.shift];
-      const load = (day) => bookings.filter((b) => b.day === day && b.sectionIds.some((s) => ctx.sectionIds.includes(s))).length;
-      const days = [...shift.days].sort((a, b) => load(a) - load(b) || shift.days.indexOf(a) - shift.days.indexOf(b));
-      let placed = null;
-      for (const day of days) {
-        const sameDay = bookings.filter((b) => b.day === day);
-        for (const slot of shift.slots) {
-          const conflicts = await tt.conflictsFor(ctx, sameDay, { startMin: slot.start, endMin: slot.end });
-          if (conflicts.length) continue;
-          const room = tt.freeRooms(rooms, sameDay, ctx.size, slot.start, slot.end)[0];
-          if (room) { placed = { day, slot, room }; break; }
-        }
-        if (placed) break;
-      }
-      if (!placed) { skip('No free slot this week without a clash (teacher, section or room)'); continue; }
-
-      const item = await ClassSchedule.create({
-        offeringId: o._id, semesterId: semester._id, shift: ctx.shift, day: placed.day, slotKey: placed.slot.key,
-        startMin: placed.slot.start, endMin: placed.slot.end, roomId: placed.room._id, createdBy: req.user.sub, published: false, publishedAt: null,
-      });
-      await mergedClasses.syncSchedule(o._id);
-      bookings.push({
-        kind: 'regular', id: String(item._id), offeringId: String(o._id), teacherId: ctx.teacherId, teacherIds: ctx.teacherIds, memberIds: ctx.memberIds,
-        sectionIds: ctx.sectionIds, roomId: String(placed.room._id), room: placed.room.roomNumber, day: placed.day, date: null,
-        startMin: placed.slot.start, endMin: placed.slot.end, semesterId: String(semester._id), slotKey: placed.slot.key, label: ctx.label,
-      });
-      scheduled.push({
-        offeringId: o._id, label: ctx.label, sections, teacher: ctx.offering.teacherId?.name || '', students: ctx.size,
-        day: DAY_NAMES[placed.day], time: `${clock(placed.slot.start)}–${clock(placed.slot.end)}`, room: placed.room.roomNumber, capacity: placed.room.capacity,
-      });
-    }
-    res.json({ scheduled, skipped, alreadyScheduled: done.size });
+    res.json(await placeClasses(req, { semester, sectionId: req.body.sectionId || null, programId: req.body.programId || null }));
   } catch (err) {
     if (err.code === 11000) return fail(res, 409, 'A class was scheduled by someone else at the same time. Run it again.', 'ALREADY_SCHEDULED');
+    next(err);
+  }
+}
+
+/* ───────── Program sheet (all semesters of one degree) ───────── */
+
+/** Coordinators only reach programs of their own department. */
+const programInScope = (req, program) => req.adminUser?.adminType !== 'DepartmentCoordinator'
+  || (!!req.adminUser.departmentId && String(program.departmentId || '') === String(req.adminUser.departmentId));
+
+async function programSheet(req, res, next) {
+  try {
+    const semesterId = req.query.semesterId || (await currentSemesters())[0]?._id;
+    if (!semesterId) return fail(res, 404, 'No term is set up yet', 'NOT_FOUND');
+    const [semester, sheet] = await Promise.all([
+      Semester.findById(semesterId).select('name status startDate endDate').lean(),
+      sheetSvc.programSheet({ semesterId, programId: req.query.programId }),
+    ]);
+    if (!semester) return fail(res, 404, 'Term not found', 'NOT_FOUND');
+    if (!sheet) return fail(res, 404, 'Degree program not found', 'NOT_FOUND');
+    if (!programInScope(req, sheet.program)) return fail(res, 403, 'This program is outside your department', 'FORBIDDEN');
+    res.json({ term: semester, ...sheet });
+  } catch (err) { next(err); }
+}
+
+/** The program sheet as an A4 landscape PDF: ?semesters=all (every opened semester) or a list such as 1,3,5; &layout=one fits it on one page. */
+async function programSheetPdf(req, res, next) {
+  try {
+    const semesterId = req.query.semesterId || (await currentSemesters())[0]?._id;
+    if (!semesterId) return fail(res, 404, 'No term is set up yet', 'NOT_FOUND');
+    const [semester, sheet, settings] = await Promise.all([
+      Semester.findById(semesterId).select('name').lean(),
+      sheetSvc.programSheet({ semesterId, programId: req.query.programId }),
+      getSettings(),
+    ]);
+    if (!semester) return fail(res, 404, 'Term not found', 'NOT_FOUND');
+    if (!sheet) return fail(res, 404, 'Degree program not found', 'NOT_FOUND');
+    if (!programInScope(req, sheet.program)) return fail(res, 403, 'This program is outside your department', 'FORBIDDEN');
+    const raw = String(req.query.semesters || 'all');
+    const numbers = raw === 'all' ? [] : [...new Set(raw.split(',').map(Number))].filter((n) => n >= 1 && n <= sheet.semesters.length);
+    return sendTimetablePdf(res, { sheet, term: semester, numbers, onePage: req.query.layout === 'one', university: String(settings?.universityName || 'Feham University').toUpperCase() });
+  } catch (err) { return next(err); }
+}
+
+/**
+ * Auto-generate: first merges same-course classes taught by the same teacher (when the office may manage merged
+ * classes), then places every unscheduled class of the program (or the whole term) as drafts. Nothing reaches
+ * teachers or students until the office publishes.
+ */
+async function autoGenerate(req, res, next) {
+  try {
+    const { semesterId, programId = null } = req.body;
+    const semester = await Semester.findById(semesterId).lean();
+    if (!semester) return fail(res, 404, 'Term not found', 'NOT_FOUND');
+    if (programId) {
+      const program = await DegreeProgram.findById(programId).select('departmentId').lean();
+      if (!program) return fail(res, 404, 'Degree program not found', 'NOT_FOUND');
+      if (!programInScope(req, program)) return fail(res, 403, 'This program is outside your department', 'FORBIDDEN');
+    }
+    res.json(await generateFor(req, semester, programId));
+  } catch (err) {
+    if (err.code === 11000) return fail(res, 409, 'A class was scheduled by someone else at the same time. Run it again.', 'ALREADY_SCHEDULED');
+    next(err);
+  }
+}
+
+/** Merge (when allowed) then place: the body of Auto-generate, also the last step of the autopilot. */
+async function generateFor(req, semester, programId) {
+  const canMerge = hasPermission(req.authUser, 'admin.merged.manage');
+  const merges = canMerge
+    ? await sheetSvc.autoMerge({ semesterId: semester._id, programId, actor: req.authUser, inScope: (o) => inScope(req, o) })
+    : { merged: [], suggestions: [], skipped: [], note: 'You cannot manage merged classes, so classes were not merged' };
+  const placed = await placeClasses(req, { semester, programId });
+  return { ...placed, merges };
+}
+
+/**
+ * Autopilot for one degree and term, each step optional and only with its right:
+ * 1. openSemesters: open the one section of program semesters that have none (sections create);
+ * 2. assignTeachers: give every course without a teacher the best available eligible one (allocation manage);
+ * 3. generate: Auto-generate (merge + place as drafts). Nothing is published.
+ */
+async function autopilot(req, res, next) {
+  try {
+    const { semesterId, programId, openSemesters = [], assignTeachers = false, generate = false } = req.body;
+    const [semester, program] = await Promise.all([
+      Semester.findById(semesterId).lean(),
+      DegreeProgram.findById(programId).select('code name totalSemesters departmentId').lean(),
+    ]);
+    if (!semester) return fail(res, 404, 'Term not found', 'NOT_FOUND');
+    if (!program) return fail(res, 404, 'Degree program not found', 'NOT_FOUND');
+    if (!programInScope(req, program)) return fail(res, 403, 'This program is outside your department', 'FORBIDDEN');
+    const can = (p) => hasPermission(req.authUser, p);
+    const steps = {};
+    if (openSemesters.length) {
+      steps.open = can('admin.sections.create')
+        ? await autopilotSvc.openSemesters({ program, semester, numbers: openSemesters, by: req.user.sub })
+        : { denied: 'Opening sections needs the right to create sections', opened: [], skipped: [] };
+    }
+    if (assignTeachers) {
+      steps.teachers = can('admin.allocation.manage')
+        ? await autopilotSvc.assignMissingTeachers({ programId: program._id, semesterId: semester._id, actor: req.authUser })
+        : { denied: 'Assigning teachers needs the allocation right', assigned: [], unassigned: [] };
+      const byTeacher = new Map();
+      for (const a of steps.teachers.assigned) {
+        const k = String(a.teacher._id);
+        if (!byTeacher.has(k)) byTeacher.set(k, []);
+        byTeacher.get(k).push(`${a.code} ${a.title} (${a.section})`);
+      }
+      const io = req.app.get('io');
+      await Promise.all([...byTeacher].map(([id, list]) => notify(io, [id], {
+        type: 'allocation', title: `New course${list.length > 1 ? 's' : ''} assigned`, body: `${semester.name}: ${list.join('; ')}`, link: '/teacher/dashboard',
+      }).catch(() => null)));
+    }
+    if (generate) steps.generate = await generateFor(req, semester, program._id);
+    res.json({ program: { _id: program._id, code: program.code }, term: { _id: semester._id, name: semester.name }, steps });
+  } catch (err) {
+    if (err.code === 11000) return fail(res, 409, 'A class was scheduled by someone else at the same time. Run it again.', 'ALREADY_SCHEDULED');
+    next(err);
+  }
+}
+
+/** Accepts a merge suggestion: one teacher for every listed section, then one merged class. */
+async function mergeSuggestion(req, res, next) {
+  try {
+    const { offeringIds, teacherId } = req.body;
+    const offerings = await CourseOffering.find({ _id: t({ $in: offeringIds }) }).populate('catalogCourseId', 'departmentId').populate('programId', 'departmentId').lean();
+    if (offerings.some((o) => !inScope(req, o))) return fail(res, 403, 'One of these sections is outside your department', 'FORBIDDEN');
+    const r = await sheetSvc.mergeWithTeacher({ offeringIds, teacherId, actor: req.authUser });
+    if (r.error) return fail(res, ...r.error);
+    const moved = [...new Set(r.changed.map((c) => c.from).filter(Boolean))];
+    const io = req.app.get('io');
+    await Promise.all([
+      notify(io, [teacherId], { type: 'allocation', title: `Combined class: ${r.mergedClass.title}`, body: `You now teach ${r.mergedClass.label} together as ${r.mergedClass.mergedClassCode}.`, link: '/teacher/dashboard' }),
+      moved.length ? notify(io, moved, { type: 'allocation', title: `Course moved: ${r.mergedClass.title}`, body: `${r.mergedClass.label} is now taught as one combined class by another teacher.`, link: '/teacher/dashboard' }) : null,
+    ]);
+    res.status(201).json({ item: { _id: r.mergedClass._id, code: r.mergedClass.mergedClassCode, label: r.mergedClass.label, totalStudents: r.mergedClass.totalStudents }, changed: r.changed.length });
+  } catch (err) {
+    if (err instanceof mergedClasses.MergeError) return fail(res, err.status, err.message, err.code, err.extra || {});
     next(err);
   }
 }
@@ -449,6 +623,10 @@ async function publishSchedule(req, res, next) {
     let drafts = await ClassSchedule.find({ semesterId: t({ $in: sems.map((s) => s._id) }), published: false }).populate(SCHEDULE_POP).lean();
     drafts = drafts.filter((d) => d.offeringId && inScope(req, d.offeringId));
     if (req.body.sectionId) drafts = drafts.filter((d) => tt.sectionIdsOf(d.offeringId).includes(String(req.body.sectionId)));
+    if (req.body.programId) {
+      const ids = new Set(await programSectionIds(req.body.programId, req.body.semesterId || null));
+      drafts = drafts.filter((d) => tt.sectionIdsOf(d.offeringId).some((x) => ids.has(x)));
+    }
     if (!drafts.length) return res.json({ published: 0, message: 'Nothing to publish: every class here is already published' });
     await ClassSchedule.updateMany({ _id: t({ $in: drafts.map((d) => d._id) }), published: false }, { $set: { published: true, publishedAt: new Date() } });
 
@@ -538,23 +716,34 @@ function freeSlots(regular, shifts) {
 async function my(req, res, next) {
   try {
     const me = req.user.sub;
-    const semesters = await currentSemesters();
-    const semIds = semesters.map((s) => s._id);
-    let offeringIds;
-    if (req.user.role === 'Teacher') {
-      offeringIds = await CourseOffering.find({ teacherId: me, semesterId: t({ $in: semIds }), status: t({ $in: tt.LIVE_OFFERING }) }).distinct('_id');
-    } else {
-      offeringIds = await CourseEnrollment.find({ studentId: me, status: 'Enrolled', semesterId: t({ $in: semIds }) }).distinct('offeringId');
-    }
-    // Merged classes meet on their host offering's slot (the student's or teacher's own offering may not be the host).
-    const hosts = await MergedClass.find({ courseOfferingIds: t({ $in: offeringIds }), status: 'Active' }).distinct('hostOfferingId');
-    const coTaught = req.user.role === 'Teacher' ? await MergedClass.find({ teacherIds: me, status: 'Active' }).distinct('hostOfferingId') : [];
-    offeringIds = [...new Set([...offeringIds, ...hosts, ...coTaught].map(String))];
-    const from = new Date(tt.todayUTC().getTime() - 14 * tt.DAY_MS);
-    const [schedules, makeups] = await Promise.all([
-      ClassSchedule.find({ offeringId: t({ $in: offeringIds }), ...ClassSchedule.visible() }).populate(SCHEDULE_POP).lean(),
-      MakeupSession.find({ offeringId: t({ $in: offeringIds }), date: t({ $gte: from }) }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').sort({ date: 1, startMin: 1 }).lean(),
+    const isTeacher = req.user.role === 'Teacher';
+    // Round 1 (each round trip to the database costs ~75 ms): current terms, the person's own offerings in any live
+    // term (narrowed to the current terms below) and, for a teacher, the merged classes they co-teach.
+    const [semesters, own, coTaught] = await Promise.all([
+      currentSemesters(),
+      isTeacher
+        ? CourseOffering.find({ teacherId: me, status: t({ $in: tt.LIVE_OFFERING }) }).select('_id semesterId').lean()
+        : CourseEnrollment.find({ studentId: me, status: 'Enrolled' }).select('offeringId semesterId').lean(),
+      isTeacher ? MergedClass.find({ teacherIds: me, status: 'Active' }).distinct('hostOfferingId') : [],
     ]);
+    const semIds = new Set(semesters.map((s) => String(s._id)));
+    const ownIds = [...new Set(own.filter((x) => semIds.has(String(x.semesterId))).map((x) => String(isTeacher ? x._id : x.offeringId)))];
+    const from = new Date(tt.todayUTC().getTime() - 14 * tt.DAY_MS);
+    const slotsOf = (ids) => Promise.all([
+      ids.length ? ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate(SCHEDULE_POP).lean() : [],
+      ids.length ? MakeupSession.find({ offeringId: t({ $in: ids }), date: t({ $gte: from }) }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').sort({ date: 1, startMin: 1 }).lean() : [],
+    ]);
+    // Round 2: merged classes meet on their host offering's slot (the person's own offering may not be the host),
+    // read together with the slots of the offerings already known.
+    const firstIds = [...new Set([...ownIds, ...coTaught.map(String)])];
+    const [hosts, [firstSchedules, firstMakeups]] = await Promise.all([
+      ownIds.length ? MergedClass.find({ courseOfferingIds: t({ $in: ownIds }), status: 'Active' }).distinct('hostOfferingId') : [],
+      slotsOf(firstIds),
+    ]);
+    const extra = [...new Set(hosts.map(String))].filter((id) => !firstIds.includes(id));
+    const [moreSchedules, moreMakeups] = extra.length ? await slotsOf(extra) : [[], []];
+    const schedules = [...firstSchedules, ...moreSchedules];
+    const makeups = [...firstMakeups, ...moreMakeups].sort((a, b) => a.date - b.date || a.startMin - b.startMin);
     const regular = schedules.filter((s) => s.offeringId).map(scheduleView).sort((a, b) => a.day - b.day || a.startMin - b.startMin);
     const makeup = makeups.filter((m) => m.offeringId).map((m) => makeupView(m, req.user.role === 'Student' ? me : null));
     const shifts = [...new Set(schedules.map((s) => s.shift))];
@@ -568,6 +757,65 @@ async function my(req, res, next) {
       ...(req.user.role === 'Teacher' ? { free: freeSlots(regular, shifts.length ? shifts : ['Regular']) } : {}),
     });
   } catch (err) { next(err); }
+}
+
+/** The signed-in student's own timetable in the printed layout: one block per current term, published classes only. */
+async function mySheet(req, res, next) {
+  try {
+    const [semesters, settings] = await Promise.all([currentSemesters(), getSettings()]);
+    const sheet = await studentSheets(req.user.sub, semesters);
+    if (!sheet) return fail(res, 404, 'Student not found', 'NOT_FOUND');
+    res.json({ university: settings?.universityName || 'Feham University', ...sheet });
+  } catch (err) { next(err); }
+}
+
+/** The same sheet as an A4 landscape PDF (?semesterId when the student has courses in two current terms). */
+async function mySheetPdf(req, res, next) {
+  try {
+    const [semesters, settings] = await Promise.all([currentSemesters(), getSettings()]);
+    const sheet = await studentSheets(req.user.sub, semesters);
+    const block = req.query.semesterId ? sheet?.terms.find((x) => String(x.term._id) === req.query.semesterId) : sheet?.terms[0];
+    if (!block) return fail(res, 404, 'You have no courses in this term', 'NOT_FOUND');
+    return sendTimetablePdf(res, {
+      sheet: { program: block.program, semesters: [block.semester] }, term: block.term, numbers: [block.semester.number], student: sheet.student,
+      university: String(settings?.universityName || 'Feham University').toUpperCase(),
+    });
+  } catch (err) { return next(err); }
+}
+
+/** The student's classes, makeup classes and exams as a calendar file (Google Calendar, Outlook, phones). */
+async function myCalendarFile(req, res, next) {
+  try {
+    const semesters = await currentSemesters();
+    const [sheet, enrolled] = await Promise.all([
+      studentSheets(req.user.sub, semesters),
+      CourseEnrollment.find({ studentId: req.user.sub, status: 'Enrolled', semesterId: t({ $in: semesters.map((s) => s._id) }) }).distinct('offeringId'),
+    ]);
+    const hosts = enrolled.length ? await MergedClass.find({ courseOfferingIds: t({ $in: enrolled }), status: 'Active' }).distinct('hostOfferingId') : [];
+    const [makeups, exams] = await Promise.all([
+      MakeupSession.find({ offeringId: t({ $in: [...enrolled, ...hosts] }), status: 'Scheduled' }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').lean(),
+      Exam.find({ offeringId: t({ $in: enrolled }) }).populate({ path: 'offeringId', select: 'catalogCourseId', populate: { path: 'catalogCourseId', select: 'code title' } }).lean(),
+    ]);
+    const stamp = ics.utc(new Date());
+    const name = (c) => `${c?.code || ''} ${c?.title || ''}`.trim();
+    const events = [
+      ...(sheet?.terms || []).flatMap((x) => {
+        const sem = semesters.find((s) => String(s._id) === String(x.term._id));
+        return x.semester.rows.filter((r) => r.schedule).map((r) => ics.weekly({
+          uid: `class-${r.schedule._id}@feham`, stamp, title: name(r.course), location: r.schedule.room ? `Room ${r.schedule.room.roomNumber}${r.schedule.room.building ? `, ${r.schedule.room.building}` : ''}` : '',
+          description: [r.teacher?.name, r.section, x.term.name].filter(Boolean).join(' · '), day: r.schedule.day, startMin: r.schedule.startMin, endMin: r.schedule.endMin,
+          start: sem.startDate, end: sem.endDate, closed: [...(sem.holidays || []), ...(sem.prepDays || [])].map((h) => h.date),
+        }));
+      }),
+      ...makeups.map((m) => ics.single({ uid: `makeup-${m._id}@feham`, stamp, title: `Makeup class: ${name(m.offeringId?.catalogCourseId)}`, location: m.roomId ? `Room ${m.roomId.roomNumber}` : '', date: m.date, startMin: m.startMin, endMin: m.endMin })),
+      ...exams.map((e) => ics.single({ uid: `exam-${e._id}@feham`, stamp, title: `${e.title}: ${name(e.offeringId?.catalogCourseId)}`, location: e.room || '', description: `${e.type} · ${e.totalMarks} marks`, startsAt: e.startsAt, endsAt: e.endsAt })),
+    ].filter(Boolean);
+    if (!events.length) return fail(res, 404, 'There is nothing to add to a calendar yet: no class time is published and no exam is scheduled', 'NOTHING_SCHEDULED');
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="feham-timetable.ics"');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(ics.calendarFile('Feham timetable', events));
+  } catch (err) { return next(err); }
 }
 
 /** Static shift/slot definitions for forms. */
@@ -584,5 +832,6 @@ function slots(req, res) {
 module.exports = {
   listClassrooms, createClassroom, updateClassroom, classroomSchedule,
   listSchedule, schedulableOfferings, grid, createSchedule, updateSchedule, deleteSchedule, publishSchedule, checkTime, autoSchedule,
-  calendar, my, slots, currentSemesters, inScope, scheduleView, makeupView, tellClass, SCHEDULE_POP,
+  programSheet, programSheetPdf, autoGenerate, autopilot, mergeSuggestion,
+  calendar, my, mySheet, mySheetPdf, myCalendarFile, slots, currentSemesters, inScope, scheduleView, makeupView, tellClass, SCHEDULE_POP,
 };

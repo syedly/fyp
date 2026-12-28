@@ -20,7 +20,7 @@ if not _log.handlers:
     _log.setLevel(logging.INFO)
     _log.propagate = False
 
-app = FastAPI(title="EduPulse AI Engine")
+app = FastAPI(title="Feham AI Engine")
 
 # Only the client app may call the AI engine from a browser (the server calls it server-to-server).
 app.add_middleware(

@@ -154,4 +154,34 @@ async function compactThread(req, res, next) {
   }
 }
 
-module.exports = { listThreads, createThread, getThread, appendMessage, compactThread };
+// Renames one of the user's own chats. The list order (last activity) stays as it was.
+async function renameThread(req, res, next) {
+  try {
+    const title = String(req.body.title).replace(/\s+/g, ' ').trim();
+    const result = await ChatThread.updateOne(
+      { _id: req.params.threadId, userId: req.user.sub },
+      { $set: { title } },
+      { timestamps: false, runValidators: true },
+    );
+    if (!result.matchedCount) return res.status(404).json({ error: 'Chat thread not found' });
+    res.json({ _id: req.params.threadId, title });
+  } catch (err) { next(err); }
+}
+
+// Chat history clean-up: a user deletes one of their own chats, or all of them. Saved Workspace items stay.
+async function deleteThread(req, res, next) {
+  try {
+    const result = await ChatThread.deleteOne({ _id: req.params.threadId, userId: req.user.sub });
+    if (!result.deletedCount) return res.status(404).json({ error: 'Chat thread not found' });
+    res.json({ deleted: 1 });
+  } catch (err) { next(err); }
+}
+
+async function deleteAllThreads(req, res, next) {
+  try {
+    const result = await ChatThread.deleteMany({ userId: req.user.sub });
+    res.json({ deleted: result.deletedCount || 0 });
+  } catch (err) { next(err); }
+}
+
+module.exports = { listThreads, createThread, getThread, appendMessage, compactThread, renameThread, deleteThread, deleteAllThreads };

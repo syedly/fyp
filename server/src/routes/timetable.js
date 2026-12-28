@@ -6,6 +6,7 @@ const { requirePermission } = require('../middleware/requirePermission');
 const { validate, body, query, idParam, oneOf, intIn } = require('../middleware/validate');
 const { plainQuery, str, strs, num, id } = require('../middleware/fieldRules');
 const c = require('../controllers/timetableController');
+const { cacheGet } = require('../services/responseCache');
 
 const VIEW = ['admin.timetable.view', 'admin.timetable.manage', 'dept.timetable.view'];
 const ROOMS_VIEW = ['admin.classrooms.view', 'admin.classrooms.manage', ...VIEW];
@@ -16,7 +17,11 @@ router.use(requireAuth, plainQuery);
 // Everyone signed in
 router.get('/slots', c.slots);
 router.get('/calendar', validate(optId('semesterId')), c.calendar);
-router.get('/my', requireRole('Teacher', 'Student'), c.my);
+router.get('/my', requireRole('Teacher', 'Student'), cacheGet(), c.my);
+// A student's own timetable in the printed layout, as a PDF, and as a calendar file. Always the caller's own courses.
+router.get('/my/sheet', requireRole('Student'), cacheGet(), c.mySheet);
+router.get('/my/sheet/pdf', requireRole('Student'), validate(optId('semesterId')), c.mySheetPdf);
+router.get('/my/calendar.ics', requireRole('Student'), c.myCalendarFile);
 
 // Classrooms
 const roomRules = [str('roomNumber', 20), str('building', 80), num('floor', 0, 50), num('capacity', 25, 50), ...strs('facilities', 60, 20), oneOf('status', ['Active', 'Inactive'], { optional: true })];
@@ -39,9 +44,30 @@ router.get('/check-time', requirePermission(...VIEW), validate(
   query('offeringId').isMongoId().withMessage('must be a valid id'), query('day').isInt({ min: 0, max: 6 }).withMessage('must be 0-6'),
   query('startTime').matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'), query('duration').isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
 ), c.checkTime);
-router.post('/publish', requirePermission('admin.timetable.manage'), validate(id('semesterId'), id('sectionId')), c.publishSchedule);
+router.post('/publish', requirePermission('admin.timetable.manage'), validate(id('semesterId'), id('sectionId'), id('programId')), c.publishSchedule);
 // Places every unscheduled class of a term (or one section) in a clash-free slot and a room that seats it (as drafts).
-router.post('/auto-schedule', requirePermission('admin.timetable.manage'), validate(body('semesterId').isMongoId().withMessage('must be a valid id'), id('sectionId')), c.autoSchedule);
+router.post('/auto-schedule', requirePermission('admin.timetable.manage'), validate(body('semesterId').isMongoId().withMessage('must be a valid id'), id('sectionId'), id('programId')), c.autoSchedule);
+// Program timetable sheet: every semester of one degree in the term, laid out like the printed timetable.
+router.get('/sheet', requirePermission(...VIEW), validate(query('programId').isMongoId().withMessage('must be a valid id'), optId('semesterId')), c.programSheet);
+router.get('/sheet/pdf', requirePermission(...VIEW), validate(
+  query('programId').isMongoId().withMessage('must be a valid id'), optId('semesterId'),
+  query('semesters').optional().isString().matches(/^(all|\d{1,2}(,\d{1,2}){0,19})$/).withMessage('must be "all" or semester numbers such as 1,3'),
+  oneOf('layout', ['pages', 'one'], { optional: true, location: query }),
+), c.programSheetPdf);
+// Auto-generate: merges same-course classes of the same teacher, then places every unscheduled class as drafts.
+router.post('/auto-generate', requirePermission('admin.timetable.manage'), validate(body('semesterId').isMongoId().withMessage('must be a valid id'), id('programId')), c.autoGenerate);
+// Autopilot: open empty program semesters, assign teachers, generate — each step also needs its own right.
+router.post('/autopilot', requirePermission('admin.timetable.manage'), validate(
+  body(['semesterId', 'programId']).isMongoId().withMessage('must be a valid id'),
+  body('openSemesters').optional().isArray({ max: 20 }).withMessage('must be a list of up to 20 semester numbers'),
+  body('openSemesters.*').isInt({ min: 1, max: 20 }).withMessage('must be a semester number 1–20').toInt(),
+  body(['assignTeachers', 'generate']).optional().isBoolean({ strict: true }).withMessage('must be true or false'),
+), c.autopilot);
+// Accepts a merge suggestion (same course, different teachers): the chosen teacher takes every section, then one merged class.
+router.post('/merge-suggestion', requirePermission('admin.timetable.manage'), requirePermission('admin.merged.manage'), requirePermission('admin.allocation.manage'), validate(
+  body('offeringIds').isArray({ min: 2, max: 20 }).withMessage('must be a list of 2–20 offerings'), body('offeringIds.*').isMongoId().withMessage('must be a valid id'),
+  body('teacherId').isMongoId().withMessage('must be a valid id'),
+), c.mergeSuggestion);
 router.post('/schedule', requirePermission('admin.timetable.manage'), validate(
   body('offeringId').isMongoId().withMessage('must be a valid id'), intIn('day', 0, 6), body('slotKey').isString().notEmpty().withMessage('is required'),
   body('roomId').isMongoId().withMessage('must be a valid id'), ...scheduleRules,

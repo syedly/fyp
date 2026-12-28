@@ -217,3 +217,28 @@
 .afac-pager-controls { flex-wrap: wrap; }
 .acad-empty-note { display: grid; gap: .25rem; place-items: center; text-align: center; padding: 2.5rem 1rem; color: #64748b; }
 .acad-empty-note strong { color: #0f172a; font-size: .95rem; }
+
+/* ── Search box in the top bar (AdminQuickSearch) ── */
+.tdash-search.aqs { position: relative; }
+.tdash-search.aqs:focus-within { border-color: #14a89a; box-shadow: 0 0 0 3px rgba(20, 168, 154, 0.15); }
+.tdash-search.aqs input { min-width: 0; }
+.aqs-panel {
+  position: absolute; z-index: 70; top: calc(100% + 0.5rem); left: 0; right: 0;
+  max-height: min(28rem, 70vh); overflow-y: auto; padding: 0.4rem;
+  background: #fff; border: 1px solid #dfe9f0; border-radius: 14px; box-shadow: 0 22px 44px -18px rgba(30, 47, 77, 0.45);
+}
+.aqs-note { margin: 0; padding: 0.8rem; font-size: 0.86rem; color: #5a6b7d; }
+.aqs-group { margin: 0; padding: 0.55rem 0.7rem 0.25rem; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #6b7a8c; }
+.aqs-row { display: flex; align-items: center; gap: 0.65rem; width: 100%; padding: 0.5rem 0.7rem; border: 0; border-radius: 10px; background: transparent; text-align: left; color: #0d8f84; cursor: pointer; }
+.aqs-row svg { flex: none; }
+.aqs-row span { min-width: 0; display: grid; }
+.aqs-row strong { font-size: 0.88rem; font-weight: 600; color: #1e2f4d; overflow-wrap: anywhere; }
+.aqs-row em { font-style: normal; font-size: 0.76rem; color: #5a6b7d; overflow-wrap: anywhere; }
+.aqs-row.is-on { background: #e7f7f5; }
+@media (max-width: 640px) { .aqs-panel { position: fixed; top: 4.25rem; left: 0.75rem; right: 0.75rem; } }
+
+/* Message inside an open form (why it could not be saved) */
+.afac-modal-note { margin: 0 0 0.9rem; padding: 0.65rem 0.85rem; border-radius: 10px; border: 1px solid #fcd9b6; background: #fff7ed; color: #9a3412; font-size: 0.86rem; font-weight: 600; overflow-wrap: anywhere; }
+
+/* Page title above the tab bar */
+.afac-head:has(+ .hub-tabs-wrap) { margin-bottom: 0.85rem; }

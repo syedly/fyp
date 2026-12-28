@@ -37,7 +37,7 @@ def _headers(provider: str, api_key: str):
     }
     if provider == "openrouter":
         headers["HTTP-Referer"] = settings.CLIENT_URL
-        headers["X-OpenRouter-Title"] = "EduPulse"
+        headers["X-OpenRouter-Title"] = "Feham"
     return headers
 
 

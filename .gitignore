@@ -41,3 +41,6 @@ server/storage/
 
 # Database backups made by npm run reset:db (contain personal data)
 server/backups/
+
+# Screenshots of local test runs
+/test-screenshots/

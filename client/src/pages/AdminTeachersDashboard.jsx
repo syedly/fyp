@@ -1056,7 +1056,7 @@ export default function AdminTeachersDashboard() {
         setFacultyList(list);
         setSelectedId((prev) => {
           if (prev && list.some((f) => f.id === prev || f._id === prev)) return prev;
-          return list[0]?.id || null;
+          return null; // the profile panel opens when a teacher is chosen
         });
       })
       .catch((e) => setError(e.message || 'Could not load faculty'))

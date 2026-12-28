@@ -67,4 +67,26 @@ function workspaceFileType(buffer, originalFilename = '') {
   return null;
 }
 
-module.exports = { imageFormat, workspaceFileType };
+const starts = (buffer, bytes) => buffer.length >= bytes.length && buffer.subarray(0, bytes.length).equals(Buffer.from(bytes));
+const isZip = (b) => starts(b, [0x50, 0x4b, 0x03, 0x04]) || starts(b, [0x50, 0x4b, 0x05, 0x06]); // the second: an empty archive
+const isOle = (b) => starts(b, [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]); // Word/Excel/PowerPoint 97-2003, and password-protected new files
+const isRtf = (b) => b.toString('latin1', 0, 5) === '{\\rtf'; // Word opens .doc files that are RTF inside
+const isPdf = (b) => b.subarray(0, 1024).includes('%PDF-'); // readers allow some bytes before the header
+
+/**
+ * True when a course file really is what its extension says (an HTML page renamed to .pdf is not). Files that
+ * Office opens anyway (a .docx saved as .doc) and pictures with another picture's extension are accepted.
+ * Plain text has no signature, so .txt, .md and .csv are not checked.
+ */
+function contentMatchesExtension(buffer, extension) {
+  switch (extension) {
+    case 'pdf': return isPdf(buffer);
+    case 'doc': return isOle(buffer) || isZip(buffer) || isRtf(buffer);
+    case 'xls': case 'ppt': case 'docx': case 'xlsx': case 'pptx': return isOle(buffer) || isZip(buffer);
+    case 'zip': return isZip(buffer);
+    case 'png': case 'jpg': case 'jpeg': return !!imageFormat(buffer);
+    default: return true;
+  }
+}
+
+module.exports = { imageFormat, workspaceFileType, contentMatchesExtension };

@@ -23,11 +23,13 @@ import MarkdownPreview from './MarkdownPreview';
 import { SubAgentInspector, SubAgentPills } from './SubAgentPills';
 import { withSubagent } from '../lib/subagents';
 import WorkspaceBrowser from './WorkspaceBrowser';
+import { useAuth } from '../context/AuthContext';
+import ChatReportActions from './ChatReportActions';
+import { chatRoleFor } from '../lib/chatRoles';
 import { MentionMenu, MessageArtifacts, PinnedChips } from './WorkspaceMentions';
 import {
   AtSign,
   BookmarkPlus,
-  Bot,
   Check,
   ChevronDown,
   FileText,
@@ -39,6 +41,7 @@ import {
   Plus,
   Send,
   Settings2,
+  Pencil,
   Trash2,
   X,
 } from 'lucide-react';
@@ -112,7 +115,6 @@ function threadContextUsage(thread) {
     maxTokens: MAX_CONTEXT_TOKENS,
     percentage: 0,
     compacted: Boolean(thread.summary),
-    compacting: Boolean(thread.compacting),
     summaryTokens: 0,
     recentMessagesTokens: 0,
     systemAndMemoryTokens: 0,
@@ -132,6 +134,9 @@ function formatTokenCount(value) {
 export default function FloatingChatbot() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user: authUser } = useAuth() || {};
+  const chatRole = chatRoleFor(authUser?.role);
+  const RoleIcon = chatRole.icon;
   const requestedThreadId = new URLSearchParams(location.search).get('threadId');
   const [isOpen, setIsOpen] = useState(Boolean(requestedThreadId));
 
@@ -152,7 +157,6 @@ export default function FloatingChatbot() {
   const [threads, setThreads] = useState([]);
   const [isLoadingThreads, setIsLoadingThreads] = useState(false);
   const [isLoadingThread, setIsLoadingThread] = useState(false);
-  const [isNewChatSelected, setIsNewChatSelected] = useState(false);
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [isStreaming, setIsStreaming] = useState(false);
@@ -231,7 +235,6 @@ export default function FloatingChatbot() {
   useEffect(() => {
     if (!requestedThreadId) return;
     setIsOpen(true);
-    setIsNewChatSelected(false);
   }, [requestedThreadId]);
 
   useEffect(() => {
@@ -294,17 +297,6 @@ export default function FloatingChatbot() {
           } finally {
             if (!cancelled) setIsLoadingThread(false);
           }
-        } else if (!isNewChatSelected && !threadId && messages.length === 0 && savedThreads[0]) {
-          setIsLoadingThread(true);
-          try {
-            const result = await apiJSON(`/ai/threads/${encodeURIComponent(savedThreads[0]._id)}`);
-            if (cancelled) return;
-            showThread(result.thread);
-          } catch (requestError) {
-            if (!cancelled) setError(friendlyError(requestError));
-          } finally {
-            if (!cancelled) setIsLoadingThread(false);
-          }
         }
       } else {
         setError(friendlyError(threadsResult.reason));
@@ -338,13 +330,51 @@ export default function FloatingChatbot() {
     }
   };
 
+  // Chat history clean-up: one chat or all of them (two clicks each, so nothing goes by accident).
+  const [confirmDelete, setConfirmDelete] = useState(null); // a thread id, 'all', or null
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [renaming, setRenaming] = useState(null); // { id, title } while a chat name is being edited
+  const renameThread = async () => {
+    const id = renaming?.id;
+    const title = String(renaming?.title || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    const old = threads.find((thread) => thread._id === id);
+    if (!id || !title || title === old?.title) { setRenaming(null); return; }
+    setError('');
+    try {
+      await apiJSON(`/ai/threads/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+      setThreads((current) => current.map((thread) => (thread._id === id ? { ...thread, title } : thread)));
+      if (id === threadId) setThreadTitle(title);
+      setRenaming(null);
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    }
+  };
+
+  const deleteThreads = async (id) => {
+    setIsDeleting(true);
+    setError('');
+    try {
+      await apiJSON(id === 'all' ? '/ai/threads' : `/ai/threads/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const removedCurrent = id === 'all' || id === threadId;
+      setThreads((current) => (id === 'all' ? [] : current.filter((thread) => thread._id !== id)));
+      if (removedCurrent) {
+        startNewChat();
+        setPanel('threads');
+      }
+    } catch (requestError) {
+      setError(friendlyError(requestError));
+    } finally {
+      setIsDeleting(false);
+      setConfirmDelete(null);
+    }
+  };
+
   const openThread = async (id) => {
     setIsLoadingThread(true);
     setError('');
     try {
       const result = await apiJSON(`/ai/threads/${encodeURIComponent(id)}`);
       showThread(result.thread);
-      setIsNewChatSelected(false);
       setPanel(null);
     } catch (requestError) {
       setError(friendlyError(requestError));
@@ -353,8 +383,23 @@ export default function FloatingChatbot() {
     }
   };
 
+  // Every time the chat is opened it starts a fresh conversation; old ones are in Previous chats.
+  // (A link with ?threadId= still opens that saved chat.)
+  const wasOpenRef = useRef(isOpen);
+  useEffect(() => {
+    const opening = isOpen && !wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (opening && !requestedThreadId && !isStreaming) startNewChat();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
   const startNewChat = () => {
-    if (location.search) navigate(location.pathname, { replace: true });
+    if (requestedThreadId) {
+      const params = new URLSearchParams(location.search);
+      params.delete('threadId');
+      const search = params.toString();
+      navigate({ pathname: location.pathname, search: search ? `?${search}` : '' }, { replace: true });
+    }
     setThreadId(null);
     setThreadTitle('');
     setThreadSummary('');
@@ -369,7 +414,6 @@ export default function FloatingChatbot() {
     setInput('');
     setError('');
     setPanel(null);
-    setIsNewChatSelected(true);
   };
 
   useEffect(() => {
@@ -706,7 +750,6 @@ export default function FloatingChatbot() {
         activeThreadId = savedThread._id;
         setThreadId(activeThreadId);
         setThreadTitle(savedThread.title);
-        setIsNewChatSelected(false);
       }
       userMessageSaved = true;
       // The server keeps only pins that are still the user's own: show what it stored.
@@ -1057,9 +1100,12 @@ export default function FloatingChatbot() {
                   <span className="feham-ai-title-text">{threadTitle || 'Feham AI'}</span>
                   <span className="feham-ai-online"><i aria-hidden="true" /> Online</span>
                 </h2>
-                <p className="feham-ai-sub truncate">
-                  {AI_PROVIDERS.find(({ id }) => id === profile?.provider)?.label || 'Choose a provider'}
-                  {profile?.model && profile.model !== 'default' ? ` · ${profile.model}` : ''}
+                <p className="feham-ai-sub">
+                  <span className="feham-ai-role" title={`AI provider: ${AI_PROVIDERS.find(({ id }) => id === profile?.provider)?.label || 'not chosen'}`}><RoleIcon size={11} aria-hidden="true" /> {chatRole.badge}</span>
+                  <span className="feham-ai-provider" title="AI provider">
+                    {AI_PROVIDERS.find(({ id }) => id === profile?.provider)?.label || 'Choose a provider'}
+                    {profile?.model && profile.model !== 'default' ? ` · ${profile.model}` : ''}
+                  </span>
                 </p>
               </div>
             </div>
@@ -1134,7 +1180,7 @@ export default function FloatingChatbot() {
                   <Link
                     to="/workspace"
                     onClick={() => setIsWorkspaceOpen(false)}
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#cfe8e2] hover:bg-white/10"
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#d6e0ec] hover:bg-white/10"
                   >
                     Full page
                   </Link>
@@ -1164,7 +1210,7 @@ export default function FloatingChatbot() {
           )}
 
           {panel && (
-            <div className="feham-ai-sheet text-[#e7f5f2]">
+            <div className="feham-ai-sheet text-[#eef3f9]">
               {panel === 'settings' ? (
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
@@ -1173,7 +1219,7 @@ export default function FloatingChatbot() {
                       <X size={16} />
                     </button>
                   </div>
-                  <label className="block text-sm font-medium text-[#9cc4bc]">
+                  <label className="block text-sm font-medium text-[#a7b6cc]">
                     AI provider
                     <select
                       value={profile?.provider || 'gemini'}
@@ -1181,7 +1227,7 @@ export default function FloatingChatbot() {
                         setKeyDraft('');
                         void updateProfile({ provider: event.target.value });
                       }}
-                      className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#e7f5f2] outline-none focus:border-[#5eead4]/60"
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#eef3f9] outline-none focus:border-[#5eead4]/60"
                       disabled={isSaving}
                     >
                       {AI_PROVIDERS.map(({ id, label }) => (
@@ -1191,14 +1237,14 @@ export default function FloatingChatbot() {
                       ))}
                     </select>
                   </label>
-                  <label className="block text-sm font-medium text-[#9cc4bc]">
+                  <label className="block text-sm font-medium text-[#a7b6cc]">
                     Model
                     <input
                       list="provider-models"
                       value={modelDraft}
                       onChange={(event) => setModelDraft(event.target.value)}
                       placeholder={AI_PROVIDERS.find(({ id }) => id === profile?.provider)?.modelPlaceholder || 'Model ID'}
-                      className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#e7f5f2] placeholder:text-[#86ada6] outline-none focus:border-[#5eead4]/60"
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#eef3f9] placeholder:text-[#94a6bf] outline-none focus:border-[#5eead4]/60"
                     />
                     <datalist id="provider-models">
                       {(profile?.provider === 'gemini'
@@ -1209,23 +1255,23 @@ export default function FloatingChatbot() {
                     </datalist>
                   </label>
                   {profile?.provider === 'custom' && (
-                    <label className="block text-sm font-medium text-[#9cc4bc]">
+                    <label className="block text-sm font-medium text-[#a7b6cc]">
                       OpenAI-compatible API base URL
                       <input
                         type="url"
                         value={baseUrlDraft}
                         onChange={(event) => setBaseUrlDraft(event.target.value)}
                         placeholder="https://api.example.com/v1"
-                        className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#e7f5f2] placeholder:text-[#86ada6] outline-none focus:border-[#5eead4]/60"
+                        className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#eef3f9] placeholder:text-[#94a6bf] outline-none focus:border-[#5eead4]/60"
                       />
                     </label>
                   )}
-                  <label className="block text-sm font-medium text-[#9cc4bc]">
+                  <label className="block text-sm font-medium text-[#a7b6cc]">
                     Reasoning effort (where supported)
                     <select
                       value={profile?.effort || 'medium'}
                       onChange={(event) => void updateProfile({ effort: event.target.value })}
-                      className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#e7f5f2] outline-none focus:border-[#5eead4]/60"
+                      className="mt-1 w-full rounded-lg border border-white/15 bg-white/5 p-2 text-[#eef3f9] outline-none focus:border-[#5eead4]/60"
                       disabled={isSaving}
                     >
                       <option value="low" className="text-slate-800">Low</option>
@@ -1247,7 +1293,7 @@ export default function FloatingChatbot() {
                   {profile?.provider && (
                     <form onSubmit={saveProviderKey} className="space-y-2 border-t border-white/10 pt-4">
                       <div className="flex items-center justify-between">
-                        <h4 className="text-sm font-semibold text-[#cfe8e2]">
+                        <h4 className="text-sm font-semibold text-[#d6e0ec]">
                           {AI_PROVIDERS.find(({ id }) => id === profile.provider)?.keyLabel || 'Provider API key'}
                         </h4>
                         {profile.configuredProviders?.includes(profile.provider) && (
@@ -1262,7 +1308,7 @@ export default function FloatingChatbot() {
                         onChange={(event) => setKeyDraft(event.target.value)}
                         autoComplete="new-password"
                         placeholder={profile.configuredProviders?.includes(profile.provider) ? 'Enter a replacement key' : 'Paste your API key'}
-                        className="w-full rounded-lg border border-white/15 bg-white/5 p-2 text-sm text-[#e7f5f2] placeholder:text-[#86ada6] outline-none focus:border-[#5eead4]/60"
+                        className="w-full rounded-lg border border-white/15 bg-white/5 p-2 text-sm text-[#eef3f9] placeholder:text-[#94a6bf] outline-none focus:border-[#5eead4]/60"
                       />
                       <div className="flex gap-2">
                         <button
@@ -1277,18 +1323,18 @@ export default function FloatingChatbot() {
                             type="button"
                             onClick={() => void removeProviderKey()}
                             disabled={isSaving}
-                            className="rounded-lg border border-white/20 px-3 py-2 text-sm text-[#cfe8e2] hover:bg-white/10"
+                            className="rounded-lg border border-white/20 px-3 py-2 text-sm text-[#d6e0ec] hover:bg-white/10"
                           >
                             Remove
                           </button>
                         )}
                       </div>
-                      <p className="text-xs text-[#86ada6]">
+                      <p className="text-xs text-[#94a6bf]">
                         Your key is encrypted before storage, sent only to your selected provider, and never shown again.
                       </p>
                     </form>
                   )}
-                  <p className="text-xs text-[#86ada6]">
+                  <p className="text-xs text-[#94a6bf]">
                     AI chat, quizzes, assignment reviews, and memory extraction use your selected provider key. Chat messages are saved in private threads; useful details may also be saved as memories.
                   </p>
                 </div>
@@ -1297,7 +1343,7 @@ export default function FloatingChatbot() {
                   <div className="mb-3 flex items-center justify-between">
                     <div>
                       <h3 className="font-display font-bold text-white">Saved memories</h3>
-                      <p className="text-xs text-[#86ada6]">Only used to personalize your conversations.</p>
+                      <p className="text-xs text-[#94a6bf]">Only used to personalize your conversations.</p>
                     </div>
                     <button onClick={() => setPanel(null)} className="feham-ai-icon-btn" aria-label="Close memories">
                       <X size={16} />
@@ -1309,10 +1355,10 @@ export default function FloatingChatbot() {
                     <div className="space-y-2">
                       {memories.map((memory) => (
                         <div key={memory.id} className="flex items-start gap-2 rounded-lg border border-white/10 bg-white/5 p-3 text-sm">
-                          <p className="flex-1 whitespace-pre-wrap text-[#cfe8e2]">{memory.memory}</p>
+                          <p className="flex-1 whitespace-pre-wrap text-[#d6e0ec]">{memory.memory}</p>
                           <button
                             onClick={() => void deleteMemory(memory.id)}
-                            className="text-[#86ada6] hover:text-red-400"
+                            className="text-[#94a6bf] hover:text-red-400"
                             aria-label="Delete memory"
                             title="Delete memory"
                           >
@@ -1328,7 +1374,7 @@ export default function FloatingChatbot() {
                       </button>
                     </div>
                   ) : (
-                    <p className="rounded-lg border border-white/10 bg-white/5 p-3 text-sm text-[#86ada6]">
+                    <p className="rounded-lg border border-white/10 bg-white/5 p-3 text-sm text-[#94a6bf]">
                       No saved memories yet. The assistant may save useful details from your chats.
                     </p>
                   )}
@@ -1338,7 +1384,7 @@ export default function FloatingChatbot() {
                   <div className="mb-3 flex items-center justify-between">
                     <div>
                       <h3 className="font-display font-bold text-white">Previous chats</h3>
-                      <p className="text-xs text-[#86ada6]">Saved conversations from your account.</p>
+                      <p className="text-xs text-[#94a6bf]">Saved conversations from your account.</p>
                     </div>
                     <button onClick={() => setPanel(null)} className="feham-ai-icon-btn" aria-label="Close chat history">
                       <X size={16} />
@@ -1349,29 +1395,98 @@ export default function FloatingChatbot() {
                   ) : threads.length ? (
                     <div className="space-y-2">
                       {threads.map((thread) => (
-                        <button
-                          key={thread._id}
-                          onClick={() => void openThread(thread._id)}
-                          disabled={isStreaming || isLoadingThread}
-                          className={`block w-full rounded-lg p-3 text-left transition disabled:opacity-50 ${
-                            thread._id === threadId
-                              ? 'bg-[#2dd4bf]/15 ring-1 ring-[#2dd4bf]/35'
-                              : 'border border-white/10 bg-white/5 hover:bg-white/10'
-                          }`}
-                        >
-                          <span className="block truncate text-sm font-medium text-[#e7f5f2]">{thread.title}</span>
-                          <span className="mt-1 block text-xs text-[#86ada6]">
-                            {new Date(thread.updatedAt).toLocaleDateString()}
-                          </span>
-                        </button>
+                        <div key={thread._id} className={`feham-ai-thread ${thread._id === threadId ? 'is-current' : ''}`}>
+                          {renaming?.id === thread._id ? (
+                            <form
+                              className="feham-ai-thread-rename"
+                              onSubmit={(event) => { event.preventDefault(); void renameThread(); }}
+                            >
+                              <input
+                                autoFocus
+                                value={renaming.title}
+                                maxLength={80}
+                                aria-label="Chat name"
+                                onChange={(event) => setRenaming({ id: thread._id, title: event.target.value })}
+                                onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setRenaming(null); } }}
+                              />
+                              <button type="submit" aria-label="Save name" title="Save"><Check size={15} /></button>
+                              <button type="button" aria-label="Cancel rename" title="Cancel" onClick={() => setRenaming(null)}><X size={15} /></button>
+                            </form>
+                          ) : (
+                          <>
+                          <button
+                            type="button"
+                            onClick={() => void openThread(thread._id)}
+                            disabled={isStreaming || isLoadingThread || isDeleting}
+                            className="feham-ai-thread-open"
+                          >
+                            <span className="block truncate text-sm font-medium text-[#eef3f9]">{thread.title}</span>
+                            <span className="mt-1 block text-xs text-[#94a6bf]">
+                              {new Date(thread.updatedAt).toLocaleDateString()}
+                            </span>
+                          </button>
+                          {confirmDelete === thread._id ? (
+                            <span className="feham-ai-thread-confirm">
+                              <button type="button" className="is-danger" disabled={isDeleting} onClick={() => void deleteThreads(thread._id)}>
+                                {isDeleting ? <Loader2 size={13} className="animate-spin" /> : 'Delete'}
+                              </button>
+                              <button type="button" disabled={isDeleting} onClick={() => setConfirmDelete(null)}>Cancel</button>
+                            </span>
+                          ) : (
+                            <>
+                            <button
+                              type="button"
+                              className="feham-ai-thread-del is-edit"
+                              aria-label={`Rename chat ${thread.title}`}
+                              title="Rename this chat"
+                              disabled={isStreaming || isDeleting}
+                              onClick={() => { setConfirmDelete(null); setRenaming({ id: thread._id, title: thread.title }); }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="feham-ai-thread-del"
+                              aria-label={`Delete chat ${thread.title}`}
+                              title="Delete this chat"
+                              disabled={isStreaming || isDeleting}
+                              onClick={() => setConfirmDelete(thread._id)}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                            </>
+                          )}
+                          </>
+                          )}
+                        </div>
                       ))}
+                      {confirmDelete === 'all' ? (
+                        <div className="feham-ai-clear-confirm" role="alert">
+                          <p>{threads.length === 1 ? 'Delete this chat?' : `Delete all ${threads.length} chats?`} This cannot be undone. Saved Workspace items stay.</p>
+                          <span>
+                            <button type="button" className="is-danger" disabled={isDeleting} onClick={() => void deleteThreads('all')}>
+                              {isDeleting ? <Loader2 size={13} className="animate-spin" /> : 'Yes, delete all'}
+                            </button>
+                            <button type="button" disabled={isDeleting} onClick={() => setConfirmDelete(null)}>Cancel</button>
+                          </span>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="feham-ai-clear-all"
+                          disabled={isStreaming || isDeleting}
+                          onClick={() => setConfirmDelete('all')}
+                        >
+                          <Trash2 size={14} /> Clear all history
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <p className="rounded-lg border border-white/10 bg-white/5 p-3 text-sm text-[#86ada6]">No previous chats yet.</p>
+                    <p className="rounded-lg border border-white/10 bg-white/5 p-3 text-sm text-[#94a6bf]">No previous chats yet.</p>
                   )}
                   <button
                     onClick={startNewChat}
-                    className="mt-3 w-full rounded-lg bg-gradient-to-r from-[#2dd4bf] to-[#0d8f84] px-3 py-2 text-sm font-semibold text-white transition hover:brightness-110"
+                    className="mt-3 w-full rounded-lg bg-gradient-to-r from-[#14b8a6] to-[#1e3150] px-3 py-2 text-sm font-semibold text-white transition hover:brightness-110"
                   >
                     New chat
                   </button>
@@ -1400,16 +1515,21 @@ export default function FloatingChatbot() {
                   <span className="feham-ai-mark is-lg mb-2" aria-hidden="true">
                     <img src="/feham-ai-bot-face.png" alt="" />
                   </span>
-                  <p className="font-display text-base font-bold text-white">Assalam-o-Alaikum! 👋</p>
-                  <p className="mt-1 text-sm text-[#9cc4bc]">Main Feham AI hoon. Aap ki parhai mein kaise madad karun?</p>
+                  <p className="font-display text-base font-bold text-white">
+                    Assalam-o-Alaikum{authUser?.name ? `, ${authUser.name.split(' ')[0]}` : ''}! 👋
+                  </p>
+                  <span className="feham-ai-role is-lg mt-1.5"><RoleIcon size={12} aria-hidden="true" /> {chatRole.badge}</span>
+                  <p className="mt-2 text-sm text-[#a7b6cc]">{chatRole.greeting}</p>
                 </div>
+                <ul className="feham-ai-scope" aria-label="What I can do">
+                  {chatRole.can.map(({ icon: Icon, text }) => (
+                    <li key={text}><Icon size={14} aria-hidden="true" /><span>{text}</span></li>
+                  ))}
+                </ul>
+                <p className="feham-ai-limit">{chatRole.limit}</p>
                 <p className="feham-ai-suggest-title">Try asking</p>
                 <div className="feham-ai-chips">
-                  {[
-                    { icon: Bot, text: 'Explain this topic in simple words' },
-                    { icon: FileText, text: 'Summarize my attached notes' },
-                    { icon: History, text: 'Quiz me on what I just learned' },
-                  ].map(({ icon: Icon, text }) => (
+                  {chatRole.starters.map(({ icon: Icon, text }) => (
                     <button
                       key={text}
                       type="button"
@@ -1423,6 +1543,9 @@ export default function FloatingChatbot() {
                       <span>{text}</span>
                     </button>
                   ))}
+                </div>
+                <div className="flex justify-center">
+                  <span className="feham-ai-brand"><img src="/feham-logo.png" alt="" /> FEHAM UNIVERSITY AI</span>
                 </div>
               </div>
             )}
@@ -1453,7 +1576,7 @@ export default function FloatingChatbot() {
                 <div
                   className={message.role === 'user'
                     ? 'feham-ai-bubble'
-                    : 'relative max-w-[88%] rounded-2xl rounded-bl-md bg-white px-3.5 py-3 text-slate-800 shadow-xl shadow-black/25 ring-1 ring-black/5'}
+                    : 'feham-ai-reply relative max-w-[88%] rounded-2xl rounded-bl-md px-3.5 py-3'}
                 >
                 {showProgress && (
                   <div className="mb-2 rounded-lg border border-slate-200 bg-white/70 px-3 py-2 text-xs text-slate-600">
@@ -1495,6 +1618,9 @@ export default function FloatingChatbot() {
                 {message.content && (message.role === 'assistant'
                   ? <MarkdownPreview content={message.content} compact />
                   : <p className="whitespace-pre-wrap text-sm">{message.content}</p>)}
+                {message.role === 'assistant' && authUser?.role === 'Admin' && !activeAssistant && (
+                  <ChatReportActions text={message.content} />
+                )}
                 <EducationalImageCard
                   key={message.imageUrl || 'image-pending'}
                   imageUrl={message.imageUrl}
@@ -1632,7 +1758,7 @@ export default function FloatingChatbot() {
             {attachments.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {attachments.map((file, index) => (
-                  <span key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1 rounded-lg border border-white/12 bg-white/8 px-2 py-1 text-xs text-[#cfe8e2]">
+                  <span key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1 rounded-lg border border-white/12 bg-white/8 px-2 py-1 text-xs text-[#d6e0ec]">
                     {file.type.startsWith('image/') ? <Image size={13} /> : <FileText size={13} />}
                     <span className="max-w-40 truncate">{file.name}</span>
                     <button type="button" onClick={() => removeAttachment(index)} aria-label={`Remove ${file.name}`}>
@@ -1659,7 +1785,7 @@ export default function FloatingChatbot() {
             )}
             <div className="relative">
               {slashMenuOpen && filteredActions.length > 0 && (
-                <div className="absolute bottom-full left-0 z-10 mb-2 w-full overflow-hidden rounded-xl border border-white/12 bg-[#0e332f] shadow-xl">
+                <div className="absolute bottom-full left-0 z-10 mb-2 w-full overflow-hidden rounded-xl border border-white/12 bg-[#16263f] shadow-xl">
                   {filteredActions.map((action) => (
                     <button
                       key={action.command}
@@ -1671,8 +1797,8 @@ export default function FloatingChatbot() {
                     >
                       <span className="mt-0.5 rounded bg-white/10 px-1.5 py-0.5 text-xs font-mono text-[#5eead4]">{action.command}</span>
                       <span>
-                        <span className="block text-sm font-medium text-[#e7f5f2]">{action.label}</span>
-                        <span className="block text-xs text-[#86ada6]">{action.description}</span>
+                        <span className="block text-sm font-medium text-[#eef3f9]">{action.label}</span>
+                        <span className="block text-xs text-[#94a6bf]">{action.description}</span>
                       </span>
                     </button>
                   ))}
@@ -1788,11 +1914,11 @@ export default function FloatingChatbot() {
               </button>
               </div>
               {isContextPopoverOpen && (
-                <div className="absolute bottom-full right-0 z-30 mb-2 w-72 rounded-xl border border-white/12 bg-[#0e332f] p-4 text-[#cfe8e2] shadow-xl">
+                <div className="absolute bottom-full right-0 z-30 mb-2 w-72 rounded-xl border border-white/12 bg-[#16263f] p-4 text-[#d6e0ec] shadow-xl">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-sm font-semibold text-white">Context window</p>
-                      <p className="mt-1 text-xs text-[#86ada6]">
+                      <p className="mt-1 text-xs text-[#94a6bf]">
                         {formatTokenCount(contextUsage.usedTokens)} / 400k tokens ({contextPercentage.toFixed(1)}%)
                       </p>
                     </div>
@@ -1800,7 +1926,7 @@ export default function FloatingChatbot() {
                       type="button"
                       onClick={() => setIsContextPopoverOpen(false)}
                       aria-label="Close context usage"
-                      className="text-[#86ada6] hover:text-white"
+                      className="text-[#94a6bf] hover:text-white"
                     >
                       <X size={16} />
                     </button>
@@ -1814,18 +1940,18 @@ export default function FloatingChatbot() {
                   <dl className="mt-3 space-y-2 text-xs">
                     <div className="flex justify-between gap-3">
                       <dt>System + Memory</dt>
-                      <dd className="font-medium text-[#e7f5f2]">{formatTokenCount(contextUsage.systemAndMemoryTokens)}</dd>
+                      <dd className="font-medium text-[#eef3f9]">{formatTokenCount(contextUsage.systemAndMemoryTokens)}</dd>
                     </div>
                     <div className="flex justify-between gap-3">
                       <dt>Compacted Summary</dt>
-                      <dd className="font-medium text-[#e7f5f2]">{formatTokenCount(contextUsage.summaryTokens)}</dd>
+                      <dd className="font-medium text-[#eef3f9]">{formatTokenCount(contextUsage.summaryTokens)}</dd>
                     </div>
                     <div className="flex justify-between gap-3">
                       <dt>Recent Messages ({contextUsage.recentMessageCount})</dt>
-                      <dd className="font-medium text-[#e7f5f2]">{formatTokenCount(contextUsage.recentMessagesTokens)}</dd>
+                      <dd className="font-medium text-[#eef3f9]">{formatTokenCount(contextUsage.recentMessagesTokens)}</dd>
                     </div>
                   </dl>
-                  <p className="mt-3 border-t border-white/10 pt-2 text-xs text-[#86ada6]">{contextStatus}</p>
+                  <p className="mt-3 border-t border-white/10 pt-2 text-xs text-[#94a6bf]">{contextStatus}</p>
                   {contextUsage.compactionError && (
                     <p role="alert" className="mt-2 text-xs text-rose-300">{contextUsage.compactionError}</p>
                   )}

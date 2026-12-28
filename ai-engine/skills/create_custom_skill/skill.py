@@ -13,7 +13,7 @@ _ACTIONS = {
 
 TOOL = {
     "name": "create_custom_skill",
-    "description": "Save a user-requested custom EduPulse skill with bounded instructions and a supported action.",
+    "description": "Save a user-requested custom Feham skill with bounded instructions and a supported action.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -47,7 +47,7 @@ async def execute(arguments, authorization):
     if not isinstance(instructions, str) or not 20 <= len(instructions.strip()) <= 2000:
         raise AIError(400, "SKILL_INVALID_ARGUMENTS", "Provide skill instructions between 20 and 2000 characters.")
     if action not in _ACTIONS:
-        raise AIError(400, "SKILL_INVALID_ARGUMENTS", "Choose a supported EduPulse skill action.")
+        raise AIError(400, "SKILL_INVALID_ARGUMENTS", "Choose a supported Feham skill action.")
     if not authorization or not authorization.lower().startswith("bearer "):
         raise AIError(401, "SKILL_AUTH_REQUIRED", "Sign in again before saving a custom skill.")
 
@@ -66,12 +66,12 @@ async def execute(arguments, authorization):
     except httpx.TimeoutException as exc:
         raise AIError(504, "SKILL_SAVE_TIMEOUT", "Saving the custom skill took too long. Please try again.") from exc
     except httpx.RequestError as exc:
-        raise AIError(503, "SKILL_SAVE_UNAVAILABLE", "The EduPulse skill service is unavailable.") from exc
+        raise AIError(503, "SKILL_SAVE_UNAVAILABLE", "The Feham skill service is unavailable.") from exc
 
     try:
         payload = response.json()
     except ValueError as exc:
-        raise AIError(502, "SKILL_SAVE_BAD_RESPONSE", "The EduPulse service returned an invalid response.") from exc
+        raise AIError(502, "SKILL_SAVE_BAD_RESPONSE", "The Feham service returned an invalid response.") from exc
     if not response.is_success:
         if not isinstance(payload, dict):
             payload = {}
@@ -82,7 +82,7 @@ async def execute(arguments, authorization):
         )
     skill = payload.get("skill") if isinstance(payload, dict) else None
     if not isinstance(skill, dict) or not skill.get("id"):
-        raise AIError(502, "SKILL_SAVE_BAD_RESPONSE", "The EduPulse service returned an invalid custom skill.")
+        raise AIError(502, "SKILL_SAVE_BAD_RESPONSE", "The Feham service returned an invalid custom skill.")
     return {
         "type": "custom_skill_created",
         "id": str(skill["id"]),

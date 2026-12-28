@@ -21,7 +21,7 @@ export default function AdminCurriculumPage() {
   const [adding, setAdding] = useState(null); // semester number
   const [form, setForm] = useState({});
   const [search, setSearch] = useState('');
-  const [results, setResults] = useState([]);
+  const [results, setResults] = useState(null); // null = still searching
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -47,13 +47,20 @@ export default function AdminCurriculumPage() {
 
   useEffect(() => {
     if (!adding) return undefined;
+    let current = true;
+    setResults(null);
     const timer = setTimeout(() => {
-      api.listCatalogCourses({ search, limit: 30 }).then((d) => setResults(d.items || [])).catch(() => setResults([]));
+      api.listCatalogCourses({ search, limit: 30 }).then((d) => { if (current) setResults(d.items || []); }).catch(() => { if (current) setResults([]); });
     }, 250);
-    return () => clearTimeout(timer);
+    return () => { current = false; clearTimeout(timer); };
   }, [search, adding]);
 
   const inProgram = useMemo(() => new Set((data?.semesters || []).flatMap((s) => s.courses.map((c) => c.course._id))), [data]);
+
+  // The course that will be added: the one picked, or else the first one in the list that is not in the program yet
+  // (a browser shows that one as chosen, so it must also be the one that is saved).
+  const canAdd = (c) => !inProgram.has(c._id);
+  const chosen = (results || []).find((c) => c._id === form.catalogCourseId && canAdd(c)) || (results || []).find(canAdd) || null;
 
   function openAdd(number) {
     setAdding(number);
@@ -63,10 +70,10 @@ export default function AdminCurriculumPage() {
 
   async function add(e) {
     e.preventDefault();
-    if (!form.catalogCourseId) { flash('Choose a course'); return; }
+    if (!chosen) { flash(results ? 'Choose a course that is not in this program yet' : 'The course list is still loading'); return; }
     setSaving(true);
     try {
-      await api.addCurriculumCourse({ programId, semesterNumber: adding, catalogCourseId: form.catalogCourseId, ...(form.courseType ? { courseType: form.courseType } : {}) });
+      await api.addCurriculumCourse({ programId, semesterNumber: adding, catalogCourseId: chosen._id, ...(form.courseType ? { courseType: form.courseType } : {}) });
       flash('Course added');
       setAdding(null);
       load();
@@ -195,13 +202,16 @@ export default function AdminCurriculumPage() {
                 <input className="feham-field" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Course code or title" autoFocus />
               </Field>
               <Field label="Course" required className="sm:col-span-2">
-                <select className="feham-field" value={form.catalogCourseId} onChange={(e) => setForm({ ...form, catalogCourseId: e.target.value })} required size={6}>
-                  {results.map((c) => (
+                <select className="feham-field" value={chosen?._id || ''} onChange={(e) => setForm({ ...form, catalogCourseId: e.target.value })} size={6}>
+                  {!results && <option value="" disabled>Loading courses…</option>}
+                  {results?.length === 0 && <option value="" disabled>No course matches “{search}”</option>}
+                  {(results || []).map((c) => (
                     <option key={c._id} value={c._id} disabled={inProgram.has(c._id)}>
                       {c.code} · {c.title}{inProgram.has(c._id) ? ' (already in program)' : ''}
                     </option>
                   ))}
                 </select>
+                <span className="text-xs tdash-muted" role="status">{chosen ? `Selected: ${chosen.code} · ${chosen.title}` : results?.length ? 'Every course in this list is already in the program.' : ''}</span>
               </Field>
               <Field label="Type in this program">
                 <select className="feham-field" value={form.courseType} onChange={(e) => setForm({ ...form, courseType: e.target.value })}>

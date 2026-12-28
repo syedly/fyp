@@ -417,8 +417,370 @@ Notes: since 4 Dec 2026 the client sends the last 10 messages as `history` (the 
 - Admission batches and permanent roll numbers `PROGRAM-F27-n` (race-safe, ledger, never reused, audited correction).
 - Exam schedules (term, type, Regular/Weekend, scope university → class), role-filtered for students, teachers and staff, shown in the calendar without duplicates.
 - Improvement exams: request → approval → result, original kept, best/latest policy, full history in the transcript.
-- `npm run verify` rewritten for these features: 22 checks pass. `verify-legacy.js` is the retired old suite.
+- `npm run verify` rewritten for these features: 22 checks pass.
 - Not done: a separate "Registered" improvement status (Approved means registered), per-department exam-staff scoping, and re-running the legacy suite.
 
 ### Admin look (all admin hubs)
 Pill tab bar with step chips, per-hub summary cards (`/api/admin/hub-stats`), heading + table in one card, uppercase table heads, status dots, and a "…" row-action menu. Server check added to `npm run verify` (23 checks pass). Not yet checked by eye on the admin screens (no admin login available to the assistant).
+
+## Data audit and three new features (24 Dec 2026) — done
+
+- **Data audit:** a read-only check of 61 cross-collection rules ran on the live database, covering accounts, roll numbers and the ledger, sections, curriculum, offerings and allocations, enrollments and LMS membership, coursework, quiz scores and the gradebook, timetable clashes and room capacity, and communication. One gap was found: 302 demo students were not enrolled in some section courses, because the demo seed's enrollment sync was interrupted. The app's own `autoEnroll.syncSection` repaired it, and all 61 rules now pass.
+- **Early warning (at-risk students):** a student is marked *High* when attendance is under the threshold, the average score is under the passing percent, or 2+ due assignments are missed. *Watch* means an early sign of one of these. Students see Academic Standing (`/student/standing`), which says how many classes they need to recover. Teachers see At-Risk Students (`/teacher/at-risk`) and can send in-app warnings, at most one per course per day. Admins see Teaching & Exams → At-Risk Students.
+- **Course feedback:** students rate each current course once (5 statements, 1–5, optional comment) at `/student/feedback`. Teachers (`/teacher/feedback`) and admins (Teaching & Exams → Course Feedback) see averages and comments only after a minimum number of responses. Student ids are never returned. Staff with *System Settings — Edit* can open or close feedback.
+- **GPA planner:** at `/student/gpa-planner` a student picks expected grades and sees the semester GPA and resulting CGPA (a repeated course replaces its earlier result), or the GPA needed for a target CGPA. Suggested grades come from the scores so far.
+- `npm run verify`: 30 checks pass, 3 of them new. Not checked by eye: the two new admin tabs (no admin login available to the assistant). Their APIs are covered by the verify checks.
+
+## Student and teacher portals in the admin style (25 Dec 2026) — done
+
+- **Same sidebar as admin:** the student and teacher portals now share one sidebar (`components/portal/PortalSidebar.jsx`). It has the logo tile, a collapse button, menu search (Ctrl/Cmd + K), groups that open and close, and the compact Feham AI card. The teacher sidebar was the old fixed list and now has all of these. Both portals list their courses under a group.
+- **One link per job, with tabs (hubs):** as in the admin portal, each sidebar link opens one hub page, and the related screens are its tabs.
+  - Student hubs:
+    - Academics
+    - Learning
+    - Results & Progress
+    - Requests & Feedback
+    - Communication
+    - AI Tools
+  - Teacher hubs:
+    - Teaching
+    - Attendance & Schedule
+    - Assessment & Grading
+    - Communication
+    - AI Tools
+    - Settings (a plain link, not a hub)
+  - The student sidebar went from 25+ links to 8 (plus the course list).
+- **Old URLs keep working:** a screen's own URL opens its hub tab for that role, for example `/student/standing` → `/student/progress?tab=standing`. Notification links and bookmarks still land on the right tab. A screen's own `?tab=` moves to `?view=`, so `/student/exams?tab=results` opens Exams & Results on Results.
+- **Every page inside the portal:** quizzes, the gradebook, workspace, AI skills, connected apps, schedules, a course page, an assignment, quiz manage and quiz results used to replace the sidebar with their own top bar. They now open inside the portal, with a slim back link. The teacher screens that used the top-nav AppShell (At-Risk, Course Feedback, AI Assistant, Class Reports) now use the teacher sidebar.
+- **Full-width inner pages:** as in admin, the calendar/schedule column is shown on the dashboard only, or when a page brings its own insight panel. Inside a hub tab, that panel sits beside the content on wide screens and below it on smaller ones.
+- Checked in headless Chrome with the seeded student and teacher at 375, 1366 and 1920 px:
+  - 37 page visits;
+  - no page overflow and no console errors (the only error is from a deliberately wrong course id);
+  - redirects land on the right tab.
+- `vite build` passes. `npm run verify`: 30/30 on the second run; the first run had one failure whose name was cut off. The server was not changed by this work.
+- Not done: no admin login was available, so the admin screens were not re-checked by eye. The admin layout was not changed.
+
+## Admin AI assistant: teacher allocation, calendar events, person records with PDF (25 Dec 2026) — done (needs a check in the chat with an admin login)
+
+The admin asks in the Feham AI chat; the chat uses three admin tools, given only to admins whose permissions allow them.
+- **Person lookup and complete record (retrieval from the database):**
+  - The admin can type anything: a full or partial name, roll or registration number (with or without dashes), faculty or employee id, email, CNIC, phone or admission application number.
+  - The AI searches the live database and answers only from the record it gets back.
+  - Student record: account, academic details (program, department, faculty, batch, section, semester), admission and personal data, CGPA and semester GPAs, every course (attendance, quiz, assignment and exam figures, grade), early-warning standing, applications and leave, improvement exams and record history.
+  - Teacher record: employment, personal details, qualifications, specialties, teaching load and limit, current course assignments, attendance (last 180 days) and makeup requests. Salary is shown only to staff with Teacher Management — Manage.
+  - The AI links to **People → Person Lookup & Reports** (`/admin/people/report/:id`), which shows the full record and has a **Download PDF** button. The same lookup also works without the AI, as that tab.
+  - Every record view and PDF download is logged in the audit trail.
+  - A Department Coordinator sees only their own department.
+  - **Fees:** Feham has no fee data (there is no fee module), and the record says so.
+- **AI teacher allocation:**
+  - The AI lists courses that have no primary teacher, with ranked eligible teachers (the same rules as Assign Teachers: department and faculty fit, specialties, workload limit). It proposes a plan as a table.
+  - It assigns only after the admin confirms, through the same service as the screen, so workload limits and duplicate checks still apply.
+  - Assigning needs Course Allocation — Manage.
+- **Calendar from chat:**
+  - Example: "23 March ko Pakistan Day ki chutti add karo".
+  - The AI works out the title, type, dates, time, audience and location. It checks today's date (Pakistan time) and the existing events (no duplicates), then adds the event through the normal calendar API (University Calendar permission).
+- **How it is built:**
+  - Express: `/api/admin-ai` (`routes/adminAi.js`, `controllers/adminAiController.js`, `services/personDossier.js`, `services/aiAllocation.js`, `services/dossierPdf.js`).
+  - ai-engine: three skills that only forward the request with the admin's own token (`skills/admin_people_records`, `admin_teacher_allocation`, `admin_calendar_events`), plus a 6-line addition in `chatbot.py` that turns them on when the server lists them. The server lists them in `/api/skills/active` from the admin's permissions.
+  - The chat now opens in-app links (`/admin/...`).
+- **Checks:**
+  - `npm run verify`: 32/32. Two checks are new: lookup, record, PDF, refusals and audit log; and allocation gap → assign → repeat refused.
+  - ai-engine: 9 new tests. The suite has 382 passed and 1 failed; the failure (`test_review_requires_user_provider_key`) also fails without these changes.
+  - On the live database, the seeded teacher and student get 403 and no admin tools.
+  - `vite build` passes.
+- **Not checked by me:**
+  - a real chat conversation as admin;
+  - the new admin page in a browser.
+  - Reason: no admin login was available to the assistant.
+
+## AI chat: role-aware and stricter, better person search, new welcome screen (25 Dec 2026) — done (admin chat still needs a check with an admin login)
+
+**Why the admin chat did not know "syed hassan".** After `chatbot.py` was edited, the ai-engine started reloading but never brought up the new process. Chat kept running the old code, which had no admin tools: the log shows only `get_my_learning_data` attached for the Super Admin. The dev stack was restarted and the log now shows `Application startup complete`. The search itself already worked: "syed hassan" → Syed Ali Hassan (BSCS-F27-43).
+
+- **Role-aware assistant** (`ai-engine/app/routers/chatbot.py`): the system prompt now starts with a strict intro chosen from the verified token's role (`ROLE_INTROS`), plus today's date in Pakistan time.
+  - **Admin:** administration assistant. It must search for any person it is asked about, never answer from memory, and change nothing without confirmation. It gets no study tools (`LEARNER_SKILLS` are removed). If an admin has no admin tools, the prompt tells it so.
+  - **Teacher:** teaching assistant for the teacher's own courses. It refuses records, fees, CNIC, salary, allocation, calendar and enrolment, and points the teacher to the admin office or their own pages.
+  - **Student:** study companion. It sees only the student's own data, never writes graded work, and never reveals answers during a test.
+- **Admin person lookup runs first:** for a short admin message (8 words or fewer, not about allocation or the calendar), the chat runs `admin_people_records find` before the model answers and adds the matches to its context. The answer therefore no longer depends on the model choosing to call the tool.
+- **Search** (`server/src/services/personDossier.js`):
+  - Request words are dropped ("show me the report of …", "… ki details do").
+  - If there is no exact match, a close-spelling pass runs: each word must start a word of the name with its first three letters. "syed hasan" finds both Syed Ali Hassan and Syed Hassnain Khalid. These results are marked `match: "close"`, and the skill tells the model to confirm which person the admin means.
+  - When nobody matches, the skill says so explicitly.
+- **Chat UI** (`client/src/components/FloatingChatbot.jsx`, `client/src/lib/chatRoles.js`, `index.css`):
+  - a role badge in the header and on the welcome screen;
+  - a greeting with the user's first name;
+  - a "what I can do" list and a "what I won't do" note;
+  - starter prompts for each role;
+  - report links in admin replies shown as a button.
+- **Checks:**
+  - ai-engine: 4 new tests in `tests/test_admin_skills.py`. 386 passed; the 1 failure is the old `test_review_requires_user_provider_key`.
+  - `npm run verify`: 32/32. The admin AI check now also covers a request sentence and a misspelt name.
+  - Live chat: a student asking for "Syed Hassan ki details aur fees" and a teacher asking to be assigned a course and see a CNIC were both refused, with the right office named.
+  - Screenshots at 375 and 1366 px: no overflow, no console errors.
+
+## AI chat: PDF download in the chat, Feham navy/teal theme, delete chat history (25 Dec 2026) — done
+
+- **Why there was no PDF link.** The model copied the `(<reportPage>)` placeholder from SKILL.md and wrote `[...](</admin/people/report/…>)`. The chat's Markdown renderer did not accept the angle brackets, so no link appeared.
+  - SKILL.md now gives a plain example link.
+  - `MarkdownPreview` also accepts the `(<url>)` form.
+  - New `ChatReportActions` component: every admin reply that links a person's report gets a **Download PDF** button, which downloads straight from the chat with the admin's sign-in through `/api/admin-ai/people/:id/pdf`, and an **Open report** button. This works even if the model words the reply differently.
+- **Theme.** The chat now uses the Feham logo colours: a navy panel (#1E3150 gradient), teal accents and buttons, a white robot tile with a teal ring, and a "FEHAM UNIVERSITY AI" logo pill on the welcome screen. The old green tints in `FloatingChatbot.jsx` and `ai-chat.css` were moved to the navy palette.
+- **Delete history.**
+  - New routes `DELETE /api/ai/threads/:threadId` and `DELETE /api/ai/threads`. They delete only the signed-in user's own chats; another user's chat gives 404, and saved Workspace items stay.
+  - In the Previous chats panel, each chat has a trash button with an inline Delete/Cancel step, and there is a "Clear all history" button with a confirmation.
+  - Deleting the open chat starts a new one.
+- **Checks:**
+  - `npm run verify`: 33/33. New check "ai chat history": foreign 404, own 200, repeat 404, bad id 400, delete-all 200, the other user's chats are kept.
+  - Browser (student): 2 chats → deleted one through the UI → 1 left in the DB. Screenshots of the welcome, delete-confirm and clear-all screens; no console errors.
+  - The stored admin reply now parses into a link and a Download PDF bar.
+  - ai-engine tests: same results as before.
+
+## AI chat: every open starts a new chat; rename chats (25 Dec 2026) — done
+
+- **New chat on open.** The chat no longer loads the latest saved conversation when it opens. Each time it is opened from closed, it starts a new chat. Saved chats are in Previous chats. A link with `?threadId=` still opens that saved chat.
+  - `startNewChat` now removes only `threadId` from the URL, so page query values such as `?tab=` stay.
+  - The open is skipped while a reply is still streaming.
+- **Rename.** `PATCH /api/ai/threads/:threadId` with `{ title }`: 1–80 characters, spaces are tidied, own chats only (another user's chat gives 404), and the list order is kept (`timestamps: false`).
+  - In Previous chats, each row has a pencil button that opens an inline name box: Enter or ✓ saves, Esc or ✕ cancels.
+  - Renaming the open chat also updates the header.
+- **Checks:**
+  - `npm run verify`: 33/33. The "ai chat history" check now covers rename 200 (title tidied to "Exam prep notes"), another user 404, empty 400, 81 characters 400.
+  - Browser (student with 2 saved chats):
+    - first open → welcome screen;
+    - opened a saved chat → closed → reopened → welcome again;
+    - renamed "Make me a 5-day study plan" → "Biology revision" in the UI, and the DB shows the new title.
+  - The test chats were deleted afterwards; no console errors.
+
+## AI chat: reply card in Feham colours (25 Dec 2026) — done
+
+- AI replies used to sit on a plain white card. They now use `.feham-ai-reply` (`index.css`):
+  - a soft teal paper background (#F4FBFA → #E6F6F3) with a teal left accent line;
+  - navy #1E3150 text and headings, with a short teal underline under headings;
+  - **bold** terms in dark teal, teal list markers;
+  - tables with a navy header and teal-tinted alternate rows, and code blocks in navy.
+- The Download PDF / Open report bar was restyled for the light card.
+- **Check:** a real Gemini reply as a student, with a heading, bullets and a table. The computed text colour is rgb(30, 49, 80) and the background is the teal gradient. Screenshot reviewed, no console errors, and the test chat was deleted.
+
+## Speed: pages that wait on the database (26 Dec 2026) — done
+
+- **Cause, measured.** Each Atlas round trip takes about 75–220 ms, and bursts are throttled: 20 parallel pings took about 1.9 s. Every query is fast on the server (0 ms) and the indexes exist. Pages were slow because:
+  - they fired 9–25 API calls;
+  - some handlers ran up to 8 queries one after another;
+  - the pool had only 10 connections;
+  - React StrictMode sent every dev call twice;
+  - each cross-origin call sent a CORS preflight first.
+- **Fixes (server):**
+  - Connection pool 50 (min 10). 20 parallel queries: 2.1 s → 0.6–0.7 s.
+  - `requireAuth` keeps the user for 5 s (`authCache`). The cache is cleared by any User write, so a deactivated account is refused at once.
+  - `getSettings` is kept for 30 s and cleared by any SystemSetting write. It no longer writes to the DB on every call.
+  - Per-user GET response cache, 60 s (`responseCache`): `X-Cache: HIT|MISS`. Any non-GET request and any Mongoose write clears all of it, except the save of only the login fields.
+  - Cached routes: student/teacher/admin dashboards, `timetable/my`, `watch/me`, `watch/teacher`, `calendar/events`, `teacher/me`, `teacher/dashboard-extras`, `teacher-assignments/my`, `quizzes/mine`.
+  - Independent queries now run together. DB rounds, before → after:
+    - teacher dashboard 8 → 2;
+    - `watch/me` 8 → 4–6, `watch/teacher` 8 → 4;
+    - leave form 5 → 2–3;
+    - student dashboard and timetable 2.
+  - CORS preflights are kept by the browser for 2 h (`maxAge: 7200`).
+- **Fix (client):** `apiJSON` shares identical GETs that are in flight at the same time; each caller gets its own copy, and nothing is kept afterwards. Calls per page went down, for example student dashboard 16 → 9 and academics 11 → 8.
+- **Result in the browser:**
+  - Student: most calls ≤ 400 ms; a cached dashboard is 9 ms.
+  - Teacher: most calls ≤ 600 ms; the layout calls are 10 ms when cached. Before, they took 1.5–3.7 s on every page.
+- **What is left:** the first visit after a change still waits on Atlas. Atlas throttles bursts and the network adds latency, and no code change removes that. A paid tier or a region closer to Pakistan would help; that is the owner's choice.
+- **Check:** verify-ums "speed caches":
+  - the first read is MISS, the second HIT with the same body;
+  - after a write it is MISS again;
+  - a deactivated account is 401 at once, and 200 after reactivation.
+  - `npm run verify`: 34/34 pass.
+
+## Login page: new "University Portal" design (26 Dec 2026) — done
+
+- `pages/Login.jsx` no longer uses `AuthShell`. It is a centred white card (421 px, radius 16) on a teal → navy campus backdrop, built from the supplied design:
+  - logo, "University Portal", Email and Password fields;
+  - a teal → navy Login button.
+- **Backdrop** (`components/LoginBackdrop.jsx`):
+  - four line-art SVG pieces: clock tower, classical hall, gate building and University Library;
+  - a geometry layer with the horizon, circles and guide lines;
+  - the colour field `public/feham-login-bg.webp` (5 KB) is fitted from the design, with an average error of about 1 colour level.
+- **Kept from the old page:**
+  - the show/hide password button and error messages;
+  - Forgot password, and Apply for admission (or Create account when self-registration is on);
+  - the same login flow. The email field now also accepts a roll number, which the server already allows.
+- **Responsive.** The top row of buildings stands on the 50 % horizon on desktop and moves to the top edge on portrait screens. Fields get bigger touch targets on phones, and short landscape screens scroll.
+- **Check:**
+  - screenshots at 1344×756, 1920, 2560×1080, 768×1024, 375, 320 and 740×360 landscape, with no horizontal overflow;
+  - a wrong password shows "Invalid credentials";
+  - the seeded teacher lands on the Teacher Dashboard;
+  - no console errors.
+- `AuthShell` still serves Register, Forgot password, Change password, Apply and 404.
+
+## Timetable: program sheet for all 8 semesters, auto-generate with merges, edit and publish (26 Dec 2026) — done
+
+- **Old timetable removed.** All 236 old timetable entries (`classschedules`) were deleted from the main database at the owner's request. No makeup session, merged class or class attendance depended on them; all three were 0.
+- **New default tab: Admin → Academics → Timetable → "Program sheet (all semesters)".**
+  - Choose a term and a degree program to see semesters I–VIII, laid out like the university's printed timetable.
+  - Columns: Sr#, Class Title (e.g. BSCS(III)-R and the section), Course Title (code and credits), Merger (the other sections taught together, with the MRG code), Instructor, Room, Semester, Strength, then one column per teaching day showing the slot time (e.g. 9:00am-12:00pm).
+  - A semester with no section or no courses says so.
+  - Colours: drafts amber, published green, unscheduled grey.
+  - Print gives an A4 landscape sheet.
+- **Two ways to build it:**
+  - **By hand:** click a row or its slot to schedule or move it. This opens the existing slot picker, with standard slots, a custom time, clash reasons and free rooms. You can also remove a class, assign a missing teacher, or unmerge a merged class.
+  - **Auto-generate** (`POST /api/timetable/auto-generate`) runs two steps:
+    1. It merges the same course (same title and credit hours) taught by the **same teacher** in several sections of the term and shift, across programs, when the students fit the largest room.
+    2. It places every unscheduled class of the program as a draft in a clash-free slot, using the smallest free room that seats it. Teacher, section, enrolled students and room are all checked.
+- **Merge suggestions.** When the same course has **different teachers** (the owner's choice: never merge those automatically), Auto-generate lists them as suggestions. The admin picks the teacher in "Merge under…". That teacher takes every section through the normal allocation rules (eligibility, duplicates, workload), the sections are merged, and both teachers are notified. The teacher must already teach one of the sections.
+- **Publish** (`POST /api/timetable/publish` with `programId`) sends the program's drafts to teachers and students with one notification each. Nobody sees a draft before that.
+- The old views (By section / By teacher / By room) are unchanged.
+- **Check:** verify-ums "timetable sheet":
+  - one teacher's two sections are merged;
+  - the different-teacher pair is suggested;
+  - the class with no teacher is skipped;
+  - the sheet has 8 semesters and the merged rows share one slot;
+  - 0 clashes;
+  - the teacher sees nothing before publish;
+  - move 200; a wrong suggestion teacher 400; accept 201 (offering reassigned and merged);
+  - publish leaves 0 drafts, and the teacher then sees the classes;
+  - teacher refused 403, bad ids 400.
+  - `npm run verify`: 35/35 pass.
+  - Browser screenshots were taken on the verify test database, since there is no admin login for the main one.
+
+## One section per semester; the admin divides or joins sections; timetable page redesigned (28 Dec 2026) — done
+
+- **Why semesters III–VIII looked empty:** the database only has first-year cohorts (semesters 1 and 2). No student or section exists in semesters 3–8 yet. A section appears there when students are admitted to it or promoted at the session rollover. The sheet now folds empty semesters into one line ("Show them" brings them back).
+- **One section per program semester.**
+  - All 24 "B" sections of Spring 2028 were joined into their "A" section with `node server/scripts/one-section.js --apply`. Example: BSCS-1A now has 43 students.
+  - Checked afterwards:
+    - 25 active sections, holding all 1,002 students;
+    - every student is enrolled in every live course of their section;
+    - every LMS course roster is complete.
+  - The B sections' 118 courses were **cancelled, not deleted**: their lectures, quizzes, submissions and marks are kept as history. A course is now taught once, by the A section's teacher. As a result, 88 teachers who taught only B sections now have no course (for example `nasreen.hira@feham.edu`).
+  - A backup taken before the join is in the session scratchpad: `backup-sections/*.json`.
+  - New students never open a second section automatically any more. They join the existing section even when it is full, and the admin decides when to divide it.
+- **Divide a section** (Timetable sheet → section chip → **Divide**, or Class Sections → Divide):
+  - Choose how many students move (slider, default half) and who moves (second half by roll number or by name). The roster preview shows both sections.
+  - Choose whether the new section's courses keep the same teachers or start without one.
+  - The new section (e.g. BSCS-1B) gets its own copy of every course, and the enrollments move with the students.
+- **Join a section** back into another of the same semester (**Join**): the students move, a shared course is taught once, and the joined section's copy is cancelled and kept as history.
+- **Timetable page:**
+  - a step bar (1 Generate / 2 Check & fix / 3 Publish) with a progress bar;
+  - semester pills I–VIII with class counts;
+  - a legend;
+  - one block per semester with its section chips (students/capacity, red when over capacity);
+  - time slots shown as pills.
+  - It opens on the term with the most sections and the first program that has one, and the program list shows section counts.
+- **Check:** verify-ums "sections":
+  - a 7th student joins the only section even though it is full;
+  - preview 7 students / suggested 3;
+  - split 201: 4 + 3 students, 2 courses copied with the same teacher, 6 enrollments moved;
+  - the sheet shows 2 sections;
+  - join 200: 7 students back, copies cancelled, no active allocation left, the sheet shows 1 section;
+  - teacher 403, bad count 400, self-join 400, other program 400.
+
+### No more A/B: sections are named "BSCS Sem 1", and the admin names the parts (28 Dec 2026) — done
+
+- Every program semester's one section is called after it: **BSCS Sem 1**, BSSE Sem 2, … New sections opened for admitted or promoted students get that name too.
+- **Divide** asks for the names: the part that stays (optional rename) and the new section (required). A one-click suggestion is offered, but any name works. Names must be unique in the program and term (case ignored), at most 60 characters, and the two parts must differ.
+- **Join** asks for the name of the joined section, and offers "BSCS Sem 1" when one section will remain.
+- **Rename** button on every section chip of the timetable sheet. Class Sections "Edit" checks names the same way, and Add Section fills "<code> Sem <n>".
+- Closed (joined) sections are hidden on Class Sections behind "Show closed". Course Offerings defaults to "Running (not cancelled)", so the old B courses no longer show. The admission approve form lists only active sections.
+- **Data:** `node server/scripts/section-names.js --apply` renamed 49 sections on the main DB. That is 25 active (BSCS-1A → BSCS Sem 1, …) and 24 closed (BSCS-1B (joined SEC-015) → BSCS Sem 1 (closed SEC-015)). A second dry run finds 0 to rename. The student dashboard of pir.fahad now shows "BSCS Sem 1".
+- **Check:** `npm run verify` 36/36. verify-ums "sections" now also covers:
+  - a missing name (400 NAME_REQUIRED);
+  - a clash in other case and spacing (409 NAME_TAKEN);
+  - identical part names (400 SAME_NAME);
+  - an operator as name (400);
+  - divide into "… Blue" + "… Green";
+  - join back under "… Sem 5";
+  - a rename clash (409), then rename and rename back (200).
+- **Browser check** on the verify DB: Rename, Divide with typed names (Divide stays disabled until the new name is filled), a Join with a taken name shows the error, and a Join with "BSSE Sem 5" leaves one section. No console errors. Mobile 390px has no overflow.
+  - `npm run verify`: **36/36 pass**.
+  - A browser run on the verify database did Divide → Join through the UI, with no console errors and no mobile overflow.
+
+### Timetable: semesters III–VIII visible, Autopilot, 3D / responsive design (28 Dec 2026) — done
+
+- **Why III–VIII looked empty:** the main DB only has students (and so sections) in semesters 1–2. The sheet now shows the curriculum of every semester that has no section yet. On the main DB, BSCS III–VIII show 4–5 courses each (CS-301 … BSCS-801), and BBA shows BA-301 … BBA-801.
+- **Open Semester N** button on each of those semesters, and an **Autopilot** that does the following:
+  - opens every empty semester that has courses;
+  - gives every course without a teacher the best available teacher of its department (workload limits kept);
+  - runs Auto-generate.
+  - Everything is a draft until Publish. The main DB was not changed: the office decides when to open semesters.
+- **Design:**
+  - 3D tilt cards and a rotating autopilot cube;
+  - staggered entry, a floating crest and a shining header;
+  - a striped draft bar;
+  - phone card layout for classes;
+  - tablet and phone breakpoints;
+  - reduced-motion support.
+- **Check:** `npm run verify` 37/37. New check "timetable autopilot":
+  - the empty semester shows its curriculum;
+  - teacher 403; bad list, boolean and id 400;
+  - open → "BSSE Sem 7" with its course;
+  - a second open is skipped; a semester without curriculum is skipped;
+  - a teacher is assigned (1 active allocation);
+  - generate places drafts only;
+  - the sheet shows 1 section with the class and its teacher.
+- **Browser check** on the verify DB:
+  - Open Semester, then Run autopilot (4 semesters opened, teacher assigned, classes placed);
+  - result modal and sheet after;
+  - 390px with no overflow (cards);
+  - 820px tablet;
+  - no console errors.
+
+
+### Timetable print / PDF, and a teacher for every course (28 Dec 2026) — done
+
+- **Print / PDF:** the "Print / PDF" button offers All or any of semesters I–VIII, in normal size or everything on one A4 page, then Print or Download PDF. All 8 BSCS semesters take 3 pages, or 1 page with the one-page layout. Ctrl+P on the page no longer gives a blank first page.
+- **File names:** downloads now keep the server's file name (CORS exposes `Content-Disposition`).
+- **Teachers (main DB):** `node scripts/assign-all.js --apply` opened 71 semester sections and assigned 362 teachers. A read-only check afterwards: 480 live offerings (Fall 2027: 4, Spring 2028: 476), 0 without a teacher; all 12 programs are active with semesters 1–8 open. No timetable was generated or published.
+- **Check:** `npm run verify`, new check "timetable PDF" (all, chosen semesters, one page, file names, exposed header, bad layout and list 400, teacher 403).
+- **Browser check** on the verify DB: picking semesters, both layouts, a completed download with the right name, Ctrl+P with 4 and with 8 semesters (first page filled, no semester cut), 390px without overflow, no console errors. The Print button loads the PDF in the print frame without an error; the browser's own print window cannot be seen in a headless run.
+
+
+### Fixes from the full website test (28 Dec 2026) — done
+
+- All 24 bugs of the test report (9 major, 15 minor) are fixed. The design changes are in `architecture/12-as-built-changes.md`.
+- **Check:** `npm run verify` 41/41. New checks: "teacher roster", "logout", "messages".
+- **Browser check** on the verify DB: every bug was tried again with its original steps. Screenshots are in `test-screenshots/fixes-2026-12-28/`.
+- **Crawl after the fixes:** 116 pages at 1280, 768 and 375 px. No new error and no sideways scrolling.
+- **Known limits:**
+  - The ai-engine accepts a logged-out access token until it expires (at most 15 minutes).
+  - Some progress messages of the ai-engine still say "EduPulse".
+  - `npm run verify:lms` and `verify:legacy` do not start, because they need the removed `Product` model.
+
+
+### Full testing, debugging and code audit (28 Dec 2026) — done
+
+The changes are described in `architecture/12-as-built-changes.md`. All write tests ran on the verify databases; the main database was only read.
+
+- **Endpoints:** 422 endpoints with 5,938 requests (no token, bad token, student, teacher, Sub Admin without permissions, Super Admin; unknown and malformed ids, empty, wrong and hostile input). First run: 2 server errors (500). Final run: none. No unprotected endpoint and no secret in an answer.
+- **Workflows:** 123 checks (structure to student, teacher, attendance, exams and results, Sub Admin rights, calendar, coursework, deletes) and 47 more (quizzes, files, leave, makeup, merged classes, AI drafts). All passed. In the last run the AI draft check met the limit of 10 AI requests an hour; it had passed before.
+- **Access to other people's records and login rules:** 44 checks, no hole found.
+- **Browser:** 116 pages at 1280, 768 and 375 px, direct addresses for every role, the quiz auto-submit. No real page error.
+- **Live suite:** `npm run verify` 44/44. New checks: "record ids", "deletes keep references", "structure rules".
+- **Main database (read only):** 220 references checked, 0 broken, 0 duplicates.
+- **Open points:** solved, see the next entry. There is no fee module (removed earlier on request).
+
+
+### Open points of the audit, solved (28 and 29 Dec 2026) — done
+
+Details are in `architecture/12-as-built-changes.md`.
+
+- **Found while doing this:** AI quiz generation (teacher and student) had answered 401 since the merge, and the quiz skill of the AI chat 404. The audit had missed it. Both work again and have a check.
+- **Solved:** unique course code index in the main database; login and AI limits; `nodemailer` and `exceljs`; add/edit buttons for view-only staff; logged-out tokens and the name "EduPulse" in the AI engine; upload content check; audit export and long lists; `verify:lms` and `verify:legacy`.
+- **Connected again:** the teacher's check of a submission (text overlap and AI writing review) and weak/strong topics from quiz results for the AI chat.
+- **Checks:** `npm run verify` 46/46, `npm run verify:lms` 38/38, `npm run verify:legacy` 116/116 (removed modules taken out, checks brought to the present rules), server unit tests 68/68, AI engine tests 395/395, 5,967 endpoint requests without a server error, `npm audit` 0.
+- **Owner's step:** `AI_PROVIDER_ENCRYPTION_KEY` is not set in `server/.env`, so users cannot save their own AI key (503) until it is.
+
+
+### Student portal: rooms, own timetable, settings (29 Dec 2026) — done
+
+Details are in `architecture/12-as-built-changes.md`.
+
+- **Classroom:** the dashboard now shows the room of the next class, of every course and of every class in the weekly timetable. It showed only course and time before. A course whose timetable is not published yet says so.
+- **Own timetable:** Academics → Timetable shows the student's own classes in the layout of the office sheet, with print, PDF (same design as the admin PDF) and a calendar file.
+- **Dashboard:** same look as the admin dashboard. The student chooses which sections to see.
+- **Settings (new):** profile and contact, notifications, dashboard, courses (own name and colour), display, security.
+- **Timetable of every degree (main database):** `node scripts/timetable-all.js --generate`, then `--publish`. Before, only BSCS and BBA of Spring 2028 had one (78 classes). 369 classes were added (4 in Fall 2027, 365 in Spring 2028) and 18 classes of the same teacher and course were merged. Now all 480 courses have a published time and room, none of the 1,002 enrolled students has a course without one, and no two classes clash. The 78 older classes were not moved.
+- **Open:** BA-101 and BA-102 of BBA Sem 1 (set by hand earlier) are in room 1C3 with 25 seats for 42 students.
+- **Checks:** `npm run verify` 48/48 (new: "student timetable", "student settings"), `npm run verify:lms` 38/38, `npm run verify:legacy` 116/116, server unit tests 71/71, ESLint 0 errors, client build. In the browser on the verify database: 25 function checks and 64 link and width checks (340 to 1280 px), all passed.
+- **Found by the suite and fixed:** after a leave was approved, the answer could come before the teacher's notification was saved.
+- **Limits:** the notification switches are for notifications inside Feham, not for emails. The calendar file is a download; after a timetable change it has to be downloaded again.

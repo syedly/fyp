@@ -85,14 +85,18 @@ async function mine(req, res, next) {
 
 /** The student's details printed on the letter: from their account, else their latest enrolment. */
 async function letterDetails(userId) {
-  const me = await User.findById(userId).select('name email registrationNo programId departmentId sectionId currentSemester').lean();
-  const enr = await CourseEnrollment.findOne({ studentId: userId }).sort({ createdAt: -1 }).select('programId sectionId').lean();
-  const program = (me.programId || enr?.programId) ? await DegreeProgram.findById(me.programId || enr.programId).select('name code departmentId').lean() : null;
-  const deptId = me.departmentId || program?.departmentId;
-  const [dept, section] = await Promise.all([
-    deptId ? Department.findById(deptId).select('name').lean() : null,
+  // Two rounds instead of four: the account and latest enrollment together, then program (with its department),
+  // the account's own department and the section together.
+  const [me, enr] = await Promise.all([
+    User.findById(userId).select('name email registrationNo programId departmentId sectionId currentSemester').lean(),
+    CourseEnrollment.findOne({ studentId: userId }).sort({ createdAt: -1 }).select('programId sectionId').lean(),
+  ]);
+  const [program, ownDept, section] = await Promise.all([
+    (me.programId || enr?.programId) ? DegreeProgram.findById(me.programId || enr.programId).select('name code departmentId').populate('departmentId', 'name').lean() : null,
+    me.departmentId ? Department.findById(me.departmentId).select('name').lean() : null,
     (me.sectionId || enr?.sectionId) ? ClassSection.findById(me.sectionId || enr.sectionId).select('name semesterNumber').lean() : null,
   ]);
+  const dept = ownDept || (program?.departmentId?.name ? program.departmentId : null);
   const semNo = me.currentSemester || section?.semesterNumber;
   return {
     name: me.name, email: me.email, registrationNo: me.registrationNo || '', program: program ? `${program.code ? `${program.code} · ` : ''}${program.name}` : '',
@@ -228,7 +232,7 @@ async function leaveToAttendance(req, app) {
       const st = await User.findById(app.studentId).select('name registrationNo').lean();
       const days = app.fromDate.toISOString().slice(0, 10) === app.toDate.toISOString().slice(0, 10)
         ? app.fromDate.toISOString().slice(0, 10) : `${app.fromDate.toISOString().slice(0, 10)} to ${app.toDate.toISOString().slice(0, 10)}`;
-      notify(req.app.get('io'), impact.teacherIds, {
+      await notify(req.app.get('io'), impact.teacherIds, {
         type: 'attendance', title: `Approved leave: ${st?.name || 'a student'}${st?.registrationNo ? ` (${st.registrationNo})` : ''}`,
         body: `${days} · ${app.leaveType || 'Leave'}: ${app.subject}`, link: '/teacher/attendance',
       });

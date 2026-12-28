@@ -58,6 +58,10 @@ const systemSettingSchema = new Schema(
     specialtyCatalog: { type: [{ type: String, trim: true, maxlength: 60 }], default: undefined },
     // Online admission form open to the public.
     admissionsOpen: { type: Boolean, default: true },
+    // Course feedback: students may rate their live courses while this is on. A teacher (and the office) sees a
+    // course's averages and comments only once at least feedbackMinResponses students answered (keeps it anonymous).
+    courseFeedbackOpen: { type: Boolean, default: true },
+    feedbackMinResponses: { type: Number, default: 3, min: 1, max: 50 },
     // AI permissions (spec v2 Phase 13), set by the Super Admin: on/off and features per group, and whether
     // AI-written quizzes and assignments need the teacher's approval before publishing. See services/aiPolicy.
     aiPolicy: {
@@ -79,5 +83,13 @@ const systemSettingSchema = new Schema(
   },
   { timestamps: true },
 );
+
+// Any write makes services/settings.js read the settings again (it caches them between requests).
+const settingsVersion = require('../services/settingsVersion');
+const bumpSettings = () => settingsVersion.bump();
+for (const op of ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace', 'deleteOne', 'deleteMany', 'findOneAndDelete']) {
+  systemSettingSchema.post(op, bumpSettings);
+}
+systemSettingSchema.post('save', bumpSettings);
 
 module.exports = model('SystemSetting', systemSettingSchema);

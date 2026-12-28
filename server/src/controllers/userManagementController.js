@@ -6,6 +6,7 @@ const {
   PERMISSIONS, ROLE_PRESETS, PERMISSION_GROUPS, MODULE_GROUPS, OFFICE_PRESETS, SUB_ADMIN_OFFICES,
   ADMIN_ASSIGNABLE, sanitizePermissions, isSuperAdmin, hasPermission,
 } = require('../constants/permissions');
+const { listPage } = require('../services/listPage');
 const { passwordProblem, currentPolicy, generateTempPassword } = require('../services/passwords');
 const { disconnectUser } = require('../sockets');
 const { logRecord, recordChanges, snapshotOf } = require('../services/studentRecords');
@@ -61,7 +62,7 @@ function guardTarget(actor, target) {
 
 /**
  * Student placement: the chosen section (it must belong to the program) or, when none is chosen, a section of the
- * program semester with free seats (a new one is opened if all are full). Returns { error } or { section, created }.
+ * program semester (the emptiest one; the first is opened when there is none). Returns { error } or { section, created }.
  */
 async function resolveStudentSection({ programId, sectionId, semester, studentId = null }) {
   if (!programId) return sectionId ? { error: 'Choose the program before the section' } : { section: null };
@@ -140,14 +141,14 @@ async function listUsers(req, res, next) {
     if (actor?.adminType === 'DepartmentCoordinator' && actor.departmentId) {
       q.departmentId = actor.departmentId;
     }
-    const items = await User.find(q)
+    const query = User.find(q)
       .select('-passwordHash -refreshTokenHash')
       .populate('departmentId', 'name code')
       .populate('programId', 'name code')
       .populate('sectionId', 'name semesterNumber')
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: -1, _id: -1 })
       .lean();
-    res.json({ items });
+    res.json(await listPage(query, req.query));
   } catch (err) { next(err); }
 }
 

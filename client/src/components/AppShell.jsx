@@ -3,6 +3,10 @@ import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
 import NotificationBell from './comm/NotificationBell';
 import StudentDashLayout from './StudentDashLayout';
+import TeacherDashLayout, { useTeacherCourses } from './TeacherDashLayout';
+import EmbeddedBody from './portal/EmbeddedBody';
+import { useEmbedded } from './admin/embed';
+import { useInPortal } from './portal/frame';
 
 function initials(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -10,8 +14,29 @@ function initials(name = '') {
   return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
 }
 
+/** A teacher page in the teacher portal (sidebar), with the page heading the AppShell props describe. */
+function TeacherShell({ title, subtitle, kicker, actions, children }) {
+  const { courses, loading } = useTeacherCourses();
+  return (
+    <TeacherDashLayout courses={courses} coursesLoading={loading}>
+      {(title || subtitle || actions) && (
+        <div className="tdash-page-head">
+          <div className="min-w-0">
+            {kicker && <p className="tdash-hero-kicker mb-1">{kicker}</p>}
+            {title && <h1 className="tdash-page-title">{title}</h1>}
+            {subtitle && <p className="tdash-lead">{subtitle}</p>}
+          </div>
+          {actions && <div className="tdash-page-actions">{actions}</div>}
+        </div>
+      )}
+      {children}
+    </TeacherDashLayout>
+  );
+}
+
 /**
- * Shared authenticated chrome. Students get StudentDashLayout (sidebar); others the sticky top nav.
+ * Shared authenticated chrome. Students and teachers get their portal (sidebar, like the admin portal); inside a
+ * hub tab only the content is drawn; anyone else gets the sticky top nav.
  * Functionality stays in page bodies; this only improves findability / HCI.
  */
 export default function AppShell({
@@ -25,11 +50,19 @@ export default function AppShell({
 }) {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+  // Inside a hub tab, or a page already framed by the portal, only the content is drawn.
+  const inHub = useEmbedded();
+  const framed = useInPortal();
+  const embedded = inHub || framed;
+  const pageActions = (actions || primaryAction) ? <>{actions}{primaryAction}</> : null;
 
-  // Students get the sidebar portal (same look as the teacher and admin dashboards); the sidebar replaces `links`.
+  // Students and teachers get their sidebar portal (same look as the admin dashboard); the sidebar replaces `links`.
+  if (embedded) return <EmbeddedBody kicker={kicker} title={title} subtitle={subtitle} actions={pageActions}>{children}</EmbeddedBody>;
   if (user?.role === 'Student') {
-    const pageActions = (actions || primaryAction) ? <>{actions}{primaryAction}</> : null;
     return <StudentDashLayout kicker={kicker} title={title} subtitle={subtitle} actions={pageActions}>{children}</StudentDashLayout>;
+  }
+  if (user?.role === 'Teacher') {
+    return <TeacherShell kicker={kicker} title={title} subtitle={subtitle} actions={pageActions}>{children}</TeacherShell>;
   }
 
   return (

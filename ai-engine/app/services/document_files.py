@@ -222,7 +222,7 @@ def pdf_bytes(title, markdown):
     pdf.set_margins(18, 18, 18)
     pdf.set_auto_page_break(True, margin=18)
     pdf.set_title(_latin(title))
-    pdf.set_creator("EduPulse")
+    pdf.set_creator("Feham")
     pdf.add_page()
     if not _same_title(blocks, title):
         pdf.set_font("helvetica", "B", 18)
@@ -429,7 +429,7 @@ def docx_bytes(title, markdown):
             '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
             'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
             'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
-            f"<dc:title>{_xml(title)}</dc:title><dc:creator>EduPulse</dc:creator>"
+            f"<dc:title>{_xml(title)}</dc:title><dc:creator>Feham</dc:creator>"
             f'<dcterms:created xsi:type="dcterms:W3CDTF">{created}</dcterms:created>'
             "</cp:coreProperties>"
         ),

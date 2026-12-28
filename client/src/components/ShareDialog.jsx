@@ -1,4 +1,4 @@
-// Share a Workspace item with other EduPulse users: add someone by email as View or Edit, change their
+// Share a Workspace item with other Feham users: add someone by email as View or Edit, change their
 // permission, or remove them. Only the owner sees this.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -131,7 +131,7 @@ export default function ShareDialog({ artifact, onClose, onChanged }) {
             {busy === 'share' ? <Loader2 size={15} className="animate-spin" /> : <UserPlus size={15} />} Share
           </button>
           <p className="text-xs text-slate-500">
-            They need an EduPulse account. <strong>View</strong>: open, download, pin with @, and attach to email.{' '}
+            They need a Feham account. <strong>View</strong>: open, download, pin with @, and attach to email.{' '}
             <strong>Edit</strong>: also change it (each change saves a new version).
           </p>
           {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}

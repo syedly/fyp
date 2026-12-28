@@ -112,7 +112,7 @@ def test_gemini_tool_selection_and_execution_emit_live_activity(monkeypatch):
     ))
 
     assert result[0] == "You have two courses."
-    assert {"status": "Looking up your EduPulse data…"} in events
+    assert {"status": "Looking up your Feham data…"} in events
     assert {"text": "You have two courses."} in events
 
 
@@ -194,7 +194,7 @@ async def _empty_stream():
 
 def test_tool_stream_flushes_status_and_answer_events():
     async def run(emit):
-        await emit({"status": "Looking up your EduPulse data…"})
+        await emit({"status": "Looking up your Feham data…"})
         await emit({"text": "Your answer"})
         return "Your answer", True, [], []
 
@@ -207,7 +207,7 @@ def test_tool_stream_flushes_status_and_answer_events():
         if event.startswith("data: {")
     ]
     assert payloads == [
-        {"status": "Looking up your EduPulse data…"},
+        {"status": "Looking up your Feham data…"},
         {"text": "Your answer"},
     ]
 
@@ -252,7 +252,7 @@ def test_openai_tool_chat_streams_progress_and_answer(monkeypatch):
     ))
 
     assert result[0] == "Checking your courses. You have two courses."
-    assert {"status": "Looking up your EduPulse data…"} in events
+    assert {"status": "Looking up your Feham data…"} in events
     assert {"text": "You have two courses."} in events
 
 
@@ -291,5 +291,5 @@ def test_anthropic_tool_chat_streams_progress_and_answer(monkeypatch):
     ))
 
     assert result[0] == "Checking your courses. You have two courses."
-    assert {"status": "Looking up your EduPulse data…"} in events
+    assert {"status": "Looking up your Feham data…"} in events
     assert {"text": "You have two courses."} in events
