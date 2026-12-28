@@ -7,6 +7,12 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "scripts": {
+    "build:html-libs": "node scripts/build-html-libs.js",
+    "build": "node scripts/build-html-libs.js",
+    "postinstall": "node scripts/build-html-libs.js",
+    "predev": "node scripts/build-html-libs.js --if-missing",
+    "prestart": "node scripts/build-html-libs.js --if-missing",
+    "pretest": "node scripts/build-html-libs.js --if-missing",
     "dev": "node --watch-path=./src --watch-path=./.env src/index.js",
     "dev:nodemon": "nodemon src/index.js",
     "start": "node src/index.js",
@@ -40,6 +46,7 @@
     "domhandler": "^6.0.1",
     "domutils": "^4.1.2",
     "dotenv": "^17.4.2",
+    "esbuild": "^0.28.2",
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.5.2",
