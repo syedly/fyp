@@ -1,11 +1,14 @@
 const API_URL = import.meta.env.VITE_API_URL;
 const AI_ENGINE_URL = import.meta.env.VITE_AI_ENGINE_URL;
 
+// The server's own address, for files and student websites it serves itself. Set VITE_SERVER_URL when VITE_API_URL is a
+// path on the client's domain ("/api", passed on to the server by the host); otherwise it is the API's origin.
+const SERVER_ORIGIN = (import.meta.env.VITE_SERVER_URL || API_URL.replace(/\/api\/?$/, '')).replace(/\/$/, '');
+
 export function publicMediaUrl(path) {
   if (!path) return '';
   if (/^https?:\/\//i.test(path)) return path;
-  const serverOrigin = API_URL.replace(/\/api\/?$/, '');
-  return `${serverOrigin}${path.startsWith('/') ? path : `/${path}`}`;
+  return `${SERVER_ORIGIN}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
 let _accessToken = null;

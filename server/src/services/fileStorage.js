@@ -9,7 +9,8 @@ const crypto = require('crypto');
 const multer = require('multer');
 const { contentMatchesExtension } = require('./fileSignatures');
 
-const STORAGE_ROOT = path.join(__dirname, '..', '..', 'storage');
+// STORAGE_DIR can point at a persistent volume (a host's own disk is emptied on every deploy).
+const STORAGE_ROOT = path.resolve(process.env.STORAGE_DIR || path.join(__dirname, '..', '..', 'storage'));
 const AREAS = ['materials', 'assignments', 'submissions', 'applications'];
 const MAX_BYTES = 20 * 1024 * 1024;
 

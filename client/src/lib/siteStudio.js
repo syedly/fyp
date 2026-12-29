@@ -71,10 +71,10 @@ export const deletePost = (id) => apiJSON(`/blog/${encodeURIComponent(id)}`, { m
 /**
  * Live sites are served by the API server at /org/<slug>, on the server's own origin (away from the app's sign-in).
  * VITE_SITES_ORIGIN names that server when the app reaches its API through its own domain (VITE_API_URL=/api on
- * Vercel); otherwise it is the origin of VITE_API_URL.
+ * Vercel), or VITE_SERVER_URL on the Railway setup; otherwise it is the origin of VITE_API_URL.
  */
 function sitesOrigin() {
-  const explicit = import.meta.env.VITE_SITES_ORIGIN;
+  const explicit = import.meta.env.VITE_SITES_ORIGIN || import.meta.env.VITE_SERVER_URL;
   if (explicit) return explicit.replace(/\/+$/, '');
   return new URL(import.meta.env.VITE_API_URL, window.location.origin).origin;
 }

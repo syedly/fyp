@@ -12,6 +12,7 @@ const cookieParser = require('cookie-parser');
 const errorHandler = require('./middleware/errorHandler');
 const { GENERATED_DIR, WORKSPACE_DIR, publicUploads } = require('./services/uploadStorage');
 const { auditTrail } = require('./middleware/audit');
+const { visitorIp } = require('./middleware/visitorIp');
 
 const authRoutes = require('./routes/auth');
 const courseRoutes = require('./routes/courses');
@@ -58,6 +59,11 @@ mongoose.connection.once('open', () => {
 });
 
 app.disable('x-powered-by');
+// Behind a host's proxy the visitor's address is in X-Forwarded-For. TRUST_PROXY = how many proxies are in front, so
+// rate limits and the audit log see each visitor and not the proxy. Unset (local): the header is ignored.
+const proxies = Number(process.env.TRUST_PROXY);
+if (Number.isInteger(proxies) && proxies > 0) app.set('trust proxy', proxies);
+app.use(visitorIp); // the visitor behind the website's own host (PROXY_SECRET)
 app.use(helmet({
   // Allow the React client to embed YouTube lectures in iframes.
   contentSecurityPolicy: {
@@ -102,6 +108,16 @@ app.use('/uploads/workspace', publicUploads(WORKSPACE_DIR));
 app.use(auditTrail);
 
 app.get('/api/health', (req, res) => res.json({ status: 'ok' }));
+// For the host's health check: 200 only when the database answers, so a deploy that cannot reach it never goes live.
+app.get('/api/health/ready', async (req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) throw new Error('not connected');
+    await mongoose.connection.db.admin().ping({ maxTimeMS: 4000 });
+    res.json({ status: 'ok', database: 'connected' });
+  } catch {
+    res.status(503).json({ status: 'starting', database: 'not connected' });
+  }
+});
 
 app.use('/api/auth', authRoutes);
 app.use('/api/courses', courseRoutes);
