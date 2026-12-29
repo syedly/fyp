@@ -32,6 +32,7 @@ import { fetchAdminExtras } from '../lib/adminStore';
 import BrandMark from './BrandMark';
 import AdminQuickSearch from './admin/AdminQuickSearch';
 import NotificationBell from './comm/NotificationBell';
+import SideAccount from './portal/SideAccount';
 import { MiniCalendar } from './TeacherDashLayout';
 import { useEmbedded } from './admin/embed';
 
@@ -311,6 +312,8 @@ function FullAdminDashLayout({
           );
         })}
       </nav>
+
+      <SideAccount detail={adminTitle(user)} onNavigate={() => setMobileOpen(false)} />
 
       <div className="tdash-ai-card adash-ai-card">
         <button

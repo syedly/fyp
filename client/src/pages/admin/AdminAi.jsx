@@ -47,8 +47,8 @@ function Settings({ canEdit, flash }) {
         ))}
       </div>
       <fieldset className="feham-card p-4" disabled={!canEdit}>
-        <legend className="font-semibold text-[#1e2f4d] px-1">AI-generated quizzes and assignments</legend>
-        <label className="flex items-start gap-2 text-sm mt-1"><input type="radio" name="publish" checked={p.publish === 'review'} onChange={() => setP({ ...p, publish: 'review' })} /> <span><strong>Teacher approval required.</strong> The teacher must review and approve AI content before a quiz can go live or content can be published.</span></label>
+        <legend className="float-left w-full font-semibold text-[#1e2f4d]">AI-generated quizzes and assignments</legend>
+        <label className="flex items-start gap-2 clear-both text-sm pt-2"><input type="radio" name="publish" checked={p.publish === 'review'} onChange={() => setP({ ...p, publish: 'review' })} /> <span><strong>Teacher approval required.</strong> The teacher must review and approve AI content before a quiz can go live or content can be published.</span></label>
         <label className="flex items-start gap-2 text-sm mt-2"><input type="radio" name="publish" checked={p.publish === 'direct'} onChange={() => setP({ ...p, publish: 'direct' })} /> <span><strong>Publish directly.</strong> Teachers may publish AI content without a separate approval step.</span></label>
       </fieldset>
       <p className="text-xs text-gray-500">The Super Admin can always use the AI chat. Turning a feature off takes effect for new requests at once; the AI engine itself refuses calls the settings do not allow.</p>
@@ -83,10 +83,10 @@ function Usage() {
         </div>
       )}
       {s?.topUsers?.length > 0 && <p className="text-sm text-gray-600 mb-3">Most active (30 days): {s.topUsers.map((u) => `${u.name} (${u.role}, ${u.n})`).join(' · ')}</p>}
-      <div className="flex flex-wrap gap-2 items-end mb-3">
-        <select className="feham-field !w-44" value={f.feature} onChange={set('feature')} aria-label="Feature"><option value="">All features</option>{Object.entries(ai.FEATURE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select className="feham-field !w-36" value={f.role} onChange={set('role')} aria-label="Group"><option value="">All users</option><option>Teacher</option><option>Student</option><option value="SubAdmin">Sub Admin</option><option value="SuperAdmin">Super Admin</option></select>
-        <select className="feham-field !w-32" value={f.status} onChange={set('status')} aria-label="Result"><option value="">Any result</option><option value="ok">Worked</option><option value="error">Failed</option><option value="blocked">Blocked</option></select>
+      <div className="m-filters flex flex-wrap gap-2 items-end mb-3">
+        <select className="feham-field sm:!w-44" value={f.feature} onChange={set('feature')} aria-label="Feature"><option value="">All features</option>{Object.entries(ai.FEATURE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select className="feham-field sm:!w-36" value={f.role} onChange={set('role')} aria-label="Group"><option value="">All users</option><option>Teacher</option><option>Student</option><option value="SubAdmin">Sub Admin</option><option value="SuperAdmin">Super Admin</option></select>
+        <select className="feham-field sm:!w-32" value={f.status} onChange={set('status')} aria-label="Result"><option value="">Any result</option><option value="ok">Worked</option><option value="error">Failed</option><option value="blocked">Blocked</option></select>
         <label className="text-xs">From<input type="date" className="feham-field" value={f.from} onChange={set('from')} /></label>
         <label className="text-xs">To<input type="date" className="feham-field" value={f.to} onChange={set('to')} /></label>
         <div className="flex-1" />

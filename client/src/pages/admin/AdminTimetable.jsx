@@ -79,7 +79,7 @@ export function AdminClassroomsPage() {
     <AcademicShell>
       <PageHead title="Classrooms" subtitle="Room numbers run floor by floor: 1C1–1C10 on floor 1 up to 5C1–5C10 on floor 5. Each room seats 25–50 students, and a class only gets a room that seats all its students." actions={canManage && <PrimaryAdd label="Add classroom" onClick={() => open()} />} />
       <Toast message={toast} />
-      <div className="flex flex-wrap gap-2 mb-3 items-end">
+      <div className="m-filters flex flex-wrap gap-2 mb-3 items-end">
         <label className="text-xs">Floor
           <select className="feham-field" value={filters.floor} onChange={(e) => setFilters({ ...filters, floor: e.target.value })}>
             <option value="">All floors</option>{[1, 2, 3, 4, 5].map((f) => <option key={f} value={f}>Floor {f}</option>)}

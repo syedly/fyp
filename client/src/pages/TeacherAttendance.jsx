@@ -98,7 +98,7 @@ function RegisterTab({ onOfferings }) {
           </div>
           <div className="tdash-card">
             {open ? <RegisterSheet key={open} offeringId={open.split('|')[0]} date={open.split('|')[1]} onSaved={load} />
-              : <EmptyState title="Choose a class">Pick a class on the left to open its register. {att.policyText(data.policy)}</EmptyState>}
+              : <EmptyState title="Choose a class">Pick one of the day's classes to open its register. {att.policyText(data.policy)}</EmptyState>}
           </div>
         </div>
       )}

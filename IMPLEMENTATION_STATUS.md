@@ -791,3 +791,23 @@ Details are in `architecture/12-as-built-changes.md`.
 - 121 commits of `main` (admin AI assistant, Site Studio, blog, Vercel support) were merged with the student portal and timetable work. How the parts fit together is in `architecture/12-as-built-changes.md`.
 - **Checks on the merged code:** `npm run verify` 48/48, `verify:lms` 38/38, `verify:legacy` 115/116 (the last one expected the old AI feature list of students; the check now has the new one and was not run again), server unit tests 109/109, AI engine 478/478, ESLint 0 errors, client build, `npm audit` 0. In the browser: 13 pages as student and admin, and one AI chat question answered from live data.
 - **Off by default:** Site Studio and My Blog say "not turned on yet" until `STUDENT_SITES_ENABLED=true` is set on the server.
+
+### Production deployment (29 Dec 2026) — done
+
+Live: https://feham-university.vercel.app. Hosts, variables and commands are in `docs/deployment.md`; code changes in `architecture/12-as-built-changes.md`.
+
+- **Suites run against the live site** (Vercel to Railway, test database): `verify:lms` 38/38, `verify` 48/48, `verify:legacy` 112/116. The 4 others need outgoing email (3 admission checks, and the reports check counts a student whom they create).
+- **Browser, live, main database, reading only:** 38 pages as Super Admin, 23 as teacher, 37 as student, each with a full reload. The only failed request is Site Studio, which is switched off. A restricted Sub Admin (29 pages) was checked on the test database, because the main one has no such account.
+- **Passwords:** the shared password of the demo accounts was in the repository and is removed. Seed scripts read `SEED_PASSWORD` from `server/.env`; the verify suites make a new one for every run. Accounts of the main database that still had it, and the Super Admin, have new passwords.
+- **Open:** no emails are sent in production, so the public admission form cannot send its code. Railway allows SMTP only on the Pro plan. Personal memory and the knowledge base of the AI chat need `MONGODB_URI` on the AI engine (also not set locally).
+
+### Phone layout (29 Dec 2026) — done
+
+How it works is in `architecture/12-as-built-changes.md`.
+
+- **Tables** are cards on phones (one per row, buttons at the bottom) and scroll on tablets. Before, the last columns of the admin tables (Status, Actions) were cut off and could not be reached.
+- **Top bar** is one row. Change password and Logout are at the end of the menu.
+- **Filters, summary cards and dialogs** use the full width; the open tab is always in view; fields do not zoom on an iPhone.
+- **Checks at 390 px on the test database, with screenshots:** 173 page views (63 Super Admin, 40 teacher, 65 student, 5 public) and 14 more for quizzes, assignments, gradebook and course pages. None is wider than the screen at 340, 390 or 768 px. Menu, notifications, AI chat, dialogs and row menus stay inside the screen. No console errors.
+- **Desktop and tablet:** 81 screenshots (1366, 1024, 768 px) compared with the code before; the only layout changes are the intended ones (tables scroll, open tab in view).
+- **Limits:** checked in Chrome with a phone screen size, not on a real iPhone or Android phone. A restricted Sub Admin was not checked separately. There is no ESLint setup in the repository, so the new files were not linted; the client build passes.

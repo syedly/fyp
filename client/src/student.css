@@ -33,7 +33,7 @@
 .stt-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .75rem; }
 .stt-bar .feham-tabs { margin: 0; }
 .stt-actions { display: flex; flex-wrap: wrap; gap: .45rem; }
-.tts-student .tts-table { min-width: 900px; }
+@media (min-width: 641px) { .tts-student .tts-table { min-width: 900px; } } /* on phones the sheet is cards */
 .tts-student .w-day { width: 5.1rem; white-space: normal; }
 .tts-student .tts-slot-txt { border-radius: .6rem; white-space: normal; }
 .tts-student .tts-roll { font-weight: 600; color: #0f766e; }

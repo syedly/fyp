@@ -694,3 +694,26 @@ Both sides are kept. What was joined:
 - **Chat window.** A reply goes on in the background when another chat is opened (marked "Working" in the list); rename, delete and "new chat on every open" stay.
 - **Student report.** Overlap and AI review are read from `Submission`; the `AssignmentSubmission` model no longer exists.
 - **Fixed:** the admin AI could delete an account whose only records were attendance, because the check looked at the wrong field.
+
+## Production deployment (29 Dec 2026)
+
+Hosts, variables and commands are in `docs/deployment.md`. Changes in the code:
+
+- **`client/vercel.railway.json`** sends `/api/*` to the Railway server, returns `index.html` for every other address, and sets `nosniff`, `X-Frame-Options` and `Referrer-Policy`. The login cookie is `SameSite=Strict` and stays on one address this way.
+- **`VITE_SERVER_URL`** (`SERVER_ORIGIN` in `client/src/lib/api.js`): the server's own address for uploaded files and student sites, needed when `VITE_API_URL` is only a path.
+- **`GET /api/health/ready`**: 200 only when the database answers a ping, else 503. `/api/health` is unchanged.
+- **`TRUST_PROXY` and `middleware/visitorIp.js`**: behind the two hosts every visitor had the address of a Vercel or Railway machine, so all users would have shared one login limit. The visitor address sent by Vercel is used only together with `PROXY_SECRET`.
+- **`STORAGE_DIR`**: folder for course files, on the Railway volume in production.
+- **`ai-engine/.python-version`**: Python 3.12 on the host.
+- **Passwords of demo accounts** are no longer in the repository: `SEED_PASSWORD` in `server/.env` for the seed scripts (they stop without it), a random one per run in the verify suites (`VERIFY_PASSWORD` sets a known one).
+
+## Phone layout (29 Dec 2026)
+
+One shared layer instead of a fix in every screen. Desktop keeps its layout.
+
+- **`client/src/lib/mobileLayout.js`** (started in `main.jsx`) marks up tables and tab bars. A table with four or more columns gets `data-cards` and each cell its column heading (`data-label`); smaller tables get `data-fit`. It also scrolls the open tab of a tab bar into view. It works at most once every 60 ms, only below 1024 px (tables: 640 px).
+- **`client/src/mobile.css`** (loaded last) draws them: one card per row on phones, with its buttons at the bottom. A new table needs no extra code. `data-no-cards` on a table opts out (AI replies); timetable sheets and availability grids are always left alone.
+- **Cause of the cut-off admin tables:** `.afac-table-card { overflow: hidden }` won over the `overflow-x-auto` class, so the last columns (Status, Actions) could not be reached on any screen narrower than the table. Wide tables now scroll on tablets.
+- **Top bar** is one row on phones. Change password and Logout moved to the end of the menu (`components/portal/SideAccount.jsx`); the AI chat has its round button.
+- **Animations** of the page column end with `backwards`, not `both`. With `both`, a `position: fixed` dialog inside a page covered only the page column, on desktop too.
+- Fields use at least 16 px text on phones, so an iPhone does not zoom in when one is tapped.

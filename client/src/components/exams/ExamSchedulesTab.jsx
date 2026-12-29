@@ -105,7 +105,7 @@ export default function ExamSchedulesTab({ can, flash }) {
   const act = async (fn, ok) => { try { await fn(); flash(ok); load(); } catch (e) { flash(friendlyError(e)); } };
   return (
     <>
-      <div className="flex flex-wrap items-end gap-2 mb-3">
+      <div className="m-filters flex flex-wrap items-end gap-2 mb-3">
         <select className="feham-field" style={{ maxWidth: 220 }} value={filter.sessionId} onChange={(e) => setFilter({ ...filter, sessionId: e.target.value })}>
           <option value="">All terms</option>{sessions.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
         </select>

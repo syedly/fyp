@@ -725,7 +725,7 @@
   }
 
   [data-enter] {
-    animation: feham-enter 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: feham-enter 560ms cubic-bezier(0.22, 1, 0.36, 1) backwards; /* not `both`: that would trap fixed dialogs inside the page column */
   }
 
   @keyframes feham-enter {

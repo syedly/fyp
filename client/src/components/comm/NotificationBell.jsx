@@ -67,7 +67,7 @@ export default function NotificationBell({ className = 'tdash-icon-btn', alert =
         )}
       </button>
       {open && (
-        <div className="absolute right-0 mt-2 w-80 max-w-[90vw] bg-white rounded-xl shadow-xl border border-gray-200 z-50 text-left" role="dialog" aria-label="Notifications">
+        <div className="notif-panel absolute right-0 mt-2 w-80 max-w-[90vw] bg-white rounded-xl shadow-xl border border-gray-200 z-50 text-left" role="dialog" aria-label="Notifications">
           <div className="flex items-center justify-between px-4 py-2 border-b">
             <p className="font-semibold text-gray-800 text-sm">Notifications</p>
             {unread > 0 && <button type="button" className="text-xs text-teal-700 inline-flex items-center gap-1" onClick={readAll}><CheckCheck className="w-3.5 h-3.5" /> Mark all read</button>}

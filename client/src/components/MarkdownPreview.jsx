@@ -175,7 +175,7 @@ function Blocks({ blocks, prefix, compact = false }) {
       case 'table':
         return (
           <div key={key} className="mt-3 overflow-x-auto">
-            <table className="min-w-full border-collapse text-left text-xs">
+            <table data-no-cards="" className="min-w-full border-collapse text-left text-xs">
               <thead>
                 <tr>{block.header.map((cell, cellIndex) => (
                   <th key={cellIndex} className="border border-slate-200 bg-slate-100 px-2 py-1 font-semibold">{inline(cell, `${key}-h${cellIndex}`)}</th>

@@ -43,7 +43,7 @@ export default function TeacherClassReportsPage() {
       {!classes ? !err && <LoadingState /> : classes.length === 0 ? <EmptyState title="No classes yet">Classes assigned to you appear here.</EmptyState> : (
         <>
           <div className="flex flex-wrap gap-2 items-end mb-4">
-            <label className="text-sm">Class
+            <label className="text-sm">Class{' '}
               <select className="feham-field mt-1 !w-72" value={id} onChange={(e) => setId(e.target.value)}>
                 {classes.map((c) => <option key={c._id} value={c._id}>{c.code} {c.title} · {c.semester}</option>)}
               </select>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ChevronDown, ChevronLeft, ChevronRight, Search, Sparkles, X } from 'lucide-react';
 import BrandMark from '../BrandMark';
+import SideAccount from './SideAccount';
 
 const readStored = (key, fallback) => {
   try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
@@ -171,6 +172,8 @@ export default function PortalSidebar({
           );
         })}
       </nav>
+
+      <SideAccount onNavigate={() => setMobileOpen(false)} />
 
       <div className="tdash-ai-card adash-ai-card">
         <button type="button" className="adash-ai-compact" aria-label="Open Feham AI" title="Open Feham AI" onClick={openAssistant}>

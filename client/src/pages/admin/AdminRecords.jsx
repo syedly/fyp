@@ -33,9 +33,9 @@ function Register({ lookups, openStudent }) {
           ))}
         </div>
       )}
-      <div className="flex flex-wrap gap-2 items-end mb-3">
-        <select className="feham-field !w-44" value={f.type} onChange={set('type')} aria-label="Event"><option value="">All events</option>{Object.entries(rec.TYPE_LABEL).filter(([k]) => k !== 'Enrolled').map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <select className="feham-field !w-52" value={f.programId} onChange={set('programId')} aria-label="Program"><option value="">All programs</option>{lookups.programs.map((p) => <option key={p._id} value={p._id}>{p.code ? `${p.code} · ` : ''}{p.name}</option>)}</select>
+      <div className="m-filters flex flex-wrap gap-2 items-end mb-3">
+        <select className="feham-field sm:!w-44" value={f.type} onChange={set('type')} aria-label="Event"><option value="">All events</option>{Object.entries(rec.TYPE_LABEL).filter(([k]) => k !== 'Enrolled').map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        <select className="feham-field sm:!w-52" value={f.programId} onChange={set('programId')} aria-label="Program"><option value="">All programs</option>{lookups.programs.map((p) => <option key={p._id} value={p._id}>{p.code ? `${p.code} · ` : ''}{p.name}</option>)}</select>
         <label className="text-xs">From<input type="date" className="feham-field" value={f.from} onChange={set('from')} /></label>
         <label className="text-xs">To<input type="date" className="feham-field" value={f.to} onChange={set('to')} /></label>
         <div className="flex-1" />
@@ -102,9 +102,9 @@ function Promotion({ lookups, flash, openStudent }) {
 
   return (
     <>
-      <div className="flex flex-wrap gap-2 items-end mb-3">
-        <label className="text-xs">Program<select className="feham-field !w-56" value={programId} onChange={(e) => { setProgramId(e.target.value); setSectionId(''); }}><option value="">Choose…</option>{lookups.programs.map((p) => <option key={p._id} value={p._id}>{p.code ? `${p.code} · ` : ''}{p.name}</option>)}</select></label>
-        <label className="text-xs">Section<select className="feham-field !w-44" value={sectionId} onChange={(e) => setSectionId(e.target.value)}><option value="">All sections</option>{sections.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}</select></label>
+      <div className="m-filters flex flex-wrap gap-2 items-end mb-3">
+        <label className="text-xs">Program<select className="feham-field sm:!w-56" value={programId} onChange={(e) => { setProgramId(e.target.value); setSectionId(''); }}><option value="">Choose…</option>{lookups.programs.map((p) => <option key={p._id} value={p._id}>{p.code ? `${p.code} · ` : ''}{p.name}</option>)}</select></label>
+        <label className="text-xs">Section<select className="feham-field sm:!w-44" value={sectionId} onChange={(e) => setSectionId(e.target.value)}><option value="">All sections</option>{sections.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}</select></label>
       </div>
       <ErrorState message={err} />
       {result && (
