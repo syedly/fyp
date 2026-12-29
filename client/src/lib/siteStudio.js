@@ -68,10 +68,20 @@ export const createPost = (data) => post('/blog', data);
 export const updatePost = (id, data) => apiJSON(`/blog/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(data) });
 export const deletePost = (id) => apiJSON(`/blog/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
-/** Live sites are served by the API server (its own origin, away from the app's sign-in), at /org/<slug>. */
+/**
+ * Live sites are served by the API server at /org/<slug>, on the server's own origin (away from the app's sign-in).
+ * VITE_SITES_ORIGIN names that server when the app reaches its API through its own domain (VITE_API_URL=/api on
+ * Vercel); otherwise it is the origin of VITE_API_URL.
+ */
+function sitesOrigin() {
+  const explicit = import.meta.env.VITE_SITES_ORIGIN;
+  if (explicit) return explicit.replace(/\/+$/, '');
+  return new URL(import.meta.env.VITE_API_URL, window.location.origin).origin;
+}
+
 export function liveSiteUrl(livePath) {
   try {
-    return new URL(livePath, new URL(import.meta.env.VITE_API_URL).origin).toString();
+    return new URL(livePath, sitesOrigin()).toString();
   } catch {
     return livePath;
   }
