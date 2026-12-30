@@ -106,7 +106,9 @@ def test_review_refuses_ordinary_tokens_and_other_ai_features():
         assert status(role="Student", ai="practice") == 403
 
 
-def test_review_requires_user_provider_key():
+def test_review_requires_user_provider_key(monkeypatch):
+    # Without the university's own key (a developer's .env may have one, and the test would then call Gemini).
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     with TestClient(app) as client:
         response = client.post(
             "/assignments/review",

@@ -8,11 +8,12 @@ from datetime import datetime, timezone
 
 from bson import ObjectId
 from google.genai import types
-from pymongo import ASCENDING, DESCENDING, MongoClient
-from pymongo.errors import DuplicateKeyError
+from pymongo import ASCENDING, DESCENDING
+from pymongo.errors import ConfigurationError, DuplicateKeyError
 
 from ..core.config import settings
 from ..core.errors import AIError
+from ..core.mongo import mongo_client
 from .gemini import ai
 
 log = logging.getLogger("edupulse.ai")
@@ -22,7 +23,6 @@ MAX_USER_MEMORIES = 30
 MAX_MEMORY_CONTENT = 400
 MAX_EXTRACTIONS_PER_TURN = 5
 
-_mongo_client = None
 _collection = None
 _mongo_lock = threading.Lock()
 
@@ -54,25 +54,26 @@ def _mongo_user_id(user_id: str):
 
 
 def _get_collection():
-    global _mongo_client, _collection
+    global _collection
     if not settings.MONGODB_URI:
         raise AIError(503, "MEMORY_NOT_CONFIGURED", "Set MONGODB_URI to enable automatic user memories.")
     with _mongo_lock:
         if _collection is None:
-            _mongo_client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=5000)
-            database = _mongo_client.get_default_database()
-            if database is None:
-                raise AIError(503, "MEMORY_NOT_CONFIGURED", "MONGODB_URI must include the Feham database name.")
-            _collection = database["usermemories"]
-            _collection.create_index(
+            try:
+                database = mongo_client().get_default_database()
+            except ConfigurationError as exc:
+                raise AIError(503, "MEMORY_NOT_CONFIGURED", "MONGODB_URI must include the Feham database name.") from exc
+            collection = database["usermemories"]
+            collection.create_index(
                 [("userId", ASCENDING), ("key", ASCENDING)],
                 unique=True,
                 name="user_memory_user_key",
             )
-            _collection.create_index(
+            collection.create_index(
                 [("userId", ASCENDING), ("updatedAt", DESCENDING)],
                 name="user_memory_user_updated",
             )
+            _collection = collection  # only now: a failed first try is made again next time
     return _collection
 
 

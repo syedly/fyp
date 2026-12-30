@@ -5,10 +5,11 @@ import threading
 from datetime import datetime, timezone
 
 from bson import ObjectId
-from pymongo import ASCENDING, DESCENDING, MongoClient
+from pymongo import ASCENDING, DESCENDING
 
 from ..core.config import settings
 from ..core.errors import AIError
+from ..core.mongo import mongo_client
 from .chunker import chunk_text
 from .local_embedding import embed_texts
 from .pdf_parser import extract_text_from_pdf
@@ -24,30 +25,29 @@ MAX_SEARCH_CHUNKS = 5000
 MAX_RESULTS = 5
 MIN_RELEVANCE_SCORE = 0.1
 
-_mongo_client = None
 _documents = None
 _chunks = None
 _mongo_lock = threading.Lock()
 
 
 def _get_collections():
-    global _mongo_client, _documents, _chunks
+    global _documents, _chunks
     if not settings.MONGODB_URI:
         raise AIError(503, "KNOWLEDGE_NOT_CONFIGURED", "Set MONGODB_URI for persistent knowledge files.")
     with _mongo_lock:
         if _documents is None or _chunks is None:
-            _mongo_client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=5000)
-            database = _mongo_client[settings.MEM0_DB_NAME]
-            _documents = database["knowledge_documents"]
-            _chunks = database["knowledge_chunks"]
-            _documents.create_index(
+            database = mongo_client()[settings.MEM0_DB_NAME]
+            documents = database["knowledge_documents"]
+            chunks = database["knowledge_chunks"]
+            documents.create_index(
                 [("user_id", ASCENDING), ("created_at", DESCENDING)],
                 name="knowledge_documents_by_user",
             )
-            _chunks.create_index(
+            chunks.create_index(
                 [("user_id", ASCENDING), ("document_id", ASCENDING), ("chunk_index", ASCENDING)],
                 name="knowledge_chunks_by_document",
             )
+            _documents, _chunks = documents, chunks
     return _documents, _chunks
 
 

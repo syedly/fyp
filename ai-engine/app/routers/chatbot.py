@@ -1439,7 +1439,7 @@ async def chat(
             knowledge_warning = "Your uploaded knowledge base is currently unavailable, so this reply may not include its files."
             log.warning("Knowledge base search unavailable: %s", exc.code)
         try:
-            system += _memory_context(await search_memories(user_id, body.message, credentials))
+            system += _memory_context(await search_memories(user_id, body.message))
         except Exception as exc:
             memory_warning = "Personal memory is currently unavailable; this reply will not use remembered facts."
             log.warning("Mem0 search unavailable: %s", type(exc).__name__)

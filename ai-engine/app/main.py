@@ -9,16 +9,18 @@ load_dotenv()
 
 from .core.config import settings
 from .core.errors import AIError
+from .core import mongo
 from .routers import quiz_generation, chatbot, integrations, assignment_review, knowledge, academic, site_agent, admin_agent
 
 # Our own log lines (model failures, which model answered). Kept separate from uvicorn's loggers.
 _log = logging.getLogger("edupulse.ai")
-if not _log.handlers:
-    _handler = logging.StreamHandler()
-    _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-    _log.addHandler(_handler)
-    _log.setLevel(logging.INFO)
-    _log.propagate = False
+for _logger in (_log, logging.getLogger("feham.ai")):  # both names are used in the code
+    if not _logger.handlers:
+        _handler = logging.StreamHandler()
+        _handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        _logger.addHandler(_handler)
+        _logger.setLevel(logging.INFO)
+        _logger.propagate = False
 
 app = FastAPI(title="Feham AI Engine")
 
@@ -45,9 +47,14 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
     return JSONResponse(status_code=422, content={"detail": {"error": message, "code": "AI_BAD_INPUT"}})
 
 
+if not mongo.configured():
+    _log.warning("MONGODB_URI is not set: chat memory, the learning profile and the knowledge base are OFF.")
+
+
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    # "memory" tells at a glance whether this copy of the engine was given a database.
+    return {"status": "ok", "memory": "on" if mongo.configured() else "off"}
 
 
 app.include_router(quiz_generation.router)

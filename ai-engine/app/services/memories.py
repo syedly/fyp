@@ -2,18 +2,18 @@ import asyncio
 import hashlib
 import logging
 import math
-import os
 import threading
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from ..core.config import settings
 from ..core.errors import AIError
+from ..core.mongo import mongo_client
 from ..core.provider_credentials import AIProviderCredentials
+from .local_embedding import embed_texts
 from .url_scraper import check_url
 
 log = logging.getLogger("edupulse.ai")
-_mongo_client = None
 _mongo_collection = None
 _memory_lock = threading.RLock()
 MAX_STORED_MEMORIES = 1000
@@ -22,24 +22,24 @@ MEMORY_EMBEDDING_DIMS = 384
 
 
 def _get_collection():
-    global _mongo_client, _mongo_collection
+    global _mongo_collection
     if not settings.MONGODB_URI:
         raise AIError(503, "MEMORY_NOT_CONFIGURED", "Set MONGODB_URI for the AI engine to enable persistent memories.")
     with _memory_lock:
         if _mongo_collection is None:
-            from pymongo import ASCENDING, DESCENDING, MongoClient
+            from pymongo import ASCENDING, DESCENDING
 
-            _mongo_client = MongoClient(settings.MONGODB_URI, serverSelectionTimeoutMS=5000)
-            _mongo_collection = _mongo_client[settings.MEM0_DB_NAME]["user_memories"]
-            _mongo_collection.create_index(
+            collection = mongo_client()[settings.MEM0_DB_NAME]["user_memories"]
+            collection.create_index(
                 [("user_id", ASCENDING), ("hash", ASCENDING)],
                 unique=True,
                 name="user_memory_hash",
             )
-            _mongo_collection.create_index(
+            collection.create_index(
                 [("user_id", ASCENDING), ("updated_at", DESCENDING)],
                 name="user_memory_updated",
             )
+            _mongo_collection = collection
         return _mongo_collection
 
 
@@ -66,8 +66,7 @@ def _get_memory(credentials: AIProviderCredentials):
             check_url(credentials.base_url)
             llm_config["openai_base_url"] = credentials.base_url
 
-    os.environ["MEM0_TELEMETRY"] = "false"
-    from mem0 import Memory
+    from mem0 import Memory  # telemetry is switched off in app/__init__.py
     from mem0.utils.factory import EmbedderFactory
 
     EmbedderFactory.provider_to_class["fastembed"] = (
@@ -252,24 +251,25 @@ async def remember_conversation(
         raise
 
 
-def _search(user_id: str, query: str, credentials: AIProviderCredentials):
-    memory = _get_memory(credentials)
-    query_vector = memory.embedding_model.embed(query, "search")
+def _search(user_id: str, query: str):
+    collection = _get_collection()
+    rows = list(collection.find(
+        {"user_id": user_id},
+        {"memory": 1, "embedding": 1, "created_at": 1, "updated_at": 1},
+    ).sort("updated_at", -1).limit(MAX_STORED_MEMORIES))
+    if not rows:
+        return []
+    query_vector = embed_texts([query])[0]
     query_norm = math.sqrt(sum(value * value for value in query_vector))
     if not query_norm:
         return []
-    collection = _get_collection()
-    rows = collection.find(
-        {"user_id": user_id},
-        {"memory": 1, "embedding": 1, "created_at": 1, "updated_at": 1},
-    ).sort("updated_at", -1).limit(MAX_STORED_MEMORIES)
     scored = []
     for row in rows:
         vector = row.get("embedding")
         if not isinstance(vector, list):
             continue
         if len(vector) != len(query_vector):
-            vector = memory.embedding_model.embed(str(row.get("memory") or ""), "add")
+            vector = embed_texts([str(row.get("memory") or "")])[0]
             collection.update_one(
                 {"_id": row.get("_id"), "user_id": user_id},
                 {"$set": {"embedding": [float(value) for value in vector]}},
@@ -289,8 +289,8 @@ def _search(user_id: str, query: str, credentials: AIProviderCredentials):
     return sorted(scored, key=lambda row: row["score"], reverse=True)[:5]
 
 
-async def search_memories(user_id: str, query: str, credentials: AIProviderCredentials):
-    return await asyncio.to_thread(_search, user_id, query, credentials)
+async def search_memories(user_id: str, query: str):
+    return await asyncio.to_thread(_search, user_id, query)
 
 
 def _get_all(user_id: str):

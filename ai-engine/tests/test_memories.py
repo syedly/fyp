@@ -86,6 +86,7 @@ def install_fakes(monkeypatch, rows=None):
     memory = FakeMemory()
     monkeypatch.setattr(memories, "_get_collection", lambda: collection)
     monkeypatch.setattr(memories, "_get_memory", lambda *_args: memory)
+    monkeypatch.setattr(memories, "embed_texts", lambda texts: [[1.0, 0.0] for _ in texts])
     return collection, memory
 
 
@@ -105,7 +106,7 @@ def test_search_uses_user_scoped_mongo_vectors(monkeypatch):
         {"_id": "unrelated", "user_id": "student-1", "memory": "Unrelated", "embedding": [0.0, 1.0]},
     ])
 
-    result = asyncio.run(memories.search_memories("student-1", "study preference", credentials()))
+    result = asyncio.run(memories.search_memories("student-1", "study preference"))
 
     assert [row["id"] for row in result] == ["own"]
     assert collection.calls[0] == ("find", {"user_id": "student-1"})
@@ -116,7 +117,7 @@ def test_search_reembeds_legacy_vectors_to_the_local_dimension(monkeypatch):
         {"_id": "legacy", "user_id": "student-1", "memory": "Own memory", "embedding": [1.0, 0.0, 0.0]},
     ])
 
-    result = asyncio.run(memories.search_memories("student-1", "study preference", credentials()))
+    result = asyncio.run(memories.search_memories("student-1", "study preference"))
 
     assert [row["id"] for row in result] == ["legacy"]
     assert collection.rows[0]["embedding"] == [1.0, 0.0]
@@ -154,3 +155,17 @@ def test_mem0_extraction_persists_memory_and_embedding_to_mongodb(monkeypatch):
     assert saved["embedding"] == [1.0, 0.0]
     assert saved["hash"] == hashlib.md5(saved["memory"].encode("utf-8")).hexdigest()
     assert saved["created_at"] and saved["updated_at"]
+
+
+def test_search_without_saved_memories_skips_the_embedding_model(monkeypatch):
+    install_fakes(monkeypatch)
+    monkeypatch.setattr(memories, "embed_texts", lambda _texts: (_ for _ in ()).throw(AssertionError("not needed")))
+
+    assert asyncio.run(memories.search_memories("student-1", "hello")) == []
+
+
+def test_two_chats_can_save_memories_at_the_same_time():
+    """mem0's telemetry keeps a lock file that lets only one Memory exist; it must stay off (app/__init__.py)."""
+    from mem0.memory import telemetry
+
+    assert telemetry.MEM0_TELEMETRY is False
