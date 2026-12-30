@@ -360,7 +360,7 @@ function parseCourseBody(body = {}) {
     creditHours: Number(body.creditHours) || 0,
     theoryCreditHours: Number(body.theoryCreditHours) || 0,
     labCreditHours: Number(body.labCreditHours) || 0,
-    durationWeeks: Number(body.durationWeeks) || 16,
+    durationWeeks: Number(body.durationWeeks) || 14,
     prerequisites: Array.isArray(body.prerequisites) ? body.prerequisites.filter(Boolean) : [],
     learningOutcomes: Array.isArray(body.learningOutcomes)
       ? body.learningOutcomes.map((s) => String(s).trim()).filter(Boolean)
@@ -480,6 +480,7 @@ async function deleteCatalogCourse(req, res, next) {
 // Fall / Spring terms: the ID (F27) and name (Fall 2027) come from the season and the calendar year (services/academicTerms).
 const terms = require('../services/academicTerms');
 const termGen = require('../services/termGenerator');
+const { examDateProblem, planView } = require('../services/termPlan');
 const SEASON_CODE = { Fall: 'F', Spring: 'S' };
 
 /** Term (Semester record) fields that follow a Fall/Spring session. */
@@ -509,7 +510,7 @@ async function listSessions(req, res, next) {
     const count = (list, idv) => list.find((x) => String(x._id) === String(idv))?.n || 0;
     for (const s of items) {
       const term = terms.find((t) => String(t.sessionId) === String(s._id));
-      s.term = term ? { ...term, sections: count(sections, term._id), offerings: count(offerings, term._id) } : null;
+      s.term = term ? { ...term, plan: planView(term), sections: count(sections, term._id), offerings: count(offerings, term._id) } : null;
     }
     res.json({ items });
   } catch (err) { next(err); }
@@ -620,6 +621,8 @@ async function updateSeasonSession(req, res, item) {
   if (item.endDate < item.startDate) return res.status(400).json({ error: 'The session must end after it starts', code: 'VALIDATION_ERROR' });
   Object.assign(term, { semesterId: sessionId, name, startDate: item.startDate, endDate: item.endDate, status: item.status }, termFieldsFrom(body));
   if (term.midtermEndWeek >= term.totalWeeks) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
+  const early = examDateProblem(term);
+  if (early) return res.status(400).json({ error: early.message, code: 'EXAMS_TOO_EARLY' });
   await term.save();
   await item.save();
   calendarChanged(req);
@@ -734,6 +737,8 @@ async function createSemester(req, res, next) {
     }
     const cal = calendarFields(req.body || {});
     if ((cal.midtermEndWeek || 7) >= (cal.totalWeeks || 14)) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
+    const early = examDateProblem({ startDate, endDate, ...cal });
+    if (early) return res.status(400).json({ error: early.message, code: 'EXAMS_TOO_EARLY' });
     const semesterId = await nextSimpleId(Semester, 'semesterId', 'SEM');
     const item = await Semester.create({
       semesterId,
@@ -773,6 +778,8 @@ async function updateSemester(req, res, next) {
     Object.assign(item, calendarFields(body));
     if (item.midtermEndWeek >= item.totalWeeks) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
     if (item.endDate < item.startDate) return res.status(400).json({ error: 'The semester must end after it starts', code: 'VALIDATION_ERROR' });
+    const early = examDateProblem(item);
+    if (early) return res.status(400).json({ error: early.message, code: 'EXAMS_TOO_EARLY' });
     await item.save();
     const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
     calendarChanged(req);
@@ -869,7 +876,13 @@ async function updateSection(req, res, next) {
     if (body.semesterId) item.semesterId = body.semesterId;
     if (body.maxCapacity != null) item.maxCapacity = Number(body.maxCapacity) || 50;
     if (body.semesterNumber != null) item.semesterNumber = Number(body.semesterNumber) || 1;
-    if (body.shift) item.shift = body.shift;
+    if (body.shift && body.shift !== (item.shift || 'Regular')) {
+      // Regular and weekend classes use different days and slots: classes already placed would end up outside them.
+      const offerings = await CourseOffering.find({ $or: mongoose.trusted([{ sectionId: item._id }, { sectionIds: item._id }]) }).distinct('_id');
+      const placed = await ClassSchedule.countDocuments({ offeringId: mongoose.trusted({ $in: offerings }) });
+      if (placed) return res.status(409).json({ error: `${item.name} has ${placed} class${placed === 1 ? '' : 'es'} on the timetable. Remove ${placed === 1 ? 'it' : 'them'} before changing the shift.`, code: 'SHIFT_IN_USE' });
+      item.shift = body.shift;
+    }
     if (body.status) item.status = body.status;
     // Two sections of one program and term never share a name (case ignored).
     if (item.isModified('name') || item.isModified('programId') || item.isModified('semesterId')) item.name = await sectionSplit.checkName(item.name, item, [item._id]);

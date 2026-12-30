@@ -33,6 +33,7 @@
 
   /* ── Menu ── */
   .side-account { display: block; padding: 0.85rem; border: 1px solid var(--tdash-line, #e2e8f0); border-radius: 1rem; background: #fff; }
+  .side-account-who { display: flex; align-items: center; gap: 0.65rem; }
   .side-account-name { font-weight: 800; font-size: 0.92rem; color: #1e2f4d; overflow-wrap: anywhere; }
   .side-account-mail { font-size: 0.75rem; color: #5a6b7d; overflow-wrap: anywhere; }
   .side-account-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; margin-top: 0.65rem; }
@@ -160,6 +161,14 @@
   table[data-cards] .afac-row-actions > .afac-more { border: 1px solid #dfe9f0; }
   table[data-cards] > tbody > tr > td[data-cell='actions'] > :is(button, a) { min-height: 2.5rem; }
   .afac-rowmenu > button, .afac-rowmenu > a { min-height: 2.75rem; }
+}
+
+/* The two slots of a day fit side by side on a phone (timetable and makeup availability). */
+@media (max-width: 640px) {
+  .overflow-x-auto > table.tt-avail { min-width: 0; table-layout: fixed; border-spacing: 0.25rem; }
+  .tt-avail th:first-child { width: 5.2rem; white-space: normal; }
+  .tt-cell { min-width: 0; overflow-wrap: anywhere; }
+  .tt-cell ul { padding-left: 0; list-style: none; }
 }
 
 /* Mouse-less small screens: the calendar's day tips and similar never push the page sideways. */

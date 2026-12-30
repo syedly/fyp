@@ -25,7 +25,10 @@ export const grid = (offeringId, weekOf) => apiJSON(`/timetable/grid${qs({ offer
 export const createSchedule = (b) => apiJSON('/timetable/schedule', send('POST', b));
 export const updateSchedule = (id, b) => apiJSON(`/timetable/schedule/${id}`, send('PATCH', b));
 export const deleteSchedule = (id) => apiJSON(`/timetable/schedule/${id}`, { method: 'DELETE' });
+/** Can this offering meet at the office's own time? { available, conflicts, rooms } (the same checks as saving). */
 export const checkTime = (p) => apiJSON(`/timetable/check-time${qs(p)}`);
+/** The 14 dated classes of a course: { plan, slot, classes, makeups, summary }. */
+export const classPlan = (offeringId) => apiJSON(`/timetable/class-plan/${offeringId}`);
 export const publishSchedule = (b) => apiJSON('/timetable/publish', send('POST', b));
 export const autoSchedule = (b) => apiJSON('/timetable/auto-schedule', send('POST', b));
 /** Program sheet: every semester of one degree in a term (printed-timetable layout). */
@@ -101,5 +104,13 @@ export const MAKEUP_STATUSES = ['Pending', 'Under Review', 'Approved', 'Rejected
 export const toMin = (hhmm) => { const [h, m] = String(hhmm || '').split(':').map(Number); return Number.isFinite(h) ? h * 60 + (m || 0) : null; };
 export const toHHMM = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 export const clock = (m) => { const h = Math.floor(m / 60); return `${((h + 11) % 12) + 1}:${String(m % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+/** Whole slots of a day: the shift's own, or that day's slots when the shift does not teach then (same rule as the server). */
+export function slotsOn(shifts, shift, isoDate) {
+  if (!shifts || !isoDate) return [];
+  const day = new Date(`${isoDate}T00:00:00Z`).getUTCDay();
+  const own = shifts[shift] || shifts.Regular;
+  if (own.days.some((d) => d.day === day)) return own.slots;
+  return (day === 0 ? shifts.Weekend : shifts.Regular).slots;
+}
 export const isoToday = () => new Date().toISOString().slice(0, 10);
 export const fmtDate = (iso) => (iso ? new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }) : '');

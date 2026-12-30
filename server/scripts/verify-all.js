@@ -88,7 +88,7 @@ function startServer(uri) {
       ...process.env,
       MONGODB_URI: uri,
       PORT,
-      NODE_ENV: 'development',
+      NODE_ENV: 'development', MEDIA_STORAGE: 'local',
       SMTP_HOST: '',
       SMTP_USER: '',
       SMTP_PASS: '',

@@ -207,3 +207,29 @@ test('deleting a Cloudinary file removes it, or explains when the key may not de
   assert.equal(refused.removed, false);
   assert.match(refused.warning, /lacks delete permission/);
 });
+
+test('a profile photo is stored under the person\'s id, replaces the old one and is cut to a square', async (t) => {
+  useEnv(t, CLOUD_ENV);
+  const id = '65a1b2c3d4e5f60718293a4b';
+  const uploads = fakeUploads(t, (options) => ({ result: { secure_url: `https://res.cloudinary.com/testcloud/image/upload/v2/${options.public_id}.jpg`, public_id: options.public_id, resource_type: 'image' } }));
+
+  const stored = await media.storePhoto('students', id, PNG, { extension: 'png' });
+
+  assert.equal(stored.storageKey, `edupulse-test/profiles/students/${id}`);
+  assert.equal(stored.storageProvider, 'cloudinary');
+  assert.equal(uploads[0].options.overwrite, true);
+  assert.equal(uploads[0].options.invalidate, true);
+  assert.deepEqual(uploads[0].options.transformation, [{ width: 600, height: 600, crop: 'lfill', gravity: 'face' }]);
+});
+
+test('a profile photo that Cloudinary refuses is kept on this server and can be removed', async (t) => {
+  useEnv(t, CLOUD_ENV);
+  t.mock.method(console, 'warn', () => {});
+  fakeUploads(t, () => ({ error: { http_code: 403, message: 'Request forbidden due to missing permissions (actions=["create"])' } }));
+
+  const stored = await media.storePhoto('teachers', '65a1b2c3d4e5f60718293a4b', PNG, { extension: 'png' });
+
+  assert.equal(stored.storageProvider, 'local');
+  assert.match(stored.url, /^\/uploads\/profiles\/[a-f0-9-]{36}\.png$/);
+  assert.deepEqual(await media.removeFile({ ...stored, fileUrl: stored.url }), { removed: true });
+});

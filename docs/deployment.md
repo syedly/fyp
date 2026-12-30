@@ -21,11 +21,15 @@ Set in the hosts' dashboards, never in the repository.
 
 | Service | Variables |
 |---|---|
-| `server` | `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL`, `AI_ENGINE_URL`, `AI_ENGINE_TIMEOUT_MS`, `AI_PROVIDER_ENCRYPTION_KEY`, `TRUST_PROXY=2`, `PROXY_SECRET`, `UPLOADS_DIR=/data/uploads`, `STORAGE_DIR=/data/storage`, `EMAIL_FROM`; for emails also `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` |
-| `ai-engine` | `JWT_SECRET` (same as the server), `GEMINI_API_KEY`, the `GEMINI_*` and `CHUNK_*` settings of `.env.example`, `CORS_ORIGINS`, `CLIENT_URL`, `EDUPULSE_API_URL` (server address + `/api`), `CHAT_RATE_LIMIT_PER_MINUTE` |
+| `server` | `NODE_ENV=production`, `MONGODB_URI`, `JWT_SECRET`, `CLIENT_URL`, `AI_ENGINE_URL`, `AI_ENGINE_TIMEOUT_MS`, `AI_PROVIDER_ENCRYPTION_KEY`, `TRUST_PROXY=2`, `PROXY_SECRET`, `UPLOADS_DIR=/data/uploads`, `STORAGE_DIR=/data/storage`, `EMAIL_FROM`; for photos `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`, `CLOUDINARY_FOLDER`; `SCHEDULES_ENABLED=true` to run the scheduled AI tasks; for emails also `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` |
+| `ai-engine` | `JWT_SECRET` (same as the server), `GEMINI_API_KEY`, `MONGODB_URI` (memory and knowledge base; on Railway the reference `${{server.MONGODB_URI}}`), the `GEMINI_*` and `CHUNK_*` settings of `.env.example`, `CORS_ORIGINS`, `CLIENT_URL`, `EDUPULSE_API_URL` (server address + `/api`), `CHAT_RATE_LIMIT_PER_MINUTE` |
 | Vercel | `VITE_API_URL=/api`, `VITE_SERVER_URL`, `VITE_SOCKET_URL` (both the server address), `VITE_AI_ENGINE_URL`, `PROXY_SECRET` (same as the server; used by `vercel.railway.json` only, not part of the website's code) |
 
 - `AI_PROVIDER_ENCRYPTION_KEY` must not change: the AI keys that users saved cannot be read with another one.
+- The Cloudinary API key needs a role that may create and delete files. With less, Cloudinary answers 403 and the file stays in `UPLOADS_DIR`.
+- Local and live use the same database. A photo that falls back to one machine's folder shows as initials on the other.
+- The AI engine's `/health` says `"memory": "on"` or `"off"`. Deploy the code of 31 Dec 2026 or later before setting its `MONGODB_URI`: with older code two chats at the same moment can fail.
+- `COMPOSIO_API_KEY` on the AI engine turns on Connected Apps; without it the page says that the apps are not configured.
 - `VITE_*` values are public. Vercel builds them into the website, so a change needs a new deployment.
 
 ## Railway settings

@@ -20,7 +20,8 @@ const Counter = require('../models/Counter');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const tt = require('../services/timetable');
 const { approvedLeaves, leaveIndex, leaveInfo } = require('../services/classAttendance');
-const { DAY_NAMES, DAY_START, DAY_END, clock, overlaps } = require('../constants/timetable');
+const { withTimetableLock } = require('../services/timetableLock');
+const { DAY_NAMES, clock, overlaps, ownTimeProblem } = require('../constants/timetable');
 const { statsFor, topicsOf } = require('./syllabusController');
 const { makeupView, SCHEDULE_POP } = require('./timetableController');
 
@@ -256,13 +257,10 @@ async function tellSessions(req, offering, title, body) {
 
 /* ───────── Scheduling ───────── */
 
+/** A makeup class takes a slot of its day, or a time the office chose inside the teaching day. */
 function timeProblems({ startMin, endMin }) {
-  const s = Number(startMin);
-  const e = Number(endMin);
-  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) return [{ type: 'time', message: 'End time must be after the start time' }];
-  if (s < DAY_START || e > DAY_END) return [{ type: 'time', message: `Classes run between ${clock(DAY_START)} and ${clock(DAY_END)}` }];
-  if (e - s < 30) return [{ type: 'time', message: 'A class lasts at least 30 minutes' }];
-  return [];
+  const bad = ownTimeProblem(startMin, endMin);
+  return bad ? [{ type: 'time', message: bad }] : [];
 }
 
 /** Checks a list of dated sessions against the timetable and against each other. */
@@ -307,12 +305,16 @@ async function scheduleRequest(req, res, next) {
     if (!r) return fail(res, 404, 'Request not found', 'NOT_FOUND');
     if (!['Approved', 'Scheduled'].includes(r.status)) return fail(res, 409, 'Only approved requests can be scheduled', 'INVALID_STATE');
     const ctx = await tt.offeringContext(r.offeringId._id);
-    const rows = await checkSessions(ctx, req.body.sessions);
-    if (rows.some((x) => x.problems.length)) return fail(res, 409, 'Some sessions clash or are not allowed: change those dates, times or rooms', 'MAKEUP_CONFLICTS', { sessions: rows });
     const title = req.body.title || `Makeup: ${ctx.label}`;
-    const docs = await MakeupSession.insertMany(rows.map((x) => ({
-      requestId: r._id, offeringId: ctx.offering._id, semesterId: ctx.semester._id, title, date: tt.dayDate(x.date), startMin: Number(x.startMin), endMin: Number(x.endMin), roomId: x.roomId,
-    })));
+    const { rows, docs } = await withTimetableLock(async () => {
+      const checked = await checkSessions(ctx, req.body.sessions);
+      if (checked.some((x) => x.problems.length)) return { rows: checked, docs: null };
+      const made = await MakeupSession.insertMany(checked.map((x) => ({
+        requestId: r._id, offeringId: ctx.offering._id, semesterId: ctx.semester._id, title, date: tt.dayDate(x.date), startMin: Number(x.startMin), endMin: Number(x.endMin), roomId: x.roomId,
+      })));
+      return { rows: checked, docs: made };
+    });
+    if (!docs) return fail(res, 409, 'Some sessions clash or are not allowed: change those dates, slots or rooms', 'MAKEUP_CONFLICTS', { sessions: rows });
     r.status = 'Scheduled';
     r.history.push({ by: req.user.sub, status: 'Scheduled', note: `${docs.length} session(s) scheduled` });
     await r.save();
@@ -330,7 +332,7 @@ async function roomName(id) {
 }
 
 async function loadSession(id) {
-  return MakeupSession.findById(id).populate({ path: 'offeringId', select: 'teacherId catalogCourseId sectionId sectionIds', populate: [{ path: 'catalogCourseId', select: 'code title syllabus' }, { path: 'sectionId', select: 'name' }, { path: 'sectionIds', select: 'name' }] }).populate('roomId', 'roomNumber');
+  return MakeupSession.findById(id).populate({ path: 'offeringId', select: 'teacherId catalogCourseId sectionId sectionIds', populate: [{ path: 'catalogCourseId', select: 'code title syllabus' }, { path: 'sectionId', select: 'name shift' }, { path: 'sectionIds', select: 'name shift' }] }).populate('roomId', 'roomNumber');
 }
 
 async function rescheduleSession(req, res, next) {
@@ -340,11 +342,15 @@ async function rescheduleSession(req, res, next) {
     if (s.status !== 'Scheduled') return fail(res, 409, `This session is ${s.status}`, 'INVALID_STATE');
     const ctx = await tt.offeringContext(s.offeringId._id);
     const wanted = { date: req.body.date || tt.isoDay(s.date), startMin: req.body.startMin ?? s.startMin, endMin: req.body.endMin ?? s.endMin, roomId: req.body.roomId || String(s.roomId._id) };
-    const [row] = await checkSessions(ctx, [wanted], s._id);
-    if (row.problems.length) return fail(res, 409, 'The new time is not available', 'MAKEUP_CONFLICTS', { sessions: [row] });
     const before = `${tt.isoDay(s.date)} ${clock(s.startMin)}`;
-    Object.assign(s, { date: tt.dayDate(row.date), startMin: Number(row.startMin), endMin: Number(row.endMin), roomId: row.roomId });
-    await s.save();
+    const row = await withTimetableLock(async () => {
+      const [checked] = await checkSessions(ctx, [wanted], s._id);
+      if (checked.problems.length) return checked;
+      Object.assign(s, { date: tt.dayDate(checked.date), startMin: Number(checked.startMin), endMin: Number(checked.endMin), roomId: checked.roomId });
+      await s.save();
+      return checked;
+    });
+    if (row.problems.length) return fail(res, 409, 'The new time is not available', 'MAKEUP_CONFLICTS', { sessions: [row] });
     await tellSessions(req, s.offeringId, `Makeup class rescheduled: ${ctx.label}`, `${before} moved to ${row.day} ${row.date} ${row.time}, room ${await roomName(row.roomId)}`);
     res.json({ item: makeupView((await loadSession(s._id)).toObject()) });
   } catch (err) { next(err); }

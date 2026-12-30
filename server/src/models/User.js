@@ -27,6 +27,17 @@ const userSchema = new Schema({
     emergencyRelation: { type: String, trim: true, maxlength: 40, default: undefined },
     emergencyPhone: { type: String, trim: true, maxlength: 30, default: undefined },
   },
+  // Profile photo, stored under this account's id (services/profilePhotos). Unset = initials are shown.
+  photo: {
+    type: new Schema({
+      url: { type: String, required: true },
+      storageProvider: { type: String, enum: ['cloudinary', 'local'], required: true },
+      storageKey: { type: String, required: true },
+      resourceType: { type: String, default: 'image' },
+      updatedAt: { type: Date, default: Date.now },
+    }, { _id: false }),
+    default: undefined,
+  },
   passwordHash: { type: String, required: true },
   role: { type: String, enum: ['Student', 'Teacher', 'Admin'], required: true, index: true },
   roles: [{ type: String, trim: true }],

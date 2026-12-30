@@ -8,6 +8,7 @@ import { Check, KeyRound, Loader2, LogOut, RotateCcw, Save, ShieldCheck } from '
 import { useAuth } from '../context/AuthContext';
 import { PageHead } from '../components/admin/AcademicUI';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
+import PhotoEditor from '../components/PhotoEditor';
 import { studentDashboard, dateTime } from '../lib/dashboardStore';
 import { friendlyError } from '../lib/api';
 import { courseLook, loadPreferences, saveContact, saveCourse, savePreferences, usePreferences } from '../lib/preferencesStore';
@@ -91,6 +92,7 @@ function ContactForm({ account, run }) {
 }
 
 export function ProfileSettings() {
+  const { user } = useAuth();
   const { dash } = useDash();
   const p = dash?.profile;
   return (
@@ -99,6 +101,7 @@ export function ProfileSettings() {
         <div className="sset-two">
           <section className="tdash-card" aria-label="University record">
             <div className="tdash-card-head"><h3>University record</h3></div>
+            <PhotoEditor id={user._id} name={account.name} own />
             <dl className="sset-dl">
               {[['Name', account.name], ['Roll number', p?.rollNumber], ['University email', account.email], ['Program', p?.program], ['Department', p?.department], ['Section', p?.section],
                 ['Semester', p?.currentSemester], ['Term', p?.semester], ['Batch', p?.batch]].map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v || (dash ? '—' : '…')}</dd></div>)}

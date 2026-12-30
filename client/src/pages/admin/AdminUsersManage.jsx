@@ -10,6 +10,9 @@ import { useAuth } from '../../context/AuthContext';
 import { usePagedList } from '../../hooks/useCrudList';
 import { adminTitle, isSuperAdmin } from '../../lib/permissions';
 import * as api from '../../lib/academicStore';
+import UserAvatar from '../../components/UserAvatar';
+import PhotoEditor from '../../components/PhotoEditor';
+import { uploadPhoto } from '../../lib/photoStore';
 
 const PRIMARY_ROLES = ['Admin', 'Teacher', 'Student'];
 const ADMIN_TYPES = [
@@ -129,6 +132,7 @@ export function AdminUsersManagePage() {
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
   const [creds, setCreds] = useState(null);
+  const [newPhoto, setNewPhoto] = useState(null); // of an account that is being created
   const [plan, setPlan] = useState({ key: '', courses: [], credits: 0, loading: false });
 
   const fetchPage = useCallback(
@@ -190,6 +194,7 @@ export function AdminUsersManagePage() {
 
   function openCreate() {
     setEditing('new');
+    setNewPhoto(null);
     setForm({
       name: '', firstName: '', middleName: '', lastName: '', email: '', personalEmail: '', password: '', role: 'Student', adminType: 'SubAdmin', subAdminOffice: catalog.offices?.[0] || '',
       permissions: [], departmentId: '', programId: '', sectionId: '', currentSemester: 1, academicStatus: 'Active', status: 'Active', mustChangePassword: true,
@@ -294,7 +299,9 @@ export function AdminUsersManagePage() {
         payload.mustChangePassword = form.mustChangePassword !== false;
         const res = await api.createUser(payload);
         if (res.temporaryPassword) setCreds({ email: res.user.email, password: res.temporaryPassword });
-        flash(`User created${enrollmentNote(res.enrollment)}`);
+        // The account exists now; a photo that fails can be added again with Edit.
+        const photoProblem = newPhoto ? await uploadPhoto(res.user._id, newPhoto).then(() => '', (e2) => ` · photo not saved: ${e2.message}`) : '';
+        flash(`User created${enrollmentNote(res.enrollment)}${photoProblem}`);
       } else {
         const res = await api.updateUser(editing._id, payload);
         flash(`User updated${enrollmentNote(res.enrollment)}`);
@@ -374,7 +381,7 @@ export function AdminUsersManagePage() {
         loading={loading}
         rows={items}
         columns={[
-          { key: 'name', label: 'Name', render: (r) => <strong>{r.name}</strong> },
+          { key: 'name', label: 'Name', render: (r) => <span className="with-av"><UserAvatar id={r._id} name={r.name} /><strong>{r.name}</strong></span> },
           { key: 'email', label: 'Email', render: (r) => (<>{r.email}{r.registrationNo && <div className="tdash-muted text-xs">{r.registrationNo}</div>}</>) },
           { key: 'role', label: 'Role', render: (r) => (r.role === 'Admin' ? adminTitle(r) : r.role) },
           { key: 'dept', label: 'Department / Program', render: (r) => (<>{labelOf(r.departmentId, '') || labelOf(r.programId)}{r.role === 'Student' && r.sectionId && <div className="tdash-muted text-xs">Section {r.sectionId.name} · Semester {r.currentSemester || r.sectionId.semesterNumber || 1}</div>}</>) },
@@ -411,6 +418,9 @@ export function AdminUsersManagePage() {
           onClose={() => setEditing(null)}
         >
           <form onSubmit={save}>
+            {editing === 'new'
+              ? <PhotoEditor name={form.firstName} picked={newPhoto} onPick={setNewPhoto} />
+              : <PhotoEditor id={editing._id} name={editing.name} own={isSelf(editing)} />}
             <FormGrid>
               {editing === 'new' ? (
                 <>

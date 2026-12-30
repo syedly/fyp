@@ -14,6 +14,7 @@ const DegreeProgram = require('../models/DegreeProgram');
 const Department = require('../models/Department');
 const Semester = require('../models/Semester');
 const { hasPermission } = require('../constants/permissions');
+const { examDateProblem } = require('./termPlan');
 
 const t = mongoose.trusted;
 const DAY = 24 * 60 * 60 * 1000;
@@ -114,6 +115,18 @@ async function visibleFor(user, filter = {}) {
   return rows.filter((s) => appliesTo({ ...s, scope: { ...s.scope, facultyId: s.scope?.facultyId?._id, departmentId: s.scope?.departmentId?._id, programId: s.scope?.programId?._id, sectionId: s.scope?.sectionId?._id } }, places));
 }
 
+/**
+ * Midterms come after class 7 and finals after class 14 (services/termPlan.js). Returns the message when this Midterm or
+ * Final schedule would start before its classes are over, or null. Weekend-only schedules are not checked.
+ */
+async function tooEarly(schedule) {
+  if (!['Midterm', 'Final'].includes(schedule.type) || schedule.shift === 'Weekend') return null;
+  const term = await Semester.findOne({ sessionId: schedule.sessionId }).sort({ startDate: 1 }).lean();
+  if (!term) return null;
+  const p = schedule.type === 'Midterm' ? 'midterm' : 'final';
+  return examDateProblem({ ...term, [`${p}ExamStart`]: schedule.startDate, [`${p}ExamEnd`]: schedule.endDate })?.message || null;
+}
+
 /** Keeps Semester midterm/final dates (read by the timetable) in step with the university-wide schedule of that type. */
 async function mirrorToSemester(schedule) {
   if (!['Midterm', 'Final'].includes(schedule.type)) return;
@@ -128,4 +141,4 @@ async function hasPublished(sessionIds, type) {
   return new Set(rows.map(String));
 }
 
-module.exports = { phaseOf, audienceOf, appliesTo, visibleFor, mirrorToSemester, hasPublished, staffSeesAll, todayUTC, DAY };
+module.exports = { phaseOf, audienceOf, appliesTo, visibleFor, mirrorToSemester, tooEarly, hasPublished, staffSeesAll, todayUTC, DAY };

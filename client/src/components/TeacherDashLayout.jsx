@@ -19,6 +19,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import NotificationBell from './comm/NotificationBell';
+import UserAvatar from './UserAvatar';
+import { MyPhotoButton } from './PhotoEditor';
 import PortalSidebar, { useSidebarCollapsed } from './portal/PortalSidebar';
 import EmbeddedBody from './portal/EmbeddedBody';
 import { useEmbedded } from './admin/embed';
@@ -27,28 +29,6 @@ import { hubsFor, hubPrefixes } from '../lib/portalHubs';
 import { fetchDashboardExtras, fetchTeacherProfile } from '../lib/teacherStore';
 import useUniversityCalendar from './calendar/useUniversityCalendar';
 import { eventsOn, fmtRange, fmtTime, toneOf, ymd } from '../lib/calendarStore';
-
-function initials(name = '') {
-  const parts = String(name).replace(/^Dr\.|^Engr\./i, '').trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'U';
-  return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
-}
-
-function TeacherAvatar({ name, photo }) {
-  const [broken, setBroken] = useState(false);
-  if (photo && !broken) {
-    return (
-      <span className="tdash-avatar has-photo" aria-hidden="true">
-        <img src={photo} alt="" onError={() => setBroken(true)} />
-      </span>
-    );
-  }
-  return (
-    <span className="tdash-avatar" aria-hidden="true">
-      {initials(name)}
-    </span>
-  );
-}
 
 function openAssistant() {
   window.dispatchEvent(new CustomEvent('feham:open-assistant'));
@@ -405,16 +385,13 @@ function FullTeacherDashLayout({
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>
-            <span className="tdash-user adash-user" title={user?.email}>
-              <TeacherAvatar
-                name={faculty?.displayName || user?.name}
-                photo={faculty?.photo}
-              />
+            <MyPhotoButton className="tdash-user adash-user" title={`${user?.email || ''} · your photo`}>
+              <UserAvatar id={user?._id} name={faculty?.displayName || user?.name} className="tdash-avatar" />
               <span className="adash-user-meta">
                 <span className="tdash-user-name">{faculty?.displayName || user?.name || 'Teacher'}</span>
                 <span className="adash-role">{faculty?.facultyId ? `${faculty.facultyId}${faculty.designation ? ` · ${faculty.designation}` : ''}` : 'Teacher'}</span>
               </span>
-            </span>
+            </MyPhotoButton>
             <Link to="/change-password" className="tdash-icon-btn" aria-label="Change password" title="Change password">
               <KeyRound className="w-4 h-4" />
             </Link>

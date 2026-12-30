@@ -14,6 +14,36 @@ import * as tt from '../../lib/timetableStore';
 import { Conflicts } from './AdminTimetable';
 import ExportButtons from '../../components/ExportButtons';
 
+/** Slot definitions of both shifts, loaded once per dialog. */
+function useShifts() {
+  const [shifts, setShifts] = useState(null);
+  useEffect(() => { tt.slots().then((d) => setShifts(d.shifts)).catch(() => {}); }, []);
+  return shifts;
+}
+
+/** The whole slots of one date, or "Own time" with a start and an end chosen by the admin (the server checks the room). */
+function SlotSelect({ shifts, shift, date, start, end, onChange }) {
+  const list = tt.slotsOn(shifts, shift, date);
+  const slot = list.find((s) => tt.toHHMM(s.start) === start && tt.toHHMM(s.end) === end);
+  const [own, setOwn] = useState(false);
+  const custom = own || (!!start && !!list.length && !slot);
+  return (
+    <>
+    <select className="feham-field" value={custom ? 'OWN' : slot?.key || ''} aria-label="Time slot" required onChange={(e) => { const s = list.find((x) => x.key === e.target.value); setOwn(!s); if (s) onChange({ start: tt.toHHMM(s.start), end: tt.toHHMM(s.end) }); }}>
+      <option value="" disabled>Choose a slot</option>
+      {list.map((s) => <option key={s.key} value={s.key}>{s.time}</option>)}
+      <option value="OWN">Own time…</option>
+    </select>
+    {custom && (
+      <span className="flex gap-2 mt-1">
+        <input type="time" className="feham-field" aria-label="Starts at" min="08:00" max="20:00" value={start} onChange={(e) => onChange({ start: e.target.value, end })} required />
+        <input type="time" className="feham-field" aria-label="Ends at" min="09:00" max="21:00" value={end} onChange={(e) => onChange({ start, end: e.target.value })} required />
+      </span>
+    )}
+    </>
+  );
+}
+
 const TABS = [['requests', 'Applications'], ['sessions', 'Makeup sessions'], ['syllabus', 'Syllabus progress']];
 
 export default function AdminMakeupPage() {
@@ -122,7 +152,7 @@ function RequestModal({ id, flash, onClose, onChanged }) {
         <form className="tdash-card mb-3" onSubmit={(e) => { e.preventDefault(); act(() => tt.reviewMakeup(id, form), 'Review saved'); }}>
           <FormGrid>
             <Field label="Remarks (syllabus check, reason verified…)" className="sm:col-span-2"><textarea className="feham-field" rows={2} value={form.remarks} onChange={(e) => setForm({ ...form, remarks: e.target.value })} maxLength={1000} /></Field>
-            <Field label="Recommended days / slots" className="sm:col-span-2"><input className="feham-field" value={form.recommendedSlots} onChange={(e) => setForm({ ...form, recommendedSlots: e.target.value })} placeholder="e.g. Friday 9:00–10:30" maxLength={500} /></Field>
+            <Field label="Recommended days / slots" className="sm:col-span-2"><input className="feham-field" value={form.recommendedSlots} onChange={(e) => setForm({ ...form, recommendedSlots: e.target.value })} placeholder="e.g. Friday 9:00 AM–12:00 PM" maxLength={500} /></Field>
           </FormGrid>
           <button type="submit" className="tdash-btn-primary mt-2" disabled={busy}>Save review</button>
         </form>
@@ -146,9 +176,10 @@ function RequestModal({ id, flash, onClose, onChanged }) {
 
 /** Weekly availability + recurrence -> preview of every date (clashes shown) -> book. */
 function Scheduler({ request, onDone }) {
+  const shifts = useShifts();
   const [weekOf, setWeekOf] = useState(tt.isoToday());
   const [gridData, setGridData] = useState(null);
-  const [form, setForm] = useState({ recurrence: request.mode === 'Weekly recurring' ? 'weekly' : 'once', startDate: tt.isoToday(), count: request.classesRequired || 1, weekdays: request.preferredDayNumbers || [], dates: '', start: '09:00', end: '10:30', title: `Makeup: ${request.course.code} ${request.course.title}` });
+  const [form, setForm] = useState({ recurrence: request.mode === 'Weekly recurring' ? 'weekly' : 'once', startDate: tt.isoToday(), count: request.classesRequired || 1, weekdays: request.preferredDayNumbers || [], dates: '', start: '', end: '', title: `Makeup: ${request.course.code} ${request.course.title}` });
   const [rows, setRows] = useState(null);
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
@@ -164,7 +195,7 @@ function Scheduler({ request, onDone }) {
         dates: form.dates.split(/[\s,]+/).filter(Boolean), startMin: tt.toMin(form.start), endMin: tt.toMin(form.end),
       });
       setRows(res.sessions.map((s) => ({ ...s, start: tt.toHHMM(s.startMin), end: tt.toHHMM(s.endMin) })));
-      if (!res.ok) setMsg('Some dates are not available: change their date, time or room, then book.');
+      if (!res.ok) setMsg('Some dates are not available: change their date, slot or room, then book.');
     } catch (e) { setMsg(e.message); } finally { setBusy(false); }
   }
 
@@ -180,6 +211,8 @@ function Scheduler({ request, onDone }) {
     } finally { setBusy(false); }
   }
 
+  // The slots offered depend on the weekday: the first chosen date decides (each date can still be changed in step 3).
+  const slotDate = (form.recurrence === 'custom' ? form.dates.split(/[\s,]+/).find((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) : '') || form.startDate;
   const setRow = (i, patch) => setRows((list) => list.map((r, j) => (j === i ? { ...r, ...patch, problems: [] } : r)));
   return (
     <div className="tdash-card mb-3">
@@ -223,24 +256,22 @@ function Scheduler({ request, onDone }) {
           </Field>
         )}
         {form.recurrence === 'custom' && <Field label="Dates (YYYY-MM-DD, comma separated)" className="sm:col-span-2"><input className="feham-field" value={form.dates} onChange={(e) => setForm({ ...form, dates: e.target.value })} placeholder="2027-01-08, 2027-01-12" /></Field>}
-        <Field label="Starting time"><input type="time" className="feham-field" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} /></Field>
-        <Field label="Ending time"><input type="time" className="feham-field" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} /></Field>
+        <Field label="Time slot"><SlotSelect shifts={shifts} shift={gridData?.shift || 'Regular'} date={slotDate} start={form.start} end={form.end} onChange={(t) => setForm({ ...form, ...t })} /></Field>
         <Field label="Makeup class name" className="sm:col-span-2"><input className="feham-field" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} maxLength={200} /></Field>
       </FormGrid>
-      <button type="button" className="tdash-btn-ghost mt-2" disabled={busy} onClick={preview}>Check every date</button>
+      <button type="button" className="tdash-btn-ghost mt-2" disabled={busy || !form.start || !form.end} onClick={preview}>Check every date</button>
 
       {rows && (
         <>
           <h3 className="font-semibold text-sm mt-3 mb-2">3 · Review and book ({rows.length} session{rows.length === 1 ? '' : 's'})</h3>
           <div className="overflow-x-auto">
             <table className="afac-table w-full">
-              <thead><tr className="text-left tdash-muted border-b"><th className="py-1">Date</th><th>Start</th><th>End</th><th>Room</th><th>Check</th></tr></thead>
+              <thead><tr className="text-left tdash-muted border-b"><th className="py-1">Date</th><th>Slot</th><th>Room</th><th>Check</th></tr></thead>
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={i} className="border-b align-top">
                     <td className="py-1"><input type="date" className="feham-field" value={r.date} onChange={(e) => setRow(i, { date: e.target.value })} /></td>
-                    <td><input type="time" className="feham-field" value={r.start} onChange={(e) => setRow(i, { start: e.target.value })} /></td>
-                    <td><input type="time" className="feham-field" value={r.end} onChange={(e) => setRow(i, { end: e.target.value })} /></td>
+                    <td><SlotSelect shifts={shifts} shift={gridData?.shift || 'Regular'} date={r.date} start={r.start} end={r.end} onChange={(t) => setRow(i, t)} /></td>
                     <td>
                       <select className="feham-field" value={r.roomId || ''} onChange={(e) => setRow(i, { roomId: e.target.value })}>
                         <option value="">Choose</option>
@@ -301,6 +332,7 @@ function SessionTable({ rows, flash, onChanged }) {
 }
 
 function RescheduleModal({ session, onClose, onDone }) {
+  const shifts = useShifts();
   const [form, setForm] = useState({ date: session.date, start: tt.toHHMM(session.startMin), end: tt.toHHMM(session.endMin), roomId: session.room?._id || '' });
   const [rooms, setRooms] = useState([]);
   const [problems, setProblems] = useState(null);
@@ -321,8 +353,7 @@ function RescheduleModal({ session, onClose, onDone }) {
         <FormGrid>
           <Field label="Date"><input type="date" className="feham-field" value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} required /></Field>
           <Field label="Room"><select className="feham-field" value={form.roomId} onChange={(e) => setForm({ ...form, roomId: e.target.value })}>{rooms.map((r) => <option key={r._id} value={r._id}>{r.roomNumber} · {r.capacity} seats</option>)}</select></Field>
-          <Field label="Starting time"><input type="time" className="feham-field" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} required /></Field>
-          <Field label="Ending time"><input type="time" className="feham-field" value={form.end} onChange={(e) => setForm({ ...form, end: e.target.value })} required /></Field>
+          <Field label="Time slot"><SlotSelect shifts={shifts} shift={session.shift} date={form.date} start={form.start} end={form.end} onChange={(t) => setForm({ ...form, ...t })} /></Field>
         </FormGrid>
         <Conflicts list={problems} />
         <footer className="afac-modal-foot"><button type="button" className="tdash-btn-ghost" onClick={onClose}>Cancel</button><button type="submit" className="tdash-btn-primary" disabled={busy}>{busy ? 'Checking…' : 'Reschedule'}</button></footer>

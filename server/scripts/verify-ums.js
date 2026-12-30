@@ -78,7 +78,7 @@ function startServer(uri) {
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', STRIPE_SECRET_KEY: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
+    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', MEDIA_STORAGE: 'local', STRIPE_SECRET_KEY: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -998,6 +998,151 @@ async function runChecks() {
     `sheet before: sections ${s7?.sections.length} curriculum ${s7?.curriculum?.map((c) => c.code).join(',')}; refused ${asTeacher.status} ${badList.status} ${badBool.status} ${badId.status}; open ${opened.status}${opened.data.error ? ' ' + opened.data.error : ''} ${sec7?.section?.name} courses ${sec7?.courses}; again ${again.data.steps?.open?.opened?.length} ${again.data.steps?.open?.skipped?.[0]?.reason}; sem 8 ${noCourses.data.steps?.open?.skipped?.[0]?.reason}; run ${run.status}${run.data.error ? ' ' + run.data.error : ''} assigned ${run.data.steps?.teachers?.assigned?.length} (APC ${mine?.teacher?.name}) unassigned ${run.data.steps?.teachers?.unassigned?.length}; teacher ${!!offAfter?.teacherId} alloc ${alloc}; placed ${run.data.steps?.generate?.scheduled?.length} slots ${slots.length} drafts ${slots.every((x) => x.published === false)}; sheet after ${s7b?.sections.length}/${s7b?.rows.length} term ${sem?.name}`);
   });
 
+  // ----- whole slots only: one class per room per slot
+  await check('timetable slots: a class is a whole slot (9–12 or 12:30–3:30; weekend 9–2 or 3–8) or an own time chosen by the admin, which holds the room just as strictly; one room is never given twice, also when six are saved at the same moment, on a Saturday shared by both shifts, or against a makeup class; a shift with placed classes cannot change; a clashing draft is not published', async () => {
+    const A = ctx.asg;
+    if (!A?.semesterId) return pass(false, 'the assignment check did not leave a term');
+    const db = mongoose.connection.db;
+    const sem = await db.collection('semesters').findOne({ _id: oid(A.semesterId) });
+    const sec = async (n, shift) => String((await su('POST', '/sections', { name: `SLOT-${n}-${tag}`, programId: ctx.se, sessionId: String(sem.sessionId), semesterId: A.semesterId, semesterNumber: 8, shift })).data.item?._id || '');
+    const teacher = async (n) => {
+      const r = await call('POST', '/admin/faculty', ctx.super, {
+        personal: { firstName: `Slot${n}`, lastName: `Teacher${tag}` }, professional: { designation: 'Lecturer', empType: 'Permanent' },
+        facultyDepartmentAssignments: [{ facultyId: ctx.facId, departmentIds: [ctx.depId] }],
+      });
+      return { id: String(r.data.faculty?.userId || ''), email: r.data.loginEmail };
+    };
+    // Eight regular classes and one weekend class: each with its own course, section and teacher, so only the room can clash.
+    const c = [];
+    for (let i = 0; i < 9; i += 1) {
+      const shift = i === 8 ? 'Weekend' : 'Regular';
+      const [sectionId, tch, course] = [await sec(i, shift), await teacher(i), await su('POST', '/courses', { code: `SLT${tag}${i}`, title: `Slot course ${i}`, facultyId: ctx.facId, departmentId: ctx.depId })];
+      const off = await su('POST', '/offerings', { catalogCourseId: course.data.item?._id, sessionId: String(sem.sessionId), semesterId: A.semesterId, sectionId, teacherId: tch.id, status: 'Active' });
+      c.push({ sectionId, tch, off: off.data.item?._id, status: off.status });
+    }
+    const room = async (n) => (await call('POST', '/timetable/classrooms', ctx.super, { roomNumber: `SL${n}${tag}`, capacity: 40, floor: 4 })).data.item?._id;
+    const [r1, r2, r3] = [await room('A'), await room('B'), await room('C')];
+    if (c.some((x) => x.status !== 201) || !r1 || !r3) return pass(false, `setup offerings ${c.map((x) => x.status)} rooms ${!!r1}/${!!r3}`);
+    const add = (i, day, slotKey, roomId, extra = {}) => call('POST', '/timetable/schedule', ctx.super, { offeringId: c[i].off, day, slotKey, roomId, ...extra });
+
+    // 1. Whole slots, or an own time that is asked for by name (CUSTOM). An own time blocks every class that touches it.
+    const ten = await add(0, 1, 'CUSTOM', r1, { startTime: '10:00', duration: 120 });
+    const sneak = await add(1, 1, 'R1', r1, { startTime: '10:00', duration: 60 });
+    const early = await add(1, 1, 'CUSTOM', r1, { startTime: '07:30', duration: 120 });
+    const touches = await add(1, 1, 'R1', r1);
+    const asked = await call('GET', `/timetable/check-time?offeringId=${c[1].off}&day=1&startTime=11:30&duration=90`, ctx.super);
+    const nine = await call('PATCH', `/timetable/schedule/${ten.data.item?._id}`, ctx.super, { slotKey: 'R1' });
+    const inside = await add(1, 1, 'CUSTOM', r1, { startTime: '11:00', duration: 60 });
+    const patch = await call('PATCH', `/timetable/schedule/${nine.data.item?._id}`, ctx.super, { startTime: '10:00', duration: 120 });
+    const same = await add(1, 1, 'R1', r1);
+    const second = await add(1, 1, 'R2', r1);
+    const wholeSlots = ten.status === 201 && ten.data.item.time === '10:00 AM–12:00 PM' && sneak.status === 400 && sneak.data.code === 'INVALID_SLOT' && early.status === 400 && early.data.code === 'INVALID_TIME'
+      && touches.status === 409 && (touches.data.conflicts || []).some((x) => x.type === 'room') && asked.status === 200 && asked.data.rooms.every((r) => String(r._id) !== String(r1)) && inside.status === 409 && patch.status === 400 && nine.status === 200 && nine.data.item.time === '9:00 AM–12:00 PM'
+      && same.status === 409 && (same.data.conflicts || []).some((x) => x.type === 'room') && second.status === 201 && second.data.item.time === '12:30 PM–3:30 PM';
+    const ClassSchedule = require('../src/models/ClassSchedule');
+    const direct = await new ClassSchedule({ offeringId: c[2].off, semesterId: A.semesterId, shift: 'Regular', day: 1, slotKey: 'R1', startMin: 600, endMin: 720, roomId: r2 }).validate().then(() => 'saved', () => 'refused');
+
+    // 2. Six people press Save for the same room and slot at the same moment.
+    const race = await Promise.all([2, 3, 4, 5, 6, 7].map((i) => add(i, 2, 'R1', r2)));
+    const won = race.filter((r) => r.status === 201).length;
+    const inRoom = await db.collection('classschedules').countDocuments({ roomId: oid(r2), day: 2 });
+
+    // 3. Saturday belongs to both shifts: 12:30–3:30 blocks 9–2 and 3–8 in the same room.
+    const left = [2, 3, 4, 5, 6, 7].filter((i, n) => race[n].status !== 201);
+    const sat = await add(left[0], 6, 'R2', r3);
+    const [w1, w2, wMon, wR1] = [await add(8, 6, 'W1', r3), await add(8, 6, 'W2', r3), await add(8, 1, 'W1', r3), await add(8, 0, 'R1', r3)];
+    const sun = await add(8, 0, 'W1', r3);
+    const weekend = sat.status === 201 && w1.status === 409 && w2.status === 409 && wMon.status === 400 && wR1.status === 400 && sun.status === 201 && sun.data.item.time === '9:00 AM–2:00 PM';
+
+    // 4. A makeup class holds its room too, for exactly its own time.
+    const who = left[1];
+    await User.updateOne({ _id: c[who].tch.id }, { passwordHash: await bcrypt.hash(PASSWORD, 12), mustChangePassword: false });
+    const tok = (await call('POST', '/auth/login', null, { email: c[who].tch.email, password: PASSWORD })).data.accessToken;
+    const rq = await call('POST', '/makeup/requests', tok, { offeringId: c[who].off, reason: 'Two lectures were missed', classesRequired: 1 });
+    const id = rq.data.item?._id;
+    await call('POST', `/makeup/requests/${id}/decide`, ctx.super, { decision: 'Approved' });
+    let d = new Date(Math.max(new Date(sem.startDate), Date.now()) + 7 * DAY);
+    const closed = new Set([...(sem.holidays || []), ...(sem.prepDays || [])].map((x) => ymd(x.date)));
+    while (d.getUTCDay() !== 3 || closed.has(ymd(d))) d = new Date(d.getTime() + DAY);
+    const book = (startMin, endMin) => call('POST', `/makeup/requests/${id}/sessions`, ctx.super, { sessions: [{ date: ymd(d), startMin, endMin, roomId: r1 }] });
+    const part = await book(420, 540);
+    const half = await book(540, 570);
+    const full = await book(540, 720);
+    const onMakeup = await add(left[2], 3, 'R1', r1);
+    const moved = await call('PATCH', `/makeup/sessions/${full.data.sessions?.[0]?._id}`, ctx.super, { startMin: 660, endMin: 720 });
+    const stillBusy = await add(left[2], 3, 'R1', r1);
+    const beside = await add(left[2], 3, 'CUSTOM', r1, { startTime: '09:00', duration: 120 });
+    const makeup = rq.status === 201 && part.status === 409 && part.data.sessions?.[0]?.problems.some((x) => x.type === 'time') && half.status === 409 && full.status === 201
+      && onMakeup.status === 409 && (onMakeup.data.conflicts || []).some((x) => x.type === 'room' && /makeup/.test(x.message)) && moved.status === 200 && stillBusy.status === 409 && beside.status === 201;
+    ctx.slots = { off: c[0].off, otherOff: c[who].off, tok, sessionId: String(sem.sessionId) };
+
+    // 5. The shift of a section with placed classes stays; a draft that clashes is never published.
+    const shift = await su('PATCH', `/sections/${c[0].sectionId}`, { shift: 'Weekend' });
+    const bad = await db.collection('classschedules').insertOne({ offeringId: oid(c[left[3]].off), semesterId: oid(A.semesterId), shift: 'Regular', day: 1, slotKey: 'R1', startMin: 540, endMin: 720, roomId: oid(r1), published: false });
+    const pubBad = await call('POST', '/timetable/publish', ctx.super, { semesterId: A.semesterId, sectionId: c[left[3]].sectionId });
+    const still = await db.collection('classschedules').findOne({ _id: bad.insertedId });
+    await db.collection('classschedules').deleteOne({ _id: bad.insertedId });
+    const pub = await call('POST', '/timetable/publish', ctx.super, { semesterId: A.semesterId, sectionId: c[0].sectionId });
+    const locks = await db.collection('timetablelocks').countDocuments();
+    return pass(wholeSlots && direct === 'refused' && won === 1 && inRoom === 1 && race.every((r) => [201, 409].includes(r.status)) && weekend && makeup
+      && shift.status === 409 && shift.data.code === 'SHIFT_IN_USE' && pubBad.status === 409 && /Room/.test(pubBad.data.error || '') && still.published === false && pub.status === 200 && pub.data.published === 1 && locks === 0,
+    `own time 10–12 ${ten.status}, slot key with another time ${sneak.status}/${patch.status}, 7:30 ${early.status}, slot 1 beside it ${touches.status}, 11:00 inside a slot class ${inside.status}, slot 1 ${nine.data.item?.time}, same room ${same.status}, slot 2 ${second.data.item?.time}, 10:00 written directly ${direct}; six at once: ${race.map((r) => r.status)} (${inRoom} in the room); Saturday ${sat.status} then weekend ${w1.status}/${w2.status}, wrong day or slot ${wMon.status}/${wR1.status}, Sunday ${sun.data.item?.time}; makeup 7:00 / 30 minutes ${part.status}, half ${half.status}, whole ${full.status}, weekly on it ${onMakeup.status}, moved to 11–12 ${moved.status}; shift ${shift.status} ${shift.data.code}; publish clash ${pubBad.status} "${pubBad.data.error}", clean ${pub.status} ${pub.data.published}; locks left ${locks}`);
+  });
+
+  // ----- 14 classes: 7, midterms, 7, finals
+  await check('class plan: a course has 14 weekly classes, 7 before the midterm exams and 7 before the finals, none in an exam week; exams that start before their classes are over are refused; only the course\'s own people see it', async () => {
+    const S = ctx.slots;
+    if (!S) return pass(false, 'the slot check did not leave a course');
+    const get = (id, tok) => call('GET', `/timetable/class-plan/${id}`, tok);
+    const [plan, own, stranger, student] = [await get(S.off, ctx.super), await get(S.otherOff, S.tok), await get(S.off, S.tok), await get(S.off, ctx.stu)];
+    const list = plan.data.classes || [];
+    const { midterm: mid, final: fin, totalClasses } = plan.data.plan || {};
+    const shape = plan.status === 200 && totalClasses === 14 && list.length === 14 && new Set(list.map((x) => x.date)).size === 14
+      && list.slice(0, 7).every((x) => x.date < mid.start) && list.slice(7).every((x) => x.date > mid.end && x.date < fin.start);
+    // The register does not open on the class's weekday inside the midterm week.
+    let d = new Date(mid.start);
+    while (d.getUTCDay() !== plan.data.slot.day) d = new Date(d.getTime() + DAY);
+    const exam = await call('GET', `/class-attendance/sheet?offeringId=${S.off}&date=${ymd(d)}`, ctx.super);
+    // Exams too early: as an exam schedule and as dates of the session.
+    const soon = new Date(new Date(list[6].date).getTime() - 7 * DAY);
+    const sch = await call('POST', '/exam-schedules', ctx.super, { sessionId: S.sessionId, type: 'Midterm', title: `Too early ${tag}`, startDate: ymd(soon), endDate: ymd(new Date(soon.getTime() + 4 * DAY)), scope: { level: 'university' } });
+    const ses = await su('PATCH', `/sessions/${ctx.f27._id}`, { midtermExamStart: '2027-10-05', midtermExamEnd: '2027-10-09' });
+    const cal = (await call('GET', `/timetable/calendar?semesterId=${ctx.asg.semesterId}`, ctx.super)).data.semesters?.[0];
+    return pass(shape && own.status === 200 && stranger.status === 404 && student.status === 404 && exam.status === 409 && exam.data.code === 'CLOSED_DAY'
+      && sch.status === 400 && sch.data.code === 'EXAMS_TOO_EARLY' && ses.status === 400 && ses.data.code === 'EXAMS_TOO_EARLY' && cal?.weeks.length === 14 && cal.midtermExam.start === mid.start,
+    `${list.length} classes: 1 on ${list[0]?.date}, 7 on ${list[6]?.date}, mids ${mid?.start}→${mid?.end}, 8 on ${list[7]?.date}, 14 on ${list[13]?.date}, finals ${fin?.start}; own teacher ${own.status}, other teacher ${stranger.status}, student ${student.status}; register in the exam week ${exam.status} ${exam.data.code}; early midterm ${sch.status}/${ses.status} "${sch.data.error}"`);
+  });
+
+  // ----- profile photos: own photo, the office for others, who may see whose
+  await check('profile photos: a student and a teacher add, replace and remove their own; the office changes anybody\'s; others are refused; students do not see other students; a fake picture, a big file and bad ids are refused', async () => {
+    const S = ctx.slots;
+    if (!S) return pass(false, 'the slot check did not leave a teacher');
+    const idOf = async (tok) => { const u = (await call('GET', '/auth/me', tok)).data.user || {}; return String(u._id || u.id); };
+    const [stu, tea] = await Promise.all([idOf(ctx.stu), idOf(S.tok)]);
+    const other = (await User.findOne({ role: 'Student', _id: mongoose.trusted({ $ne: oid(stu) }) }).select('_id').lean())._id;
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    const form = (bytes = PNG, type = 'image/png') => { const f = new FormData(); f.append('photo', new Blob([bytes], { type }), 'me.png'); return f; };
+    const send = (who, tok, f = form()) => call('POST', `/photos/${who}`, tok, f);
+    const see = async (id, tok) => (await call('GET', `/photos?ids=${id}`, tok)).data.photos?.[id];
+    const file = async (url) => (await fetch(API.replace(/\/api$/, '') + url)).status;
+
+    const first = await send('me', ctx.stu);
+    const second = await send('me', ctx.stu);
+    const files = [await file(first.data.url), await file(second.data.url)];
+    const [byOffice, forTeacher] = [await send(String(other), ctx.super), await send(tea, ctx.super)];
+    const profile = await call('GET', '/teacher/me', S.tok);
+    const refused = [await send(tea, ctx.stu), await send(stu, S.tok), await send('me', ctx.stu, form(Buffer.from('<html>'))), await send('me', ctx.stu, form(PNG, 'text/html')),
+      await send('me', ctx.stu, form(Buffer.concat([PNG, Buffer.alloc(5.1 * 1048576)]))), await call('GET', '/photos?ids=abc', ctx.stu), await call('GET', `/photos?ids=${stu}`)].map((r) => r.status);
+    const seen = [await see(stu, ctx.stu), await see(tea, ctx.stu), await see(String(other), S.tok)];
+    const hidden = await see(String(other), ctx.stu);
+    const gone = [await call('DELETE', '/photos/me', ctx.stu), await call('DELETE', `/photos/${other}`, ctx.super), await call('DELETE', '/photos/me', S.tok)].map((r) => r.status);
+    const after = [await see(stu, ctx.stu), await file(second.data.url)];
+    return pass(first.status === 200 && second.status === 200 && files.join() === '404,200' && byOffice.status === 200 && forTeacher.status === 200
+      && (!profile.data.faculty || profile.data.faculty.photo === forTeacher.data.url) && refused.join() === '403,403,400,400,413,400,401'
+      && seen.every(Boolean) && hidden === '' && gone.every((x) => x === 200) && after.join() === ',404',
+    `old/new file ${files}, office ${byOffice.status}/${forTeacher.status}, refused ${refused}, other student hidden: ${hidden === ''}, after removing "${after[0]}" and file ${after[1]}`);
+  });
+
   // ----- timetable PDF: all semesters or a chosen list, A4 landscape, refused for teachers and bad lists
   await check('timetable PDF: all opened semesters or a chosen list download as a PDF (A4 landscape, named after the degree, term and semesters); bad lists and teachers are refused', async () => {
     const A = ctx.asg;
@@ -1172,6 +1317,8 @@ async function runChecks() {
     results.push({ name: 'setup', result: 'FAIL', detail: err.message });
     console.error(`\nSetup failed: ${err.message}\n--- test server log ---\n${server.getLog().slice(-2000)}`);
   } finally {
+    // A server that stopped by itself makes every later check fail with "fetch failed": show why.
+    if (server.child.exitCode !== null || server.child.signalCode) console.error(`\nThe test server stopped by itself (code ${server.child.exitCode}, signal ${server.child.signalCode})\n--- test server log ---\n${server.getLog().slice(-3000)}`);
     server.child.kill();
     // VERIFY_KEEP=1 leaves the test data in feham_verify for a manual / browser look (the next run empties it first).
     const keep = process.env.VERIFY_KEEP === '1';

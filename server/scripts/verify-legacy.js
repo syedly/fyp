@@ -93,7 +93,7 @@ function startServer(uri) {
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
+    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', MEDIA_STORAGE: 'local', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -435,11 +435,14 @@ async function mergedClassChecks(ctx, { email, login, stamp }) {
     ];
     m.tok = {};
     for (const w of ['mrg1', 'mrg2', 'mrg3', 'mrg4']) m.tok[w] = (await login(w)).data.accessToken;
-    // The shared slot: offering A meets at 19:00 on the meeting weekday; F meets at another time.
+    // The shared slot: offering A meets in slot 1 of the meeting weekday; F meets in slot 2.
     const room = await tt('POST', '/classrooms', ctx.super, { roomNumber: `VM${tag}`, floor: 9, capacity: 40 });
     m.room = room.data.item?._id;
-    const sa = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.A, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '19:00', duration: 60, roomId: m.room, publish: true });
-    const sf = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.F, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '17:00', duration: 60, roomId: m.room, publish: true });
+    // The latest day on which the teacher is free in both slots (they also teach in other terms of this run).
+    const free = ((await tt('GET', `/grid?offeringId=${m.o.A}`, ctx.super)).data.days || []).filter((d) => d.slots.every((x) => x.available)).map((d) => d.day);
+    for (let i = 0; i < 6 && !free.includes(meet.getUTCDay()); i += 1) meet = new Date(meet.getTime() - DAY);
+    const sa = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.A, day: meet.getUTCDay(), slotKey: 'R1', roomId: m.room, publish: true });
+    const sf = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.F, day: meet.getUTCDay(), slotKey: 'R2', roomId: m.room, publish: true });
     const all = [s1, s2, it, cs, itc, ch, os, room];
     return pass(all.every((r) => r.status === 201) && Object.values(m.secs).every(Boolean) && Object.values(offs).every((r) => r.status === 201) && en.every((r) => r.status === 201)
       && Object.values(m.tok).every(Boolean) && sa.status === 201 && sf.status === 201 && cs.data.item?.creditHours === 3,
@@ -584,16 +587,17 @@ async function mergedClassChecks(ctx, { email, login, stamp }) {
   });
 
   await check('timetable: the IT offering cannot get its own slot (409 MERGED_MEMBER); IT students see the shared class (combined label, same room) on their timetable and dashboard; the combined course replaces their own; the teacher is busy at that time for other classes', async () => {
-    const own = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.B, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '19:00', duration: 60, roomId: m.room, publish: true });
+    const own = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.B, day: meet.getUTCDay(), slotKey: 'R1', roomId: m.room, publish: true });
     const my = await tt('GET', '/my', m.tok.mrg2);
     const cls = (my.data.regular || []).find((r) => String(r.offeringId) === String(m.o.A));
     const dash = await call('GET', '/dashboard/student', m.tok.mrg2);
     const course = (dash.data.courses || []).find((c) => String(c.offeringId) === String(m.o.B));
-    const slot = (dash.data.timetable || []).find((x) => x.kind === 'regular' && x.time?.startsWith('7:00'));
-    const busy = await tt('GET', `/check-time?offeringId=${m.o.H}&day=${meet.getUTCDay()}&startTime=19:00&duration=60`, ctx.super);
+    const slot = (dash.data.timetable || []).find((x) => x.kind === 'regular' && x.time?.startsWith('9:00'));
+    const wk = await tt('GET', `/grid?offeringId=${m.o.H}`, ctx.super);
+    const busy = (wk.data.days || []).find((d) => d.day === meet.getUTCDay())?.slots.find((x) => x.key === 'R1');
     return pass(own.status === 409 && own.data.code === 'MERGED_MEMBER' && cls?.combined && cls.room?.roomNumber === `VM${tag}` && cls.sections?.length === 2
-      && String(course?.courseId) === String(m.course) && course?.combined && slot && busy.data.available === false,
-    `own slot ${own.status} ${own.data.code}, IT timetable ${cls ? `${cls.time} room ${cls.room?.roomNumber} combined ${cls.combined?.code} sections ${cls.sections}` : 'missing'}, dashboard course ${String(course?.courseId) === String(m.course) ? 'combined' : 'own'} slot ${slot?.time}, teacher at 19:00 available ${busy.data.available}`);
+      && String(course?.courseId) === String(m.course) && course?.combined && slot && busy?.available === false && busy.conflicts.some((c) => c.type === 'teacher'),
+    `own slot ${own.status} ${own.data.code}, IT timetable ${cls ? `${cls.time} room ${cls.room?.roomNumber} combined ${cls.combined?.code} sections ${cls.sections}` : 'missing'}, dashboard course ${String(course?.courseId) === String(m.course) ? 'combined' : 'own'} slot ${slot?.time}, teacher in slot 1 available ${busy?.available}`);
   });
 
   await check('credit hours: each offering keeps 3 CH; with the "once" workload policy the merged class counts 3 CH (not 6) for the teacher; switching the policy to "each" counts both', async () => {
@@ -641,7 +645,7 @@ async function mergedClassChecks(ctx, { email, login, stamp }) {
     const told = (notes.data.notifications || []).some((n) => n.type === 'merged-class' && /ended/i.test(n.title));
     const report = await call('GET', '/class-attendance/my', m.tok.mrg2);
     const subj = (report.data.subjects || []).find((s) => String(s._id) === String(m.o.B));
-    const own = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.B, day: meet.getUTCDay(), slotKey: 'CUSTOM', startTime: '19:00', duration: 60, roomId: m.room });
+    const own = await tt('POST', '/schedule', ctx.super, { offeringId: m.o.B, day: meet.getUTCDay(), slotKey: 'R1', roomId: m.room });
     return pass(noConfirm.status === 400 && un.status === 200 && un.data.item?.status === 'Dissolved' && (un.data.needsSchedule || []).map(String).includes(String(m.o.B))
       && JSON.stringify(before) === JSON.stringify(after) && before.every((n) => n > 0) && offs.every((o) => !o.mergedClassId) && course?.archivedAt
       && newWork.status === 409 && newWork.data.code === 'COURSE_ARCHIVED' && again.status === 409 && told && subj?.held === 1 && own.status === 409 && own.data.code === 'TIMETABLE_CLASH',
@@ -706,14 +710,17 @@ async function umsAutomationChecks(ctx, { email, login, stamp }) {
       `move ${mv.status} ${short(mv.data.enrollment)}, old rows ${inOld.map((r) => r.status)}, auto1 enrolled ${dup}`);
   });
 
-  await check('timetable: custom start time + duration; new classes are drafts (hidden from teacher and students) until published; publish notifies; bad duration / late start 400; course outside the curriculum 400 NOT_IN_CURRICULUM', async () => {
+  await check('timetable: a class takes a whole slot or the admin\'s own time (another time without asking for it is refused, as is one past 9 PM); new classes are drafts (hidden from teacher and students) until published; publish notifies; course outside the curriculum 400 NOT_IN_CURRICULUM', async () => {
     const room = await tt('POST', '/classrooms', ctx.super, { roomNumber: `VA${tag}R`, floor: 9, capacity: 30 });
     a.room = room.data.item?._id;
-    const free = await tt('GET', `/check-time?offeringId=${a.o1}&day=3&startTime=16:00&duration=90`, ctx.super);
-    const draft = await tt('POST', '/schedule', ctx.super, { offeringId: a.o1, day: 3, slotKey: 'CUSTOM', startTime: '16:00', duration: 90, roomId: a.room });
+    const wk = await tt('GET', `/grid?offeringId=${a.o1}`, ctx.super);
+    const free = { status: wk.status, data: (wk.data.days || []).find((d) => d.day === 3)?.slots.find((x) => x.key === 'R2') || {} };
+    const draft = await tt('POST', '/schedule', ctx.super, { offeringId: a.o1, day: 3, slotKey: 'R2', roomId: a.room });
     const [tBefore, sBefore] = await Promise.all([tt('GET', '/my', ctx.teacher), tt('GET', '/my', a.tok1)]);
-    const short20 = await tt('POST', '/schedule', ctx.super, { offeringId: a.o1, day: 4, slotKey: 'CUSTOM', startTime: '10:00', duration: 20, roomId: a.room });
+    const short20 = await tt('PATCH', `/schedule/${draft.data.item?._id}`, ctx.super, { day: 4, slotKey: 'CUSTOM', startTime: '10:00', duration: 90 });
     const late = await tt('PATCH', `/schedule/${draft.data.item?._id}`, ctx.super, { slotKey: 'CUSTOM', startTime: '20:30', duration: 90 });
+    const sneaky = await tt('PATCH', `/schedule/${draft.data.item?._id}`, ctx.super, { slotKey: 'R2', startTime: '10:00', duration: 90 });
+    const back = await tt('PATCH', `/schedule/${draft.data.item?._id}`, ctx.super, { day: 3, slotKey: 'R2' });
     // A course that is not in semester 5 of the curriculum, offered to the section by hand.
     const extra = await su('POST', '/offerings', { catalogCourseId: a.cx, sessionId: ctx.sesId, semesterId: a.offerings[0]?.semesterId?._id || a.offerings[0]?.semesterId, sectionId: a.sec, teacherId: ctx.ids.teacher2 });
     const outside = await tt('POST', '/schedule', ctx.super, { offeringId: extra.data.item?._id, day: 2, slotKey: 'R1', roomId: a.room });
@@ -722,10 +729,10 @@ async function umsAutomationChecks(ctx, { email, login, stamp }) {
     const has = (r) => (r.data.regular || []).some((x) => String(x.offeringId) === String(a.o1));
     const mineAfter = (sAfter.data.regular || []).find((x) => String(x.offeringId) === String(a.o1));
     const told = (notes.data.notifications || []).some((n) => n.type === 'timetable' && /published/i.test(n.title));
-    return pass(room.status === 201 && free.status === 200 && free.data.available === true && draft.status === 201 && draft.data.item?.published === false && draft.data.item?.duration === 90
-      && !has(tBefore) && !has(sBefore) && short20.status === 400 && late.status === 400 && late.data.code === 'INVALID_TIME' && extra.status === 201 && outside.status === 400 && outside.data.code === 'NOT_IN_CURRICULUM'
-      && pub.status === 200 && pub.data.published >= 1 && has(tAfter) && mineAfter?.time === '4:00 PM–5:30 PM' && mineAfter?.room?.roomNumber === `VA${tag}R` && told,
-      `room ${room.status}, check ${free.status} ${free.data.available}, draft ${draft.status} published ${draft.data.item?.published} ${draft.data.item?.time}, before t ${has(tBefore)} s ${has(sBefore)}, 20 min ${short20.status}, 20:30 ${late.status} ${late.data.code}, outside ${extra.status}/${outside.status} ${outside.data.code}, publish ${pub.status} ${short(pub.data)}, after ${mineAfter?.time} ${mineAfter?.room?.roomNumber}, notified ${told}`);
+    return pass(room.status === 201 && free.status === 200 && free.data.available === true && draft.status === 201 && draft.data.item?.published === false && draft.data.item?.duration === 180
+      && !has(tBefore) && !has(sBefore) && short20.status === 200 && short20.data.item?.duration === 90 && late.status === 400 && late.data.code === 'INVALID_TIME' && sneaky.data.code === 'INVALID_SLOT' && back.status === 200 && extra.status === 201 && outside.status === 400 && outside.data.code === 'NOT_IN_CURRICULUM'
+      && pub.status === 200 && pub.data.published >= 1 && has(tAfter) && mineAfter?.time === '12:30 PM–3:30 PM' && mineAfter?.room?.roomNumber === `VA${tag}R` && told,
+      `room ${room.status}, check ${free.status} ${free.data.available}, draft ${draft.status} published ${draft.data.item?.published} ${draft.data.item?.time}, before t ${has(tBefore)} s ${has(sBefore)}, custom ${short20.status}, 20:30 ${late.status} ${late.data.code}, outside ${extra.status}/${outside.status} ${outside.data.code}, publish ${pub.status} ${short(pub.data)}, after ${mineAfter?.time} ${mineAfter?.room?.roomNumber}, notified ${told}`);
   });
 
   await check('calendar: Super Admin adds events (everyone / teachers only); students see only theirs with semester dates; Examination office may add (preset), Accounts 403, student 403; edit and delete reach everyone; end before start 400', async () => {
@@ -1190,7 +1197,7 @@ async function phase9Checks(ctx, { stamp }) {
   });
 
   await check('makeup preview: 3 weekly Wednesdays are free (room suggested); a Tuesday at o1\'s regular time clashes; the holiday and a past date are refused', async () => {
-    const base = { startMin: 540, endMin: 630 };
+    const base = { startMin: 540, endMin: 720 };
     const weekly = await mk('POST', `/requests/${p.req}/preview`, ctx.super, { ...base, recurrence: 'weekly', startDate: iso(next(3)), count: 3 });
     const tue = await mk('POST', `/requests/${p.req}/preview`, ctx.super, { ...base, recurrence: 'once', startDate: iso(next(2)) });
     const custom = await mk('POST', `/requests/${p.req}/preview`, ctx.super, { ...base, recurrence: 'custom', dates: [iso(p.holiday), iso(new Date(today.getTime() - 3 * DAY))] });
@@ -1215,14 +1222,17 @@ async function phase9Checks(ctx, { stamp }) {
   });
 
   await check('makeup reschedule: moving a session onto o1\'s regular Tuesday class 409; to a free Friday 200; regular slot unaffected by makeup count', async () => {
-    const bad = await mk('PATCH', `/sessions/${p.sessions[2]}`, ctx.super, { date: iso(next(2)), startMin: 540, endMin: 630 });
-    const ok = await mk('PATCH', `/sessions/${p.sessions[2]}`, ctx.super, { date: iso(next(5)), startMin: 660, endMin: 720 });
+    const bad = await mk('PATCH', `/sessions/${p.sessions[2]}`, ctx.super, { date: iso(next(2)), startMin: 540, endMin: 720 });
+    const ok = await mk('PATCH', `/sessions/${p.sessions[2]}`, ctx.super, { date: iso(next(5)), startMin: 540, endMin: 720 });
     return pass(bad.status === 409 && ok.status === 200 && ok.data.item?.date === iso(next(5)),
       `clash ${bad.status} ${bad.data.code}, free ${ok.status} ${ok.data.item?.date} ${ok.data.item?.time}`);
   });
 
   await check('makeup attendance: session today; outsider 400, duplicate 400, Approved Leave by hand 400, future session 409; teacher marks s1 Present + s2 Late; other teacher 404', async () => {
-    const sch = await mk('POST', `/requests/${p.req}/sessions`, ctx.super, { sessions: [{ date: iso(today), startMin: 1170, endMin: 1230, roomId: p.r2 }] });
+    // A free slot of today; Sunday is not a day of a regular section, so it uses the weekend slots.
+    const wk = await tt('GET', `/grid?offeringId=${p.o1}&weekOf=${iso(today)}`, ctx.super);
+    const slot = (wk.data.days || []).find((d) => d.date === iso(today))?.slots.find((x) => x.available) || { start: 900, end: 1200 };
+    const sch = await mk('POST', `/requests/${p.req}/sessions`, ctx.super, { sessions: [{ date: iso(today), startMin: slot.start, endMin: slot.end, roomId: p.r2 }] });
     p.todaySession = sch.data.sessions?.[0]?._id;
     const put = (id, records, tok = ctx.teacher) => mk('PUT', `/sessions/${id}/attendance`, tok, { records });
     const outsider = await put(p.todaySession, [{ studentId: ctx.ids.outsider, status: 'Present' }]);

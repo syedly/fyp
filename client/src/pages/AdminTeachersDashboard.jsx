@@ -20,6 +20,9 @@ import TeacherAcademicFields, { academicsFromProfile, academicsPayload, academic
 import { fetchSpecialties, updateTeacherAcademics } from '../lib/teacherAssignmentStore';
 import { publicSettings } from '../lib/umsStore';
 import { useAuth } from '../context/AuthContext';
+import UserAvatar, { initials } from '../components/UserAvatar';
+import PhotoEditor from '../components/PhotoEditor';
+import { smallPhoto } from '../lib/photoStore';
 
 /** Official academic part of a profile: faculties → departments, specialties, workload limit. Course history is untouched. */
 function AcademicProfileModal({ person, onClose, onSaved }) {
@@ -79,35 +82,6 @@ function AcademicProfileModal({ person, onClose, onSaved }) {
   );
 }
 
-function initials(name = '') {
-  const parts = String(name).replace(/^Dr\.|^Engr\./i, '').trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'F';
-  return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
-}
-
-function FacultyAvatar({ person, large = false }) {
-  const [broken, setBroken] = useState(false);
-  if (person?.photo && !broken) {
-    return (
-      <img
-        src={person.photo}
-        alt=""
-        className={`afac-avatar ${large ? 'lg' : ''} has-photo`}
-        width={large ? 56 : 36}
-        height={large ? 56 : 36}
-        loading="lazy"
-        decoding="async"
-        onError={() => setBroken(true)}
-      />
-    );
-  }
-  return (
-    <span className={`afac-avatar ${large ? 'lg' : ''}`} aria-hidden="true">
-      {initials(person?.name)}
-    </span>
-  );
-}
-
 function escapeHtml(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -116,6 +90,7 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
+/** For print windows, which have no address of their own. */
 function absoluteUrl(path) {
   if (!path) return '';
   if (/^https?:|^data:/i.test(path)) return path;
@@ -127,7 +102,7 @@ function facultyPdfSection(r, index) {
     .map((c) => `<li><strong>${escapeHtml(c.code)}</strong> — ${escapeHtml(c.title)} <span class="muted">(${escapeHtml(c.cr)} Cr)</span></li>`)
     .join('');
   const roles = (r.roles || []).map((role) => `<span class="chip">${escapeHtml(role)}</span>`).join('');
-  const photo = absoluteUrl(r.photo);
+  const photo = smallPhoto(r.photo, 240);
 
   return `
     <section class="faculty-card">
@@ -724,6 +699,8 @@ function EditFacultyModal({ person, onClose, onSaved }) {
         <form className="afac-modal-body" onSubmit={handleSubmit}>
           {error && <p className="afac-modal-error" role="alert">{error}</p>}
 
+          {person.userId && <PhotoEditor id={person.userId} name={person.name} />}
+
           <fieldset className="afac-modal-fieldset">
             <legend>Personal &amp; contact</legend>
             <div className="afac-modal-grid">
@@ -906,7 +883,7 @@ function FacultyQuickProfile({ person, tab, setTab, onClose, onDelete, onEdit, o
   return (
     <div className="tdash-card afac-profile">
       <div className="afac-profile-head">
-        <FacultyAvatar person={person} large />
+        <UserAvatar id={person.userId} name={person.name} className="afac-avatar lg" />
         <div className="min-w-0 flex-1">
           <div className="afac-profile-title-row">
             <h3 className="afac-profile-name">{person.name}</h3>
@@ -1337,7 +1314,7 @@ export default function AdminTeachersDashboard() {
                     </td>
                     <td>
                       <div className="afac-person">
-                        <FacultyAvatar person={r} />
+                        <UserAvatar id={r.userId} name={r.name} className="afac-avatar" />
                         <div>
                           <strong>{r.name}</strong>
                           <span>{r.id}</span>

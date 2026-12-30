@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import NotificationBell from './comm/NotificationBell';
+import UserAvatar from './UserAvatar';
 import PortalSidebar, { useSidebarCollapsed } from './portal/PortalSidebar';
 import EmbeddedBody from './portal/EmbeddedBody';
 import { useEmbedded } from './admin/embed';
@@ -13,12 +14,6 @@ import { hubsFor, hubPrefixes } from '../lib/portalHubs';
 import { MiniCalendar } from './TeacherDashLayout';
 import { studentDashboard, DAYS, dateTime, classDay } from '../lib/dashboardStore';
 import { courseLook, usePreferences } from '../lib/preferencesStore';
-
-function initials(name = '') {
-  const parts = String(name).trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'U';
-  return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
-}
 
 function openAssistant() {
   window.dispatchEvent(new CustomEvent('feham:open-assistant'));
@@ -209,7 +204,7 @@ function FullStudentDashLayout({ children, rightPanel = null, title, subtitle, k
               <MessageSquare className="w-4 h-4" />
             </button>
             <Link to="/student/settings" className="tdash-user adash-user" title={`${user?.email || ''} · open Settings`}>
-              <span className="tdash-avatar" aria-hidden="true">{initials(user?.name)}</span>
+              <UserAvatar id={user?._id} name={user?.name} className="tdash-avatar" />
               <span className="adash-user-meta">
                 <span className="tdash-user-name">{user?.name || 'Student'}</span>
                 <span className="adash-role">{dash?.profile?.section ? `${dash.profile.section}${dash.profile.semester ? ` · ${dash.profile.semester}` : ''}` : 'Student'}</span>

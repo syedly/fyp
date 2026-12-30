@@ -8,6 +8,7 @@ const AcademicSession = require('../models/AcademicSession');
 const Semester = require('../models/Semester');
 const terms = require('./academicTerms');
 const { getSettings } = require('./settings');
+const { examDateProblem } = require('./termPlan');
 
 const t = mongoose.trusted;
 const DAY = 24 * 60 * 60 * 1000;
@@ -21,6 +22,8 @@ async function createTerm({ season, year, startDate = null, endDate = null, stat
   const id = terms.identity(season, y);
   const dates = startDate && endDate ? { startDate: new Date(startDate), endDate: new Date(endDate) } : await terms.datesFor(season, y, settings);
   if (dates.endDate < dates.startDate) throw fail(400, 'VALIDATION_ERROR', 'The term must end after it starts');
+  const early = examDateProblem({ ...dates, ...calendar });
+  if (early) throw fail(400, 'EXAMS_TOO_EARLY', early.message);
   if (await AcademicSession.exists({ sessionId: id.sessionId }) || await Semester.exists({ semesterId: id.sessionId })) {
     throw fail(409, 'DUPLICATE', `${id.name} already exists (${id.sessionId})`);
   }

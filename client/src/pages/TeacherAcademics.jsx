@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import TeacherDashLayout, { useTeacherCourses } from '../components/TeacherDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import WeekGrid, { MakeupBadge, StatusTag, ProgressBar } from '../components/timetable/WeekGrid';
+import ClassPlan from '../components/timetable/ClassPlan';
 import { friendlyError } from '../lib/api';
 import * as tt from '../lib/timetableStore';
 
@@ -20,14 +21,14 @@ function Head({ title, lead, actions }) {
   );
 }
 
-/** "Week 5 of 14 · Midterm period" for each current semester. */
+/** "Class 5 of 14 this week · before the midterms" for each current semester, or the exam period / start date. */
 export function WeekBanner({ semesters }) {
   if (!semesters?.length) return null;
   return (
     <div className="flex flex-wrap gap-2 mb-3">
       {semesters.map((s) => (
         <span key={s._id} className="tt-chip">
-          <strong>{s.name}</strong>{s.current ? ` · Week ${s.current.week} of ${s.current.totalWeeks} · ${s.current.period} period` : ' · outside the teaching weeks'}
+          <strong>{s.name}</strong>{s.current ? ` · Class ${s.current.week} of ${s.current.totalWeeks} this week · ${s.current.period === 'Midterm' ? 'before the midterms' : 'before the finals'}` : ` · ${s.stage || 'outside the teaching weeks'}`}
         </span>
       ))}
     </div>
@@ -58,7 +59,7 @@ export function UpcomingList({ items }) {
             {byDate[d].map((x) => (
               <li key={`${x.kind}-${x._id}-${d}`} className={`text-sm flex flex-wrap gap-2 items-center ${x.cancelledFor ? 'line-through opacity-60' : ''}`}>
                 <span className="font-semibold whitespace-nowrap">{x.time}</span>
-                <span>{x.course.code} {x.course.title}</span>
+                <span>{x.course.code} {x.course.title}{x.classNo ? <span className="tdash-muted text-xs"> · class {x.classNo}</span> : null}</span>
                 <span className="tdash-muted text-xs">Room {x.room?.roomNumber} {x.sections?.length ? `· ${x.sections.join(' + ')}` : ''} {x.teacher?.name ? `· ${x.teacher.name}` : ''}</span>
                 {x.kind === 'makeup' && <MakeupBadge />}
                 {x.cancelledFor && <span className="tt-tag tt-gray no-underline">{x.cancelledFor}</span>}
@@ -67,6 +68,24 @@ export function UpcomingList({ items }) {
           </ul>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** The 14 dated classes of one of the listed courses. */
+export function CoursePlans({ items }) {
+  const list = items.filter((x, i, all) => all.findIndex((y) => y.offeringId === x.offeringId) === i);
+  const [id, setId] = useState('');
+  const open = id || list[0]?.offeringId;
+  if (!open) return <EmptyState title="No classes on the timetable yet">The 14 dates of a course appear once its class has a time.</EmptyState>;
+  return (
+    <div className="tdash-card">
+      <label className="text-xs font-semibold block mb-3">Course
+        <select className="feham-field" value={open} onChange={(e) => setId(e.target.value)}>
+          {list.map((x) => <option key={x.offeringId} value={x.offeringId}>{x.course.code} {x.course.title}{x.sections?.length ? ` · ${x.sections.join(' + ')}` : ''}</option>)}
+        </select>
+      </label>
+      <ClassPlan offeringId={open} />
     </div>
   );
 }
@@ -98,13 +117,14 @@ export function TeacherOfficialTimetablePage() {
         <>
           <WeekBanner semesters={data.semesters} />
           <div className="feham-tabs mb-3" role="tablist">
-            {[['week', 'Weekly'], ['day', 'Today & upcoming'], ['free', 'Free slots'], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
+            {[['week', 'Weekly'], ['day', 'Today & upcoming'], ['plan', '14 classes'], ['free', 'Free slots'], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
           {tab === 'week' && (data.regular.length || data.makeup.length ? <div className="tdash-card"><WeekGrid items={[...data.regular, ...thisWeek(data.makeup)]} days={days} highlightDay={todayDay} /></div>
             : <EmptyState title="No classes on the timetable yet">When the timetable office schedules your course offerings they appear here.</EmptyState>)}
           {tab === 'day' && <div className="tdash-card"><UpcomingList items={data.upcoming} /></div>}
+          {tab === 'plan' && <CoursePlans items={data.regular} />}
           {tab === 'free' && (
             <div className="tdash-card overflow-x-auto">
               <table className="w-full text-sm">
@@ -212,7 +232,7 @@ const REASONS = ['Syllabus behind', 'Missed classes', 'More time needed', 'Holid
 export function TeacherMakeupPage() {
   const { courses } = useTeacherCourses();
   const [ctx, setCtx] = useState(null);
-  const [blocks, setBlocks] = useState([]);
+  const [shifts, setShifts] = useState(null);
   const [requests, setRequests] = useState(null);
   const [sessions, setSessions] = useState(null);
   const [form, setForm] = useState(null);
@@ -226,14 +246,15 @@ export function TeacherMakeupPage() {
   }, []);
   useEffect(() => {
     tt.makeupContext().then(setCtx).catch((e) => setErr(friendlyError(e)));
-    tt.slots().then((d) => setBlocks(d.shifts.Regular.makeupBlocks)).catch(() => {});
+    tt.slots().then((d) => setShifts(d.shifts)).catch(() => {});
     load();
   }, [load]);
 
   const offering = ctx?.offerings.find((o) => o._id === form?.offeringId);
+  const blocks = shifts?.[offering?.shift || 'Regular']?.slots || [];
   function start() {
     const o = ctx?.offerings[0];
-    setForm({ offeringId: o?._id || '', reasonType: 'Syllabus behind', reason: '', classesRequired: 1, estimatedHours: 1.5, mode: 'One-time', preferredDays: [], preferredSlots: [], remarks: '', totalTopics: o?.syllabus.total || 0, completedTopics: o?.syllabus.completed || 0 });
+    setForm({ offeringId: o?._id || '', reasonType: 'Syllabus behind', reason: '', classesRequired: 1, estimatedHours: 3, mode: 'One-time', preferredDays: [], preferredSlots: [], remarks: '', totalTopics: o?.syllabus.total || 0, completedTopics: o?.syllabus.completed || 0 });
   }
   async function submit(e) {
     e.preventDefault();
@@ -264,7 +285,7 @@ export function TeacherMakeupPage() {
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <label className="text-xs">Course / subject
-              <select className="feham-field" value={form.offeringId} onChange={(e) => { const o = ctx.offerings.find((x) => x._id === e.target.value); setForm({ ...form, offeringId: e.target.value, totalTopics: o?.syllabus.total || 0, completedTopics: o?.syllabus.completed || 0 }); }} required>
+              <select className="feham-field" value={form.offeringId} onChange={(e) => { const o = ctx.offerings.find((x) => x._id === e.target.value); setForm({ ...form, offeringId: e.target.value, totalTopics: o?.syllabus.total || 0, completedTopics: o?.syllabus.completed || 0, preferredSlots: [] }); }} required>
                 {ctx.offerings.map((o) => <option key={o._id} value={o._id}>{o.course.code} {o.course.title} · {o.sections.join(' + ')}</option>)}
               </select>
             </label>

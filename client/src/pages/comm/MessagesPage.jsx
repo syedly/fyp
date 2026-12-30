@@ -11,6 +11,7 @@ import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import { getSocket } from '../../lib/socket';
 import * as comm from '../../lib/commStore';
+import UserAvatar from '../../components/UserAvatar';
 
 function useSocketEvent(event, handler) {
   const ref = useRef(handler);
@@ -131,7 +132,8 @@ function Thread({ id, onChanged }) {
         {data.messages.map((m) => {
           const mine = String(m.senderId) === String(user?.id || user?._id);
           return (
-            <div key={m._id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+            <div key={m._id} className={`flex items-end gap-2 ${mine ? 'justify-end' : 'justify-start'}`}>
+              {!mine && <UserAvatar id={m.senderId} name={m.senderName} />}
               <div className={`max-w-[80%] rounded-xl px-3 py-2 text-sm ${mine ? 'bg-[#1e2f4d] text-white' : 'bg-gray-100 text-gray-800'}`}>
                 <p className={`text-[11px] mb-0.5 ${mine ? 'text-white/70' : 'text-gray-500'}`}>{m.asOffice ? `${m.senderName} · ${m.asOffice} office` : m.senderName} · {comm.when(m.createdAt)}</p>
                 <p className="whitespace-pre-wrap break-words">{m.body}</p>

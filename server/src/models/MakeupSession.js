@@ -1,4 +1,5 @@
 const { Schema, model } = require('mongoose');
+const { ownTimeProblem } = require('../constants/timetable');
 
 const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Late', 'Approved Leave'];
 
@@ -32,6 +33,13 @@ const makeupSessionSchema = new Schema(
   },
   { timestamps: true },
 );
+
+/** A slot or an own time within the day. Only a new or moved session is checked, so old records stay usable. */
+makeupSessionSchema.pre('validate', function validTime() {
+  if (!['startMin', 'endMin'].some((k) => this.isModified(k))) return;
+  const bad = ownTimeProblem(this.startMin, this.endMin);
+  if (bad) this.invalidate('startMin', bad);
+});
 
 module.exports = model('MakeupSession', makeupSessionSchema);
 module.exports.ATTENDANCE_STATUSES = ATTENDANCE_STATUSES;

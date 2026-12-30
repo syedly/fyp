@@ -27,7 +27,7 @@ function cloudinarySettings() {
   const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
   const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
   if (!cloudName || !apiKey || !apiSecret) return null;
-  const folder = (process.env.CLOUDINARY_FOLDER || 'edupulse').trim().replace(/^\/+|\/+$/g, '') || 'edupulse';
+  const folder = (process.env.CLOUDINARY_FOLDER || '').trim().replace(/^\/+|\/+$/g, '') || 'feham';
   return { cloudName, apiKey, apiSecret, folder };
 }
 
@@ -78,20 +78,41 @@ async function storeLocally(kind, buffer, extension, resourceType) {
 async function storeFile(kind, buffer, { extension, mimeType }) {
   if (!KINDS.includes(kind)) throw new Error(`Unknown media kind: ${kind}`);
   const resourceType = String(mimeType).startsWith('image/') ? 'image' : 'raw';
+  const id = randomUUID();
+  return store(kind, buffer, extension, resourceType, (folder) => ({
+    // An explicit path gives the same URL shape in fixed- and dynamic-folder accounts.
+    // Raw files keep their extension in the public ID, so the URL still names the file type.
+    public_id: `${folder}/${kind}/${resourceType === 'raw' ? `${id}.${extension}` : id}`,
+    asset_folder: `${folder}/${kind}`,
+    overwrite: false,
+  }));
+}
+
+/**
+ * Stores a person's photo under their database id, in a folder per group (students, teachers, staff): a new photo
+ * replaces the old one. Cloudinary cuts it to a square around the face and drops the camera data (place, device).
+ */
+async function storePhoto(group, userId, buffer, { extension }) {
+  return store('profiles', buffer, extension, 'image', (folder) => ({
+    public_id: `${folder}/profiles/${group}/${userId}`,
+    asset_folder: `${folder}/profiles/${group}`,
+    overwrite: true,
+    invalidate: true,
+    transformation: [{ width: 600, height: 600, crop: 'lfill', gravity: 'face' }],
+  }));
+}
+
+/** Sends the file to Cloudinary with the given placement, or keeps it here when Cloudinary is off or refuses it. */
+async function store(kind, buffer, extension, resourceType, placement) {
   const settings = activeProvider() === 'cloudinary' ? cloudinarySettings() : null;
   if (!settings || (refusedUntil.get(resourceType) || 0) > Date.now()) {
     return storeLocally(kind, buffer, extension, resourceType);
   }
 
-  const id = randomUUID();
   try {
     const result = await uploadToCloudinary(settings, buffer, {
       resource_type: resourceType,
-      // An explicit path gives the same URL shape in fixed- and dynamic-folder accounts.
-      // Raw files keep their extension in the public ID, so the URL still names the file type.
-      public_id: `${settings.folder}/${kind}/${resourceType === 'raw' ? `${id}.${extension}` : id}`,
-      asset_folder: `${settings.folder}/${kind}`,
-      overwrite: false,
+      ...placement(settings.folder),
       unique_filename: false,
     });
     if (!result?.secure_url || !result.public_id) throw new Error('Cloudinary returned no file URL.');
@@ -208,4 +229,5 @@ module.exports = {
   isWorkspaceFileUrl,
   removeFile,
   storeFile,
+  storePhoto,
 };

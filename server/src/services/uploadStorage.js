@@ -9,9 +9,11 @@ const express = require('express');
 const UPLOADS_ROOT = path.resolve(process.env.UPLOADS_DIR || path.join(__dirname, '../../uploads'));
 const GENERATED_DIR = path.join(UPLOADS_ROOT, 'generated');
 const WORKSPACE_DIR = path.join(UPLOADS_ROOT, 'workspace');
-const DIRECTORIES = { generated: GENERATED_DIR, workspace: WORKSPACE_DIR };
+const PROFILES_DIR = path.join(UPLOADS_ROOT, 'profiles');
+const DIRECTORIES = { generated: GENERATED_DIR, workspace: WORKSPACE_DIR, profiles: PROFILES_DIR };
 
-const LOCAL_FILE_URL = /^\/uploads\/(generated|workspace)\/([a-f0-9-]{36}\.[a-z0-9]{1,5})$/;
+const LOCAL_FILE_URL = /^\/uploads\/(generated|workspace|profiles)\/([a-f0-9-]{36}\.[a-z0-9]{1,5})$/;
+const IMAGE_ONLY_KINDS = new Set(['generated', 'profiles']);
 const GENERATED_EXTENSIONS = new Set(['png', 'jpg', 'webp']);
 // Shown in the browser; every other stored type (DOCX, Markdown, CSV, ...) downloads instead.
 const INLINE_EXTENSIONS = new Set(['.png', '.jpg', '.webp', '.pdf', '.txt']);
@@ -51,7 +53,7 @@ function parseLocalFileUrl(value) {
   const match = LOCAL_FILE_URL.exec(typeof value === 'string' ? value : '');
   if (!match) return null;
   const [, kind, filename] = match;
-  if (kind === 'generated' && !GENERATED_EXTENSIONS.has(path.extname(filename).slice(1))) return null;
+  if (IMAGE_ONLY_KINDS.has(kind) && !GENERATED_EXTENSIONS.has(path.extname(filename).slice(1))) return null;
   return { kind, filename };
 }
 
@@ -69,6 +71,7 @@ async function removeLocalFile(kind, filename) {
 module.exports = {
   GENERATED_DIR,
   WORKSPACE_DIR,
+  PROFILES_DIR,
   directoryFor,
   parseLocalFileUrl,
   publicUploads,

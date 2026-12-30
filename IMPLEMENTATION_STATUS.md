@@ -623,7 +623,7 @@ The admin asks in the Feham AI chat; the chat uses three admin tools, given only
   - Colours: drafts amber, published green, unscheduled grey.
   - Print gives an A4 landscape sheet.
 - **Two ways to build it:**
-  - **By hand:** click a row or its slot to schedule or move it. This opens the existing slot picker, with standard slots, a custom time, clash reasons and free rooms. You can also remove a class, assign a missing teacher, or unmerge a merged class.
+  - **By hand:** click a row or its slot to schedule or move it. This opens the existing slot picker, with the standard slots, an own time, clash reasons and free rooms. You can also remove a class, assign a missing teacher, or unmerge a merged class.
   - **Auto-generate** (`POST /api/timetable/auto-generate`) runs two steps:
     1. It merges the same course (same title and credit hours) taught by the **same teacher** in several sections of the term and shift, across programs, when the students fit the largest room.
     2. It places every unscheduled class of the program as a draft in a clash-free slot, using the smallest free room that seats it. Teacher, section, enrolled students and room are all checked.
@@ -811,3 +811,19 @@ How it works is in `architecture/12-as-built-changes.md`.
 - **Checks at 390 px on the test database, with screenshots:** 173 page views (63 Super Admin, 40 teacher, 65 student, 5 public) and 14 more for quizzes, assignments, gradebook and course pages. None is wider than the screen at 340, 390 or 768 px. Menu, notifications, AI chat, dialogs and row menus stay inside the screen. No console errors.
 - **Desktop and tablet:** 81 screenshots (1366, 1024, 768 px) compared with the code before; the only layout changes are the intended ones (tables scroll, open tab in view).
 - **Limits:** checked in Chrome with a phone screen size, not on a real iPhone or Android phone. A restricted Sub Admin was not checked separately. There is no ESLint setup in the repository, so the new files were not linted; the client build passes.
+
+## Class times and the 14-class term (30 Dec 2026)
+
+- ✅ A class is a whole slot (9:00–12:00, 12:30–3:30; weekend 9:00–2:00, 3:00–8:00). The admin can choose an own time instead, for weekly and makeup classes.
+- ✅ A room belongs to one class for its whole time, also against makeup classes, on Saturdays shared by both shifts, and when several people save at the same moment.
+- ✅ Every course has 14 classes: 7, midterm exams, 7, final exams. Exam weeks have no classes and no registers. Exams that start before their classes are over are refused.
+- ✅ The 14 dates of a course are on the teacher's timetable ("14 classes") and the student's course page; the admin timetable and the Sessions page show the term plan.
+- Verified: `npm run verify` 50 of 50 (new check "class plan"), `npm run verify:legacy` 116 of 116, 114 unit tests, and the timetable, own-time dialog, makeup reschedule, Sessions page, teacher and student class plans in Chrome at 1280 and 390 px on the test database.
+- Known: one published class, BA-102 (Tuesday 12:35–3:35), is in a 25-seat room with 42 students until the office moves it.
+
+## Profile photos and AI memory (31 Dec 2026)
+
+- ✅ Students, teachers and staff have a photo: own photo in the top bar, the phone menu and settings; the office sets anybody's in Users and Teachers. It shows in lists, registers, course pages, messages and reports.
+- 🟡 Cloudinary: the code is ready and the keys are read, but the API key may not upload yet (403 "missing permissions: create"). Until its role is changed, photos stay on the server.
+- 🟡 AI memory works locally with `npm run dev` (four chats at the same moment each saved and found their own memory). The live AI engine still needs `MONGODB_URI` and this code (`docs/deployment.md`).
+- Verified: `npm run verify` 51 of 51 (new check "profile photos", AI engine on), `npm run verify:legacy` 116 of 116, 120 server unit tests, 480 AI engine tests; in Chrome at 1280 and 390 px on the test database as student, teacher and Super Admin: add, change, remove, set for others, create an account with a photo.

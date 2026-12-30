@@ -20,7 +20,7 @@ const Attendance = require('../models/Attendance');
 const Semester = require('../models/Semester');
 const MergedClass = require('../models/MergedClass');
 const { getSettings } = require('./settings');
-const { dayDate, isoDay, closedDay, DAY_MS } = require('./timetable');
+const { dayDate, isoDay, noClass, weekOf, DAY_MS } = require('./termPlan');
 const { DAY_NAMES } = require('../constants/timetable');
 
 const t = mongoose.trusted;
@@ -132,12 +132,12 @@ async function meetingOn(offering, date) {
   const semester = offering.semesterId?.startDate ? offering.semesterId : await Semester.findById(offering.semesterId).lean();
   if (date.getUTCDay() !== schedule.day) return { code: 'NOT_A_CLASS_DAY', error: `This class meets on ${DAY_NAMES[schedule.day]}s`, schedule };
   if (semester?.startDate && (date < dayDate(semester.startDate) || date > dayDate(semester.endDate))) return { code: 'OUTSIDE_SEMESTER', error: 'This date is outside the semester', schedule };
-  const closed = closedDay(semester, date);
-  if (closed) return { code: 'CLOSED_DAY', error: `No classes: ${closed.type.toLowerCase()} (${closed.name})`, schedule };
-  return { schedule, semester };
+  const closed = noClass(semester, date);
+  if (closed) return { code: closed.outside ? 'OUTSIDE_TEACHING_WEEKS' : 'CLOSED_DAY', error: `No classes: ${closed.type.toLowerCase()} (${closed.name})`, schedule };
+  return { schedule, semester, classNo: weekOf(semester, date) };
 }
 
-/** Meeting dates of a weekly schedule between from and to (inclusive), skipping closed days and out-of-semester days. */
+/** Meeting dates of a weekly schedule between from and to (inclusive): teaching weeks only, no holidays or exam days. */
 function meetingDates(schedule, semester, from, to) {
   const out = [];
   let start = dayDate(from);
@@ -145,7 +145,7 @@ function meetingDates(schedule, semester, from, to) {
   if (semester?.startDate && start < dayDate(semester.startDate)) start = dayDate(semester.startDate);
   if (semester?.endDate && end > dayDate(semester.endDate)) end = dayDate(semester.endDate);
   for (let d = start; d <= end; d = new Date(d.getTime() + DAY_MS)) {
-    if (d.getUTCDay() === schedule.day && !closedDay(semester, d)) out.push(d);
+    if (d.getUTCDay() === schedule.day && !noClass(semester, d)) out.push(d);
   }
   return out;
 }

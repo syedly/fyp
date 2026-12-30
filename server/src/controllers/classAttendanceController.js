@@ -22,6 +22,7 @@ const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { clock, DAY_NAMES } = require('../constants/timetable');
 const { dayDate, isoDay, todayUTC, DAY_MS } = require('../services/timetable');
 const ca = require('../services/classAttendance');
+const { weekOf } = require('../services/termPlan');
 const { notify } = require('../services/notify');
 const { sendCsv } = require('../services/csv');
 const { currentSemesters } = require('./timetableController');
@@ -123,7 +124,7 @@ async function myClasses(req, res, next) {
         const sheet = sheetOf.get(`${o._id}|${isoDay(date)}`);
         classes.push({
           kind: 'regular', offering: offeringView(o), date: isoDay(date), startMin: s.startMin, endMin: s.endMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`,
-          room: s.roomId?.roomNumber || '', enrolled: enrolled.get(String(o._id)) || 0,
+          room: s.roomId?.roomNumber || '', enrolled: enrolled.get(String(o._id)) || 0, classNo: weekOf(o.semesterId, date),
           register: sheet ? { status: sheet.status, counts: countBy(sheet.records) } : null,
         });
       }
@@ -177,7 +178,7 @@ async function getSheet(req, res, next) {
     else if (!LIVE.includes(offering.status)) blocked = { code: 'INVALID_STATE', error: `This course is ${offering.status.toLowerCase()}` };
     else if (meeting.code) blocked = { code: meeting.code, error: meeting.error };
     res.json({
-      offering: offeringView(offering), date: isoDay(date), day: DAY_NAMES[date.getUTCDay()],
+      offering: offeringView(offering), date: isoDay(date), day: DAY_NAMES[date.getUTCDay()], classNo: meeting.classNo || null,
       meeting: schedule ? { startMin: schedule.startMin, endMin: schedule.endMin, time: `${clock(schedule.startMin)}–${clock(schedule.endMin)}`, room: schedule.roomId?.roomNumber || '' } : null,
       register: sheet ? { _id: sheet._id, status: sheet.status, submittedAt: sheet.submittedAt, takenBy: sheet.takenBy?.name || '', updatedAt: sheet.updatedAt,
         overrides: (sheet.overrides || []).map((x) => ({ ...x, by: x.by?.name || '', student: roster.find((s) => String(s._id) === String(x.studentId))?.name || '' })) } : null,

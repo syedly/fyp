@@ -4,6 +4,8 @@ import {
   ArrowLeft, BookOpen, CalendarCheck, CalendarClock, ClipboardList, FileText, GraduationCap, ListChecks, MapPin, UserRound, Video, Clock3,
 } from 'lucide-react';
 import StudentDashLayout from '../components/StudentDashLayout';
+import ClassPlan from '../components/timetable/ClassPlan';
+import UserAvatar from '../components/UserAvatar';
 import { studentCourse, DAYS, dateTime } from '../lib/dashboardStore';
 
 const TABS = [
@@ -74,7 +76,7 @@ export default function StudentCourseDetailPage() {
                 <div><dt>Type</dt><dd>{c.courseType || '—'}</dd></div>
                 <div><dt>Session</dt><dd>{c.session || '—'}</dd></div>
                 <div><dt>Section</dt><dd>{c.sections.join(', ') || '—'}</dd></div>
-                <div><dt>Teacher</dt><dd>{c.teacher ? c.teacher.name : 'Not assigned yet'}</dd></div>
+                <div><dt>Teacher</dt><dd>{c.teacher ? <span className="with-av"><UserAvatar id={c.teacher._id} name={c.teacher.name} /> {c.teacher.name}</span> : 'Not assigned yet'}</dd></div>
               </dl>
               {c.teacher?.email && <p className="text-sm mb-2"><UserRound className="w-4 h-4 inline mr-1 text-[#0d8f84]" aria-hidden="true" />Contact: <a className="text-[#0d8f84] font-semibold" href={`mailto:${c.teacher.email}`}>{c.teacher.email}</a> · or <Link className="text-[#0d8f84] font-semibold" to="/messages">send a message</Link></p>}
               {c.combined && <p className="text-sm mb-2">Taught together with <strong>{c.combined.label}</strong> (combined class).</p>}
@@ -103,6 +105,8 @@ export default function StudentCourseDetailPage() {
                   ))}
                 </ul>
               )}
+              <h3 className="mt-4">Class plan</h3>
+              <ClassPlan offeringId={offeringId} />
               {c.scheduleNote && <p className="tdash-muted text-xs mt-2">{c.scheduleNote}</p>}
               {data.makeups.length > 0 && (
                 <>

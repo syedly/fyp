@@ -10,6 +10,7 @@ const Semester = require('../models/Semester');
 const User = require('../models/User');
 const { notify } = require('../services/notify');
 const { calendarChanged } = require('../services/calendarBus');
+const { termPlan } = require('../services/termPlan');
 const { hasPermission } = require('../constants/permissions');
 const examSvc = require('../services/examSchedules');
 
@@ -44,8 +45,12 @@ function semesterEvents(s, scheduled = { Midterm: false, Final: false }) {
   });
   add('start', `${s.name} begins`, 'Semester Start', s.startDate, s.startDate, `Classes start (week 1 of ${s.totalWeeks || 14}).`);
   add('end', `${s.name} ends`, 'Semester End', s.endDate, s.endDate, 'Last day of the semester.');
-  if (s.midtermExamStart && !scheduled.Midterm) add('mid', `Midterm examinations · ${s.name}`, 'Midterm Exam', s.midtermExamStart, s.midtermExamEnd, 'Midterm exam week. Check your exam schedule for papers and rooms.');
-  if (s.finalExamStart && !scheduled.Final) add('final', `Final examinations · ${s.name}`, 'Final Exam', s.finalExamStart, s.finalExamEnd, 'Final exam week. Check your exam schedule for papers and rooms.');
+  // Exam weeks: the term's own dates, or the week planned after class 7 and class 14 until the office sets them.
+  const plan = termPlan(s);
+  const exam = (key, label, type, x, after) => add(key, `${label} examinations${x.planned ? ' (planned)' : ''} · ${s.name}`, type, x.start, x.end,
+    x.planned ? `Planned week after class ${after}; the examination office will confirm the dates.` : `${label} exam week, after class ${after}. Check your exam schedule for papers and rooms.`);
+  if (!scheduled.Midterm) exam('mid', 'Midterm', 'Midterm Exam', plan.mid, plan.half);
+  if (!scheduled.Final) exam('final', 'Final', 'Final Exam', plan.final, plan.total);
   (s.holidays || []).forEach((h, i) => add(`hol${i}`, h.name || 'Holiday', 'Holiday', h.date, h.date, 'University holiday: no classes.'));
   (s.prepDays || []).forEach((h, i) => add(`prep${i}`, h.name || 'Exam preparation', 'Holiday', h.date, h.date, 'Exam preparation day: no regular classes.'));
   return out;

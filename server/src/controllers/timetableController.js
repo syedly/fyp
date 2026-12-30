@@ -24,7 +24,11 @@ const { getSettings } = require('../services/settings');
 const ClassSection = require('../models/ClassSection');
 const DegreeProgram = require('../models/DegreeProgram');
 const { hasPermission } = require('../constants/permissions');
-const { SHIFTS, DAY_NAMES, DAY_START, DAY_END, clock, slotOf, overlaps, makeupBlocks } = require('../constants/timetable');
+const { withTimetableLock } = require('../services/timetableLock');
+const { SHIFTS, CUSTOM, OWN_TIME, DAY_NAMES, hhmm, clock, slotOf, overlaps, ownTimeProblem } = require('../constants/timetable');
+const termPlan = require('../services/termPlan');
+const { classPlan } = require('../services/classPlan');
+const { scheduleOwners } = require('../services/classAttendance');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code, extra = {}) => res.status(status).json({ error, code, ...extra });
@@ -72,7 +76,7 @@ function scheduleView(s) {
 const SCHEDULE_POP = [
   { path: 'offeringId', select: 'catalogCourseId teacherId sectionId sectionIds programId status mergedClassId', populate: [
     { path: 'catalogCourseId', select: 'code title departmentId' }, { path: 'teacherId', select: 'name' },
-    { path: 'sectionId', select: 'name' }, { path: 'sectionIds', select: 'name' }, { path: 'programId', select: 'departmentId' },
+    { path: 'sectionId', select: 'name shift' }, { path: 'sectionIds', select: 'name shift' }, { path: 'programId', select: 'departmentId' },
     { path: 'mergedClassId', select: 'status sectionIds teacherIds courseOfferingIds mergedClassCode label' },
   ] },
   { path: 'roomId', select: 'roomNumber capacity status' },
@@ -88,6 +92,7 @@ function makeupView(m, me = null) {
     course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' },
     teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
     sections: [o.sectionId, ...(o.sectionIds || [])].filter((x) => x && x.name).map((x) => x.name).filter((n, i, a) => a.indexOf(n) === i),
+    shift: o.sectionId?.shift || o.sectionIds?.[0]?.shift || 'Regular',
     attendanceTaken: !!m.attendanceTakenAt, ...(me ? { myAttendance: mine?.status || null } : { attendanceCount: (m.attendance || []).length }),
   };
 }
@@ -235,29 +240,44 @@ async function grid(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** "HH:MM" → minutes after midnight, or null. */
-function parseClock(v) {
-  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(v || '').trim());
-  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+/**
+ * When a regular class meets: a whole slot (R1, R2, W1, W2), or the office's own time (slotKey CUSTOM with startTime
+ * "HH:MM" and a duration in minutes). A slot key with another time is refused, never silently changed.
+ * Returns { slot } or { error }.
+ */
+function resolveSlot(shiftName, { slotKey, startTime, duration }) {
+  const { slots: list } = SHIFTS[shiftName];
+  if (slotKey === CUSTOM) {
+    const [h, m] = String(startTime || '').split(':').map(Number);
+    const start = h * 60 + m;
+    const end = start + Number(duration);
+    const bad = ownTimeProblem(start, end);
+    if (bad) return { error: [400, bad, 'INVALID_TIME'] };
+    // The same times as a slot are that slot.
+    return { slot: list.find((s) => s.start === start && s.end === end) || { key: CUSTOM, label: 'Own time', start, end } };
+  }
+  const slot = startTime || duration ? null : slotOf(shiftName, slotKey);
+  if (slot) return { slot };
+  return { error: [400, `A ${shiftName.toLowerCase()} class takes a whole slot (${list.map((s) => `${s.key} ${clock(s.start)}–${clock(s.end)}`).join(' or ')}), or choose your own time`, 'INVALID_SLOT'] };
 }
 
-/**
- * The time of a regular class: a standard slot (R1, R2, W1, W2) or a custom start time + duration (slotKey CUSTOM,
- * 30 minutes to 4 hours, inside the teaching day 8:00–21:00). Returns { slot } or { error }.
- */
-function resolveTime(shiftName, { slotKey, startTime, duration }) {
-  const shift = SHIFTS[shiftName];
-  if (slotKey === 'CUSTOM' || (!slotKey && startTime)) {
-    const start = parseClock(startTime);
-    const mins = Number(duration);
-    if (start == null) return { error: [400, 'Start time must be HH:MM (24-hour)', 'INVALID_TIME'] };
-    if (!Number.isInteger(mins) || mins < 30 || mins > 240) return { error: [400, 'Duration must be 30 to 240 minutes', 'INVALID_DURATION'] };
-    if (start < DAY_START || start + mins > DAY_END) return { error: [400, `Classes must fit between ${clock(DAY_START)} and ${clock(DAY_END)}`, 'INVALID_TIME'] };
-    return { slot: { key: 'CUSTOM', label: 'Custom', start, end: start + mins } };
-  }
-  const slot = slotOf(shiftName, slotKey);
-  if (!slot) return { error: [400, `Slot must be one of ${shift.slots.map((s) => s.key).join(', ')} for the ${shiftName} shift, or CUSTOM with a start time and duration`, 'INVALID_SLOT'] };
-  return { slot };
+/** Is an offering's class possible at the office's own time? Same checks as saving, plus the rooms that are free. */
+async function checkTime(req, res, next) {
+  try {
+    const ctx = await tt.offeringContext(req.query.offeringId);
+    if (!ctx) return fail(res, 404, 'Offering not found', 'NOT_FOUND');
+    if (!inScope(req, ctx.offering)) return fail(res, 403, 'This offering is outside your department', 'FORBIDDEN');
+    const day = Number(req.query.day);
+    if (!SHIFTS[ctx.shift].days.includes(day)) return fail(res, 400, `${ctx.shift} classes run on ${SHIFTS[ctx.shift].days.map((d) => DAY_NAMES[d]).join(', ')}`, 'INVALID_DAY');
+    const { slot, error } = resolveSlot(ctx.shift, { slotKey: CUSTOM, startTime: req.query.startTime, duration: req.query.duration });
+    if (error) return fail(res, ...error);
+    const ignore = (b) => b.kind === 'regular' && b.offeringId === String(ctx.offering._id);
+    const [bookings, rooms] = await Promise.all([tt.slotBookings(ctx.semester), tt.activeRooms()]);
+    const sameDay = bookings.filter((b) => b.day === day);
+    const conflicts = await tt.conflictsFor(ctx, sameDay, { startMin: slot.start, endMin: slot.end, ignore });
+    const free = tt.freeRooms(rooms, sameDay, ctx.size, slot.start, slot.end, ignore);
+    res.json({ day, dayName: DAY_NAMES[day], slotKey: slot.key, time: `${clock(slot.start)}–${clock(slot.end)}`, size: ctx.size, conflicts, rooms: free, available: !conflicts.length && free.length > 0 });
+  } catch (err) { next(err); }
 }
 
 /** Only courses of the section's program semester (its curriculum) may be timetabled, when that curriculum exists. */
@@ -275,40 +295,20 @@ async function curriculumProblem(ctx) {
 async function checkRegular(ctx, { day, slotKey, roomId, startTime, duration }, ignoreScheduleId = null) {
   const shift = SHIFTS[ctx.shift];
   if (!shift.days.includes(Number(day))) return { error: [400, `${ctx.shift} classes run on ${shift.days.map((d) => DAY_NAMES[d]).join(', ')}`, 'INVALID_DAY'] };
-  const time = resolveTime(ctx.shift, { slotKey, startTime, duration });
-  if (time.error) return { error: time.error };
-  const { slot } = time;
+  const { slot, error } = resolveSlot(ctx.shift, { slotKey, startTime, duration });
+  if (error) return { error };
   const notInCurriculum = await curriculumProblem(ctx);
   if (notInCurriculum) return { error: notInCurriculum };
   if (!ctx.teacherId) return { error: [400, 'Allocate a teacher to this offering before timetabling it', 'NO_TEACHER'] };
   const room = await Classroom.findById(roomId).lean();
   if (!room || room.status !== 'Active') return { error: [400, 'Choose an active classroom', 'ROOM_INACTIVE'] };
   if (room.capacity < ctx.size) return { error: [400, `Room ${room.roomNumber} seats ${room.capacity}; this class has ${ctx.size} students`, 'ROOM_TOO_SMALL'] };
-  const bookings = (await tt.weeklyBookings(ctx.semester)).filter((b) => b.day === Number(day));
+  const bookings = (await tt.slotBookings(ctx.semester)).filter((b) => b.day === Number(day));
   const conflicts = await tt.conflictsFor(ctx, bookings, {
     startMin: slot.start, endMin: slot.end, roomId, ignore: (b) => b.kind === 'regular' && (b.id === String(ignoreScheduleId) || b.offeringId === String(ctx.offering._id)),
   });
   if (conflicts.length) return { error: [409, 'This slot clashes with another class', 'TIMETABLE_CLASH', { conflicts }] };
   return { slot, room };
-}
-
-/** Availability of one custom time for an offering: clashes, and free rooms that seat the class. */
-async function checkTime(req, res, next) {
-  try {
-    const ctx = await tt.offeringContext(req.query.offeringId);
-    if (!ctx) return fail(res, 404, 'Offering not found', 'NOT_FOUND');
-    if (!inScope(req, ctx.offering)) return fail(res, 403, 'This offering is outside your department', 'FORBIDDEN');
-    const day = Number(req.query.day);
-    if (!SHIFTS[ctx.shift].days.includes(day)) return fail(res, 400, `${ctx.shift} classes run on ${SHIFTS[ctx.shift].days.map((d) => DAY_NAMES[d]).join(', ')}`, 'INVALID_DAY');
-    const time = resolveTime(ctx.shift, { slotKey: 'CUSTOM', startTime: req.query.startTime, duration: Number(req.query.duration) });
-    if (time.error) return fail(res, ...time.error);
-    const ignore = (b) => b.kind === 'regular' && b.offeringId === String(ctx.offering._id);
-    const [bookings, rooms] = await Promise.all([tt.weeklyBookings(ctx.semester), tt.activeRooms()]);
-    const sameDay = bookings.filter((b) => b.day === day);
-    const conflicts = await tt.conflictsFor(ctx, sameDay, { startMin: time.slot.start, endMin: time.slot.end, ignore });
-    const free = tt.freeRooms(rooms, sameDay, ctx.size, time.slot.start, time.slot.end, ignore);
-    res.json({ day, dayName: DAY_NAMES[day], time: `${clock(time.slot.start)}–${clock(time.slot.end)}`, size: ctx.size, conflicts, rooms: free, available: !conflicts.length && free.length > 0 });
-  } catch (err) { next(err); }
 }
 
 async function createSchedule(req, res, next) {
@@ -321,15 +321,20 @@ async function createSchedule(req, res, next) {
     if (ctx.merged && ctx.hostOfferingId !== String(offeringId)) {
       return fail(res, 409, `This offering is taught in merged class ${ctx.merged.mergedClassCode} (${ctx.merged.label}); schedule the class once, on its host offering.`, 'MERGED_MEMBER', { hostOfferingId: ctx.hostOfferingId });
     }
-    if (await ClassSchedule.exists({ offeringId })) return fail(res, 409, 'This subject already has its regular class this week (one regular class per subject per week). Move the existing class instead, or request a makeup class.', 'ALREADY_SCHEDULED');
-    const check = await checkRegular(ctx, { day, slotKey, roomId, startTime, duration });
-    if (check.error) return fail(res, ...check.error);
     // New classes start as drafts; "Publish" sends them to the teacher's and students' timetables in one go.
     const publishNow = req.body.publish === true;
-    const item = await ClassSchedule.create({
-      offeringId, semesterId: ctx.semester._id, shift: ctx.shift, day: Number(day), slotKey: check.slot.key, startMin: check.slot.start, endMin: check.slot.end, roomId,
-      createdBy: req.user.sub, published: publishNow, publishedAt: publishNow ? new Date() : null,
+    const booked = await withTimetableLock(async () => {
+      if (await ClassSchedule.exists({ offeringId })) return { error: [409, 'This subject already has its regular class this week (one regular class per subject per week). Move the existing class instead, or request a makeup class.', 'ALREADY_SCHEDULED'] };
+      const found = await checkRegular(ctx, { day, slotKey, roomId, startTime, duration });
+      if (found.error) return found;
+      const made = await ClassSchedule.create({
+        offeringId, semesterId: ctx.semester._id, shift: ctx.shift, day: Number(day), slotKey: found.slot.key, startMin: found.slot.start, endMin: found.slot.end, roomId,
+        createdBy: req.user.sub, published: publishNow, publishedAt: publishNow ? new Date() : null,
+      });
+      return { check: found, item: made };
     });
+    if (booked.error) return fail(res, ...booked.error);
+    const { check, item } = booked;
     await mergedClasses.syncSchedule(offeringId);
     if (publishNow) await tellClass(req, ctx.offering, `Timetable: ${ctx.label}`, `${DAY_NAMES[day]} ${clock(check.slot.start)}–${clock(check.slot.end)}, room ${check.room.roomNumber}`);
     const full = await ClassSchedule.findById(item._id).populate(SCHEDULE_POP).lean();
@@ -347,18 +352,23 @@ async function updateSchedule(req, res, next) {
     const ctx = await tt.offeringContext(item.offeringId);
     if (!ctx) return fail(res, 404, 'Offering not found', 'NOT_FOUND');
     if (!inScope(req, ctx.offering)) return fail(res, 403, 'This offering is outside your department', 'FORBIDDEN');
-    const custom = req.body.slotKey === 'CUSTOM' || (!req.body.slotKey && req.body.startTime);
-    const keepCustom = !req.body.slotKey && !req.body.startTime && item.slotKey === 'CUSTOM';
     const next_ = {
-      day: req.body.day ?? item.day, roomId: req.body.roomId || item.roomId,
-      slotKey: custom || keepCustom ? 'CUSTOM' : req.body.slotKey || item.slotKey,
-      startTime: custom ? req.body.startTime : keepCustom ? `${Math.floor(item.startMin / 60)}:${String(item.startMin % 60).padStart(2, '0')}` : undefined,
-      duration: custom ? req.body.duration : keepCustom ? item.endMin - item.startMin : undefined,
+      day: req.body.day ?? item.day, roomId: req.body.roomId || item.roomId, slotKey: req.body.slotKey || item.slotKey,
+      startTime: req.body.startTime, duration: req.body.duration,
     };
-    const check = await checkRegular(ctx, next_, item._id);
+    // A class with its own time that only changes its day or room keeps that time.
+    if (next_.slotKey === CUSTOM && item.slotKey === CUSTOM) {
+      next_.startTime ||= hhmm(item.startMin);
+      next_.duration ||= item.endMin - item.startMin;
+    }
+    const check = await withTimetableLock(async () => {
+      const found = await checkRegular(ctx, next_, item._id);
+      if (found.error) return found;
+      Object.assign(item, { day: Number(next_.day), slotKey: found.slot.key, roomId: next_.roomId, startMin: found.slot.start, endMin: found.slot.end, shift: ctx.shift });
+      await item.save();
+      return found;
+    });
     if (check.error) return fail(res, ...check.error);
-    Object.assign(item, { day: Number(next_.day), slotKey: check.slot.key, roomId: next_.roomId, startMin: check.slot.start, endMin: check.slot.end, shift: ctx.shift });
-    await item.save();
     await mergedClasses.syncSchedule(item.offeringId);
     if (item.published !== false) await tellClass(req, ctx.offering, `Timetable changed: ${ctx.label}`, `Now ${DAY_NAMES[item.day]} ${clock(item.startMin)}–${clock(item.endMin)}, room ${check.room.roomNumber}`);
     const full = await ClassSchedule.findById(item._id).populate(SCHEDULE_POP).lean();
@@ -412,12 +422,12 @@ async function placeClasses(req, { semester, sectionId = null, programId = null 
       .populate('programId', 'departmentId').populate('sectionId', 'name').lean());
   }
   offerings = offerings.filter((o) => inScope(req, o));
-  return placeOfferings(req, semester, offerings);
+  return withTimetableLock(() => placeOfferings(req, semester, offerings));
 }
 
 async function placeOfferings(req, semester, offerings) {
   const done = new Set((await ClassSchedule.find({ offeringId: t({ $in: offerings.map((o) => o._id) }) }).select('offeringId').lean()).map((s) => String(s.offeringId)));
-  const [rooms, existing] = await Promise.all([tt.activeRooms(), tt.weeklyBookings(semester)]);
+  const [rooms, existing] = await Promise.all([tt.activeRooms(), tt.slotBookings(semester)]);
   const bookings = [...existing];
   const scheduled = [];
   const skipped = [];
@@ -434,7 +444,7 @@ async function placeOfferings(req, semester, offerings) {
     if (!rooms.some((r) => r.capacity >= ctx.size)) { skip(`No active room seats ${ctx.size} students`); continue; }
 
     const shift = SHIFTS[ctx.shift];
-    const load = (day) => bookings.filter((b) => b.day === day && b.sectionIds.some((s) => ctx.sectionIds.includes(s))).length;
+    const load = (day) => bookings.filter((b) => b.kind === 'regular' && b.day === day && b.sectionIds.some((s) => ctx.sectionIds.includes(s))).length;
     const days = [...shift.days].sort((a, b) => load(a) - load(b) || shift.days.indexOf(a) - shift.days.indexOf(b));
     let placed = null;
     for (const day of days) {
@@ -628,7 +638,17 @@ async function publishSchedule(req, res, next) {
       drafts = drafts.filter((d) => tt.sectionIdsOf(d.offeringId).some((x) => ids.has(x)));
     }
     if (!drafts.length) return res.json({ published: 0, message: 'Nothing to publish: every class here is already published' });
-    await ClassSchedule.updateMany({ _id: t({ $in: drafts.map((d) => d._id) }), published: false }, { $set: { published: true, publishedAt: new Date() } });
+    // A last look at the drafts: since they were placed a teacher or a section may have changed.
+    const checked = new Set(drafts.map((d) => String(d._id)));
+    const terms = await Semester.find({ _id: t({ $in: [...new Set(drafts.map((d) => String(d.semesterId)))] }) }).lean();
+    const problems = await withTimetableLock(async () => {
+      const found = (await Promise.all(terms.map(async (term) => tt.savedProblems(await tt.weeklyBookings(term), checked)))).flat();
+      if (!found.length) await ClassSchedule.updateMany({ _id: t({ $in: drafts.map((d) => d._id) }), published: false }, { $set: { published: true, publishedAt: new Date() } });
+      return found;
+    });
+    if (problems.length) {
+      return fail(res, 409, `Nothing was published. Fix this first: ${problems[0].message}${problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''}`, 'TIMETABLE_CLASH', { conflicts: problems.slice(0, 50) });
+    }
 
     // One notification per person, listing their new classes.
     const io = req.app.get('io');
@@ -657,20 +677,16 @@ async function publishSchedule(req, res, next) {
 
 function calendarOf(s) {
   const today = tt.todayUTC();
-  const start = tt.dayDate(s.startDate);
-  const weeks = Array.from({ length: s.totalWeeks || 14 }, (_, i) => {
-    const from = new Date(start.getTime() + i * 7 * tt.DAY_MS);
-    return { week: i + 1, from: tt.isoDay(from), to: tt.isoDay(new Date(from.getTime() + 6 * tt.DAY_MS)), period: i + 1 <= (s.midtermEndWeek || 7) ? 'Midterm' : 'Final term' };
-  });
+  const plan = termPlan.planView(s);
   return {
     _id: s._id, name: s.name, startDate: tt.isoDay(s.startDate), endDate: tt.isoDay(s.endDate), status: s.status,
     totalWeeks: s.totalWeeks || 14, midtermEndWeek: s.midtermEndWeek || 7, current: tt.weekOf(s, today),
-    midtermExam: s.midtermExamStart ? { start: tt.isoDay(s.midtermExamStart), end: tt.isoDay(s.midtermExamEnd || s.midtermExamStart) } : null,
-    finalExam: s.finalExamStart ? { start: tt.isoDay(s.finalExamStart), end: tt.isoDay(s.finalExamEnd || s.finalExamStart) } : null,
+    stage: termPlan.stageOf(s, today),
+    midtermExam: plan.midterm, finalExam: plan.final, classesEnd: plan.classesEnd, problems: plan.problems, notes: plan.notes,
     holidays: (s.holidays || []).map((h) => ({ date: tt.isoDay(h.date), name: h.name })).sort((a, b) => a.date.localeCompare(b.date)),
     prepDays: (s.prepDays || []).map((h) => ({ date: tt.isoDay(h.date), name: h.name })).sort((a, b) => a.date.localeCompare(b.date)),
     registration: s.registrationStart ? { start: tt.isoDay(s.registrationStart), end: s.registrationEnd ? tt.isoDay(s.registrationEnd) : null } : null,
-    weeks,
+    weeks: plan.weeks,
   };
 }
 
@@ -681,7 +697,7 @@ async function calendar(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** The next `days` days of classes: weekly classes expanded to dates (skipping closed days) plus makeup sessions. */
+/** The next `days` days of classes: weekly classes on their dates in the teaching weeks, plus makeup sessions. */
 function upcomingFrom(regular, makeups, semesters, days = 7) {
   const today = tt.todayUTC();
   const semById = Object.fromEntries(semesters.map((s) => [String(s._id), s]));
@@ -691,8 +707,9 @@ function upcomingFrom(regular, makeups, semesters, days = 7) {
     for (const r of regular) {
       const sem = semById[String(r.semesterId)];
       if (r.day !== date.getUTCDay() || !sem || date < tt.dayDate(sem.startDate) || date > tt.dayDate(sem.endDate)) continue;
-      const closed = tt.closedDay(sem, date);
-      out.push({ ...r, date: tt.isoDay(date), cancelledFor: closed ? `${closed.type}: ${closed.name}` : null });
+      const closed = tt.noClass(sem, date);
+      if (closed?.outside) continue; // before class 1, after class 14, or a break before the exams
+      out.push({ ...r, date: tt.isoDay(date), classNo: tt.weekOf(sem, date)?.week || null, cancelledFor: closed ? `${closed.type}: ${closed.name}` : null });
     }
   }
   const last = tt.isoDay(new Date(today.getTime() + (days - 1) * tt.DAY_MS));
@@ -749,7 +766,7 @@ async function my(req, res, next) {
     const shifts = [...new Set(schedules.map((s) => s.shift))];
     res.json({
       role: req.user.role,
-      semesters: semesters.map((s) => ({ _id: s._id, name: s.name, current: tt.weekOf(s, tt.todayUTC()), totalWeeks: s.totalWeeks || 14 })),
+      semesters: semesters.map((s) => ({ _id: s._id, name: s.name, current: tt.weekOf(s, tt.todayUTC()), stage: termPlan.stageOf(s, tt.todayUTC()), totalWeeks: s.totalWeeks || 14 })),
       regular,
       makeup,
       upcoming: upcomingFrom(regular, makeup, semesters, 7),
@@ -804,7 +821,7 @@ async function myCalendarFile(req, res, next) {
         return x.semester.rows.filter((r) => r.schedule).map((r) => ics.weekly({
           uid: `class-${r.schedule._id}@feham`, stamp, title: name(r.course), location: r.schedule.room ? `Room ${r.schedule.room.roomNumber}${r.schedule.room.building ? `, ${r.schedule.room.building}` : ''}` : '',
           description: [r.teacher?.name, r.section, x.term.name].filter(Boolean).join(' · '), day: r.schedule.day, startMin: r.schedule.startMin, endMin: r.schedule.endMin,
-          start: sem.startDate, end: sem.endDate, closed: [...(sem.holidays || []), ...(sem.prepDays || [])].map((h) => h.date),
+          ...repeatOf(sem, r.schedule.day),
         }));
       }),
       ...makeups.map((m) => ics.single({ uid: `makeup-${m._id}@feham`, stamp, title: `Makeup class: ${name(m.offeringId?.catalogCourseId)}`, location: m.roomId ? `Room ${m.roomId.roomNumber}` : '', date: m.date, startMin: m.startMin, endMin: m.endMin })),
@@ -818,20 +835,48 @@ async function myCalendarFile(req, res, next) {
   } catch (err) { return next(err); }
 }
 
+/** First and last teaching day of a term, and the dates between them on which a class of that weekday is not held. */
+function repeatOf(sem, day) {
+  const start = tt.dayDate(sem.startDate);
+  const end = new Date(Math.min(termPlan.termPlan(sem).classesEnd, tt.dayDate(sem.endDate)));
+  const closed = [];
+  for (let d = start; d <= end; d = new Date(d.getTime() + tt.DAY_MS)) if (d.getUTCDay() === day && tt.noClass(sem, d)) closed.push(d);
+  return { start, end, closed };
+}
+
+/**
+ * The 14 dated classes of one offering, for its teacher, its enrolled students and the timetable office
+ * (404 for anybody else, so other courses cannot be probed). Only the office sees a slot that is still a draft.
+ */
+async function offeringClassPlan(req, res, next) {
+  try {
+    const u = req.authUser;
+    const o = await CourseOffering.findById(req.params.offeringId).populate('catalogCourseId', 'code title departmentId').populate('programId', 'departmentId')
+      .populate('semesterId').populate('mergedClassId', 'status teacherIds hostOfferingId').lean();
+    let allowed = false;
+    if (o && u.role === 'Teacher') allowed = tt.teacherIdsOf(o).includes(String(u._id));
+    else if (o && u.role === 'Student') allowed = !!(await CourseEnrollment.exists({ offeringId: o._id, studentId: u._id, status: t({ $in: ['Enrolled', 'Completed'] }) }));
+    else if (o && u.role === 'Admin') allowed = hasPermission(u, 'admin.timetable.view', 'admin.timetable.manage', 'dept.timetable.view') && inScope({ adminUser: u }, o);
+    if (!allowed) return fail(res, 404, 'Course not found', 'NOT_FOUND');
+    const owner = (await scheduleOwners([o])).get(String(o._id));
+    res.json({ course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' }, ...(await classPlan(o, owner, { drafts: u.role === 'Admin' })) });
+  } catch (err) { next(err); }
+}
+
 /** Static shift/slot definitions for forms. */
 function slots(req, res) {
   res.json({
     shifts: Object.fromEntries(Object.entries(SHIFTS).map(([k, v]) => [k, {
       days: v.days.map((d) => ({ day: d, name: DAY_NAMES[d] })),
       slots: v.slots.map((s) => ({ ...s, time: `${clock(s.start)}–${clock(s.end)}` })),
-      makeupBlocks: makeupBlocks(k).map((b) => ({ ...b, time: `${clock(b.start)}–${clock(b.end)}` })),
     }])),
+    ownTime: OWN_TIME,
   });
 }
 
 module.exports = {
   listClassrooms, createClassroom, updateClassroom, classroomSchedule,
-  listSchedule, schedulableOfferings, grid, createSchedule, updateSchedule, deleteSchedule, publishSchedule, checkTime, autoSchedule,
+  listSchedule, schedulableOfferings, grid, checkTime, offeringClassPlan, createSchedule, updateSchedule, deleteSchedule, publishSchedule, autoSchedule,
   programSheet, programSheetPdf, autoGenerate, autopilot, mergeSuggestion,
   calendar, my, mySheet, mySheetPdf, myCalendarFile, slots, currentSemesters, inScope, scheduleView, makeupView, tellClass, SCHEDULE_POP,
 };

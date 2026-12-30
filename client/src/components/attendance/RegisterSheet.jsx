@@ -9,6 +9,7 @@ import { LoadingState } from '../ui';
 import { StatusTag } from '../timetable/WeekGrid';
 import { friendlyError } from '../../lib/api';
 import * as att from '../../lib/attendanceStore';
+import UserAvatar from '../UserAvatar';
 
 function OverrideForm({ row, onCancel, onSave }) {
   const [status, setStatus] = useState(row.status || 'Present');
@@ -100,6 +101,7 @@ export default function RegisterSheet({ offeringId, date, onSaved }) {
       <ul className="att-rows">
         {data.rows.map((r) => (
           <li key={r.student._id} className="att-row">
+            <UserAvatar id={r.student._id} name={r.student.name} className="user-av is-medium" />
             <div className="att-who">
               <span className="font-medium">{r.student.name}</span>
               <span className="tdash-muted text-xs">{r.student.registrationNo || r.student.email}{r.checkedIn ? ' · checked in' : ''}</span>

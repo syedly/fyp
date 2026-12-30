@@ -1,18 +1,13 @@
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import BrandMark from './BrandMark';
+import UserAvatar from './UserAvatar';
 import NotificationBell from './comm/NotificationBell';
 import StudentDashLayout from './StudentDashLayout';
 import TeacherDashLayout, { useTeacherCourses } from './TeacherDashLayout';
 import EmbeddedBody from './portal/EmbeddedBody';
 import { useEmbedded } from './admin/embed';
 import { useInPortal } from './portal/frame';
-
-function initials(name = '') {
-  const parts = String(name).trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'U';
-  return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
-}
 
 /** A teacher page in the teacher portal (sidebar), with the page heading the AppShell props describe. */
 function TeacherShell({ title, subtitle, kicker, actions, children }) {
@@ -89,7 +84,7 @@ export default function AppShell({
             {primaryAction}
             {user && <NotificationBell className="feham-nav-link" />}
             <span className="feham-user-chip" title={user?.email || user?.name}>
-              <span className="feham-user-avatar" aria-hidden="true">{initials(user?.name)}</span>
+              <UserAvatar id={user?._id} name={user?.name} className="feham-user-avatar" />
               <span className="truncate">{user?.name || 'Account'}</span>
             </span>
             <button type="button" onClick={logout} className="feham-btn-danger">Logout</button>

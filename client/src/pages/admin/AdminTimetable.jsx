@@ -10,6 +10,7 @@ import { LoadingState } from '../../components/ui';
 import WeekGrid, { MakeupBadge } from '../../components/timetable/WeekGrid';
 import { useAuth } from '../../context/AuthContext';
 import * as api from '../../lib/academicStore';
+import { TermPlanStrip } from '../../components/timetable/ClassPlan';
 import * as tt from '../../lib/timetableStore';
 import TimetableSheet from './TimetableSheet';
 
@@ -168,32 +169,27 @@ function RoomScheduleModal({ room, onClose }) {
 
 /* ───────── Weekly timetable ───────── */
 
-const DURATIONS = [60, 90, 120, 150, 180];
+const DURATIONS = [60, 90, 120, 150, 180, 240, 300];
 const DAY_LABEL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const pad2 = (n) => String(n).padStart(2, '0');
-const toHHMM = (m) => `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
 
 /**
- * Places one offering in the weekly timetable: a standard slot from the availability grid (green = teacher, section,
- * students and a big-enough room are all free) or a custom day, start time and duration checked by the server.
+ * Places one offering in the weekly timetable: a whole slot from the availability grid (green = teacher, section,
+ * students and a big-enough room are all free), or the admin's own day, start time and duration, checked by the server.
  * New classes are drafts until the timetable is published.
  */
 export function SlotPicker({ offeringId, current, onDone, onCancel }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState('');
-  const [mode, setMode] = useState(current?.slotKey === 'CUSTOM' ? 'custom' : 'slot');
   const [pick, setPick] = useState(null);
   const [roomId, setRoomId] = useState('');
   const [saving, setSaving] = useState(false);
   const [clash, setClash] = useState(null);
-  const [custom, setCustom] = useState(() => ({
-    day: current?.day ?? '', startTime: current ? toHHMM(current.startMin) : '09:00', duration: current ? current.endMin - current.startMin : 90,
-  }));
+  const [mode, setMode] = useState(current?.slotKey === 'CUSTOM' ? 'custom' : 'slot');
+  const [custom, setCustom] = useState(() => ({ day: current?.day ?? '', startTime: current ? tt.toHHMM(current.startMin) : '09:00', duration: current ? current.endMin - current.startMin : 180 }));
   const [checked, setChecked] = useState(null);
   const [checking, setChecking] = useState(false);
 
   useEffect(() => { tt.grid(offeringId).then(setData).catch((e) => setErr(e.message)); }, [offeringId]);
-  useEffect(() => { if (data && custom.day === '') setCustom((c) => ({ ...c, day: data.days[0]?.day ?? 1 })); }, [data, custom.day]);
 
   async function save(body) {
     setSaving(true);
@@ -207,16 +203,19 @@ export function SlotPicker({ offeringId, current, onDone, onCancel }) {
     } catch (e) { setClash(e); } finally { setSaving(false); }
   }
 
+  // The first day of the shift, until the admin picks another one.
+  const day = custom.day === '' ? data?.days[0]?.day ?? 1 : custom.day;
   async function check() {
     setChecking(true);
     setChecked(null);
     setClash(null);
     try {
-      const r = await tt.checkTime({ offeringId, day: custom.day, startTime: custom.startTime, duration: custom.duration });
-      setChecked(r);
-      setRoomId(String(r.rooms[0]?._id || ''));
+      const found = await tt.checkTime({ offeringId, day, startTime: custom.startTime, duration: custom.duration });
+      setChecked(found);
+      setRoomId(String(found.rooms[0]?._id || ''));
     } catch (e) { setClash(e); } finally { setChecking(false); }
   }
+  const change = (patch) => { setCustom({ ...custom, ...patch }); setChecked(null); setClash(null); };
 
   if (err) return <ErrorState message={err} />;
   if (!data) return <LoadingState />;
@@ -226,70 +225,69 @@ export function SlotPicker({ offeringId, current, onDone, onCancel }) {
       <p className="text-sm mb-2"><strong>{data.offering.label}</strong> · {data.offering.teacher || 'no teacher'} · {data.offering.sections.join(' + ')} · {data.shift} shift · {data.size} students</p>
       {current && <p className="text-xs tdash-muted mb-2">Now: {current.dayName} {current.time}, room {current.room?.roomNumber}{current.published === false ? ' (draft)' : ''}</p>}
       <div className="tt-chip-row mb-3" role="tablist" aria-label="How to choose the time">
-        <button type="button" role="tab" aria-selected={mode === 'slot'} className={`tt-chip ${mode === 'slot' ? 'is-on' : ''}`} onClick={() => { setMode('slot'); setClash(null); }}>Standard slots</button>
-        <button type="button" role="tab" aria-selected={mode === 'custom'} className={`tt-chip ${mode === 'custom' ? 'is-on' : ''}`} onClick={() => { setMode('custom'); setClash(null); }}>Custom time &amp; duration</button>
+        {[['slot', 'Standard slots'], ['custom', 'Own time']].map(([k, l]) => (
+          <button key={k} type="button" role="tab" aria-selected={mode === k} className={`tt-chip ${mode === k ? 'is-on' : ''}`} onClick={() => { setMode(k); setPick(null); setChecked(null); setClash(null); }}>{l}</button>
+        ))}
       </div>
-
-      {mode === 'slot' && (
-        <>
-          <div className="overflow-x-auto">
-            <table className="tt-avail">
-              <thead><tr><th>Day</th>{slotKeys.map((s) => <th key={s.key}>{s.label}<div className="font-normal">{s.time}</div></th>)}</tr></thead>
-              <tbody>
-                {data.days.map((d) => (
-                  <tr key={d.day}>
-                    <th>{d.name}</th>
-                    {d.slots.map((s) => {
-                      const picked = pick && pick.day === d.day && pick.key === s.key;
-                      return (
-                        <td
-                          key={s.key}
-                          className={`tt-cell ${s.available ? 'is-free' : 'is-busy'} ${picked ? 'is-picked' : ''}`}
-                          onClick={s.available ? () => { setPick({ day: d.day, key: s.key, label: `${d.name} ${s.time}`, rooms: s.rooms }); setRoomId(String(s.rooms[0]?._id || '')); } : undefined}
-                        >
-                          {s.available ? <span>Free · {s.rooms.length} room(s)</span> : (
-                            <>{!s.rooms.length && !s.conflicts.length ? 'No room seats this class' : 'Busy'}<ul>{s.conflicts.slice(0, 3).map((c, i) => <li key={i}>{c.message}</li>)}</ul></>
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {pick && (
-            <div className="mt-3 flex flex-wrap items-end gap-2">
-              <label className="text-xs">Room for {pick.label}
-                <select className="feham-field" value={roomId} onChange={(e) => setRoomId(e.target.value)}>
-                  {pick.rooms.map((r) => <option key={r._id} value={r._id}>{r.roomNumber} · {r.capacity} seats · floor {r.floor}</option>)}
-                </select>
-              </label>
-              <button type="button" className="tdash-btn-primary" disabled={saving || !roomId} onClick={() => save({ day: pick.day, slotKey: pick.key, roomId })}>{saving ? 'Saving…' : current ? 'Move class' : 'Add to timetable'}</button>
-            </div>
-          )}
-        </>
+      {mode === 'slot' && <>
+      <p className="text-xs tdash-muted mb-2">A class takes one whole slot, and its room stays with it until the slot ends.</p>
+      <div className="overflow-x-auto">
+        <table className="tt-avail">
+          <thead><tr><th>Day</th>{slotKeys.map((s) => <th key={s.key}>{s.label}<div className="font-normal">{s.time}</div></th>)}</tr></thead>
+          <tbody>
+            {data.days.map((d) => (
+              <tr key={d.day}>
+                <th>{d.name}</th>
+                {d.slots.map((s) => {
+                  const picked = pick && pick.day === d.day && pick.key === s.key;
+                  return (
+                    <td
+                      key={s.key}
+                      className={`tt-cell ${s.available ? 'is-free' : 'is-busy'} ${picked ? 'is-picked' : ''}`}
+                      onClick={s.available ? () => { setPick({ day: d.day, key: s.key, label: `${d.name} ${s.time}`, rooms: s.rooms }); setRoomId(String(s.rooms[0]?._id || '')); } : undefined}
+                    >
+                      {s.available ? <span>Free · {s.rooms.length} room(s)</span> : (
+                        <>{!s.rooms.length && !s.conflicts.length ? 'No room seats this class' : 'Busy'}<ul>{s.conflicts.slice(0, 3).map((c, i) => <li key={i}>{c.message}</li>)}</ul></>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {pick && (
+        <div className="mt-3 flex flex-wrap items-end gap-2">
+          <label className="text-xs">Room for {pick.label}
+            <select className="feham-field" value={roomId} onChange={(e) => setRoomId(e.target.value)}>
+              {pick.rooms.map((r) => <option key={r._id} value={r._id}>{r.roomNumber} · {r.capacity} seats · floor {r.floor}</option>)}
+            </select>
+          </label>
+          <button type="button" className="tdash-btn-primary" disabled={saving || !roomId} onClick={() => save({ day: pick.day, slotKey: pick.key, roomId })}>{saving ? 'Saving…' : current ? 'Move class' : 'Add to timetable'}</button>
+        </div>
       )}
+      </>}
 
       {mode === 'custom' && (
         <div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-xs">Day
-              <select className="feham-field" value={custom.day} onChange={(e) => { setCustom({ ...custom, day: Number(e.target.value) }); setChecked(null); }}>
+              <select className="feham-field" value={day} onChange={(e) => change({ day: Number(e.target.value) })}>
                 {data.days.map((d) => <option key={d.day} value={d.day}>{d.name}</option>)}
               </select>
             </label>
             <label className="text-xs">Start time
-              <input className="feham-field" type="time" min="08:00" max="20:30" step="300" value={custom.startTime} onChange={(e) => { setCustom({ ...custom, startTime: e.target.value }); setChecked(null); }} />
+              <input className="feham-field" type="time" min="08:00" max="20:00" step="300" value={custom.startTime} onChange={(e) => change({ startTime: e.target.value })} />
             </label>
             <label className="text-xs">Duration
-              <select className="feham-field" value={custom.duration} onChange={(e) => { setCustom({ ...custom, duration: Number(e.target.value) }); setChecked(null); }}>
-                {[...new Set([...DURATIONS, custom.duration])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`}</option>)}
+              <select className="feham-field" value={custom.duration} onChange={(e) => change({ duration: Number(e.target.value) })}>
+                {[...new Set([...DURATIONS, custom.duration])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{`${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`}</option>)}
               </select>
             </label>
             <button type="button" className="tdash-btn-ghost" onClick={check} disabled={checking || !custom.startTime}>{checking ? 'Checking…' : 'Check availability'}</button>
           </div>
-          <p className="text-xs tdash-muted mt-1">Classes run between 8:00 AM and 9:00 PM. The server checks the teacher, the section, every enrolled student and the room.</p>
+          <p className="text-xs tdash-muted mt-1">Any time between 8:00 AM and 9:00 PM. The room, teacher and section are held for exactly this time; a time that touches another class of the same room, teacher or section is refused.</p>
           {checked && (
             <div className={`mt-3 p-3 rounded-lg border ${checked.available ? 'border-emerald-200 bg-emerald-50' : 'border-red-200 bg-red-50'}`}>
               <p className="text-sm font-semibold">{DAY_LABEL[checked.day]} {checked.time} · {checked.size} students — {checked.available ? 'free' : 'not available'}</p>
@@ -337,6 +335,13 @@ export function AdminTimetablePage() {
   const [picking, setPicking] = useState(null); // { offeringId, current }
   const [busy, setBusy] = useState(false);
   const [autoResult, setAutoResult] = useState(null);
+  const [term, setTerm] = useState(null); // the teaching plan of the chosen session
+  useEffect(() => {
+    let alive = true;
+    setTerm(null);
+    if (view.semesterId) tt.calendar(view.semesterId).then((d) => alive && setTerm(d.semesters?.[0] || null)).catch(() => {});
+    return () => { alive = false; };
+  }, [view.semesterId]);
 
   const loadLookups = useCallback(() => api.fetchLookups().then((l) => {
     setLookups(l);
@@ -455,6 +460,7 @@ export function AdminTimetablePage() {
         )}
       />
       <Toast message={toast} />
+      {term && <TermPlanStrip plan={term} title={`${term.name} plan`} />}
       <div className="tdash-card mb-3 flex flex-wrap gap-2 items-end">
         <label className="text-xs">Session
           <select className="feham-field" value={view.semesterId} onChange={(e) => setView({ ...view, semesterId: e.target.value, sectionId: '' })}>
@@ -578,7 +584,7 @@ export function AdminTimetablePage() {
       )}
       </>}
       {picking && (
-        <Modal title={picking.current ? 'Move regular class' : 'Schedule regular class'} subtitle="Standard slots: green = teacher, section, students and a big-enough room are free. Or choose your own time and duration." onClose={() => setPicking(null)} wide>
+        <Modal title={picking.current ? 'Move regular class' : 'Schedule regular class'} subtitle="Green = the teacher, the section, its students and a big-enough room are free for the whole slot. Or choose your own time." onClose={() => setPicking(null)} wide>
           <SlotPicker offeringId={picking.offeringId} current={picking.current} onCancel={() => setPicking(null)} onDone={(m) => { flash(m); setPicking(null); if (view.mode === 'program') setSheetKey((k) => k + 1); else load(); }} />
         </Modal>
       )}

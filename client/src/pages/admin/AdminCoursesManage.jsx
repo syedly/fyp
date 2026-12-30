@@ -24,7 +24,7 @@ const emptyCourse = () => ({
   creditHours: 3,
   theoryCreditHours: 3,
   labCreditHours: 0,
-  durationWeeks: 16,
+  durationWeeks: 14,
   prerequisites: [],
   learningOutcomes: [''],
   objectives: '',

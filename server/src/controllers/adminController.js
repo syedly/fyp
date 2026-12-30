@@ -17,6 +17,7 @@ const CourseOffering = require('../models/CourseOffering');
 const CourseEnrollment = require('../models/CourseEnrollment');
 const { syncAssignedCourses } = require('../services/facultyCourseSync');
 const { officialEmailFor } = require('../services/officialEmail');
+const { photoFromDataUrl, setPhoto } = require('../services/profilePhotos');
 const { generateTempPassword } = require('../services/passwords');
 const teacherAcademics = require('../services/teacherAcademics');
 const SystemSetting = require('../models/SystemSetting');
@@ -487,6 +488,7 @@ async function createFaculty(req, res, next) {
       return res.status(400).json({ error: 'Faculty, department, and designation are required' });
     }
 
+    const photoFile = photoFromDataUrl(body.photo); // refuses a broken picture before anything is saved
     const existingFaculty = await FacultyMember.findOne({ 'personal.officialEmail': officialEmail });
     if (existingFaculty) {
       return res.status(409).json({ error: 'A faculty profile with this email already exists' });
@@ -537,7 +539,7 @@ async function createFaculty(req, res, next) {
       facultyId: ids.facultyId,
       employeeId: ids.employeeId,
       userId: user._id,
-      photo: body.photo || '',
+      photo: photoFile ? '' : body.photo || '',
       displayName: buildDisplayName(personal, professional.designation),
       status,
       personal: {
@@ -581,6 +583,10 @@ async function createFaculty(req, res, next) {
     });
 
     await syncAssignedCourses(user._id, courses);
+    // The profile is saved by now: a photo that cannot be stored must not undo it (it can be added again later).
+    if (photoFile) {
+      try { doc.photo = await setPhoto(user._id, photoFile); } catch (err) { console.error('Teacher photo not stored:', err.message); }
+    }
 
     res.status(201).json({
       faculty: toListItem(doc.toObject(), { withSalary: canSeeSalary(req.authUser) }),
@@ -625,7 +631,8 @@ async function updateFaculty(req, res, next) {
       if (academics.specialties) doc.specialties = academics.specialties;
       if (academics.maxCreditHours !== undefined) doc.maxCreditHours = academics.maxCreditHours;
     }
-    if (body.photo !== undefined) doc.photo = body.photo;
+    const photoFile = doc.userId ? photoFromDataUrl(body.photo) : null;
+    if (body.photo !== undefined && !photoFile) doc.photo = body.photo;
     if (body.status) doc.status = body.status;
     if (body.personal) {
       doc.personal = { ...doc.personal.toObject?.() || doc.personal, ...body.personal };
@@ -676,6 +683,7 @@ async function updateFaculty(req, res, next) {
     }
 
     await doc.save();
+    if (photoFile) doc.photo = await setPhoto(doc.userId, photoFile);
 
     if (doc.userId && doc.academic?.courses?.length) {
       await syncAssignedCourses(doc.userId, doc.academic.courses);

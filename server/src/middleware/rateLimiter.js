@@ -70,4 +70,14 @@ const emailCodeLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-module.exports = { authLimiter, loginLimiter, passwordLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };
+// Profile photos, per account (after requireAuth). An office may add the photos of a whole class in one go.
+const photoLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: (req) => (req.user.role === 'Admin' ? 600 : 20),
+  keyGenerator: (req) => String(req.user.sub),
+  message: { error: 'Too many photo changes, please try again in an hour', code: 'TOO_MANY_PHOTOS' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+module.exports = { photoLimiter, authLimiter, loginLimiter, passwordLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };

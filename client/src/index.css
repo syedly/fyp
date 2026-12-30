@@ -6415,3 +6415,39 @@ p.mrg-notes > svg { flex: none; margin-top: .15rem; }
 .feham-ai-reply .feham-ai-report-btn.is-primary { background: linear-gradient(135deg, #14b8a6, #0f8a82); color: #fff !important; border-color: transparent; }
 .feham-ai-reply .feham-ai-report-error { color: #b91c1c; }
 .feham-ai-reply a[href^="/admin/people/report/"] { color: #fff !important; }
+
+/* Teaching plan of a term (7 classes, midterms, 7 classes, finals) and the 14 dated classes of a course. */
+.tplan { margin-bottom: 1rem; }
+.tplan-title { font-weight: 700; font-size: .9rem; margin-bottom: .4rem; }
+.tplan-title span { font-weight: 400; color: #64748b; font-size: .78rem; margin-left: .25rem; }
+.tplan-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; list-style: none; padding: 0; margin: 0; }
+.tplan-strip li { border: 1px solid #cbd5e1; border-top: 3px solid #0d8f84; border-radius: .6rem; padding: .5rem .7rem; background: #fff; display: flex; flex-direction: column; gap: .1rem; font-size: .8rem; }
+.tplan-strip li.is-exam { border-top-color: #d97706; background: #fffbeb; }
+.tplan-strip em { font-size: .7rem; color: #92400e; }
+.tplan-problem, .tplan-note { font-size: .8rem; margin-top: .4rem; }
+.tplan-problem { color: #b91c1c; font-weight: 600; }
+.tplan-note { color: #92400e; }
+.cplan-halves { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin: .75rem 0; }
+.cplan-halves h4 { font-weight: 700; font-size: .82rem; margin-bottom: .35rem; }
+.cplan-list { list-style: none; padding: 0; margin: 0; }
+.cplan-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .6rem; padding: .35rem .25rem; border-bottom: 1px solid #e2e8f0; font-size: .82rem; }
+.cplan-list li.is-today { background: #f0fdfa; }
+.cplan-list b { min-width: 4.3rem; }
+.cplan-list .tt-tag { margin-left: auto; }
+.cplan-list small { flex-basis: 100%; color: #991b1b; }
+@media (max-width: 760px) { .tplan-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cplan-halves { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Profile photos (components/UserAvatar, PhotoEditor) ── */
+.user-av { width: 2.15rem; height: 2.15rem; flex: none; display: inline-grid; place-items: center; overflow: hidden; border-radius: 999px; background: linear-gradient(135deg, #14a89a, #0d8f84); color: #fff; font-size: .72rem; font-weight: 800; line-height: 1; }
+.user-av.is-medium { width: 2.75rem; height: 2.75rem; font-size: .9rem; }
+.user-av.is-large { width: 5.5rem; height: 5.5rem; font-size: 1.6rem; box-shadow: 0 0 0 3px #fff, 0 0 0 5px rgba(13, 143, 132, .28); }
+.user-av.has-photo, .tstud-av.has-photo, .feham-user-avatar.has-photo { background: #e7f7f5; }
+.tstud-av, .feham-user-avatar, .afac-avatar { overflow: hidden; }
+.user-photo { width: 100%; height: 100%; object-fit: cover; object-position: center 25%; display: block; }
+.with-av { display: inline-flex; align-items: center; gap: .55rem; min-width: 0; text-align: left; }
+.att-row > .user-av + .att-who { margin-right: auto; }
+.photo-edit { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; padding: .35rem; margin-bottom: .9rem; }
+.photo-edit > .min-w-0 { flex: 1 1 12rem; }
+.photo-edit-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.my-photo { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.my-photo:focus-visible { outline: 2px solid #0d8f84; outline-offset: 2px; border-radius: 999px; }

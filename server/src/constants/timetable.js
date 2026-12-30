@@ -1,8 +1,10 @@
 /**
- * Feham timetable rules (spec v2, Phase 9). Times are minutes after midnight; days follow Date#getDay (0 = Sunday).
+ * Feham timetable rules. Times are minutes after midnight; days follow Date#getDay (0 = Sunday).
  * - Regular shift: Monday–Saturday, Slot 1 9:00–12:00 (break 10:30–11:00), Slot 2 12:30–3:30 (break 1:30–2:00).
  * - Weekend shift: Saturday–Sunday, Slot 1 9:00–2:00, Slot 2 3:00–8:00.
- * A regular class takes one whole slot once a week; makeup classes may use any time inside the teaching day.
+ * A class normally takes one whole slot, and its room belongs to it until the slot is over. The timetable office may give
+ * a class its own time instead (slot key CUSTOM): the room, teacher and section are then held for exactly that time, and
+ * every other class is checked against it. Automatic placing uses the slots only.
  */
 const SHIFTS = {
   Regular: {
@@ -20,31 +22,28 @@ const SHIFTS = {
     ],
   },
 };
+/** The admin's own time: between 8:00 AM and 9:00 PM, one to five hours long. */
+const CUSTOM = 'CUSTOM';
+const OWN_TIME = { start: 480, end: 1260, min: 60, max: 300 };
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-/** Earliest start and latest end of any class (makeup classes included). */
-const DAY_START = 480; // 8:00
-const DAY_END = 1260; // 21:00
-
-/** Common makeup blocks offered by the availability grid (the admin may still type any other time). */
-function makeupBlocks(shift) {
-  const out = [];
-  for (const s of SHIFTS[shift].slots) {
-    if (s.breakStart) {
-      out.push({ key: `${s.key}a`, label: `${s.label} · first part`, start: s.start, end: s.breakStart });
-      out.push({ key: `${s.key}b`, label: `${s.label} · second part`, start: s.breakEnd, end: s.end });
-    }
-    out.push({ key: s.key, label: `${s.label} (full)`, start: s.start, end: s.end });
-  }
-  return out;
-}
 
 const slotOf = (shift, key) => SHIFTS[shift]?.slots.find((s) => s.key === key) || null;
+
 const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 function clock(m) {
   const h = Math.floor(m / 60);
   const mm = String(m % 60).padStart(2, '0');
   return `${((h + 11) % 12) + 1}:${mm} ${h < 12 ? 'AM' : 'PM'}`;
 }
+/** Why a start and end cannot be a class of its own time, or null. */
+function ownTimeProblem(start, end) {
+  const [a, b] = [Number(start), Number(end)];
+  if (!Number.isInteger(a) || !Number.isInteger(b) || b <= a) return 'Choose a start time and a duration';
+  if (a < OWN_TIME.start || b > OWN_TIME.end) return `Classes run between ${clock(OWN_TIME.start)} and ${clock(OWN_TIME.end)}`;
+  if (b - a < OWN_TIME.min || b - a > OWN_TIME.max) return `A class lasts ${OWN_TIME.min / 60} to ${OWN_TIME.max / 60} hours`;
+  return null;
+}
+const slotTimes = (slots) => slots.map((s) => `${clock(s.start)}–${clock(s.end)}`).join(' or ');
 const overlaps = (a1, a2, b1, b2) => a1 < b2 && b1 < a2;
 
-module.exports = { SHIFTS, DAY_NAMES, DAY_START, DAY_END, makeupBlocks, slotOf, hhmm, clock, overlaps };
+module.exports = { SHIFTS, CUSTOM, OWN_TIME, DAY_NAMES, ownTimeProblem, slotOf, slotTimes, hhmm, clock, overlaps };

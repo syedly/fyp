@@ -201,7 +201,18 @@ export function AdminSessionsManagePage() {
           { key: 'sessionId', label: 'ID', render: (r) => <strong>{r.sessionId}</strong> },
           { key: 'name', label: 'Session' },
           { key: 'dates', label: 'Dates', render: (r) => `${dateInput(r.startDate)} → ${dateInput(r.endDate)}` },
-          { key: 'exams', label: 'Exams', render: (r) => (r.term?.finalExamStart ? `Mid ${dateInput(r.term.midtermExamStart) || '—'} · Final ${dateInput(r.term.finalExamStart)}` : <span className="tdash-muted">Not set</span>) },
+          { key: 'exams', label: 'Exams', render: (r) => {
+            const p = r.term?.plan;
+            if (!p) return <span className="tdash-muted">Not set</span>;
+            return (
+              <>
+                <div>Mid {p.midterm.start}{p.midterm.planned && <span className="tdash-muted"> (planned)</span>}</div>
+                <div>Final {p.final.start}{p.final.planned && <span className="tdash-muted"> (planned)</span>}</div>
+                {p.problems.map((m) => <div key={m} className="text-xs text-red-700">{m}</div>)}
+                {p.notes.map((m) => <div key={m} className="text-xs text-amber-700">{m}</div>)}
+              </>
+            );
+          } },
           { key: 'use', label: 'Sections / Offerings', render: (r) => (r.term ? `${r.term.sections} / ${r.term.offerings}` : '—') },
           {
             key: 'status',
@@ -380,7 +391,7 @@ export function AdminSessionsManagePage() {
                   <option>Cancelled</option>
                 </select>
               </Field>
-              <Field label="Academic weeks (default 14)">
+              <Field label="Classes per course (one a week, normally 14)">
                 <input className="feham-field" type="number" min="1" max="30" value={form.totalWeeks || 14} onChange={(e) => set({ totalWeeks: e.target.value })} />
               </Field>
               <Field label="Registration start">
@@ -389,10 +400,13 @@ export function AdminSessionsManagePage() {
               <Field label="Registration end">
                 <input className="feham-field" type="date" value={form.registrationEnd || ''} onChange={(e) => set({ registrationEnd: e.target.value })} />
               </Field>
-              <Field label="Midterm period ends after week">
+              <Field label="Classes before the midterm exams (normally 7)">
                 <input className="feham-field" type="number" min="1" max="29" value={form.midtermEndWeek || 7} onChange={(e) => set({ midtermEndWeek: e.target.value })} />
               </Field>
-              <div />
+              <div className="self-end">
+                <button type="button" className="tdash-btn-ghost" disabled={!form.startDate} onClick={() => set(examWeeks(form))}>Fill the exam weeks</button>
+                <p className="tdash-muted text-xs mt-1">Midterms in the week after class {form.midtermEndWeek || 7}, finals in the week after class {form.totalWeeks || 14}.</p>
+              </div>
               <Field label="Midterm exams from">
                 <input className="feham-field" type="date" value={form.midtermExamStart || ''} onChange={(e) => set({ midtermExamStart: e.target.value })} />
               </Field>
@@ -418,6 +432,16 @@ export function AdminSessionsManagePage() {
       )}
     </AcademicShell>
   );
+}
+
+/** The usual exam weeks: one week right after the last class before each exam (the rule of the server's termPlan). */
+function examWeeks({ startDate, totalWeeks, midtermEndWeek }) {
+  const half = Number(midtermEndWeek) || 7;
+  const rest = Math.max(0, (Number(totalWeeks) || 14) - half);
+  const at = (days) => new Date(Date.parse(`${startDate}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+  const mid = half * 7;
+  const fin = mid + 7 + rest * 7;
+  return { midtermExamStart: at(mid), midtermExamEnd: at(mid + 6), finalExamStart: at(fin), finalExamEnd: at(fin + 6) };
 }
 
 export function AdminSectionsPage() {

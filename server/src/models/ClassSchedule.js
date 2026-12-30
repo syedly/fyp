@@ -1,4 +1,5 @@
 const { Schema, model } = require('mongoose');
+const { SHIFTS, CUSTOM, DAY_NAMES, slotOf, slotTimes, ownTimeProblem } = require('../constants/timetable');
 
 /**
  * Official weekly regular class of a course offering (one per offering: "one regular class per subject per week").
@@ -22,6 +23,20 @@ const classScheduleSchema = new Schema(
   },
   { timestamps: true },
 );
+
+/** Last line of defence, whatever code saves the class: a teaching day of the shift, and one of its slots or an own time within the day. */
+classScheduleSchema.pre('validate', function validTime() {
+  const shift = SHIFTS[this.shift];
+  if (!shift || !['shift', 'day', 'slotKey', 'startMin', 'endMin'].some((k) => this.isModified(k))) return;
+  if (!shift.days.includes(this.day)) this.invalidate('day', `${this.shift} classes do not run on ${DAY_NAMES[this.day]}`);
+  if (this.slotKey === CUSTOM) {
+    const bad = ownTimeProblem(this.startMin, this.endMin);
+    if (bad) this.invalidate('startMin', bad);
+    return;
+  }
+  const slot = slotOf(this.shift, this.slotKey);
+  if (!slot || slot.start !== this.startMin || slot.end !== this.endMin) this.invalidate('slotKey', `A ${this.shift.toLowerCase()} class takes a whole slot: ${slotTimes(shift.slots)}`);
+});
 
 const ClassSchedule = model('ClassSchedule', classScheduleSchema);
 /** Filter for what teachers and students may see: published classes (missing flag = published). */

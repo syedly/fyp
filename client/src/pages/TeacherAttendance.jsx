@@ -16,6 +16,7 @@ import * as att from '../lib/attendanceStore';
 import * as tt from '../lib/timetableStore';
 import { SessionWork } from './TeacherAcademics';
 import ExportButtons from '../components/ExportButtons';
+import UserAvatar from '../components/UserAvatar';
 
 function Head({ title, lead, actions }) {
   return (
@@ -67,7 +68,7 @@ function RegisterTab({ onOfferings }) {
                           <span className="att-class-time">{c.time}</span>
                           <span className="att-class-main">
                             <strong>{c.offering.label}</strong>
-                            <span className="tdash-muted text-xs">{c.offering.sections.join(' + ')} · room {c.room} · {c.enrolled} students</span>
+                            <span className="tdash-muted text-xs">{c.classNo ? `Class ${c.classNo.week} of ${c.classNo.totalWeeks} · ` : ''}{c.offering.sections.join(' + ')} · room {c.room} · {c.enrolled} students</span>
                           </span>
                           <span className="att-class-state">
                             {c.kind === 'makeup' && <MakeupBadge />}
@@ -140,7 +141,7 @@ function SummaryTab({ offerings }) {
               <thead><tr><th>Student</th><th>Held</th><th>Present</th><th>Late</th><th>Absent</th><th>Leave</th><th>%</th></tr></thead>
               <tbody>{data.students.map((s) => (
                 <tr key={s._id} className={s.short ? 'is-short' : ''}>
-                  <td><span className="font-medium">{s.name}</span><span className="block text-xs tdash-muted">{s.registrationNo}</span></td>
+                  <td><span className="with-av"><UserAvatar id={s._id} name={s.name} /><span><span className="font-medium">{s.name}</span><span className="block text-xs tdash-muted">{s.registrationNo}</span></span></span></td>
                   <td>{s.held}</td><td>{s.present}</td><td>{s.late}</td><td>{s.absent}</td><td>{s.leave}</td><td className="font-semibold">{att.pct(s.percent)}</td>
                 </tr>
               ))}</tbody>

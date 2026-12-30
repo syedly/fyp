@@ -22,7 +22,7 @@ const catalogCourseSchema = new Schema(
     creditHours: { type: Number, default: 3, min: 0 },
     theoryCreditHours: { type: Number, default: 3, min: 0 },
     labCreditHours: { type: Number, default: 0, min: 0 },
-    durationWeeks: { type: Number, default: 16, min: 1 },
+    durationWeeks: { type: Number, default: 14, min: 1 },
     prerequisites: [{ type: Schema.Types.ObjectId, ref: 'CatalogCourse' }],
     learningOutcomes: [{ type: String, trim: true }],
     objectives: { type: String, trim: true, default: '' },

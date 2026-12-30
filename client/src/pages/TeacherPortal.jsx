@@ -4,6 +4,7 @@ import { apiJSON } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 import TeacherDashLayout, { useTeacherCourses } from '../components/TeacherDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
+import PhotoEditor from '../components/PhotoEditor';
 import {
   fetchTeacherProfile,
   getSettings,
@@ -210,16 +211,9 @@ export function TeacherSettingsPage() {
       <PageHead title="Settings" subtitle="Your Feham teacher profile and alert preferences." />
       <div className="tdash-card mb-4">
         <h2 className="font-display font-bold text-lg mb-2">Profile</h2>
-        <div className="flex items-center gap-3 mb-3">
-          {faculty?.photo ? (
-            <img src={faculty.photo} alt="" className="w-14 h-14 rounded-full object-cover border border-[#d9e2ee]" />
-          ) : null}
-          <div>
-            <p className="text-sm font-bold text-[#1e2f4d]">{faculty?.displayName || user?.name}</p>
-            {faculty?.facultyId && <p className="text-xs text-[#5a6b7d]">{faculty.facultyId}</p>}
-          </div>
-        </div>
+        <PhotoEditor id={uid} name={faculty?.displayName || user?.name} own />
         <p className="text-sm"><strong>Name:</strong> {faculty?.displayName || user?.name}</p>
+        {faculty?.facultyId && <p className="text-sm mt-1"><strong>Teacher ID:</strong> {faculty.facultyId}</p>}
         <p className="text-sm mt-1"><strong>Email:</strong> {user?.email}</p>
         <p className="text-sm mt-1"><strong>Role:</strong> {user?.role}</p>
         {faculty?.designation && <p className="text-sm mt-1"><strong>Designation:</strong> {faculty.designation}</p>}

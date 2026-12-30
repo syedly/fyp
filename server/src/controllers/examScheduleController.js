@@ -74,6 +74,8 @@ async function create(req, res, next) {
     if (!r.fields.sessionId || !r.fields.type || !r.fields.title || !r.fields.startDate || !r.fields.endDate) return fail(res, 400, 'Term, type, title and the start and end dates are required');
     const doc = new ExamSchedule({ ...r.fields, scope: r.fields.scope || { level: 'university' }, createdBy: req.user.sub, updatedBy: req.user.sub, status: 'Draft' });
     await doc.validate();
+    const early = await svc.tooEarly(doc);
+    if (early) return fail(res, 400, early, 'EXAMS_TOO_EARLY');
     const dup = await overlapping(doc);
     if (dup) return fail(res, 409, `"${dup.title}" already covers these dates for the same term, type and audience`, 'DUPLICATE');
     await doc.save();
@@ -94,6 +96,8 @@ async function update(req, res, next) {
     if (r.error) return fail(res, 400, r.error);
     Object.assign(doc, r.fields, { updatedBy: req.user.sub });
     await doc.validate();
+    const early = await svc.tooEarly(doc);
+    if (early) return fail(res, 400, early, 'EXAMS_TOO_EARLY');
     const dup = await overlapping(doc);
     if (dup) return fail(res, 409, `"${dup.title}" already covers these dates for the same term, type and audience`, 'DUPLICATE');
     await doc.save();
@@ -124,6 +128,8 @@ async function publish(req, res, next) {
     if (!doc) return fail(res, 404, 'Schedule not found', 'NOT_FOUND');
     if (doc.status === 'Cancelled') return fail(res, 409, 'A cancelled schedule cannot be published', 'INVALID_STATE');
     if (doc.status === 'Published') return fail(res, 409, 'Already published', 'INVALID_STATE');
+    const early = await svc.tooEarly(doc); // the term's dates may have changed since the draft
+    if (early) return fail(res, 409, early, 'EXAMS_TOO_EARLY');
     doc.status = 'Published'; doc.publishedAt = new Date(); doc.updatedBy = req.user.sub;
     await doc.save();
     await svc.mirrorToSemester(doc);

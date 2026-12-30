@@ -1,4 +1,4 @@
-require('dotenv').config();
+require('./config/env');
 const mongoose = require('mongoose');
 // Wraps any user-supplied { $operator } object in a query filter as a literal value (NoSQL injection guard).
 // Our own operator filters are marked with mongoose.trusted().
@@ -10,7 +10,7 @@ const helmet = require('helmet');
 const cors = require('cors');
 const cookieParser = require('cookie-parser');
 const errorHandler = require('./middleware/errorHandler');
-const { GENERATED_DIR, WORKSPACE_DIR, publicUploads } = require('./services/uploadStorage');
+const { GENERATED_DIR, WORKSPACE_DIR, PROFILES_DIR, publicUploads } = require('./services/uploadStorage');
 const { auditTrail } = require('./middleware/audit');
 const { visitorIp } = require('./middleware/visitorIp');
 
@@ -103,6 +103,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use(clearOnWrite);
 app.use('/uploads/generated', publicUploads(GENERATED_DIR));
 app.use('/uploads/workspace', publicUploads(WORKSPACE_DIR));
+app.use('/uploads/profiles', publicUploads(PROFILES_DIR));
 
 // Who / what / when / IP for every authenticated create, update and delete (see middleware/audit.js).
 app.use(auditTrail);
@@ -156,6 +157,7 @@ app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/timetable', timetableRoutes);
 app.use('/api/preferences', require('./routes/preferences'));
+app.use('/api/photos', require('./routes/photos'));
 app.use('/api/calendar', require('./routes/calendar'));
 app.use('/api/exam-schedules', require('./routes/examSchedules'));
 app.use('/api/improvements', require('./routes/improvements'));

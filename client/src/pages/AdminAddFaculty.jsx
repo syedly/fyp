@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import AdminDashLayout from '../components/AdminDashLayout';
 import { createFaculty } from '../lib/adminStore';
+import { photoDataUrl } from '../lib/photoStore';
 import { fetchLookups, suggestEmail } from '../lib/academicStore';
 import { Modal } from '../components/admin/AcademicUI';
 import { CopyButton } from '../components/ui';
@@ -286,19 +287,10 @@ export default function AdminAddFaculty() {
     if (showToast) flash('Draft saved locally');
   }
 
-  function onPhoto(file) {
+  // Made smaller here, so a picture straight from a phone fits in the form that is sent.
+  async function onPhoto(file) {
     if (!file) return;
-    if (!/^image\/(jpeg|png|jpg|webp)$/i.test(file.type)) {
-      flash('Use JPEG or PNG (max 2MB)');
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      flash('Photo must be 2MB or smaller');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setPhotoPreview(String(reader.result || ''));
-    reader.readAsDataURL(file);
+    try { setPhotoPreview(await photoDataUrl(file)); } catch (e) { flash(e.message); }
   }
 
   function validateStep() {
@@ -622,13 +614,13 @@ export default function AdminAddFaculty() {
                 </div>
                 <div className="afadd-photo-meta">
                   <strong>Upload Photo</strong>
-                  <p>Drag &amp; drop or click to upload (JPEG, PNG, Max 2MB)</p>
+                  <p>JPEG, PNG or WebP. A clear picture of the face works best.</p>
                   <input
                     ref={photoRef}
                     type="file"
                     accept="image/jpeg,image/png,image/webp"
                     className="sr-only"
-                    onChange={(e) => onPhoto(e.target.files?.[0])}
+                    onChange={(e) => { onPhoto(e.target.files?.[0]); e.target.value = ''; }}
                   />
                   <button type="button" className="tdash-btn-ghost" onClick={() => photoRef.current?.click()}>
                     <Upload className="w-4 h-4" /> Upload Photo

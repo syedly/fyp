@@ -8,6 +8,7 @@ import { Link, useParams } from 'react-router-dom';
 import { ArrowLeft, Download, FileText, Search, Sparkles } from 'lucide-react';
 import { AcademicShell, EmptyState, ErrorState, LoadingState, PageHead } from '../../components/admin/AcademicUI';
 import { apiDownload, apiJSON, friendlyError } from '../../lib/api';
+import UserAvatar from '../../components/UserAvatar';
 
 const ROLES = [['', 'Everyone'], ['Student', 'Students'], ['Teacher', 'Teachers']];
 const openAssistant = () => window.dispatchEvent(new CustomEvent('feham:open-assistant'));
@@ -63,7 +64,7 @@ export function AdminPeopleLookupPage() {
             <tbody>
               {data.items.map((p) => (
                 <tr key={p._id}>
-                  <td><p className="font-semibold">{p.name}</p><p className="text-xs text-gray-500">{p.email}</p></td>
+                  <td><div className="with-av"><UserAvatar id={p._id} name={p.name} /><div><p className="font-semibold">{p.name}</p><p className="text-xs text-gray-500">{p.email}</p></div></div></td>
                   <td>{p.role}</td>
                   <td>{p.role === 'Student' ? (p.rollNumber || '—') : (p.facultyId || p.employeeId || '—')}</td>
                   <td>{p.role === 'Student' ? [p.program, p.section, p.semester && `Sem ${p.semester}`].filter(Boolean).join(' · ') || '—' : [p.designation, p.department].filter(Boolean).join(' · ') || '—'}</td>
@@ -142,6 +143,7 @@ export function AdminPersonReportPage() {
       <ErrorState message={err} />
       {!data ? !err && <LoadingState /> : (
         <div className="pr-sections">
+          <div className="with-av"><UserAvatar id={id} name={r?.account?.name} className="user-av is-large" size={320} /><div><p className="font-bold text-lg text-[#1e2f4d]">{r?.account?.name}</p><p className="tdash-muted text-sm">{sub || r?.account?.officialEmail}</p></div></div>
           {data.sections.map((sec) => <Section key={sec.title} sec={sec} />)}
         </div>
       )}

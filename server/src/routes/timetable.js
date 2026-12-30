@@ -17,6 +17,8 @@ router.use(requireAuth, plainQuery);
 // Everyone signed in
 router.get('/slots', c.slots);
 router.get('/calendar', validate(optId('semesterId')), c.calendar);
+// The 14 dated classes of a course (its teacher, its students, the office)
+router.get('/class-plan/:offeringId', validate(idParam('offeringId')), c.offeringClassPlan);
 router.get('/my', requireRole('Teacher', 'Student'), cacheGet(), c.my);
 // A student's own timetable in the printed layout, as a PDF, and as a calendar file. Always the caller's own courses.
 router.get('/my/sheet', requireRole('Student'), cacheGet(), c.mySheet);
@@ -34,15 +36,13 @@ router.get('/classrooms/:id/schedule', requirePermission(...ROOMS_VIEW), validat
 router.get('/schedule', requirePermission(...VIEW), validate(optId('semesterId'), optId('sectionId'), optId('teacherId'), optId('roomId')), c.listSchedule);
 router.get('/offerings', requirePermission(...VIEW), validate(optId('semesterId'), optId('sectionId')), c.schedulableOfferings);
 router.get('/grid', requirePermission(...VIEW, 'admin.makeup.schedule', 'dept.makeup.review'), validate(query('offeringId').isMongoId().withMessage('must be a valid id'), query('weekOf').optional({ values: 'falsy' }).isISO8601().withMessage('must be a date')), c.grid);
-const timeRules = [
-  body('startTime').optional({ values: 'falsy' }).matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'),
-  body('duration').optional({ values: 'falsy' }).isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
-  body('publish').optional().isBoolean().withMessage('must be true or false'),
-];
-const scheduleRules = [intIn('day', 0, 6, { optional: true }), str('slotKey', 8), id('roomId'), ...timeRules];
+// A slot key, or CUSTOM with a start time and a duration (the office's own time); the controller checks the two agree.
+const HHMM = /^([01]?\d|2[0-3]):[0-5]\d$/;
+const scheduleRules = [intIn('day', 0, 6, { optional: true }), str('slotKey', 8), id('roomId'),
+  body('startTime').optional({ values: 'falsy' }).matches(HHMM).withMessage('must be HH:MM'), body('duration').optional({ values: 'falsy' }).isInt({ min: 60, max: 300 }).withMessage('must be 60 to 300 minutes'), body('publish').optional().isBoolean().withMessage('must be true or false')];
 router.get('/check-time', requirePermission(...VIEW), validate(
   query('offeringId').isMongoId().withMessage('must be a valid id'), query('day').isInt({ min: 0, max: 6 }).withMessage('must be 0-6'),
-  query('startTime').matches(/^([01]?\d|2[0-3]):[0-5]\d$/).withMessage('must be HH:MM'), query('duration').isInt({ min: 30, max: 240 }).withMessage('must be 30 to 240 minutes'),
+  query('startTime').matches(HHMM).withMessage('must be HH:MM'), query('duration').isInt({ min: 60, max: 300 }).withMessage('must be 60 to 300 minutes'),
 ), c.checkTime);
 router.post('/publish', requirePermission('admin.timetable.manage'), validate(id('semesterId'), id('sectionId'), id('programId')), c.publishSchedule);
 // Places every unscheduled class of a term (or one section) in a clash-free slot and a room that seats it (as drafts).

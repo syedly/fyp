@@ -74,11 +74,11 @@ function examItem(e, offeringsById) {
 /* ───────── Student ───────── */
 
 /**
- * The student's next classes with their dates: weekly classes inside their term (holidays and preparation days left
+ * The student's next classes with their dates: weekly classes in the teaching weeks (holidays and exam weeks left
  * out) and makeup classes, looking two weeks ahead from today or, before the term begins, from its first day.
  */
 function nextClasses(regular, makeups, semesters, limit = 6) {
-  const { closedDay, dayDate, todayUTC, isoDay } = require('../services/timetable');
+  const { noClass, dayDate, todayUTC, isoDay } = require('../services/timetable');
   const today = todayUTC();
   const out = makeups.map((m) => ({ ...m }));
   for (const sem of semesters) {
@@ -88,7 +88,7 @@ function nextClasses(regular, makeups, semesters, limit = 6) {
     for (let i = 0; mine.length && i < 14; i += 1) {
       const date = new Date(from.getTime() + i * DAY_MS);
       if (date > end) break;
-      if (!closedDay(sem, date)) out.push(...mine.filter((r) => r.day === date.getUTCDay()).map((r) => ({ ...r, date: isoDay(date) })));
+      if (!noClass(sem, date)) out.push(...mine.filter((r) => r.day === date.getUTCDay()).map((r) => ({ ...r, date: isoDay(date) })));
     }
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.startMin - b.startMin).slice(0, limit);
@@ -130,7 +130,7 @@ async function student(req, res, next) {
       MakeupSession.find({ offeringId: t({ $in: currentIds }), status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber building').lean(),
       // Official attendance of the current offerings (registers, MAKEUP classes, code check-ins; spec v2 Phase 10).
       classAtt.entriesFor(currentIds, { studentIds: [sid] }),
-      Semester.find({ _id: t({ $in: [...new Set(current.map((e) => String(e.semesterId)))] }) }).select('name startDate endDate status holidays prepDays').sort({ startDate: 1 }).lean(),
+      Semester.find({ _id: t({ $in: [...new Set(current.map((e) => String(e.semesterId)))] }) }).select('name status startDate endDate totalWeeks midtermEndWeek midtermExamStart midtermExamEnd finalExamStart finalExamEnd holidays prepDays').sort({ startDate: 1 }).lean(),
     ]);
     // The department comes from the account, else from the program (populated above).
     const dept = department || (program?.departmentId?.name ? program.departmentId : null);
@@ -249,7 +249,7 @@ async function studentCourse(req, res, next) {
         description: cat.description || '', objectives: cat.objectives || '', learningOutcomes: cat.learningOutcomes || [],
         recommendedBooks: cat.recommendedBooks || '', referenceMaterials: cat.referenceMaterials || '',
         prerequisites: (cat.prerequisites || []).map((p) => `${p.code} ${p.title}`.trim()),
-        teacher: o.teacherId ? { name: o.teacherId.name, email: o.teacherId.email } : null,
+        teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name, email: o.teacherId.email } : null,
         session: o.semesterId?.name || '', sections: sectionNames(o), status: o.status, teachingType: o.teachingType || '',
         courseId: m?.lmsCourseId || o.lmsCourseId || null, combined: combinedTag(o),
         onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '', enrollmentStatus: enrollment.status,
@@ -300,17 +300,17 @@ async function combinedForTeacher(me) {
   });
 }
 
-/** Today's official classes of these offerings: regular ones (unless today is a holiday of their semester) + makeup sessions. */
+/** Today's official classes of these offerings: regular ones (when today is a teaching day of their semester) + makeup sessions. */
 async function officialToday(offeringIds, offeringsById, now) {
-  const { closedDay, todayUTC } = require('../services/timetable');
+  const { noClass, todayUTC } = require('../services/timetable');
   const today = todayUTC();
   const [regular, makeups] = await Promise.all([
-    ClassSchedule.find({ offeringId: t({ $in: offeringIds }), day: today.getUTCDay(), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').populate('semesterId', 'holidays prepDays').lean(),
+    ClassSchedule.find({ offeringId: t({ $in: offeringIds }), day: today.getUTCDay(), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').populate('semesterId', 'startDate endDate totalWeeks midtermEndWeek midtermExamStart midtermExamEnd finalExamStart finalExamEnd holidays prepDays').lean(),
     MakeupSession.find({ offeringId: t({ $in: offeringIds }), status: 'Scheduled', date: today }).populate('roomId', 'roomNumber').lean(),
   ]);
   const name = (id) => courseName(offeringsById[String(id)] || {});
   return [
-    ...regular.filter((s) => !closedDay(s.semesterId, today)).map((s) => ({ _id: s._id, kind: 'regular', startMin: s.startMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', title: name(s.offeringId), course: name(s.offeringId) })),
+    ...regular.filter((s) => !noClass(s.semesterId, today)).map((s) => ({ _id: s._id, kind: 'regular', startMin: s.startMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', title: name(s.offeringId), course: name(s.offeringId) })),
     ...makeups.map((m) => ({ _id: m._id, kind: 'makeup', startMin: m.startMin, time: `${clock(m.startMin)}–${clock(m.endMin)}`, room: m.roomId?.roomNumber || '', title: `MAKEUP CLASS · ${name(m.offeringId)}`, course: name(m.offeringId) })),
   ].sort((a, b) => a.startMin - b.startMin);
 }

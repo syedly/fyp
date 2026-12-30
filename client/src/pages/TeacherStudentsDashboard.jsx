@@ -18,12 +18,7 @@ import {
 import { apiJSON } from '../lib/api';
 import TeacherDashLayout, { MiniCalendar, useTeacherCourses } from '../components/TeacherDashLayout';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
-
-function initials(name = '') {
-  const parts = String(name).trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'S';
-  return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
-}
+import UserAvatar, { initials } from '../components/UserAvatar';
 
 function letterGrade(score) {
   if (score == null) return null;
@@ -608,7 +603,7 @@ export default function TeacherStudentsDashboard() {
                           </td>
                           <td>
                             <div className="tstud-person">
-                              <span className="tstud-av" aria-hidden="true">{initials(r.name)}</span>
+                              <UserAvatar id={r._id} name={r.name} className="tstud-av" />
                               <div>
                                 <strong>{r.name}</strong>
                                 <em>Student</em>

@@ -33,17 +33,13 @@ import BrandMark from './BrandMark';
 import AdminQuickSearch from './admin/AdminQuickSearch';
 import NotificationBell from './comm/NotificationBell';
 import SideAccount from './portal/SideAccount';
+import UserAvatar from './UserAvatar';
+import { MyPhotoButton } from './PhotoEditor';
 import { MiniCalendar } from './TeacherDashLayout';
 import { useEmbedded } from './admin/embed';
 
 const SIDEBAR_COLLAPSE_KEY = 'feham-adash-sidebar-collapsed';
 const SIDEBAR_GROUPS_KEY = 'feham-adash-sidebar-groups';
-
-function initials(name = '') {
-  const parts = String(name).trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return 'A';
-  return ((parts[0][0] || '') + (parts[1]?.[0] || '')).toUpperCase();
-}
 
 function readSidebarCollapsed() {
   try {
@@ -362,13 +358,13 @@ function FullAdminDashLayout({
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>
-            <span className="tdash-user adash-user">
-              <span className="tdash-avatar" aria-hidden="true">{initials(user?.name)}</span>
+            <MyPhotoButton className="tdash-user adash-user" title={`${user?.email || ''} · your photo`}>
+              <UserAvatar id={user?._id} name={user?.name} className="tdash-avatar" />
               <span className="adash-user-meta">
                 <span className="tdash-user-name">{user?.name || 'Admin'}</span>
                 <span className="adash-role">{adminTitle(user)}</span>
               </span>
-            </span>
+            </MyPhotoButton>
             <Link to="/change-password" className="tdash-icon-btn" aria-label="Change password" title="Change password">
               <KeyRound className="w-4 h-4" />
             </Link>

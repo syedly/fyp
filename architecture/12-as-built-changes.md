@@ -161,7 +161,7 @@ Not done: assistant teachers are recorded, counted in workload and shown on thei
 | University calendar | Semester dates only, shown on the semester form; a static mini calendar on dashboards | `CalendarEvent` (title, type, dates, optional times, location, audience). `GET /api/calendar/events` merges stored events with read-only events derived from semesters and the settings academic calendar, filtered by the reader's role. Create / edit / delete need `admin.calendar.manage`. Changes (events, semesters, academic-calendar setting) emit the socket event `calendar:changed`; the `useUniversityCalendar` hook reloads on it | Spec: one calendar on all dashboards, edited only by authorised admins, changes reflected everywhere. Semester-derived events stay read-only so the semester stays the single source of exam dates |
 | Course enrollment | Admin enrolled students per offering (or admission approval enrolled the section once) | `services/autoEnroll.js` keeps enrollments in step with section membership. `CourseEnrollment.source` = `Auto` / `Manual` (old rows count as Manual). Hooks: user create / update, admission approval, promotion, section create / update, offering create / update, teacher allocation, curriculum add / update, offer semester. Students without a chosen section are placed in the running section with the fewest students below capacity, or a new `CODE-<sem><letter>` section is created | Spec: Faculty → Department → Program → Semester → Courses drives enrollment automatically. Only Auto rows are ever dropped, so manual decisions survive; suspended students keep their rows but get no new ones |
 | Timetable publication | Every class was visible as soon as it was added | `ClassSchedule.published` (default `true`, so existing classes stay visible) + `publishedAt`. New classes from the admin page are drafts unless `publish: true`; `POST /api/timetable/publish` publishes a term / section and notifies each teacher and student once. Teacher and student reads (timetable, dashboard, attendance) use `ClassSchedule.visible()` | Spec: build the timetable, then publish it to dashboards. Avoids a notification per class while the office is still arranging it |
-| Class times | Fixed slots only | `startTime` + `duration` (30–240 min, inside 8:00–21:00) as an alternative to the slot, with `GET /api/timetable/check-time` running the same room / teacher / section / shared-student checks | Spec: day, time and duration chosen by the office |
+| Class times (now 1 to 5 hours, see "Class times and the 14-class term") | Fixed slots only | `startTime` + `duration` (30–240 min, inside 8:00–21:00) as an alternative to the slot, with `GET /api/timetable/check-time` running the same room / teacher / section / shared-student checks | Spec: day, time and duration chosen by the office |
 | Curriculum rule | Any offering of the section could be timetabled | A course not in the section's program-semester curriculum is refused with 400 `NOT_IN_CURRICULUM` (only when that semester has a curriculum) | Spec: course selection limited to the curriculum |
 | Room capacity | 15–25 seats | 25–50 seats (model, route validation, seed); the seed resizes rooms outside the range | Spec: 50 rooms with capacity configurable 25–50 |
 
@@ -236,7 +236,7 @@ Not done: assistant teachers are recorded, counted in workload and shown on thei
 |---|---|---|
 | Calendar | `Semester` gains `totalWeeks` (14), `midtermEndWeek` (7), midterm/final exam dates, `holidays[]`, `prepDays[]`. `GET /timetable/calendar` gives the current week and period. | Spec: 14-week semester set by the Super Admin. |
 | Classrooms | New `classrooms` collection (`roomNumber`, `building`, `floor`, `capacity` ≤ 25, `status`, `facilities`). Seeded deterministically (50 rooms, 1C1–5C10). A room can't shrink below a booked class; deactivating returns the affected classes for reassignment. | Spec's classroom module and numbering. |
-| Shifts | `constants/timetable.js`; `ClassSection.shift` Regular / Weekend. Makeup classes may use a full slot or either half around the break. | Spec timings. |
+| Shifts | `constants/timetable.js`; `ClassSection.shift` Regular / Weekend. Makeup classes may use a full slot or either half around the break (since 30 Dec 2026 a slot or an own time, see "Class times and the 14-class term"). | Spec timings. |
 | Official timetable | `ClassSchedule`, one per offering (unique index = max one regular class per subject per week). Teachers and sections are read from the offering, so reallocations follow automatically. Clashes are found by `services/timetable.js` (teacher, section, students enrolled in both, room) for weekly and date-specific bookings. Separate from the old personal `TeacherTimetable` page, which stays at `/teacher/timetable/personal`. | "Teachers cannot add to the official timetable"; the personal planner is kept, not rewritten. |
 | Syllabus | `CatalogCourse.syllabus` (chapters → topics, weekly plan, practical work); per-offering `SyllabusProgress` rows (status, optional makeup session). | Topics are per course, progress per class taught. |
 | Makeup | `MakeupRequest` (`MUR-NNNN`, status history, coordinator review, admin decision) and `MakeupSession` (date, time, room, attendance, topics covered). Permissions `admin.makeup.view/approve/schedule`, `dept.makeup.review`, plus timetable/classroom/syllabus rights added to the Coordination and Academic presets. | Spec's makeup workflow; approval and scheduling can be given to different offices. |
@@ -717,3 +717,48 @@ One shared layer instead of a fix in every screen. Desktop keeps its layout.
 - **Top bar** is one row on phones. Change password and Logout moved to the end of the menu (`components/portal/SideAccount.jsx`); the AI chat has its round button.
 - **Animations** of the page column end with `backwards`, not `both`. With `both`, a `position: fixed` dialog inside a page covered only the page column, on desktop too.
 - Fields use at least 16 px text on phones, so an iPhone does not zoom in when one is tapped.
+
+## Class times and the 14-class term (30 Dec 2026)
+
+### Times
+
+A class takes one whole slot: Regular 9:00–12:00 or 12:30–3:30, Weekend 9:00–2:00 or 3:00–8:00. The timetable office may give a class (weekly or makeup) its own time instead.
+
+- **Own time:** `slotKey: 'CUSTOM'` with `startTime` and `duration`, 1 to 5 hours inside 8:00 AM–9:00 PM (`ownTimeProblem` in `constants/timetable.js`). A slot key sent together with another time is refused (400 `INVALID_SLOT`), so a class never leaves its slot by accident. The same times as a slot are saved as that slot. `GET /api/timetable/check-time` runs the save's checks first.
+- **Automatic placing** uses the slots only.
+- **Checked in two places:** the controllers, and `ClassSchedule` / `MakeupSession` when they are saved.
+- **Rooms:** the room, teacher and section are held for the class's exact time, and every class that touches it is refused. A new or moved weekly class is also checked against makeup classes already booked in the term (`slotBookings` in `services/timetable.js`). On Saturday both shifts share the rooms.
+- **Two people saving at once:** the check and the save run inside `services/timetableLock.js`, a lock document in the database, so it also holds between two servers. After 15 seconds of waiting the answer is 409 `TIMETABLE_BUSY`.
+- **Publish** checks the drafts again and publishes nothing if one clashes.
+- **Section shift** cannot change while the section has classes on the timetable (409 `SHIFT_IN_USE`).
+
+### 14 classes: 7, midterms, 7, finals
+
+Every course has one class a week and 14 in the term. `services/termPlan.js` (pure functions over a `Semester`) is the only place that knows this.
+
+- **Weeks:** weeks 1–7 from the first day of the term, the midterm exams, weeks 8–14, the final exams. Before this the 14 weeks were counted straight through, so the midterm week used up a class.
+- **Exam dates:** the term's own dates when set, otherwise the week right after class 7 and class 14, shown as "planned". Nothing is written to the database for a planned week.
+- **Refused (400 / 409 `EXAMS_TOO_EARLY`):** midterms before week 7 ends or finals before week 14 ends, for a session, a semester and a Midterm / Final exam schedule (Weekend-only schedules are not checked). Later exams are allowed; the days in between have no classes and the Sessions page says so. A term that ends too soon is reported there, not refused.
+- **Used by:** both timetables, dashboards, registers and approved leave, the calendar file, the university calendar. Room checks are stricter: only holidays and set exam dates free a weekly class's room, because the teaching weeks move when exam dates are set later (`blockedDay`). No register opens in an exam week or after class 14.
+- **Class plan:** `GET /api/timetable/class-plan/:offeringId` gives the 14 dates with their state (Held, Today, Upcoming, Not marked, No class) and how many holiday classes still need a makeup. Its teacher, its students and the timetable office may read it; anybody else gets 404.
+- **Weekend sections** follow the same plan, because they share the term's dates.
+- New catalog courses default to 14 weeks instead of 16; existing courses keep their value.
+
+## Profile photos and AI memory (31 Dec 2026)
+
+### Photos
+
+- **Where:** Cloudinary, under the account's own id: `<CLOUDINARY_FOLDER>/profiles/students|teachers|staff/<user id>`. A new photo replaces the old one. It is cut to 600 × 600 around the face. `User.photo` keeps the address; for teachers `FacultyMember.photo` gets a copy.
+- **Fallback:** when Cloudinary is not set up or refuses a file, the photo goes to `uploads/profiles` under a random name.
+- **API** (`/api/photos`): `GET ?ids=a,b` (up to 100), `POST` / `DELETE /me`, `POST` / `DELETE /:id`. The field is `photo`: JPEG, PNG or WebP by content, up to 5 MB.
+- **Who may change:** everybody their own; user and teacher managers a teacher's; user, student and department managers a student's (a coordinator in the own department only); an admin's only the Super Admin.
+- **Who may see:** signed-in people. A student does not get the photo of another student.
+- **Client:** `UserAvatar` (photo or initials), `PhotoEditor`, `lib/photoStore.js`, which asks for all photos of a page in one request.
+- **Keys:** `server/src/config/env.js` reads `server/.env`, then takes only the `CLOUDINARY_*` names that are still empty from `fyp/.env`.
+
+### AI engine
+
+- **Memory search** no longer starts the embedding model for a person without memories.
+- **One database connection** (`app/core/mongo.py`) for memory and the knowledge base.
+- **mem0 telemetry is off** (`app/__init__.py`). It opened a lock file, and a second chat at the same moment failed with "Storage folder is already accessed".
+- **`/health`** says `"memory": "on"` or `"off"`; the log says at start when `MONGODB_URI` is missing.
