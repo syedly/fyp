@@ -799,7 +799,7 @@ Live: https://feham-university.vercel.app. Hosts, variables and commands are in 
 - **Suites run against the live site** (Vercel to Railway, test database): `verify:lms` 38/38, `verify` 48/48, `verify:legacy` 112/116. The 4 others need outgoing email (3 admission checks, and the reports check counts a student whom they create).
 - **Browser, live, main database, reading only:** 38 pages as Super Admin, 23 as teacher, 37 as student, each with a full reload. The only failed request is Site Studio, which is switched off. A restricted Sub Admin (29 pages) was checked on the test database, because the main one has no such account.
 - **Passwords:** the shared password of the demo accounts was in the repository and is removed. Seed scripts read `SEED_PASSWORD` from `server/.env`; the verify suites make a new one for every run. Accounts of the main database that still had it, and the Super Admin, have new passwords.
-- **Open:** no emails are sent in production, so the public admission form cannot send its code. Railway allows SMTP only on the Pro plan. Personal memory and the knowledge base of the AI chat need `MONGODB_URI` on the AI engine (also not set locally).
+- **Open:** no emails are sent in production, so the public admission form cannot send its code. Railway allows SMTP only on the Pro plan.
 
 ### Phone layout (29 Dec 2026) — done
 
@@ -825,5 +825,5 @@ How it works is in `architecture/12-as-built-changes.md`.
 
 - ✅ Students, teachers and staff have a photo: own photo in the top bar, the phone menu and settings; the office sets anybody's in Users and Teachers. It shows in lists, registers, course pages, messages and reports.
 - 🟡 Cloudinary: the code is ready and the keys are read, but the API key may not upload yet (403 "missing permissions: create"). Until its role is changed, photos stay on the server.
-- 🟡 AI memory works locally with `npm run dev` (four chats at the same moment each saved and found their own memory). The live AI engine still needs `MONGODB_URI` and this code (`docs/deployment.md`).
+- ✅ AI memory works locally with `npm run dev` (four chats at the same moment each saved and found their own memory). Live since 31 Dec 2026: a demo student told the chat a fact and a new chat knew it (test data removed). The live AI engine used 608 of 954 MiB. Scheduled AI tasks are switched on.
 - Verified: `npm run verify` 51 of 51 (new check "profile photos", AI engine on), `npm run verify:legacy` 116 of 116, 120 server unit tests, 480 AI engine tests; in Chrome at 1280 and 390 px on the test database as student, teacher and Super Admin: add, change, remove, set for others, create an account with a photo.
