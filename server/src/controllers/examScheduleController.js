@@ -9,6 +9,8 @@ const User = require('../models/User');
 const svc = require('../services/examSchedules');
 const { notify } = require('../services/notify');
 const { calendarChanged } = require('../services/calendarBus');
+const { syncTerms } = require('../services/missedClasses');
+const Semester = require('../models/Semester');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code = 'VALIDATION_ERROR') => res.status(status).json({ error, code });
@@ -56,6 +58,13 @@ async function fieldsFrom(body) {
   return { fields: f };
 }
 
+/** Exam dates move the teaching weeks: writes them to the term and brings its classes, holidays and makeups in step. */
+async function applyToTerm(req, doc) {
+  await svc.mirrorToSemester(doc);
+  await syncTerms({ io: req.app.get('io'), semesterIds: await Semester.find({ sessionId: doc.sessionId }).distinct('_id') });
+  calendarChanged(req);
+}
+
 /** Another published schedule of the same type, term, shift and scope that overlaps these dates: a duplicate window. */
 async function overlapping(doc) {
   const sc = doc.scope || {};
@@ -94,6 +103,8 @@ async function update(req, res, next) {
     if (svc.phaseOf(doc) === 'Completed') return fail(res, 409, 'A completed schedule is kept in the history and cannot be changed', 'INVALID_STATE');
     const r = await fieldsFrom(req.body);
     if (r.error) return fail(res, 400, r.error);
+    const told = (d) => [d.title, d.startDate?.getTime(), d.endDate?.getTime(), d.shift, d.instructions, JSON.stringify(d.scope)].join('|');
+    const before = told(doc);
     Object.assign(doc, r.fields, { updatedBy: req.user.sub });
     await doc.validate();
     const early = await svc.tooEarly(doc);
@@ -101,8 +112,12 @@ async function update(req, res, next) {
     const dup = await overlapping(doc);
     if (dup) return fail(res, 409, `"${dup.title}" already covers these dates for the same term, type and audience`, 'DUPLICATE');
     await doc.save();
-    if (doc.status === 'Published') { await svc.mirrorToSemester(doc); calendarChanged(req); }
-    res.json({ item: doc });
+    let notified = 0;
+    if (doc.status === 'Published') {
+      await applyToTerm(req, doc);
+      if (told(doc) !== before) notified = await announce(req, doc, 'changed').catch(() => 0);
+    }
+    res.json({ item: doc, notified });
   } catch (err) {
     if (err.name === 'ValidationError') return fail(res, 400, Object.values(err.errors)[0]?.message || 'Invalid schedule');
     next(err);
@@ -110,7 +125,7 @@ async function update(req, res, next) {
 }
 
 /** Tells the people a schedule applies to (bell + live). */
-async function announce(req, doc) {
+async function announce(req, doc, verb = '') {
   const students = await User.find({ role: 'Student', status: 'Active' }).select('sectionId programId role').lean();
   const teachers = await User.find({ role: 'Teacher', status: 'Active' }).select('_id role').lean();
   const ids = [];
@@ -119,7 +134,7 @@ async function announce(req, doc) {
     if (svc.appliesTo(doc, places)) ids.push(u._id);
   }
   const when = `${doc.startDate.toISOString().slice(0, 10)} to ${doc.endDate.toISOString().slice(0, 10)}`;
-  return notify(req.app.get('io'), ids, { type: 'exam', title: `${doc.type} exams: ${doc.title}`, body: when, link: '/calendar' });
+  return notify(req.app.get('io'), ids, { type: 'exam', title: `${doc.type} exams${verb ? ` ${verb}` : ''}: ${doc.title}`, body: when, link: '/calendar' });
 }
 
 async function publish(req, res, next) {
@@ -132,8 +147,7 @@ async function publish(req, res, next) {
     if (early) return fail(res, 409, early, 'EXAMS_TOO_EARLY');
     doc.status = 'Published'; doc.publishedAt = new Date(); doc.updatedBy = req.user.sub;
     await doc.save();
-    await svc.mirrorToSemester(doc);
-    calendarChanged(req);
+    await applyToTerm(req, doc);
     const notified = await announce(req, doc).catch(() => 0);
     res.json({ item: doc, notified });
   } catch (err) { next(err); }

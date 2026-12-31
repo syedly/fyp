@@ -1,59 +1,40 @@
 /**
  * University calendar: one feed for every dashboard calendar.
- * Sources: CalendarEvent (made by authorised admins) and semester dates (start / end, midterm and final exam weeks,
- * holidays, exam preparation days). Only CalendarEvent rows are edited here; semester dates are edited on the
+ * Sources: CalendarEvent (made by authorised admins, for the university or one faculty, department, program, class or
+ * course), semester dates (start / end, classes begin, midterm and final exam weeks, holidays, exam preparation days),
+ * exam schedules, and the person's own days (services/calendarFeed: classes, cancelled and makeup classes, papers,
+ * assignment deadlines, announcements). A Holiday event also cancels the classes of its days (services/missedClasses).
+ * Only CalendarEvent rows are edited here; semester dates are edited on the
  * Semesters page. The old System Settings event list was moved here once (services/calendarImport).
  */
-const mongoose = require('mongoose');
 const CalendarEvent = require('../models/CalendarEvent');
-const Semester = require('../models/Semester');
-const User = require('../models/User');
 const { notify } = require('../services/notify');
 const { calendarChanged } = require('../services/calendarBus');
-const { termPlan } = require('../services/termPlan');
-const { hasPermission } = require('../constants/permissions');
-const examSvc = require('../services/examSchedules');
+const { hasPermission, isScoped } = require('../constants/permissions');
+const { deny } = require('../services/adminScope');
+const { syncTerms } = require('../services/missedClasses');
+const feed = require('../services/calendarFeed');
 
-const t = mongoose.trusted;
 const DAY = 24 * 60 * 60 * 1000;
 const fail = (res, status, error, code) => res.status(status).json({ error, code });
 
 const isoDay = (d) => new Date(d).toISOString().slice(0, 10);
 const dayUTC = (v) => { const d = new Date(v); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())); };
 
-/** Which audiences a signed-in user sees. */
-function audiencesFor(role) {
-  if (role === 'Student') return ['All', 'Students'];
-  if (role === 'Teacher') return ['All', 'Teachers'];
-  return CalendarEvent.AUDIENCES; // admins and staff see everything
+/** Whom the event is about: { level, <id field>, label } or null for the whole university. */
+function scopeView(e) {
+  const level = feed.levelOf(e);
+  if (level === 'university') return null;
+  const field = feed.SCOPE_FIELD[level];
+  return { level, [field]: e.scope[field]?._id || e.scope[field], label: feed.scopeLabel(e.scope) };
 }
 
 function view(e, canEdit) {
   return {
     _id: e._id, source: 'event', title: e.title, description: e.description || '', type: e.type,
     start: isoDay(e.startDate), end: isoDay(e.endDate), startTime: e.startTime || '', endTime: e.endTime || '',
-    location: e.location || '', audience: e.audience, editable: canEdit, updatedAt: e.updatedAt,
+    location: e.location || '', audience: e.audience, editable: canEdit, updatedAt: e.updatedAt, scope: scopeView(e),
   };
-}
-
-/** Semester dates as read-only events. */
-function semesterEvents(s, scheduled = { Midterm: false, Final: false }) {
-  const out = [];
-  const add = (key, title, type, start, end = start, description = '') => out.push({
-    _id: `sem-${s._id}-${key}`, source: 'semester', title, description, type, start: isoDay(start), end: isoDay(end || start),
-    startTime: '', endTime: '', location: '', audience: 'All', editable: false,
-  });
-  add('start', `${s.name} begins`, 'Semester Start', s.startDate, s.startDate, `Classes start (week 1 of ${s.totalWeeks || 14}).`);
-  add('end', `${s.name} ends`, 'Semester End', s.endDate, s.endDate, 'Last day of the semester.');
-  // Exam weeks: the term's own dates, or the week planned after class 7 and class 14 until the office sets them.
-  const plan = termPlan(s);
-  const exam = (key, label, type, x, after) => add(key, `${label} examinations${x.planned ? ' (planned)' : ''} · ${s.name}`, type, x.start, x.end,
-    x.planned ? `Planned week after class ${after}; the examination office will confirm the dates.` : `${label} exam week, after class ${after}. Check your exam schedule for papers and rooms.`);
-  if (!scheduled.Midterm) exam('mid', 'Midterm', 'Midterm Exam', plan.mid, plan.half);
-  if (!scheduled.Final) exam('final', 'Final', 'Final Exam', plan.final, plan.total);
-  (s.holidays || []).forEach((h, i) => add(`hol${i}`, h.name || 'Holiday', 'Holiday', h.date, h.date, 'University holiday: no classes.'));
-  (s.prepDays || []).forEach((h, i) => add(`prep${i}`, h.name || 'Exam preparation', 'Holiday', h.date, h.date, 'Exam preparation day: no regular classes.'));
-  return out;
 }
 
 /** GET /calendar/events?from=YYYY-MM-DD&to=YYYY-MM-DD (defaults: last month to three months ahead). */
@@ -64,31 +45,24 @@ async function listEvents(req, res, next) {
     let to = req.query.to ? dayUTC(req.query.to) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 3, 0));
     if (to < from) return fail(res, 400, '"to" is before "from"', 'VALIDATION_ERROR');
     if (to - from > 400 * DAY) to = new Date(from.getTime() + 400 * DAY);
-    const role = req.authUser?.role || req.user.role;
     const canEdit = hasPermission(req.authUser, 'admin.calendar.manage');
 
     // Independent reads run together (each round trip to the database costs ~75 ms).
-    const [events, semesters, schedules] = await Promise.all([
-      CalendarEvent.find({ startDate: t({ $lte: to }), endDate: t({ $gte: from }), audience: t({ $in: audiencesFor(role) }) }).sort({ startDate: 1 }).lean(),
-      Semester.find({ startDate: t({ $lte: new Date(to.getTime() + 200 * DAY) }), endDate: t({ $gte: new Date(from.getTime() - 200 * DAY) }), status: t({ $ne: 'Archived' }) }).lean(),
-      examSvc.visibleFor(req.authUser, {}),
+    const [events, personal, terms] = await Promise.all([
+      feed.officeEvents(req.authUser, from, to).then((rows) => Promise.all(rows.map(async (e) => view(e, canEdit && await feed.mayManage(req.authUser, e))))),
+      feed.personalFeed(req.authUser, from, to),
+      feed.termItems(req.authUser, from, to),
     ]);
-    // Exam periods come from the exam schedules, filtered to what applies to this person. Where a term has a published
-    // Midterm/Final schedule the Semester's own exam-week dates are not shown again (no duplicates).
-    const sessionIds = [...new Set(semesters.map((s) => String(s.sessionId)).filter(Boolean))];
-    const [midSet, finSet] = await Promise.all([examSvc.hasPublished(sessionIds, 'Midterm'), examSvc.hasPublished(sessionIds, 'Final')]);
-    const examEvents = schedules
-      .filter((x) => x.status === 'Published' && x.startDate <= new Date(to.getTime() + DAY - 1) && x.endDate >= from)
-      .map((x) => ({
-        _id: `exam-${x._id}`, source: 'exam', title: x.title, type: `${x.type} Exam`, start: isoDay(x.startDate), end: isoDay(x.endDate),
-        description: [x.description, x.instructions].filter(Boolean).join(' · '), startTime: '', endTime: '', location: '',
-        audience: x.shift === 'All' ? 'All' : x.shift, editable: false,
-      }));
     const inRange = (e) => e.start <= isoDay(to) && e.end >= isoDay(from);
-    const items = [...events.map((e) => view(e, canEdit)), ...semesters.flatMap((s) => semesterEvents(s, { Midterm: midSet.has(String(s.sessionId)), Final: finSet.has(String(s.sessionId)) })), ...examEvents]
+    const items = [...events, ...personal, ...terms]
       .filter(inRange)
-      .sort((a, b) => a.start.localeCompare(b.start) || a.title.localeCompare(b.title));
-    res.json({ from: isoDay(from), to: isoDay(to), items, canEdit, types: CalendarEvent.EVENT_TYPES, audiences: CalendarEvent.AUDIENCES });
+      .sort((a, b) => a.start.localeCompare(b.start) || a.startTime.localeCompare(b.startTime) || a.title.localeCompare(b.title));
+    // A Dean or Coordinator makes events for their own area; holidays are university-wide.
+    const own = isScoped(req.authUser);
+    res.json({
+      from: isoDay(from), to: isoDay(to), items, canEdit, audiences: CalendarEvent.AUDIENCES,
+      types: CalendarEvent.EVENT_TYPES.filter((x) => !own || x !== 'Holiday'), scopes: CalendarEvent.SCOPE_LEVELS.filter((x) => !own || x !== 'university'),
+    });
   } catch (err) { next(err); }
 }
 
@@ -101,21 +75,51 @@ function fieldsFrom(body, existing = null) {
   return f;
 }
 
+/** The scope the caller chose: sets f.scope, or answers and returns false. */
+async function takeScope(req, res, f, existing = null) {
+  if (existing && req.body.scope === undefined) return true;
+  const r = await feed.checkScope(req.authUser, req.body.scope);
+  if (r.error) { fail(res, r.status || 400, r.error, r.code); return false; }
+  f.scope = r.scope;
+  return true;
+}
+
+/** Holidays close the university, so classes can be cancelled for everybody. Returns the message when this one does not. */
+const holidayProblem = (e) => (e.type === 'Holiday' && (e.audience !== 'All' || feed.levelOf(e) !== 'university')
+  ? 'A holiday cancels the classes of its days, so it is for everyone at the university' : null);
+
+/** Cancels (or gives back) the classes on the days of a holiday that was added, moved or removed. */
+async function applyHoliday(req, ...states) {
+  const days = states.filter((e) => e?.type === 'Holiday');
+  if (!days.length) return null;
+  const from = new Date(Math.min(...days.map((e) => e.startDate)));
+  const to = new Date(Math.max(...days.map((e) => e.endDate)));
+  return syncTerms({ io: req.app.get('io'), from, to });
+}
+
+/** An event of one faculty, class … is not broadcast with its text; every open calendar just reloads. */
+const broadcast = (req, action, out) => calendarChanged(req, out.scope || out.audience !== 'All' ? { action } : { action, item: out });
+
 /** Tells the event's audience (bell + live) when the admin ticks "notify". */
 async function announce(req, e, verb) {
-  const roles = { All: ['Student', 'Teacher', 'Admin'], Students: ['Student'], Teachers: ['Teacher'], Staff: ['Admin'] }[e.audience] || [];
-  const ids = await User.find({ role: t({ $in: roles }), status: 'Active' }).distinct('_id');
+  const ids = await feed.peopleFor(e);
   const when = e.start === e.end ? e.start : `${e.start} to ${e.end}`;
   return notify(req.app.get('io'), ids, { type: 'calendar', title: `${verb}: ${e.title}`, body: `${e.type} · ${when}${e.location ? ` · ${e.location}` : ''}`, link: '/calendar' });
 }
 
 async function createEvent(req, res, next) {
   try {
-    const item = await CalendarEvent.create({ ...fieldsFrom(req.body), createdBy: req.user.sub, updatedBy: req.user.sub });
-    const out = view(item.toObject(), true);
-    calendarChanged(req, { action: 'created', item: out });
+    const f = fieldsFrom(req.body);
+    if (!(await takeScope(req, res, f))) return;
+    const item = new CalendarEvent({ ...f, createdBy: req.user.sub, updatedBy: req.user.sub });
+    const problem = holidayProblem(item);
+    if (problem) return fail(res, 400, problem, 'HOLIDAY_FOR_ALL');
+    await item.save();
+    const out = view((await item.populate(feed.SCOPE_POP)).toObject(), true);
+    const classes = await applyHoliday(req, item);
+    broadcast(req, 'created', out);
     const notified = req.body.notify ? await announce(req, out, 'New calendar event') : 0;
-    res.status(201).json({ item: out, notified });
+    res.status(201).json({ item: out, notified, classes });
   } catch (err) {
     if (err.name === 'ValidationError') return fail(res, 400, Object.values(err.errors)[0]?.message || 'Invalid event', 'VALIDATION_ERROR');
     next(err);
@@ -126,12 +130,19 @@ async function updateEvent(req, res, next) {
   try {
     const item = await CalendarEvent.findById(req.params.id);
     if (!item) return fail(res, 404, 'Event not found', 'NOT_FOUND');
-    Object.assign(item, fieldsFrom(req.body, item), { updatedBy: req.user.sub });
+    if (!(await feed.mayManage(req.authUser, item))) return deny(res);
+    const before = item.toObject();
+    const f = fieldsFrom(req.body, item);
+    if (!(await takeScope(req, res, f, item))) return;
+    Object.assign(item, f, { updatedBy: req.user.sub });
+    const problem = holidayProblem(item);
+    if (problem) return fail(res, 400, problem, 'HOLIDAY_FOR_ALL');
     await item.save();
-    const out = view(item.toObject(), true);
-    calendarChanged(req, { action: 'updated', item: out });
+    const out = view((await item.populate(feed.SCOPE_POP)).toObject(), true);
+    const classes = await applyHoliday(req, before, item);
+    broadcast(req, 'updated', out);
     const notified = req.body.notify ? await announce(req, out, 'Calendar event updated') : 0;
-    res.json({ item: out, notified });
+    res.json({ item: out, notified, classes });
   } catch (err) {
     if (err.name === 'ValidationError') return fail(res, 400, Object.values(err.errors)[0]?.message || 'Invalid event', 'VALIDATION_ERROR');
     next(err);
@@ -140,11 +151,14 @@ async function updateEvent(req, res, next) {
 
 async function deleteEvent(req, res, next) {
   try {
-    const item = await CalendarEvent.findByIdAndDelete(req.params.id);
+    const item = await CalendarEvent.findById(req.params.id);
     if (!item) return fail(res, 404, 'Event not found', 'NOT_FOUND');
+    if (!(await feed.mayManage(req.authUser, item))) return deny(res);
+    await item.deleteOne();
+    const classes = await applyHoliday(req, item);
     calendarChanged(req, { action: 'deleted', id: String(item._id) });
-    res.json({ ok: true });
+    res.json({ ok: true, classes });
   } catch (err) { next(err); }
 }
 
-module.exports = { listEvents, createEvent, updateEvent, deleteEvent, audiencesFor };
+module.exports = { listEvents, createEvent, updateEvent, deleteEvent };

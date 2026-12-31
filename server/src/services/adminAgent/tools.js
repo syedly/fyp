@@ -13,7 +13,7 @@ const read = require('./read');
 const studentReport = require('./studentReport');
 const actions = require('./actions');
 const { TOOLKITS, ACTIONS: COMPOSIO_ACTIONS } = require('./composioCatalog');
-const { SUB_ADMIN_OFFICES } = require('../../constants/permissions');
+const { SUB_ADMIN_OFFICES, isScoped } = require('../../constants/permissions');
 const CalendarEvent = require('../../models/CalendarEvent');
 const { isAdmin, can } = require('./common');
 
@@ -414,6 +414,9 @@ const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
 
 /** May this user call this tool at all (before looking at the input)? */
 function mayUse(actor, tool) {
+  // These tools read and change the whole university. A Coordinator's or Dean's assistant works through /api/admin-ai
+  // (people, allocation), which stays inside their departments.
+  if (isScoped(actor)) return false;
   if (tool.access === 'scoped') return true;
   return isAdmin(actor) && can(actor, ...tool.permissions);
 }

@@ -86,6 +86,7 @@ export default function StudentCourseDetailPage() {
               {c.objectives && (<><h3>Objectives</h3><p className="text-sm whitespace-pre-line">{c.objectives}</p></>)}
               {c.learningOutcomes.length > 0 && (<><h3>Learning outcomes</h3><ul className="list-disc pl-5 text-sm space-y-1">{c.learningOutcomes.map((x) => <li key={x}>{x}</li>)}</ul></>)}
               {c.prerequisites.length > 0 && (<><h3>Prerequisites</h3><p className="text-sm">{c.prerequisites.join(', ')}</p></>)}
+              {c.assessmentCriteria && (<><h3>Assessment criteria</h3><p className="text-sm whitespace-pre-line">{c.assessmentCriteria}</p></>)}
               {c.recommendedBooks && (<><h3>Recommended books</h3><p className="text-sm whitespace-pre-line">{c.recommendedBooks}</p></>)}
               {c.referenceMaterials && (<><h3>Reference material</h3><p className="text-sm whitespace-pre-line">{c.referenceMaterials}</p></>)}
             </div>

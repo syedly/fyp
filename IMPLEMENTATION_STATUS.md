@@ -841,3 +841,22 @@ How it works is in `architecture/12-as-built-changes.md`.
 
 - ✅ The studio, My Blog and the admin's Site Studio Approvals work without any setting. Before, everything answered "not turned on".
 - Verified in Chrome on the test database with the real AI: open the studio, one AI edit (9 seconds), submit, approve as Super Admin, public page 404 before and 200 after approval; no console errors; the studio fits 390 px.
+
+## Academic calendar, automatic classes, makeup and admin permissions (31 Dec 2026)
+
+How it works is in `architecture/12-as-built-changes.md`.
+
+- ✅ The session form sets when classes begin, the midterm period, when classes 8–14 begin, the finals and the holidays. Every course gets its 14 class dates from them; other sessions are not touched.
+- ✅ A holiday or a cancelled class needs a makeup: teacher and students are told, and the class waits under Academics → Makeup Classes with the teacher's photo, course, faculty, section, date and reason. Booking checks the teacher, section, students and room.
+- ✅ "x of 14 regular classes completed (y%)" with cancelled, pending and makeup counts, the same for admin, teacher and student. Makeups never change the 14.
+- ✅ Faculty Dean accounts, limited to one faculty by the server; permission table with View / Create / Edit / Delete / Manage; employee details on admin accounts.
+- ✅ Course outlines with assessment criteria; one calendar with events for the university or one faculty, department, program, class or course.
+- Verified: `npm run verify:calendar` 15 of 15 (new), `npm run verify` 53 of 53, `npm run verify:lms` 38 of 38, `npm run verify:legacy` 118 of 118, 133 server unit tests. In Chrome on the test database: cancel a class, book its makeup, announce a holiday, add Fall 2028, create a Dean who edits an outline, an event for one faculty; teacher and student screens at 1280 and 390 px, no console errors.
+- Open: signing in with the username (it is saved, login still takes the email).
+
+## Accounts & Permissions page, admission page look (31 Dec 2026)
+
+- ✅ System → Accounts & Permissions: all admin accounts on one page, with their permission boxes, details, password reset and activate/deactivate.
+- ✅ The admission page has the design and backdrop of the login page.
+- Verified in Chrome on the test database at 1280, 1100, 768, 390 and 320 px: create, tick, undo, save and reload, deactivate, reset, edit, search; an office account and a Dean cannot open the page. The admission page in email mode, phone mode, closed and after sending, with stubbed answers.
+- Deployed on 31 Dec 2026.

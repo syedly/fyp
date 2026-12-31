@@ -24,6 +24,7 @@
     "clear-db": "node src/scripts/clear-db.js",
     "verify": "node scripts/verify-ums.js",
     "verify:lms": "node scripts/verify-all.js",
+    "verify:calendar": "node scripts/verify-calendar.js",
     "verify:legacy": "node scripts/verify-legacy.js",
     "seed:structure": "node src/scripts/seed-structure.js",
     "seed:teachers": "node src/scripts/seed-teachers.js",

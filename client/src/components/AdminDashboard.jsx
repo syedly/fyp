@@ -30,12 +30,22 @@ function formatCount(n) {
   return Number(n).toLocaleString('en-US');
 }
 
+/** What this dashboard covers for the signed-in account. */
+function leadOf(user) {
+  if (user?.adminType === 'FacultyDean') return 'Teachers, students, courses, classes and results of your faculty. Other faculties are not shown.';
+  if (user?.adminType === 'DepartmentCoordinator') return 'Teachers, students, courses and classes of your department. Other departments are not shown.';
+  if (user?.adminType === 'SubAdmin') return `The work of ${adminTitle(user)}: you see the modules the Super Admin gave to your account.`;
+  return 'Manage university operations, users, academics, and governance from one Feham workspace.';
+}
+
+const plural = (n, one) => `${formatCount(n)} ${n === 1 ? one : `${one}s`}`;
+
 export default function AdminDashboard() {
   const { user, can } = useAuth();
   const [dash, setDash] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const show = (to) => can(ADMIN_PAGE_PERMS[to]);
+  const show = (to) => can(ADMIN_PAGE_PERMS[to.split('?')[0]]);
 
   // University-wide figures come back only for the Super Admin and report viewers; every office gets its own widgets.
   function load() {
@@ -53,7 +63,7 @@ export default function AdminDashboard() {
 
   const firstName = useMemo(() => {
     const n = user?.name || 'Admin';
-    return n.split(/\s+/)[0] || n;
+    return n.replace(/^((dr|prof|engr|mr|mrs|ms|miss|sir)\.?\s+)+/i, '').split(/\s+/)[0] || n;
   }, [user]);
 
   const metrics = [
@@ -69,14 +79,14 @@ export default function AdminDashboard() {
       icon: GraduationCap,
       label: 'Teachers',
       value: formatCount(stats?.teachers),
-      hint: `${formatCount(stats?.departments)} departments`,
+      hint: plural(stats?.departments, 'department'),
     },
     {
       key: 'courses',
       icon: BookOpen,
       label: 'Catalog Courses',
       value: formatCount(stats?.catalog),
-      hint: `${formatCount(stats?.offerings)} open offerings · ${formatCount(stats?.programs)} programs`,
+      hint: `${formatCount(stats?.offerings)} open offerings · ${plural(stats?.programs, 'program')}`,
     },
     {
       key: 'structure',
@@ -96,7 +106,7 @@ export default function AdminDashboard() {
             Salaam, {firstName} <span aria-hidden="true">👋</span>
           </p>
           <p className="tdash-lead">
-            Manage university operations, users, academics, and governance from one Feham workspace.
+            {leadOf(user)}
           </p>
         </div>
         <div className="tdash-page-actions adash-actions">

@@ -19,6 +19,9 @@ router.get('/slots', c.slots);
 router.get('/calendar', validate(optId('semesterId')), c.calendar);
 // The 14 dated classes of a course (its teacher, its students, the office)
 router.get('/class-plan/:offeringId', validate(idParam('offeringId')), c.offeringClassPlan);
+// Classes completed / cancelled / pending of 14 for every course the caller may see
+router.get('/progress', validate(...['semesterId', 'facultyId', 'departmentId', 'programId', 'sectionId', 'teacherId', 'courseId'].map(optId),
+  query('search').optional().isString().isLength({ max: 80 }), query('page').optional().isInt({ min: 1, max: 10000 }), query('limit').optional().isInt({ min: 1, max: 100 })), c.progress);
 router.get('/my', requireRole('Teacher', 'Student'), cacheGet(), c.my);
 // A student's own timetable in the printed layout, as a PDF, and as a calendar file. Always the caller's own courses.
 router.get('/my/sheet', requireRole('Student'), cacheGet(), c.mySheet);

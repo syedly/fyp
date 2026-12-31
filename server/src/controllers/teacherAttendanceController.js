@@ -11,6 +11,7 @@ const FacultyMember = require('../models/FacultyMember');
 const TeacherAttendance = require('../models/TeacherAttendance');
 const { dayDate, isoDay, todayUTC } = require('../services/timetable');
 const { sendCsv } = require('../services/csv');
+const { teacherIdsOf } = require('../services/adminScope');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json({ error, ...(code ? { code } : {}) });
@@ -26,13 +27,14 @@ function monthRange(m) {
   return { key, from, to: new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + 1, 0)) };
 }
 
-/** Active teachers (optionally of one department) with their employee id and departments. */
-async function teachers(departmentId) {
+/** Active teachers (optionally of one department) with their employee id and departments; a Dean's own faculty only. */
+async function teachers(departmentId, user) {
+  const mine = await teacherIdsOf(user);
   const profiles = await FacultyMember.find(departmentId ? { 'facultyDepartmentAssignments.departmentIds': departmentId } : {})
     .select('userId employeeId facultyDepartmentAssignments').populate('facultyDepartmentAssignments.departmentIds', 'name').lean();
   const byUser = new Map(profiles.filter((p) => p.userId).map((p) => [String(p.userId), p]));
   const filter = { role: 'Teacher', status: 'Active' };
-  if (departmentId) filter._id = t({ $in: [...byUser.keys()] });
+  if (departmentId || mine) filter._id = t({ $in: (departmentId ? [...byUser.keys()] : mine).filter((id) => !mine || mine.includes(id)) });
   const users = await User.find(filter).select('name email').sort({ name: 1 }).lean();
   return users.map((u) => {
     const p = byUser.get(String(u._id));
@@ -45,7 +47,7 @@ async function register(req, res, next) {
   try {
     const date = req.query.date ? dayDate(req.query.date) : todayUTC();
     if (!date) return fail(res, 400, 'date: must be a date', 'VALIDATION_ERROR');
-    const list = await teachers(req.query.departmentId);
+    const list = await teachers(req.query.departmentId, req.authUser);
     const recs = await TeacherAttendance.find({ teacherId: t({ $in: list.map((x) => x._id) }), date }).populate('markedBy', 'name').lean();
     const recOf = new Map(recs.map((r) => [String(r.teacherId), r]));
     const rows = list.map((teacher) => {
@@ -82,7 +84,7 @@ async function saveRegister(req, res, next) {
 async function monthlyReport(req, res, next) {
   try {
     const m = monthRange(req.query.month);
-    const list = await teachers(req.query.departmentId);
+    const list = await teachers(req.query.departmentId, req.authUser);
     const recs = await TeacherAttendance.find({ teacherId: t({ $in: list.map((x) => x._id) }), date: t({ $gte: m.from, $lte: m.to }) }).select('teacherId status').lean();
     const per = new Map();
     for (const r of recs) {

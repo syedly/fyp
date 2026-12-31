@@ -6,7 +6,9 @@ const ATTENDANCE_STATUSES = ['Present', 'Absent', 'Late', 'Approved Leave'];
 /** One scheduled makeup class (a dated session) with its own attendance and the syllabus topics it covered. */
 const makeupSessionSchema = new Schema(
   {
-    requestId: { type: Schema.Types.ObjectId, ref: 'MakeupRequest', required: true, index: true },
+    // Booked for a teacher's application, or by the office for a class lost to a holiday or a cancellation (or both).
+    requestId: { type: Schema.Types.ObjectId, ref: 'MakeupRequest', default: null, index: true },
+    missedClassId: { type: Schema.Types.ObjectId, ref: 'MissedClass', default: null, index: true },
     offeringId: { type: Schema.Types.ObjectId, ref: 'CourseOffering', required: true, index: true },
     semesterId: { type: Schema.Types.ObjectId, ref: 'Semester', required: true },
     title: { type: String, trim: true, maxlength: 200, default: '' },

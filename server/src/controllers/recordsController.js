@@ -18,6 +18,7 @@ const { hasPermission } = require('../constants/permissions');
 const { logRecord, snapshotOf } = require('../services/studentRecords');
 const { classPerformance } = require('../services/studentRecord');
 const { notify } = require('../services/notify');
+const scope = require('../services/adminScope');
 const autoEnroll = require('../services/autoEnroll');
 const { getSettings } = require('../services/settings');
 const { sendCsv } = require('../services/csv');
@@ -36,8 +37,8 @@ const TYPE_LABEL = {
 /** Can this user see this student's record? */
 function canSee(user, student) {
   if (String(user._id) === String(student._id)) return true;
-  if (hasPermission(user, 'admin.students.view', 'admin.students.manage')) return true;
-  return hasPermission(user, 'dept.students.view') && user.departmentId && String(user.departmentId) === String(student.departmentId);
+  if (scope.isScoped(user)) return hasPermission(user, 'dept.students.view', 'admin.students.view') && scope.inScope(user, student.programId?.departmentId || student.departmentId);
+  return hasPermission(user, 'admin.students.view', 'admin.students.manage');
 }
 
 async function namesFor(events) {
@@ -90,7 +91,7 @@ async function timelineOf(studentId) {
 const STUDENT_FIELDS = 'name email registrationNo role departmentId programId sectionId currentSemester academicStatus graduatedAt createdAt';
 
 async function loadStudent(id) {
-  return User.findById(id).select(STUDENT_FIELDS).populate('programId', 'name code totalSemesters').populate('sectionId', 'name').populate('departmentId', 'name').lean();
+  return User.findById(id).select(STUDENT_FIELDS).populate('programId', 'name code totalSemesters departmentId').populate('sectionId', 'name').populate('departmentId', 'name').lean();
 }
 const studentView = (s) => ({
   _id: s._id, name: s.name, email: s.email, registrationNo: s.registrationNo || null, program: s.programId?.name || null, programCode: s.programId?.code || null,
@@ -138,8 +139,8 @@ async function register(req, res, next) {
     const filter = {};
     if (q.type) filter.type = q.type;
     if (q.from || q.to) filter.createdAt = t({ ...(q.from ? { $gte: new Date(q.from) } : {}), ...(q.to ? { $lte: new Date(`${q.to}T23:59:59.999Z`) } : {}) });
-    if (q.programId) {
-      const ids = await User.find({ role: 'Student', programId: q.programId }).distinct('_id');
+    if (q.programId || scope.isScoped(req.authUser)) {
+      const ids = await User.find({ role: 'Student', ...(q.programId ? { programId: q.programId } : {}), ...(await scope.studentFilter(req.authUser)) }).distinct('_id');
       filter.studentId = t({ $in: ids });
     }
     const exporting = ['csv', 'xlsx', 'pdf'].includes(q.format);

@@ -1,4 +1,5 @@
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
+const { scopeGuard, scopeDepts, deny } = require('../services/adminScope');
 
 /**
  * Server-side permission gate for admin modules. Use after requireAuth (which loads req.authUser fresh from
@@ -9,6 +10,7 @@ const { hasPermission, isSuperAdmin } = require('../constants/permissions');
  * - Everyone else needs at least ONE of the listed permissions among their stored checkboxes.
  *   An admin with no adminType or no permissions gets nothing (there is no implicit bypass).
  * - requirePermission() with no arguments only requires an active admin account.
+ * - A Department Coordinator or Faculty Dean must also stay inside their area (services/adminScope.js).
  * Sets req.adminUser for controllers (department scoping, Super Admin rules).
  */
 function requirePermission(...needed) {
@@ -22,7 +24,9 @@ function requirePermission(...needed) {
       return res.status(403).json({ error: 'You do not have permission for this action', code: 'MISSING_PERMISSION', required: needed });
     }
     req.adminUser = user;
-    next();
+    if (!scopeDepts(user)) return next();
+    return scopeGuard(user, req.originalUrl.split('?')[0], req.params, req.query, req.body)
+      .then((ok) => (ok ? next() : deny(res)), next);
   };
 }
 

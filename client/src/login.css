@@ -17,9 +17,10 @@
   overflow: hidden;
   isolation: isolate;
   /* colour field fitted from the design (5 KB); the gradient is the fallback */
-  background:
+  --fl-back:
     url("/feham-login-bg.webp") center / cover no-repeat,
     linear-gradient(110deg, #199d92 0%, #187e80 40%, #154454 72%, #12203b 100%);
+  background: var(--fl-back);
   color: var(--fl-navy);
   font-family: "Inter", var(--font-sans);
 }
@@ -183,6 +184,75 @@
   to { opacity: 1; transform: none; }
 }
 
+/* ── long pages (admission form) ──────────────────────────── */
+/* the backdrop stays behind the screen while the form scrolls, so it is the same picture as on the login page */
+.fl-long { background: none; }
+.fl-long::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 100vh;
+  height: 100lvh;
+  z-index: -2;
+  background: var(--fl-back);
+}
+.fl-long .fl-art { position: fixed; }
+
+.fl-apply { width: 680px; }
+.fl-apply .fl-title { margin-bottom: 6px; }
+.fl-apply .fl-error { margin: 0 0 16px; }
+.apply-lead { margin: 0 auto 22px; max-width: 30rem; text-align: center; font-size: 14.5px; line-height: 1.5; color: #5b6676; }
+
+.fl-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 42px; padding: 0 18px;
+  border: 1.5px solid var(--fl-teal); border-radius: 8px;
+  background: var(--fl-teal); color: #fff;
+  font: 600 15px/1 "Inter", var(--font-sans); text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: filter 0.15s ease, background 0.15s ease;
+}
+.fl-btn:hover { filter: brightness(1.07); }
+.fl-btn.is-light { background: #fff; color: #14776b; }
+.fl-btn.is-light:hover { background: #effaf8; filter: none; }
+.fl-btn:focus-visible { outline: 3px solid rgba(29, 155, 139, 0.45); outline-offset: 2px; }
+.fl-btn:disabled { cursor: not-allowed; opacity: 0.6; }
+
+.apply-form { display: grid; gap: 22px; }
+.apply-section { margin: 0; padding: 0; min-width: 0; border: 0; transition: opacity 0.2s ease; }
+.apply-section + .apply-section { padding-top: 20px; border-top: 1px solid #e6ebf0; }
+.apply-section.is-waiting { opacity: 0.55; }
+.apply-section:disabled .fl-input { cursor: not-allowed; background: #f8fafb; }
+.apply-section-title { display: flex; align-items: center; gap: 9px; margin: 0 0 14px; font-weight: 700; font-size: 17px; color: var(--fl-navy); }
+.apply-step { display: inline-grid; place-items: center; width: 25px; height: 25px; border-radius: 999px; background: var(--fl-teal); color: #fff; font-size: 13px; font-weight: 700; }
+.apply-grid { display: grid; gap: 15px 18px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.apply-grid .is-full { grid-column: 1 / -1; }
+.apply-field { display: flex; flex-direction: column; gap: 7px; min-width: 0; font-size: 15px; line-height: 19px; font-weight: 500; color: var(--fl-navy); }
+.apply-field small { font-weight: 400; font-size: 12.5px; line-height: 1.4; color: #66717f; }
+.apply-field select.fl-input { padding-right: 8px; text-overflow: ellipsis; }
+.apply-field textarea.fl-input { height: auto; min-height: 72px; padding: 10px 14px; line-height: 1.45; resize: vertical; }
+.apply-field input[type="date"].fl-input { appearance: none; min-width: 0; }
+.apply-req { color: #c62828; }
+.apply-actions .fl-submit { margin-top: 0; }
+.apply-actions .fl-submit:disabled { cursor: not-allowed; }
+.apply-actions p { margin: 10px 0 0; text-align: center; font-size: 12.5px; color: #66717f; }
+
+.apply-email-row, .apply-code { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; }
+.apply-code { margin-top: 14px; grid-template-columns: minmax(0, 13rem) auto; justify-content: start; animation: apply-pop 0.25s ease-out both; }
+.apply-email-btn { margin-top: 26px; }
+.apply-email-input { position: relative; display: block; }
+.apply-email-input.is-verified .fl-input { padding-right: 104px; background: #f0fdf4; border-color: #86efac; }
+.apply-verified { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 12px; font-weight: 700; }
+.apply-code-input.fl-input { font-size: 20px; letter-spacing: 0.42em; text-align: center; font-weight: 700; }
+.apply-note { margin: 10px 0 0; padding: 9px 12px; border-radius: 8px; background: #eef8f7; color: #1c5a5a; font-size: 13.5px; line-height: 1.45; }
+.apply-note.is-error { background: #fdf0ef; color: #b42318; }
+.apply-note.is-ok { background: #f0fdf4; color: #166534; }
+.apply-note.is-center { text-align: center; }
+
+.apply-done { text-align: center; padding: 16px 0 6px; animation: apply-pop 0.35s ease-out both; }
+.apply-done-icon { width: 48px; height: 48px; margin: 0 auto 10px; display: grid; place-items: center; border-radius: 999px; background: var(--fl-teal); color: #fff; }
+.apply-no { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 10px 0; padding: 8px 14px; border-radius: 8px; background: #effaf8; border: 1px dashed var(--fl-teal); font-size: 17px; font-weight: 700; color: #125e57; word-break: break-all; }
+@keyframes apply-pop { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
 /* ── responsive ───────────────────────────────────────────── */
 /* tablets in portrait: the card covers the middle, so the top row moves
    up to the top edge to stay visible */
@@ -199,6 +269,9 @@
   .fl-title { font-size: 25px; margin: 20px 0 20px; }
   .fl-input { height: 46px; } /* bigger touch target */
   .fl-submit { height: 48px; }
+  .fl-btn { height: 46px; }
+  .apply-grid, .apply-email-row { grid-template-columns: minmax(0, 1fr); }
+  .apply-email-row .apply-email-btn { margin-top: 0; }
 }
 
 @media (max-width: 360px) {
@@ -215,5 +288,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fl-card { animation: none; }
+  .fl-card, .apply-code, .apply-done { animation: none; }
 }

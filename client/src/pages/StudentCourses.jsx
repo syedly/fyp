@@ -5,6 +5,7 @@ import StudentDashLayout from '../components/StudentDashLayout';
 import { useAuth } from '../context/AuthContext';
 import { studentDashboard, DAYS } from '../lib/dashboardStore';
 import { courseLook, usePreferences } from '../lib/preferencesStore';
+import ClassProgress from '../components/timetable/ClassProgress';
 
 /**
  * My Courses: every course of the student's section this session (enrolled automatically from the curriculum).
@@ -82,6 +83,7 @@ export default function StudentCoursesPage() {
                       {c.slot.room && <span className="sdash-room"><DoorOpen className="w-3.5 h-3.5" aria-hidden="true" /> Room {c.slot.room}</span>}
                     </p>
                   ) : <p className="tdash-muted text-xs">Class time and room not published yet</p>)}
+                  {c.slot && <ClassProgress summary={c.progress} />}
                   {c.scheduleNote && <p className="tdash-muted text-xs">{c.scheduleNote}</p>}
                   <div className="stu-course-actions">
                     <Link to={c.offeringId ? `/student/courses/${c.offeringId}` : `/courses/${c.courseId}`} className="tdash-btn-primary">Open course</Link>

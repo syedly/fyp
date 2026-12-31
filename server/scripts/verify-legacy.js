@@ -2131,11 +2131,11 @@ async function phase7Checks(ctx, { email, login }) {
     ctx.coord = (await login('coord')).data.accessToken;
     const [su, acc, tch, co] = await Promise.all(['super', 'acc', 'teacher', 'coord'].map((k) => call('GET', '/dashboard/admin', ctx[k])));
     const keys = (r) => (r.data.widgets || []).map((w) => w.key);
-    return pass(su.status === 200 && su.data.university?.students > 0 && keys(su).length === 4
+    return pass(su.status === 200 && su.data.university?.students > 0 && keys(su).length === 5
       && acc.status === 200 && acc.data.university === null && keys(acc).join() === 'admissions'
       && tch.status === 403
-      && co.status === 200 && co.data.university === null && keys(co).includes('department') && !keys(co).includes('admissions'),
-      `super ${su.status} students ${su.data.university?.students} widgets ${keys(su).length}, admission [${keys(acc)}] university ${acc.data.university}, coordinator [${keys(co)}], teacher ${tch.status}`);
+      && co.status === 200 && co.data.university?.departments === 1 && su.data.university.departments > 1 && keys(co).includes('department') && !keys(co).includes('admissions'),
+      `super ${su.status} students ${su.data.university?.students} widgets ${keys(su).length}, admission [${keys(acc)}] university ${acc.data.university}, coordinator [${keys(co)}] departments ${co.data.university?.departments} of ${su.data.university?.departments}, teacher ${tch.status}`);
   });
 }
 

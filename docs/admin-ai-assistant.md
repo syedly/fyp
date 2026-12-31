@@ -75,7 +75,7 @@ admin endpoints refuse them.
 
 - No migrations: MongoDB creates `admin_agent_audit_logs` and `adminagentproposals` on first use.
 - New permission `admin.integrations.manage` (Super Admins have it automatically; give it to others on
-  Roles & Permissions).
+  System → Accounts & Permissions).
 - Env vars (all existing): `ai-engine/.env` needs `COMPOSIO_API_KEY` (connected apps) and `EDUPULSE_API_URL`;
   `server/.env` needs `AI_ENGINE_URL` and the same `JWT_SECRET` as the engine. For email, set `SMTP_USER` / `SMTP_PASS`
   (optional `SMTP_HOST`, `EMAIL_FROM`), or connect Gmail on Admin → Connected Apps.

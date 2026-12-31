@@ -2,7 +2,7 @@
  * Who belongs to which department, for department announcements.
  * - Student: User.departmentId, or the department of the program of any active enrollment.
  * - Teacher: User.departmentId, or the department of the catalog course of any offering they teach.
- * - Admin: User.departmentId (department coordinators).
+ * - Admin: the departments of a Coordinator or Dean.
  */
 const mongoose = require('mongoose');
 const User = require('../models/User');
@@ -10,13 +10,16 @@ const CourseEnrollment = require('../models/CourseEnrollment');
 const CourseOffering = require('../models/CourseOffering');
 const DegreeProgram = require('../models/DegreeProgram');
 const CatalogCourse = require('../models/CatalogCourse');
+const Department = require('../models/Department');
+
+const { scopeDepts } = require('./adminScope');
 
 const t = mongoose.trusted;
 const ACTIVE_ENROLLMENT = ['Enrolled', 'Completed'];
 const ACTIVE_OFFERING = ['Planned', 'Active'];
 
 async function departmentsOf(user) {
-  const ids = new Set();
+  const ids = new Set(scopeDepts(user) || []);
   if (user.departmentId) ids.add(String(user.departmentId));
   if (user.role === 'Student') {
     const programIds = await CourseEnrollment.distinct('programId', { studentId: user._id, status: t({ $in: ACTIVE_ENROLLMENT }) });
@@ -44,6 +47,11 @@ async function recipientsOf(a) {
   const ids = new Set();
   const direct = await User.find({ role: t({ $in: roles }), status: 'Active', departmentId: dep }).select('_id').lean();
   direct.forEach((u) => ids.add(String(u._id)));
+  if (roles.includes('Admin')) {
+    const facultyId = await Department.findById(dep).select('facultyId').lean();
+    const deans = facultyId ? await User.find({ role: 'Admin', adminType: 'FacultyDean', status: 'Active', facultyId: facultyId.facultyId }).distinct('_id') : [];
+    deans.forEach((x) => ids.add(String(x)));
+  }
   if (roles.includes('Student')) {
     const progIds = await DegreeProgram.distinct('_id', { departmentId: dep });
     const st = await CourseEnrollment.distinct('studentId', { programId: t({ $in: progIds }), status: t({ $in: ACTIVE_ENROLLMENT }) });

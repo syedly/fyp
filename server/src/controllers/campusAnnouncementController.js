@@ -12,8 +12,10 @@ const mongoose = require('mongoose');
 const Announcement = require('../models/Announcement');
 const Department = require('../models/Department');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
-const { departmentsOf, recipientsOf, AUDIENCE_OF_ROLE } = require('../services/audience');
+const { recipientsOf } = require('../services/audience');
+const { announcementFilter } = require('../services/calendarFeed');
 const { notify } = require('../services/notify');
+const { isScoped, inScope, scopeDepts, deptFilter } = require('../services/adminScope');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json(code ? { error, code } : { error });
@@ -25,24 +27,18 @@ function canPublish(user, scope, departmentId) {
   if (scope === 'university') return hasPermission(user, 'announcements.university.publish', 'admin.announcements.manage');
   if (scope === 'office') return user.adminType === 'SubAdmin' && !!user.subAdminOffice && hasPermission(user, 'announcements.department.publish');
   if (scope === 'department') {
-    if (hasPermission(user, 'announcements.department.publish', 'announcements.university.publish', 'admin.announcements.manage')) return true;
-    return hasPermission(user, 'dept.announcements.publish') && !!user.departmentId && String(user.departmentId) === String(departmentId);
+    // A Coordinator or Dean writes to their own departments only.
+    if (isScoped(user)) return hasPermission(user, 'announcements.department.publish', 'dept.announcements.publish') && (departmentId ? inScope(user, departmentId) : scopeDepts(user).length > 0);
+    return hasPermission(user, 'announcements.department.publish', 'announcements.university.publish', 'admin.announcements.manage');
   }
   return false;
 }
-
-const notExpired = () => ({ $or: [{ expiresAt: null }, { expiresAt: t({ $gt: new Date() }) }] });
 
 /** Feed for anyone signed in: what is addressed to them. */
 async function feed(req, res, next) {
   try {
     const user = req.authUser;
-    const audiences = user.role === 'Admin' ? ['all', 'students', 'teachers', 'staff'] : ['all', AUDIENCE_OF_ROLE[user.role]];
-    const deps = user.role === 'Admin' && hasPermission(user, 'announcements.view') ? null : await departmentsOf(user);
-    const scopes = [{ scope: t({ $in: ['university', 'office'] }) }];
-    if (deps === null) scopes.push({ scope: 'department' });
-    else if (deps.length) scopes.push({ scope: 'department', departmentId: t({ $in: deps }) });
-    const items = await Announcement.find({ $and: [{ $or: scopes }, { audience: t({ $in: audiences }) }, notExpired()] })
+    const items = await Announcement.find(await announcementFilter(user))
       .populate('departmentId', 'name code').sort({ pinned: -1, createdAt: -1 }).limit(Math.min(Number(req.query.limit) || 50, 200)).lean();
     res.json({ announcements: items });
   } catch (err) { next(err); }
@@ -57,15 +53,15 @@ async function manageList(req, res, next) {
     const all = isSuperAdmin(user) || hasPermission(user, 'announcements.university.publish', 'admin.announcements.manage');
     if (!all) filter.authorId = user._id;
     const items = await Announcement.find(filter).populate('departmentId', 'name code').sort({ createdAt: -1 }).limit(300).lean();
-    const anyDepartment = isSuperAdmin(user) || hasPermission(user, 'announcements.department.publish', 'announcements.university.publish', 'admin.announcements.manage');
+    const anyDepartment = !isScoped(user) && (isSuperAdmin(user) || hasPermission(user, 'announcements.department.publish', 'announcements.university.publish', 'admin.announcements.manage'));
     res.json({
       announcements: items,
       canUniversity: canPublish(user, 'university'),
       canOffice: canPublish(user, 'office'),
       office: user.subAdminOffice || null,
       // Departments this admin may address: all, only their own, or none.
-      departmentAccess: anyDepartment ? 'all' : canPublish(user, 'department', user.departmentId) ? 'own' : 'none',
-      ownDepartmentId: user.departmentId || null,
+      departmentAccess: anyDepartment ? 'all' : canPublish(user, 'department', user.departmentId) ? (scopeDepts(user)?.length > 1 ? 'some' : 'own') : 'none',
+      ownDepartmentId: user.departmentId || (isScoped(user) && scopeDepts(user)[0]) || null,
     });
   } catch (err) { next(err); }
 }
@@ -124,8 +120,7 @@ async function remove(req, res, next) {
 async function departmentOptions(req, res, next) {
   try {
     const user = req.authUser;
-    const all = isSuperAdmin(user) || hasPermission(user, 'announcements.department.publish', 'announcements.university.publish', 'admin.announcements.manage');
-    const filter = all ? {} : user.departmentId ? { _id: user.departmentId } : { _id: null };
+    const filter = deptFilter(user, '_id'); // everybody else who may open this list may write to every department
     res.json({ departments: await Department.find(filter).select('name code').sort({ name: 1 }).lean() });
   } catch (err) { next(err); }
 }

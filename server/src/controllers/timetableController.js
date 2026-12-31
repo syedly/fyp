@@ -29,20 +29,18 @@ const { hasPermission } = require('../constants/permissions');
 const { withTimetableLock } = require('../services/timetableLock');
 const { SHIFTS, CUSTOM, OWN_TIME, DAY_NAMES, hhmm, clock, slotOf, overlaps, ownTimeProblem } = require('../constants/timetable');
 const termPlan = require('../services/termPlan');
-const { classPlan } = require('../services/classPlan');
+const { classPlan, plansFor } = require('../services/classPlan');
 const { scheduleOwners } = require('../services/classAttendance');
+const missed = require('../services/missedClasses');
+const adminScope = require('../services/adminScope');
+const { offeringConditions } = require('../services/offeringScope');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code, extra = {}) => res.status(status).json({ error, code, ...extra });
 const escapeRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Department Coordinators only reach offerings of their own department (by course or program). */
-function inScope(req, offering) {
-  const me = req.adminUser;
-  if (me?.adminType !== 'DepartmentCoordinator') return true;
-  const dep = String(me.departmentId || '');
-  return !!dep && [offering?.catalogCourseId?.departmentId, offering?.programId?.departmentId].some((d) => d && String(d._id || d) === dep);
-}
+/** Coordinators and Deans only reach offerings of their own departments (by course or program). */
+const inScope = (req, offering) => adminScope.offeringInScope(req.adminUser, offering);
 
 /** Semesters in use now: Active ones, else those covering today, else the next Upcoming one. */
 async function currentSemesters() {
@@ -88,7 +86,7 @@ function makeupView(m, me = null) {
   const o = m.offeringId || {};
   const mine = me ? (m.attendance || []).find((a) => String(a.studentId) === String(me)) : null;
   return {
-    _id: m._id, kind: 'makeup', requestId: m.requestId, offeringId: o._id, title: m.title, date: tt.isoDay(m.date), day: new Date(m.date).getUTCDay(),
+    _id: m._id, kind: 'makeup', requestId: m.requestId, missedClassId: m.missedClassId || null, offeringId: o._id, title: m.title, date: tt.isoDay(m.date), day: new Date(m.date).getUTCDay(),
     dayName: DAY_NAMES[new Date(m.date).getUTCDay()], startMin: m.startMin, endMin: m.endMin, time: `${clock(m.startMin)}–${clock(m.endMin)}`,
     room: m.roomId ? { _id: m.roomId._id, roomNumber: m.roomId.roomNumber } : null, status: m.status,
     course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' },
@@ -144,13 +142,13 @@ async function createClassroom(req, res, next) {
 }
 
 /** Classes that use a room now and later (to reassign before deactivating it or after it becomes unavailable). */
-async function roomBookings(roomId) {
+async function roomBookings(roomId, show = (row, item) => item) {
   const sems = await currentSemesters();
   const [regular, makeups] = await Promise.all([
     ClassSchedule.find({ roomId, semesterId: t({ $in: sems.map((s) => s._id) }) }).populate(SCHEDULE_POP).lean(),
     MakeupSession.find({ roomId, status: 'Scheduled', date: t({ $gte: tt.todayUTC() }) }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').sort({ date: 1, startMin: 1 }).lean(),
   ]);
-  return { regular: regular.map(scheduleView), makeup: makeups.map((m) => makeupView(m)) };
+  return { regular: regular.map((s) => show(s, scheduleView(s))), makeup: makeups.map((m) => show(m, makeupView(m))) };
 }
 
 async function updateClassroom(req, res, next) {
@@ -186,7 +184,9 @@ async function classroomSchedule(req, res, next) {
   try {
     const room = await Classroom.findById(req.params.id).lean();
     if (!room) return fail(res, 404, 'Classroom not found', 'NOT_FOUND');
-    res.json({ room, ...(await roomBookings(room._id)) });
+    // A Dean or Coordinator sees that a room is taken by others, not by which class.
+    const taken = (x) => ({ ...x, offeringId: null, title: '', combined: null, course: { code: 'Booked', title: 'another department' }, teacher: null, sections: [] });
+    res.json({ room, ...(await roomBookings(room._id, (row, item) => (row.offeringId && inScope(req, row.offeringId) ? item : taken(item)))) });
   } catch (err) { next(err); }
 }
 
@@ -338,6 +338,7 @@ async function createSchedule(req, res, next) {
     if (booked.error) return fail(res, ...booked.error);
     const { check, item } = booked;
     await mergedClasses.syncSchedule(offeringId);
+    if (publishNow) await missed.syncTerm(ctx.semester._id, { io: req.app.get('io'), quiet: true });
     if (publishNow) await tellClass(req, ctx.offering, `Timetable: ${ctx.label}`, `${DAY_NAMES[day]} ${clock(check.slot.start)}–${clock(check.slot.end)}, room ${check.room.roomNumber}`);
     const full = await ClassSchedule.findById(item._id).populate(SCHEDULE_POP).lean();
     res.status(201).json({ item: scheduleView(full) });
@@ -372,6 +373,8 @@ async function updateSchedule(req, res, next) {
     });
     if (check.error) return fail(res, ...check.error);
     await mergedClasses.syncSchedule(item.offeringId);
+    // Another weekday has other dates: a holiday may now hit this class, or no longer hit it.
+    if (item.published !== false) await missed.syncTerm(item.semesterId, { io: req.app.get('io'), quiet: true });
     if (item.published !== false) await tellClass(req, ctx.offering, `Timetable changed: ${ctx.label}`, `Now ${DAY_NAMES[item.day]} ${clock(item.startMin)}–${clock(item.endMin)}, room ${check.room.roomNumber}`);
     const full = await ClassSchedule.findById(item._id).populate(SCHEDULE_POP).lean();
     res.json({ item: scheduleView(full) });
@@ -385,6 +388,7 @@ async function deleteSchedule(req, res, next) {
     const ctx = await tt.offeringContext(item.offeringId);
     if (ctx && !inScope(req, ctx.offering)) return fail(res, 403, 'This offering is outside your department', 'FORBIDDEN');
     await item.deleteOne();
+    await missed.slotRemoved(item.offeringId);
     await mergedClasses.syncSchedule(item.offeringId);
     if (ctx && item.published !== false) await tellClass(req, ctx.offering, `Timetable: ${ctx.label} removed`, `The ${DAY_NAMES[item.day]} class was removed from the timetable`);
     res.json({ ok: true });
@@ -492,9 +496,8 @@ async function autoSchedule(req, res, next) {
 
 /* ───────── Program sheet (all semesters of one degree) ───────── */
 
-/** Coordinators only reach programs of their own department. */
-const programInScope = (req, program) => req.adminUser?.adminType !== 'DepartmentCoordinator'
-  || (!!req.adminUser.departmentId && String(program.departmentId || '') === String(req.adminUser.departmentId));
+/** Coordinators and Deans only reach programs of their own departments. */
+const programInScope = (req, program) => adminScope.inScope(req.adminUser, program.departmentId);
 
 async function programSheet(req, res, next) {
   try {
@@ -652,6 +655,8 @@ async function publishSchedule(req, res, next) {
       return fail(res, 409, `Nothing was published. Fix this first: ${problems[0].message}${problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''}`, 'TIMETABLE_CLASH', { conflicts: problems.slice(0, 50) });
     }
 
+    for (const term of terms) await missed.syncTerm(term._id, { io: req.app.get('io'), quiet: true });
+
     // One notification per person, listing their new classes.
     const io = req.app.get('io');
     const lines = new Map();
@@ -684,6 +689,7 @@ function calendarOf(s) {
     _id: s._id, name: s.name, startDate: tt.isoDay(s.startDate), endDate: tt.isoDay(s.endDate), status: s.status,
     totalWeeks: s.totalWeeks || 14, midtermEndWeek: s.midtermEndWeek || 7, current: tt.weekOf(s, today),
     stage: termPlan.stageOf(s, today),
+    classesStart: plan.classesStart, finalClassesStart: plan.finalClassesStart,
     midtermExam: plan.midterm, finalExam: plan.final, classesEnd: plan.classesEnd, problems: plan.problems, notes: plan.notes,
     holidays: (s.holidays || []).map((h) => ({ date: tt.isoDay(h.date), name: h.name })).sort((a, b) => a.date.localeCompare(b.date)),
     prepDays: (s.prepDays || []).map((h) => ({ date: tt.isoDay(h.date), name: h.name })).sort((a, b) => a.date.localeCompare(b.date)),
@@ -699,8 +705,11 @@ async function calendar(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** The next `days` days of classes: weekly classes on their dates in the teaching weeks, plus makeup sessions. */
-function upcomingFrom(regular, makeups, semesters, days = 7) {
+/**
+ * The next `days` days of classes: weekly classes on their dates in the teaching weeks, plus makeup sessions.
+ * `off` = missed.offDates() of the classes: a class cancelled on its date is listed with the reason.
+ */
+function upcomingFrom(regular, makeups, semesters, days = 7, off = new Map()) {
   const today = tt.todayUTC();
   const semById = Object.fromEntries(semesters.map((s) => [String(s._id), s]));
   const out = [];
@@ -711,7 +720,9 @@ function upcomingFrom(regular, makeups, semesters, days = 7) {
       if (r.day !== date.getUTCDay() || !sem || date < tt.dayDate(sem.startDate) || date > tt.dayDate(sem.endDate)) continue;
       const closed = tt.noClass(sem, date);
       if (closed?.outside) continue; // before class 1, after class 14, or a break before the exams
-      out.push({ ...r, date: tt.isoDay(date), classNo: tt.weekOf(sem, date)?.week || null, cancelledFor: closed ? `${closed.type}: ${closed.name}` : null });
+      const lost = off.get(String(r.offeringId))?.get(tt.isoDay(date));
+      const why = closed ? `${closed.type}: ${closed.name}` : lost ? `Cancelled: ${lost.reason}` : null;
+      out.push({ ...r, date: tt.isoDay(date), classNo: tt.weekOf(sem, date)?.week || lost?.classNumber || null, cancelledFor: why, makeupStatus: lost?.status || null });
     }
   }
   const last = tt.isoDay(new Date(today.getTime() + (days - 1) * tt.DAY_MS));
@@ -748,21 +759,22 @@ async function my(req, res, next) {
     const semIds = new Set(semesters.map((s) => String(s._id)));
     const ownIds = [...new Set(own.filter((x) => semIds.has(String(x.semesterId))).map((x) => String(isTeacher ? x._id : x.offeringId)))];
     const from = new Date(tt.todayUTC().getTime() - 14 * tt.DAY_MS);
-    const slotsOf = (ids) => Promise.all([
-      ids.length ? ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate(SCHEDULE_POP).lean() : [],
-      ids.length ? MakeupSession.find({ offeringId: t({ $in: ids }), date: t({ $gte: from }) }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').sort({ date: 1, startMin: 1 }).lean() : [],
-    ]);
+    const slotsOf = async (ids) => (ids.length ? ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate(SCHEDULE_POP).lean() : []);
     // Round 2: merged classes meet on their host offering's slot (the person's own offering may not be the host),
     // read together with the slots of the offerings already known.
     const firstIds = [...new Set([...ownIds, ...coTaught.map(String)])];
-    const [hosts, [firstSchedules, firstMakeups]] = await Promise.all([
+    const [hosts, firstSchedules, groups] = await Promise.all([
       ownIds.length ? MergedClass.find({ courseOfferingIds: t({ $in: ownIds }), status: 'Active' }).distinct('hostOfferingId') : [],
       slotsOf(firstIds),
+      missed.groupIds(firstIds), // a makeup class may be booked on any offering of a merged class
     ]);
     const extra = [...new Set(hosts.map(String))].filter((id) => !firstIds.includes(id));
-    const [moreSchedules, moreMakeups] = extra.length ? await slotsOf(extra) : [[], []];
+    const [moreSchedules, makeups, off] = await Promise.all([
+      slotsOf(extra),
+      groups.length ? MakeupSession.find({ offeringId: t({ $in: groups }), date: t({ $gte: from }) }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').sort({ date: 1, startMin: 1 }).lean() : [],
+      missed.offDates([...firstIds, ...extra]),
+    ]);
     const schedules = [...firstSchedules, ...moreSchedules];
-    const makeups = [...firstMakeups, ...moreMakeups].sort((a, b) => a.date - b.date || a.startMin - b.startMin);
     const regular = schedules.filter((s) => s.offeringId).map(scheduleView).sort((a, b) => a.day - b.day || a.startMin - b.startMin);
     const makeup = makeups.filter((m) => m.offeringId).map((m) => makeupView(m, req.user.role === 'Student' ? me : null));
     const shifts = [...new Set(schedules.map((s) => s.shift))];
@@ -771,7 +783,9 @@ async function my(req, res, next) {
       semesters: semesters.map((s) => ({ _id: s._id, name: s.name, current: tt.weekOf(s, tt.todayUTC()), stage: termPlan.stageOf(s, tt.todayUTC()), totalWeeks: s.totalWeeks || 14 })),
       regular,
       makeup,
-      upcoming: upcomingFrom(regular, makeup, semesters, 7),
+      upcoming: upcomingFrom(regular, makeup, semesters, 7, off),
+      cancelled: [...off.values()].flatMap((m) => [...m.values()]).filter((r) => r.date >= from).sort((a, b) => a.date - b.date)
+        .map((r) => ({ _id: r._id, offeringId: r.offeringId, date: tt.isoDay(r.date), number: r.classNumber, reason: r.reason, kind: r.kind, status: r.status, makeupSessionId: r.makeupSessionId })),
       shifts: Object.fromEntries(Object.entries(SHIFTS).map(([k, v]) => [k, { days: v.days, slots: v.slots.map((s) => ({ ...s, time: `${clock(s.start)}–${clock(s.end)}` })) }])),
       ...(req.user.role === 'Teacher' ? { free: freeSlots(regular, shifts.length ? shifts : ['Regular']) } : {}),
     });
@@ -809,20 +823,22 @@ async function calendarEvents(studentId) {
     studentSheets(studentId, semesters),
     CourseEnrollment.find({ studentId, status: 'Enrolled', semesterId: t({ $in: semesters.map((s) => s._id) }) }).distinct('offeringId'),
   ]);
-  const hosts = enrolled.length ? await MergedClass.find({ courseOfferingIds: t({ $in: enrolled }), status: 'Active' }).distinct('hostOfferingId') : [];
-  const [makeups, exams] = await Promise.all([
-    MakeupSession.find({ offeringId: t({ $in: [...enrolled, ...hosts] }), status: 'Scheduled' }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').lean(),
+  const together = await missed.groupIds(enrolled);
+  const [off, makeups, exams] = await Promise.all([
+    missed.offDates(together),
+    MakeupSession.find({ offeringId: t({ $in: together }), status: 'Scheduled' }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').lean(),
     Exam.find({ offeringId: t({ $in: enrolled }) }).populate({ path: 'offeringId', select: 'catalogCourseId', populate: { path: 'catalogCourseId', select: 'code title' } }).lean(),
   ]);
   const stamp = ics.utc(new Date());
   const name = (c) => `${c?.code || ''} ${c?.title || ''}`.trim();
+  const slotOwner = new Map((await ClassSchedule.find({ offeringId: t({ $in: together }) }).select('offeringId').lean()).map((s) => [String(s._id), String(s.offeringId)]));
   return [
     ...(sheet?.terms || []).flatMap((x) => {
       const sem = semesters.find((s) => String(s._id) === String(x.term._id));
       return x.semester.rows.filter((r) => r.schedule).map((r) => ics.weekly({
         uid: `class-${r.schedule._id}@feham`, stamp, title: name(r.course), location: r.schedule.room ? `Room ${r.schedule.room.roomNumber}${r.schedule.room.building ? `, ${r.schedule.room.building}` : ''}` : '',
         description: [r.teacher?.name, r.section, x.term.name].filter(Boolean).join(' · '), day: r.schedule.day, startMin: r.schedule.startMin, endMin: r.schedule.endMin,
-        ...repeatOf(sem, r.schedule.day),
+        ...repeatOf(sem, r.schedule.day, off.get(slotOwner.get(String(r.schedule._id)))),
       }));
     }),
     ...makeups.map((m) => ics.single({ uid: `makeup-${m._id}@feham`, stamp, title: `Makeup class: ${name(m.offeringId?.catalogCourseId)}`, location: m.roomId ? `Room ${m.roomId.roomNumber}` : '', date: m.date, startMin: m.startMin, endMin: m.endMin })),
@@ -870,12 +886,12 @@ async function calendarFeed(req, res, next) {
   } catch (err) { return next(err); }
 }
 
-/** First and last teaching day of a term, and the dates between them on which a class of that weekday is not held. */
-function repeatOf(sem, day) {
+/** First and last teaching day of a term, and the dates between them on which a class of that weekday is not held (`off` = its cancelled dates). */
+function repeatOf(sem, day, off = null) {
   const start = tt.dayDate(sem.startDate);
   const end = new Date(Math.min(termPlan.termPlan(sem).classesEnd, tt.dayDate(sem.endDate)));
   const closed = [];
-  for (let d = start; d <= end; d = new Date(d.getTime() + tt.DAY_MS)) if (d.getUTCDay() === day && tt.noClass(sem, d)) closed.push(d);
+  for (let d = start; d <= end; d = new Date(d.getTime() + tt.DAY_MS)) if (d.getUTCDay() === day && (tt.noClass(sem, d) || off?.has(tt.isoDay(d)))) closed.push(d);
   return { start, end, closed };
 }
 
@@ -893,8 +909,57 @@ async function offeringClassPlan(req, res, next) {
     else if (o && u.role === 'Student') allowed = !!(await CourseEnrollment.exists({ offeringId: o._id, studentId: u._id, status: t({ $in: ['Enrolled', 'Completed'] }) }));
     else if (o && u.role === 'Admin') allowed = hasPermission(u, 'admin.timetable.view', 'admin.timetable.manage', 'dept.timetable.view') && inScope({ adminUser: u }, o);
     if (!allowed) return fail(res, 404, 'Course not found', 'NOT_FOUND');
-    const owner = (await scheduleOwners([o])).get(String(o._id));
-    res.json({ course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' }, ...(await classPlan(o, owner, { drafts: u.role === 'Admin' })) });
+    const slotOffering = (await scheduleOwners([o])).get(String(o._id));
+    res.json({ course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' }, slotOffering, ...(await classPlan(o, { drafts: u.role === 'Admin' })) });
+  } catch (err) { next(err); }
+}
+
+const PROGRESS_POP = [
+  { path: 'catalogCourseId', select: 'code title departmentId', populate: { path: 'departmentId', select: 'name code' } }, { path: 'programId', select: 'code name departmentId' },
+  { path: 'sectionId', select: 'name semesterNumber' }, { path: 'teacherId', select: 'name' }, { path: 'semesterId' }, { path: 'mergedClassId', select: 'status mergedClassCode label' },
+];
+const PROGRESS_VIEW = ['admin.timetable.view', 'admin.timetable.manage', 'admin.makeup.view', 'admin.makeup.schedule', 'admin.reports.view', 'admin.attendance.view'];
+
+/**
+ * How far every course is with its 14 classes: completed, cancelled, pending and makeup classes. A teacher and a student
+ * get their own courses; the office a page of all courses (?facultyId, departmentId, programId, sectionId, teacherId,
+ * search), a Dean or Coordinator only those of their departments.
+ */
+async function progress(req, res, next) {
+  try {
+    const u = req.authUser;
+    const terms = req.query.semesterId ? [{ _id: req.query.semesterId }] : await currentSemesters();
+    const q = { semesterId: t({ $in: terms.map((s) => s._id) }), status: t({ $in: [...tt.LIVE_OFFERING, 'Completed'] }) };
+    let page = null;
+    if (u.role === 'Teacher') {
+      const merged = await MergedClass.find({ teacherIds: u._id, status: 'Active' }).distinct('courseOfferingIds');
+      q.$or = [{ teacherId: u._id }, { _id: t({ $in: merged }) }];
+    } else if (u.role === 'Student') q._id = t({ $in: await CourseEnrollment.find({ studentId: u._id, status: t({ $in: ['Enrolled', 'Completed'] }) }).distinct('offeringId') });
+    else {
+      if (!hasPermission(u, ...PROGRESS_VIEW, ...(adminScope.isScoped(u) ? ['dept.timetable.view', 'dept.makeup.review'] : []))) return fail(res, 403, 'You do not have permission for this action', 'MISSING_PERMISSION');
+      const area = await adminScope.offeringFilter(u);
+      const and = [...(await offeringConditions(req.query)), ...(area ? [area] : [])];
+      if (and.length) q.$and = and;
+      const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+      const total = await CourseOffering.countDocuments(q);
+      const pages = Math.max(1, Math.ceil(total / limit));
+      page = { total, pages, limit, page: Math.min(pages, Math.max(1, Number(req.query.page) || 1)) };
+    }
+    const find = CourseOffering.find(q).populate(PROGRESS_POP).sort({ offeringId: 1 });
+    const offerings = await (page ? find.skip((page.page - 1) * page.limit).limit(page.limit) : find).lean();
+    const plans = await plansFor(offerings, { drafts: u.role === 'Admin' });
+    res.json({
+      items: offerings.map((o) => {
+        const p = plans.get(String(o._id));
+        const next_ = p.classes.find((c) => c.state === 'Scheduled' && !c.notMarked);
+        return {
+          offeringId: o._id, course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' }, department: o.catalogCourseId?.departmentId?.name || '',
+          program: o.programId?.code || '', section: o.sectionId?.name || '', semesterNumber: o.sectionId?.semesterNumber || null, teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
+          combined: tt.mergeOn(o)?.label || null, term: p.term, slot: p.slot, summary: p.summary, next: next_ ? { number: next_.number, date: next_.date } : null,
+        };
+      }),
+      ...(page || {}),
+    });
   } catch (err) { next(err); }
 }
 
@@ -911,7 +976,7 @@ function slots(req, res) {
 
 module.exports = {
   listClassrooms, createClassroom, updateClassroom, classroomSchedule,
-  listSchedule, schedulableOfferings, grid, checkTime, offeringClassPlan, createSchedule, updateSchedule, deleteSchedule, publishSchedule, autoSchedule,
+  listSchedule, schedulableOfferings, grid, checkTime, offeringClassPlan, progress, createSchedule, updateSchedule, deleteSchedule, publishSchedule, autoSchedule,
   programSheet, programSheetPdf, autoGenerate, autopilot, mergeSuggestion,
   calendar, my, mySheet, mySheetPdf, myCalendarFile, myCalendarLink, calendarFeed, slots, currentSemesters, inScope, scheduleView, makeupView, tellClass, SCHEDULE_POP,
 };

@@ -8,7 +8,7 @@
 const { accessFor, canSearch, searchPeople, dossierFor } = require('../services/personDossier');
 const { sendDossierPdf, dossierSections } = require('../services/dossierPdf');
 const { allocationGaps, offeringCourse } = require('../services/aiAllocation');
-const { coordinatorDept } = require('../services/offeringScope');
+const { inScope, scopeDepts } = require('../services/adminScope');
 const ta = require('../services/teacherAcademics');
 const { notify } = require('../services/notify');
 const { getSettings } = require('../services/settings');
@@ -74,7 +74,7 @@ async function personPdf(req, res, next) {
 
 async function gaps(req, res, next) {
   try {
-    const result = await allocationGaps({ q: req.query.q, deptId: coordinatorDept(req.adminUser), limit: req.query.limit });
+    const result = await allocationGaps({ q: req.query.q, deptIds: scopeDepts(req.adminUser), limit: req.query.limit });
     res.json({
       ...result,
       canAssign: isSuperAdmin(req.adminUser) || hasPermission(req.adminUser, 'admin.allocation.manage'),
@@ -87,8 +87,7 @@ async function assign(req, res, next) {
     const { offeringId, teacherId, instructorRole = 'Primary', overrideWorkload, overrideReason } = req.body;
     const found = await offeringCourse(offeringId);
     if (!found?.course) return res.status(404).json({ error: 'Course offering not found', code: 'NOT_FOUND' });
-    const dept = coordinatorDept(req.adminUser);
-    if (dept && String(found.course.departmentId) !== dept) {
+    if (!inScope(req.adminUser, found.course.departmentId)) {
       return res.status(403).json({ error: 'This course belongs to another department', code: 'FORBIDDEN' });
     }
     const result = await ta.assignTeacher({

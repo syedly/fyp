@@ -29,6 +29,8 @@ export const deleteSchedule = (id) => apiJSON(`/timetable/schedule/${id}`, { met
 export const checkTime = (p) => apiJSON(`/timetable/check-time${qs(p)}`);
 /** The 14 dated classes of a course: { plan, slot, classes, makeups, summary }. */
 export const classPlan = (offeringId) => apiJSON(`/timetable/class-plan/${offeringId}`);
+/** Regular classes done, cancelled, pending and makeups of every course in view (admin: filters and pages; teacher, student: own). */
+export const progress = (p) => apiJSON(`/timetable/progress${qs(p)}`);
 export const publishSchedule = (b) => apiJSON('/timetable/publish', send('POST', b));
 export const autoSchedule = (b) => apiJSON('/timetable/auto-schedule', send('POST', b));
 /** Program sheet: every semester of one degree in a term (printed-timetable layout). */
@@ -113,6 +115,14 @@ export const saveAttendance = (id, records) => apiJSON(`/makeup/sessions/${id}/a
 export const completeSession = (id, b) => apiJSON(`/makeup/sessions/${id}/complete`, send('POST', b));
 export const makeupReport = (type = 'csv') => apiDownload(`/makeup/report.csv${type === 'xlsx' ? '?format=xlsx' : ''}`, `makeup-classes.${type}`);
 
+// Cancelled classes and their makeup
+export const listMissed = (p) => apiJSON(`/makeup/missed${qs(p)}`);
+export const cancelClass = (b) => apiJSON('/makeup/missed', send('POST', b));
+export const checkMissed = (id, b) => apiJSON(`/makeup/missed/${id}/check`, send('POST', b));
+export const scheduleMissed = (id, b) => apiJSON(`/makeup/missed/${id}/schedule`, send('POST', b));
+export const restoreMissed = (id) => apiJSON(`/makeup/missed/${id}/restore`, send('POST'));
+
+export const MISSED_STATUSES = ['Makeup Required', 'Makeup Scheduled', 'Makeup Completed'];
 export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const MAKEUP_STATUSES = ['Pending', 'Under Review', 'Approved', 'Rejected', 'Scheduled', 'Completed', 'Cancelled'];

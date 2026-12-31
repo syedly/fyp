@@ -4,6 +4,7 @@
  * dated sessions after the server has checked teacher, section, student and room availability on every date.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AcademicShell, PageHead, Toast, useFlash, DataTable, Modal, Field, FormGrid, RowActions, ErrorState,
 } from '../../components/admin/AcademicUI';
@@ -11,55 +12,42 @@ import { LoadingState } from '../../components/ui';
 import { StatusTag, ProgressBar, MakeupBadge } from '../../components/timetable/WeekGrid';
 import { useAuth } from '../../context/AuthContext';
 import * as tt from '../../lib/timetableStore';
-import { Conflicts } from './AdminTimetable';
+import { Conflicts, SlotSelect, useShifts } from '../../components/makeup/TimeFields';
+import MissedClasses from '../../components/makeup/MissedClasses';
+import ClassTracking from '../../components/makeup/ClassTracking';
 import ExportButtons from '../../components/ExportButtons';
 
-/** Slot definitions of both shifts, loaded once per dialog. */
-function useShifts() {
-  const [shifts, setShifts] = useState(null);
-  useEffect(() => { tt.slots().then((d) => setShifts(d.shifts)).catch(() => {}); }, []);
-  return shifts;
-}
-
-/** The whole slots of one date, or "Own time" with a start and an end chosen by the admin (the server checks the room). */
-function SlotSelect({ shifts, shift, date, start, end, onChange }) {
-  const list = tt.slotsOn(shifts, shift, date);
-  const slot = list.find((s) => tt.toHHMM(s.start) === start && tt.toHHMM(s.end) === end);
-  const [own, setOwn] = useState(false);
-  const custom = own || (!!start && !!list.length && !slot);
-  return (
-    <>
-    <select className="feham-field" value={custom ? 'OWN' : slot?.key || ''} aria-label="Time slot" required onChange={(e) => { const s = list.find((x) => x.key === e.target.value); setOwn(!s); if (s) onChange({ start: tt.toHHMM(s.start), end: tt.toHHMM(s.end) }); }}>
-      <option value="" disabled>Choose a slot</option>
-      {list.map((s) => <option key={s.key} value={s.key}>{s.time}</option>)}
-      <option value="OWN">Own time…</option>
-    </select>
-    {custom && (
-      <span className="flex gap-2 mt-1">
-        <input type="time" className="feham-field" aria-label="Starts at" min="08:00" max="20:00" value={start} onChange={(e) => onChange({ start: e.target.value, end })} required />
-        <input type="time" className="feham-field" aria-label="Ends at" min="09:00" max="21:00" value={end} onChange={(e) => onChange({ start, end: e.target.value })} required />
-      </span>
-    )}
-    </>
-  );
-}
-
-const TABS = [['requests', 'Applications'], ['sessions', 'Makeup sessions'], ['syllabus', 'Syllabus progress']];
+// Which permissions open each tab (the server checks them again on every request).
+const MAKEUP_VIEW = ['admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule', 'dept.makeup.review'];
+const SYLLABUS_VIEW = ['admin.syllabus.view', 'dept.syllabus.view'];
+const TABS = [
+  ['missed', 'Cancelled classes', MAKEUP_VIEW],
+  ['tracking', 'Class tracking', [...MAKEUP_VIEW, 'admin.timetable.view', 'admin.timetable.manage']],
+  ['requests', "Teachers' applications", MAKEUP_VIEW],
+  ['sessions', 'Makeup sessions', MAKEUP_VIEW],
+  ['syllabus', 'Syllabus progress', SYLLABUS_VIEW],
+];
 
 export default function AdminMakeupPage() {
   const { toast, flash } = useFlash();
-  const [tab, setTab] = useState('requests');
+  const { can } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tabs = TABS.filter(([, , perms]) => can(perms));
+  const tab = (tabs.find(([k]) => k === params.get('view')) || tabs[0])?.[0];
+  const setTab = (k) => { const next = new URLSearchParams(params); next.set('view', k); setParams(next, { replace: true }); };
   return (
     <AcademicShell>
       <PageHead
         title="Makeup Classes"
-        subtitle="Teachers apply when the syllabus cannot be finished in the regular classes. Review, approve, then book sessions on free dates. Makeup classes have no weekly limit and are shown as MAKEUP CLASS on every timetable."
-        actions={<ExportButtons onExport={(type) => tt.makeupReport(type).catch((e) => flash(e.message))} />}
+        subtitle="A class cancelled by a holiday or by the office waits here for its makeup. Pick a free date, time and room; teacher and students are told and see it as MAKEUP CLASS. Teachers can also apply for extra classes."
+        actions={can(MAKEUP_VIEW) && <ExportButtons onExport={(type) => tt.makeupReport(type).catch((e) => flash(e.message))} />}
       />
       <Toast message={toast} />
       <div className="afac-tabs mb-3">
-        {TABS.map(([k, l]) => <button key={k} type="button" className={`afac-tab ${tab === k ? 'is-active' : ''}`} onClick={() => setTab(k)}>{l}</button>)}
+        {tabs.map(([k, l]) => <button key={k} type="button" className={`afac-tab ${tab === k ? 'is-active' : ''}`} onClick={() => setTab(k)}>{l}</button>)}
       </div>
+      {tab === 'missed' && <MissedClasses flash={flash} />}
+      {tab === 'tracking' && <ClassTracking flash={flash} />}
       {tab === 'requests' && <Requests flash={flash} />}
       {tab === 'sessions' && <Sessions flash={flash} />}
       {tab === 'syllabus' && <SyllabusProgress />}

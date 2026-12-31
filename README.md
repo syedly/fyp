@@ -230,7 +230,7 @@ Admin accounts (`npm run seed:admin`; an existing `admin@feham.com` keeps its cu
 
 | Role | Email | Sees |
 |---|---|---|
-| Super Admin | `admin@feham.com` | Everything, including Users, Roles & Permissions and Audit Logs |
+| Super Admin | `admin@feham.com` | Everything, including Users, Accounts & Permissions and Audit Logs |
 | Sub Admin — Admission | `admission@feham.com` | Admission permissions (students, programs, enrollment) |
 | Sub Admin — Examination | `exams@feham.com` | Exam permissions (offerings, courses, students) |
 | Sub Admin — Student Affairs | `studentaffairs@feham.com` | Student affairs permissions |

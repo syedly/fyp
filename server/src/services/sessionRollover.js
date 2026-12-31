@@ -156,6 +156,7 @@ function startScheduler(app) {
     if (mongoose.connection.readyState !== 1) return;
     rolloverDue(app?.get?.('io') || null)
       .then(() => require('./termGenerator').ensureTermsAhead())
+      .then(() => require('./missedClasses').syncTerms({ io: app?.get?.('io') || null, quiet: true })) // holidays → cancelled classes
       .catch((err) => console.error('[rollover] failed:', err.message));
   };
   setTimeout(run, 30 * 1000).unref?.();

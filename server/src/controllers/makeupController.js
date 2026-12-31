@@ -4,6 +4,8 @@
  * sessions (each one checked for teacher, section, student and room clashes, holidays and room capacity) ->
  * teacher takes attendance per session and marks it completed with the syllabus topics covered.
  * Teachers can never put a class on the timetable themselves. Every change is in the audit log (auditTrail).
+ * Classes lost to a holiday or cancelled by the office (MissedClass) are listed as "Makeup Required" until a makeup
+ * session is booked for them, with or without a teacher's application; the session then fulfils the missed class.
  */
 const mongoose = require('mongoose');
 const MakeupRequest = require('../models/MakeupRequest');
@@ -14,12 +16,19 @@ const SyllabusProgress = require('../models/SyllabusProgress');
 const User = require('../models/User');
 const Department = require('../models/Department');
 const FacultyMember = require('../models/FacultyMember');
+const MissedClass = require('../models/MissedClass');
+const ClassSchedule = require('../models/ClassSchedule');
+const Semester = require('../models/Semester');
+const missed = require('../services/missedClasses');
+const scope = require('../services/adminScope');
+const { offeringConditions } = require('../services/offeringScope');
 const { notify } = require('../services/notify');
 const { sendCsv } = require('../services/csv');
 const Counter = require('../models/Counter');
+const { calendarChanged } = require('../services/calendarBus');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const tt = require('../services/timetable');
-const { approvedLeaves, leaveIndex, leaveInfo } = require('../services/classAttendance');
+const { approvedLeaves, leaveIndex, leaveInfo, scheduleOwners } = require('../services/classAttendance');
 const { withTimetableLock } = require('../services/timetableLock');
 const { DAY_NAMES, clock, overlaps, ownTimeProblem } = require('../constants/timetable');
 const { statsFor, topicsOf } = require('./syllabusController');
@@ -29,22 +38,18 @@ const t = mongoose.trusted;
 const fail = (res, status, error, code, extra = {}) => res.status(status).json({ error, code, ...extra });
 const OPEN = ['Pending', 'Under Review', 'Approved', 'Scheduled'];
 
-const coordinatorDept = (u) => (u?.role === 'Admin' && u.adminType === 'DepartmentCoordinator' ? String(u.departmentId || '') : null);
 const canApprove = (u) => isSuperAdmin(u) || hasPermission(u, 'admin.makeup.approve');
 const canSchedule = (u) => isSuperAdmin(u) || hasPermission(u, 'admin.makeup.schedule');
-const canViewAll = (u) => isSuperAdmin(u) || hasPermission(u, 'admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule');
+/** May open the makeup screens at all; WHAT is seen is cut to the account's departments (services/adminScope). */
+const canView = (u) => u?.role === 'Admin' && (isSuperAdmin(u) || hasPermission(u, 'admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule', ...(scope.isScoped(u) ? ['dept.makeup.review'] : [])));
+const adminSees = (u, request) => canView(u) && scope.inScope(u, request.departmentId);
+const NO_PERMISSION = [403, 'You do not have permission for this action', 'MISSING_PERMISSION'];
 
-/** Admin visibility of a request: office staff with makeup rights see all; coordinators see their department's. */
-function adminSees(u, request) {
-  if (canViewAll(u)) return true;
-  const dept = coordinatorDept(u);
-  return !!dept && hasPermission(u, 'dept.makeup.review') && String(request.departmentId || '') === dept;
-}
-
-/** People who should hear about a request: coordinators of its department + approvers (and Super Admins). */
+/** People who should hear about a request: the approving offices (and Super Admins) + the Coordinator and Dean of its department. */
 async function approvers(departmentId) {
-  const or = [{ adminType: 'SuperAdmin' }, { permissions: 'admin.makeup.approve' }];
-  if (departmentId) or.push({ adminType: 'DepartmentCoordinator', departmentId });
+  const dep = departmentId ? await Department.findById(departmentId._id || departmentId).select('facultyId').lean() : null;
+  const or = [{ adminType: 'SuperAdmin' }, { adminType: 'SubAdmin', permissions: 'admin.makeup.approve' }];
+  if (dep) or.push({ adminType: 'DepartmentCoordinator', departmentId: dep._id }, { adminType: 'FacultyDean', facultyId: dep.facultyId, permissions: 'admin.makeup.approve' });
   return User.find({ role: 'Admin', status: 'Active', $or: or }).distinct('_id');
 }
 
@@ -153,11 +158,8 @@ async function listRequests(req, res, next) {
     if (req.query.status) q.status = req.query.status;
     if (u.role === 'Teacher') q.teacherId = u._id;
     else if (u.role !== 'Admin') return fail(res, 403, 'Not allowed', 'FORBIDDEN');
-    else if (!canViewAll(u)) {
-      const dept = coordinatorDept(u);
-      if (!dept || !hasPermission(u, 'dept.makeup.review')) return fail(res, 403, 'You do not have permission for this action', 'MISSING_PERMISSION');
-      q.departmentId = dept;
-    }
+    else if (!canView(u)) return fail(res, ...NO_PERMISSION);
+    else Object.assign(q, scope.deptFilter(u));
     const rows = await MakeupRequest.find(q).populate(REQUEST_POP).sort({ createdAt: -1 }).limit(300).lean();
     const counts = await MakeupSession.aggregate([
       { $match: { requestId: { $in: rows.map((r) => r._id) } } },
@@ -198,7 +200,7 @@ async function reviewRequest(req, res, next) {
     r.history.push({ by: req.user.sub, status: 'Under Review', note: req.body.remarks || 'Reviewed' });
     await r.save();
     notify(req.app.get('io'), [r.teacherId._id], { type: 'makeup', title: `Makeup application ${r.requestNo} is under review`, body: req.body.remarks || '', link: '/teacher/makeup' });
-    if (coordinatorDept(req.authUser)) {
+    if (scope.isScoped(req.authUser)) {
       notify(req.app.get('io'), (await approvers(null)).filter((id) => String(id) !== String(req.user.sub)), { type: 'makeup', title: `Makeup application ${r.requestNo} awaiting approval`, body: `Reviewed by ${req.authUser.name}`, link: '/admin/makeup' });
     }
     res.json({ item: requestView((await loadRequest(r._id)).toObject()) });
@@ -208,7 +210,7 @@ async function reviewRequest(req, res, next) {
 async function decideRequest(req, res, next) {
   try {
     const r = await loadRequest(req.params.id);
-    if (!r) return fail(res, 404, 'Request not found', 'NOT_FOUND');
+    if (!r || !adminSees(req.authUser, r)) return fail(res, 404, 'Request not found', 'NOT_FOUND');
     if (!['Pending', 'Under Review'].includes(r.status)) return fail(res, 409, `This request is already ${r.status}`, 'INVALID_STATE');
     const { decision, reason } = req.body;
     if (decision === 'Rejected' && !String(reason || '').trim()) return fail(res, 400, 'Give a reason for the rejection', 'REASON_REQUIRED');
@@ -229,12 +231,13 @@ async function cancelRequest(req, res, next) {
     if (!r) return fail(res, 404, 'Request not found', 'NOT_FOUND');
     const u = req.authUser;
     const own = u.role === 'Teacher' && String(r.teacherId._id) === String(u._id);
-    const admin = u.role === 'Admin' && (canApprove(u) || canSchedule(u));
+    const admin = u.role === 'Admin' && (canApprove(u) || canSchedule(u)) && adminSees(u, r);
     if (!own && !admin) return fail(res, 404, 'Request not found', 'NOT_FOUND');
     if (!OPEN.includes(r.status)) return fail(res, 409, `This request is ${r.status}`, 'INVALID_STATE');
     if (own && r.status === 'Scheduled') return fail(res, 409, 'Scheduled makeup classes can only be cancelled by the timetable office', 'INVALID_STATE');
     const future = await MakeupSession.find({ requestId: r._id, status: 'Scheduled' }).lean();
     await MakeupSession.updateMany({ requestId: r._id, status: 'Scheduled' }, { $set: { status: 'Cancelled', cancelReason: req.body.reason || 'Request cancelled' } });
+    for (const s of future) await missed.makeupCancelled(s._id); // the missed classes need a makeup again
     r.status = 'Cancelled';
     r.history.push({ by: req.user.sub, status: 'Cancelled', note: req.body.reason || '' });
     await r.save();
@@ -244,13 +247,13 @@ async function cancelRequest(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** Notifies the teacher and enrolled students of an offering about makeup changes. */
+/** Notifies the teachers and enrolled students of a class (with everybody taught together with it) about makeup changes. */
 async function tellSessions(req, offering, title, body) {
   const io = req.app.get('io');
-  const students = await CourseEnrollment.find({ offeringId: offering._id, status: 'Enrolled' }).distinct('studentId');
-  const teacher = offering.teacherId?._id || offering.teacherId;
+  const { teachers, students } = (await missed.peopleOf([offering._id])).get(String(offering._id));
+  calendarChanged(req, { action: 'makeup' });
   await Promise.all([
-    teacher ? notify(io, [teacher], { type: 'makeup', title, body, link: '/teacher/makeup' }) : null,
+    notify(io, teachers, { type: 'makeup', title, body, link: '/teacher/makeup' }),
     notify(io, students, { type: 'makeup', title, body, link: '/student/timetable' }),
   ]);
 }
@@ -286,7 +289,7 @@ async function checkSessions(ctx, sessions, ignoreId = null) {
 async function previewRequest(req, res, next) {
   try {
     const r = await MakeupRequest.findById(req.params.id).lean();
-    if (!r) return fail(res, 404, 'Request not found', 'NOT_FOUND');
+    if (!r || !adminSees(req.authUser, r)) return fail(res, 404, 'Request not found', 'NOT_FOUND');
     if (!['Approved', 'Scheduled'].includes(r.status)) return fail(res, 409, 'Only approved requests can be scheduled', 'INVALID_STATE');
     const ctx = await tt.offeringContext(r.offeringId);
     const dates = tt.recurrenceDates(req.body);
@@ -302,7 +305,7 @@ async function previewRequest(req, res, next) {
 async function scheduleRequest(req, res, next) {
   try {
     const r = await loadRequest(req.params.id);
-    if (!r) return fail(res, 404, 'Request not found', 'NOT_FOUND');
+    if (!r || !adminSees(req.authUser, r)) return fail(res, 404, 'Request not found', 'NOT_FOUND');
     if (!['Approved', 'Scheduled'].includes(r.status)) return fail(res, 409, 'Only approved requests can be scheduled', 'INVALID_STATE');
     const ctx = await tt.offeringContext(r.offeringId._id);
     const title = req.body.title || `Makeup: ${ctx.label}`;
@@ -315,6 +318,7 @@ async function scheduleRequest(req, res, next) {
       return { rows: checked, docs: made };
     });
     if (!docs) return fail(res, 409, 'Some sessions clash or are not allowed: change those dates, slots or rooms', 'MAKEUP_CONFLICTS', { sessions: rows });
+    await missed.linkSessions(ctx.offering._id, docs); // they replace the course's cancelled classes, oldest first
     r.status = 'Scheduled';
     r.history.push({ by: req.user.sub, status: 'Scheduled', note: `${docs.length} session(s) scheduled` });
     await r.save();
@@ -332,13 +336,13 @@ async function roomName(id) {
 }
 
 async function loadSession(id) {
-  return MakeupSession.findById(id).populate({ path: 'offeringId', select: 'teacherId catalogCourseId sectionId sectionIds', populate: [{ path: 'catalogCourseId', select: 'code title syllabus' }, { path: 'sectionId', select: 'name shift' }, { path: 'sectionIds', select: 'name shift' }] }).populate('roomId', 'roomNumber');
+  return MakeupSession.findById(id).populate({ path: 'offeringId', select: 'teacherId catalogCourseId sectionId sectionIds programId mergedClassId', populate: [{ path: 'catalogCourseId', select: 'code title syllabus departmentId' }, { path: 'programId', select: 'departmentId' }, { path: 'mergedClassId', select: 'status teacherIds sectionIds courseOfferingIds' }, { path: 'sectionId', select: 'name shift' }, { path: 'sectionIds', select: 'name shift' }] }).populate('roomId', 'roomNumber');
 }
 
 async function rescheduleSession(req, res, next) {
   try {
     const s = await loadSession(req.params.id);
-    if (!s) return fail(res, 404, 'Session not found', 'NOT_FOUND');
+    if (!s || !sessionAccess(req.authUser, s)) return fail(res, 404, 'Session not found', 'NOT_FOUND');
     if (s.status !== 'Scheduled') return fail(res, 409, `This session is ${s.status}`, 'INVALID_STATE');
     const ctx = await tt.offeringContext(s.offeringId._id);
     const wanted = { date: req.body.date || tt.isoDay(s.date), startMin: req.body.startMin ?? s.startMin, endMin: req.body.endMin ?? s.endMin, roomId: req.body.roomId || String(s.roomId._id) };
@@ -359,11 +363,12 @@ async function rescheduleSession(req, res, next) {
 async function cancelSession(req, res, next) {
   try {
     const s = await loadSession(req.params.id);
-    if (!s) return fail(res, 404, 'Session not found', 'NOT_FOUND');
+    if (!s || !sessionAccess(req.authUser, s)) return fail(res, 404, 'Session not found', 'NOT_FOUND');
     if (s.status !== 'Scheduled') return fail(res, 409, `This session is ${s.status}`, 'INVALID_STATE');
     s.status = 'Cancelled';
     s.cancelReason = req.body.reason || '';
     await s.save();
+    await missed.makeupCancelled(s._id);
     await tellSessions(req, s.offeringId, `Makeup class cancelled: ${s.offeringId.catalogCourseId?.code || ''}`, `${DAY_NAMES[s.date.getUTCDay()]} ${tt.isoDay(s.date)} ${clock(s.startMin)}${s.cancelReason ? ` — ${s.cancelReason}` : ''}`);
     await settleRequest(req, s.requestId);
     res.json({ item: makeupView((await loadSession(s._id)).toObject()) });
@@ -372,6 +377,7 @@ async function cancelSession(req, res, next) {
 
 /** A scheduled request becomes Completed once none of its sessions is still scheduled and at least one was held. */
 async function settleRequest(req, requestId) {
+  if (!requestId) return; // booked by the office for a cancelled class
   const r = await MakeupRequest.findById(requestId);
   if (!r || r.status !== 'Scheduled') return;
   const left = await MakeupSession.countDocuments({ requestId, status: 'Scheduled' });
@@ -392,28 +398,27 @@ async function listSessions(req, res, next) {
     if (req.query.status) q.status = req.query.status;
     if (req.query.requestId) q.requestId = req.query.requestId;
     if (req.query.from || req.query.to) q.date = t({ ...(req.query.from ? { $gte: tt.dayDate(req.query.from) } : {}), ...(req.query.to ? { $lte: tt.dayDate(req.query.to) } : {}) });
-    if (u.role === 'Teacher') q.offeringId = t({ $in: await CourseOffering.find({ teacherId: u._id }).distinct('_id') });
-    else if (u.role === 'Student') q.offeringId = t({ $in: await CourseEnrollment.find({ studentId: u._id, status: t({ $in: ['Enrolled', 'Completed'] }) }).distinct('offeringId') });
-    else if (!canViewAll(u)) {
-      const dept = coordinatorDept(u);
-      if (!dept) return fail(res, 403, 'You do not have permission for this action', 'MISSING_PERMISSION');
-      q.requestId = t({ $in: await MakeupRequest.find({ departmentId: dept }).distinct('_id') });
-    }
+    if (u.role === 'Teacher') q.offeringId = t({ $in: await missed.groupIds(await CourseOffering.find({ teacherId: u._id }).distinct('_id')) });
+    else if (u.role === 'Student') q.offeringId = t({ $in: await missed.groupIds(await CourseEnrollment.find({ studentId: u._id, status: t({ $in: ['Enrolled', 'Completed'] }) }).distinct('offeringId')) });
+    else if (!canView(u)) return fail(res, ...NO_PERMISSION);
+    else { const mine = await scope.offeringIdsOf(u); if (mine) q.offeringId = t({ $in: mine }); }
     const rows = await MakeupSession.find(q).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').sort({ date: 1, startMin: 1 }).limit(500).lean();
     res.json({ items: rows.map((m) => makeupView(m, u.role === 'Student' ? u._id : null)) });
   } catch (err) { next(err); }
 }
 
-/** Teacher of the session's offering, or an admin who can see makeup classes. */
+/** Teacher of the session's class (also of its merged class), or an admin who can see makeup classes of its department. */
 function sessionAccess(u, s) {
-  if (u.role === 'Teacher') return String(s.offeringId?.teacherId || '') === String(u._id) ? 'teacher' : null;
-  if (u.role === 'Admin' && (canViewAll(u) || (coordinatorDept(u) && hasPermission(u, 'dept.makeup.review')))) return 'admin';
-  return null;
+  if (u.role === 'Teacher') return tt.teacherIdsOf(s.offeringId).includes(String(u._id)) ? 'teacher' : null;
+  return canView(u) && scope.offeringInScope(u, s.offeringId) ? 'admin' : null;
 }
 
-async function roster(offeringId) {
-  const rows = await CourseEnrollment.find({ offeringId, status: 'Enrolled' }).populate('studentId', 'name email registrationNo').lean();
-  return rows.filter((r) => r.studentId).map((r) => ({ _id: r.studentId._id, name: r.studentId.name, email: r.studentId.email, registrationNo: r.studentId.registrationNo || '' }))
+/** Enrolled students of the class; a merged class is one room, so the students of every member offering. */
+async function roster(offering) {
+  const members = tt.mergeOn(offering)?.courseOfferingIds || [offering._id];
+  const rows = await CourseEnrollment.find({ offeringId: t({ $in: [...members] }), status: 'Enrolled' }).populate('studentId', 'name email registrationNo').lean();
+  const seen = new Set();
+  return rows.filter((r) => r.studentId && !seen.has(String(r.studentId._id)) && seen.add(String(r.studentId._id))).map((r) => ({ _id: r.studentId._id, name: r.studentId.name, email: r.studentId.email, registrationNo: r.studentId.registrationNo || '' }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -423,11 +428,7 @@ async function getSession(req, res, next) {
     if (!s) return fail(res, 404, 'Session not found', 'NOT_FOUND');
     const access = sessionAccess(req.authUser, s);
     if (!access) return fail(res, 404, 'Session not found', 'NOT_FOUND');
-    if (access === 'admin' && !canViewAll(req.authUser)) {
-      const r = await MakeupRequest.findById(s.requestId).select('departmentId').lean();
-      if (String(r?.departmentId || '') !== coordinatorDept(req.authUser)) return fail(res, 404, 'Session not found', 'NOT_FOUND');
-    }
-    const students = await roster(s.offeringId._id);
+    const students = await roster(s.offeringId);
     const marks = new Map((s.attendance || []).map((a) => [String(a.studentId), a]));
     const leaveOn = leaveIndex(await approvedLeaves(students.map((st) => st._id), s.date, s.date));
     const topics = topicsOf(s.offeringId.catalogCourseId);
@@ -459,7 +460,7 @@ async function saveAttendance(req, res, next) {
     const records = req.body.records || [];
     const ids = records.map((x) => String(x.studentId));
     if (new Set(ids).size !== ids.length) return fail(res, 400, 'A student appears twice', 'DUPLICATE_STUDENT');
-    const allowed = new Set((await roster(s.offeringId._id)).map((st) => String(st._id)));
+    const allowed = new Set((await roster(s.offeringId)).map((st) => String(st._id)));
     const stranger = ids.find((id) => !allowed.has(id));
     if (stranger) return fail(res, 400, 'Only students enrolled in this course can be marked', 'NOT_ENROLLED');
     // "Approved Leave" comes only from an approved leave application; Super Admin overrides are kept as they are.
@@ -500,6 +501,8 @@ async function completeSession(req, res, next) {
     s.topicsCovered = topicIds;
     s.notes = req.body.notes || '';
     await s.save();
+    await missed.makeupCompleted(s._id); // the class it replaces is fulfilled
+    calendarChanged(req, { action: 'makeup' });
     if (topicIds.length) {
       await SyllabusProgress.bulkWrite(topicIds.map((topicId) => ({
         updateOne: { filter: { offeringId: s.offeringId._id, topicId }, update: { $set: { status: 'Completed', makeupSessionId: s._id, updatedBy: req.user.sub } }, upsert: true },
@@ -511,12 +514,153 @@ async function completeSession(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/* ───────── Cancelled classes that need a makeup ───────── */
+
+const MISSED_POP = [
+  { path: 'offeringId', select: 'offeringId catalogCourseId programId sectionId sectionIds teacherId mergedClassId status', populate: [
+    { path: 'catalogCourseId', select: 'code title departmentId', populate: { path: 'departmentId', select: 'name code facultyId', populate: { path: 'facultyId', select: 'name code' } } },
+    { path: 'programId', select: 'code name departmentId', populate: { path: 'departmentId', select: 'name facultyId', populate: { path: 'facultyId', select: 'name code' } } },
+    { path: 'sectionId', select: 'name semesterNumber shift' }, { path: 'sectionIds', select: 'name' }, { path: 'teacherId', select: 'name email' },
+    { path: 'mergedClassId', select: 'status teacherIds courseOfferingIds label mergedClassCode' },
+  ] },
+  { path: 'semesterId', select: 'name status' },
+  { path: 'cancelledBy', select: 'name' },
+  { path: 'makeupSessionId', select: 'date startMin endMin roomId status', populate: { path: 'roomId', select: 'roomNumber' } },
+];
+
+function missedView(m) {
+  const o = m.offeringId || {};
+  // A course taught to a program belongs to the program's department; one without a program to its own.
+  const dep = o.programId?.departmentId || o.catalogCourseId?.departmentId || null;
+  const s = m.makeupSessionId;
+  return {
+    _id: m._id, status: m.status, kind: m.kind, reason: m.reason, number: m.classNumber, period: m.period, term: m.semesterId?.name || '', cancelledBy: m.cancelledBy?.name || '',
+    date: tt.isoDay(m.date), dayName: DAY_NAMES[new Date(m.date).getUTCDay()], startMin: m.startMin, endMin: m.endMin, time: `${clock(m.startMin)}–${clock(m.endMin)}`,
+    offeringId: o._id, course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '' }, teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name, email: o.teacherId.email } : null,
+    faculty: dep?.facultyId?.name || '', department: dep?.name || '', program: o.programId ? { code: o.programId.code, name: o.programId.name } : null, semesterNumber: o.sectionId?.semesterNumber || null,
+    sections: [o.sectionId, ...(o.sectionIds || [])].filter((x) => x && x.name).map((x) => x.name).filter((n, i, a) => a.indexOf(n) === i), combined: tt.mergeOn(o)?.label || null,
+    makeup: s ? { _id: s._id, date: tt.isoDay(s.date), dayName: DAY_NAMES[new Date(s.date).getUTCDay()], time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', status: s.status } : null,
+  };
+}
+
+/** Offerings whose cancelled classes the caller may see, as a filter value (null = all). */
+async function missedArea(u, query = {}) {
+  if (u.role === 'Teacher') return missed.groupIds(await CourseOffering.find({ teacherId: u._id }).distinct('_id'));
+  const area = await scope.offeringFilter(u);
+  const and = [...(await offeringConditions(query)), ...(area ? [area] : [])];
+  // A merged class has its record on the host offering: a filter on a member program must still find it.
+  return and.length ? missed.groupIds(await CourseOffering.find({ $and: and }).distinct('_id')) : null;
+}
+
+/**
+ * Cancelled classes with their makeup: the office (own departments for a Dean or Coordinator) or a teacher's own.
+ * Running and coming terms unless ?semesterId is given; ?status filters after the counts.
+ */
+async function listMissed(req, res, next) {
+  try {
+    const u = req.authUser;
+    if (u.role !== 'Teacher' && !canView(u)) return fail(res, ...NO_PERMISSION);
+    const terms = req.query.semesterId ? [req.query.semesterId] : await Semester.find({ status: t({ $in: ['Upcoming', 'Active'] }) }).distinct('_id');
+    const q = { semesterId: t({ $in: terms }), status: missed.notRestored() };
+    const area = await missedArea(u, req.query);
+    if (area) q.offeringId = t({ $in: area });
+    if (req.query.from || req.query.to) q.date = t({ ...(req.query.from ? { $gte: tt.dayDate(req.query.from) } : {}), ...(req.query.to ? { $lte: tt.dayDate(req.query.to) } : {}) });
+    const [required, scheduled, completed] = await Promise.all(['Makeup Required', 'Makeup Scheduled', 'Makeup Completed'].map((status) => MissedClass.countDocuments({ $and: [q, { status }] })));
+    if (req.query.status) q.status = req.query.status;
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const total = await MissedClass.countDocuments(q);
+    const pages = Math.max(1, Math.ceil(total / limit));
+    const page = Math.min(pages, Math.max(1, Number(req.query.page) || 1));
+    const rows = await MissedClass.find(q).sort({ date: 1, startMin: 1, _id: 1 }).skip((page - 1) * limit).limit(limit).populate(MISSED_POP).lean();
+    res.json({ items: rows.filter((r) => r.offeringId).map(missedView), counts: { required, scheduled, completed }, total, page, pages, limit, canSchedule: u.role === 'Admin' && canSchedule(u) });
+  } catch (err) { next(err); }
+}
+
+/** The record when the caller may act on it; answers and returns null otherwise. */
+async function loadMissed(req, res) {
+  const m = await MissedClass.findById(req.params.id).populate(MISSED_POP).lean();
+  if (!m?.offeringId || m.status === 'Restored') { fail(res, 404, 'Cancelled class not found', 'NOT_FOUND'); return null; }
+  if (scope.isScoped(req.authUser) && !(await missedArea(req.authUser)).includes(String(m.offeringId._id))) { scope.deny(res); return null; }
+  return m;
+}
+
+const wantedSession = (b) => ({ date: b.date, startMin: b.startMin, endMin: b.endMin, roomId: b.roomId || null });
+
+/** Is this date, time and room free for the teacher, the section, its students and the room? Without a room: proposes one. */
+async function checkMissed(req, res, next) {
+  try {
+    const m = await loadMissed(req, res);
+    if (!m) return;
+    const ctx = await tt.offeringContext(m.offeringId._id);
+    const [row] = await checkSessions(ctx, [wantedSession(req.body)]);
+    if (!req.body.roomId && row.rooms[0]) { row.roomId = String(row.rooms[0]._id); row.problems = row.problems.filter((p) => p.message !== 'Choose a classroom'); }
+    res.json({ size: ctx.size, shift: ctx.shift, session: row, ok: !row.problems.length });
+  } catch (err) { next(err); }
+}
+
+/** Books the makeup class of one cancelled class (no teacher application needed). */
+async function scheduleMissed(req, res, next) {
+  try {
+    const m = await loadMissed(req, res);
+    if (!m) return;
+    if (m.status !== 'Makeup Required') return fail(res, 409, `This class already has its makeup (${m.status.toLowerCase()})`, 'INVALID_STATE');
+    const ctx = await tt.offeringContext(m.offeringId._id);
+    const { row, session, taken } = await withTimetableLock(async () => {
+      const [checked] = await checkSessions(ctx, [wantedSession(req.body)]);
+      if (checked.problems.length) return { row: checked };
+      const made = await MakeupSession.create({
+        offeringId: ctx.offering._id, semesterId: ctx.semester._id, title: req.body.title || `Makeup of class ${m.classNumber}: ${ctx.label}`, date: tt.dayDate(checked.date),
+        startMin: Number(checked.startMin), endMin: Number(checked.endMin), roomId: checked.roomId,
+      });
+      if (await missed.claim(m._id, made._id)) return { row: checked, session: made };
+      await made.deleteOne(); // somebody else booked it at the same moment
+      return { row: checked, taken: true };
+    });
+    if (taken) return fail(res, 409, 'A makeup class was just booked for it', 'INVALID_STATE');
+    if (!session) return fail(res, 409, row.problems[0].message, 'MAKEUP_CONFLICTS', { sessions: [row] });
+    await tellSessions(req, ctx.offering, `Makeup class scheduled: ${ctx.label}`,
+      `${row.day} ${row.date} ${row.time}, room ${await roomName(row.roomId)}. It replaces class ${m.classNumber} of ${tt.isoDay(m.date)} (${m.reason}).`);
+    res.status(201).json({ item: missedView(await MissedClass.findById(m._id).populate(MISSED_POP).lean()) });
+  } catch (err) { next(err); }
+}
+
+const missedFail = (res, err, next) => (err instanceof missed.MissedClassError ? fail(res, err.status, err.message, err.code) : next(err));
+
+/** The office cancels one weekly class: { offeringId, date, reason }. Its teacher and students are told; a makeup is required. */
+async function cancelRegular(req, res, next) {
+  try {
+    const picked = await CourseOffering.findById(req.body.offeringId).select('mergedClassId').lean();
+    if (!picked) return fail(res, 404, 'Course not found', 'NOT_FOUND');
+    // A merged class is held once, on the slot of its host offering.
+    const owner = (await scheduleOwners([picked])).get(String(picked._id));
+    const offering = await CourseOffering.findById(owner).populate('semesterId').populate('catalogCourseId', 'code title').lean();
+    const date = tt.dayDate(req.body.date);
+    if (!date) return fail(res, 400, 'date: must be a date', 'VALIDATION_ERROR');
+    const record = await missed.cancelClass({ offering, date, reason: req.body.reason, by: req.user.sub, io: req.app.get('io') });
+    res.status(201).json({ item: missedView(await MissedClass.findById(record._id).populate(MISSED_POP).lean()) });
+  } catch (err) { missedFail(res, err, next); }
+}
+
+/** Takes a cancellation back, when the room, the teacher and the students are still free at that time. */
+async function restoreRegular(req, res, next) {
+  try {
+    const m = await loadMissed(req, res);
+    if (!m) return;
+    if (m.kind === 'Cancelled' && m.date >= tt.todayUTC()) {
+      const [ctx, slot, bookings] = await Promise.all([tt.offeringContext(m.offeringId._id), ClassSchedule.findOne({ offeringId: m.offeringId._id }).lean(), tt.bookingsOn(m.date)]);
+      const clashes = await tt.conflictsFor(ctx, bookings, { startMin: m.startMin, endMin: m.endMin, roomId: slot?.roomId || null });
+      if (clashes.length) return fail(res, 409, `The class cannot be held again: ${clashes[0].message}`, 'TIMETABLE_CLASH', { conflicts: clashes });
+    }
+    await missed.restoreClass({ record: m, offering: m.offeringId, io: req.app.get('io') });
+    res.json({ ok: true });
+  } catch (err) { missedFail(res, err, next); }
+}
+
 /** CSV report of makeup applications with session and attendance totals. */
 async function report(req, res, next) {
   try {
     const q = {};
-    const dept = coordinatorDept(req.authUser);
-    if (dept && !canViewAll(req.authUser)) q.departmentId = dept;
+    Object.assign(q, scope.deptFilter(req.authUser));
     const rows = await MakeupRequest.find(q).populate(REQUEST_POP).sort({ createdAt: -1 }).lean();
     const sessions = await MakeupSession.find({ requestId: t({ $in: rows.map((r) => r._id) }) }).select('requestId status attendance').lean();
     const by = new Map();
@@ -543,4 +687,5 @@ async function report(req, res, next) {
 module.exports = {
   context, createRequest, listRequests, getRequest, reviewRequest, decideRequest, cancelRequest,
   previewRequest, scheduleRequest, rescheduleSession, cancelSession, listSessions, getSession, saveAttendance, completeSession, report,
+  listMissed, checkMissed, scheduleMissed, cancelRegular, restoreRegular,
 };

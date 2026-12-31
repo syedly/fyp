@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { CalendarDays, ClipboardCheck, Clock, Combine, FileText, Users, Video } from 'lucide-react';
 import { setOnlineClass, dateTime } from '../../lib/dashboardStore';
 import { CalendarList } from './DashWidgets';
+import ClassProgress from '../timetable/ClassProgress';
+import CancelledList from '../makeup/CancelledList';
 
 /** One offering row with an inline editor for its online class link (teacher's own offerings only). */
 function OfferingRow({ o, onSaved }) {
@@ -34,6 +36,7 @@ function OfferingRow({ o, onSaved }) {
           {o.sections.length ? `Section ${o.sections.join(', ')}` : 'No section'} · {o.students} student{o.students === 1 ? '' : 's'}
           {o.semester && ` · ${o.semester}`}{o.status === 'Planned' && ' · planned'}
         </p>
+        <ClassProgress summary={o.progress} />
         {o.onlineClassUrl && !editing && (
           <a href={o.onlineClassUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-blue-700 hover:underline break-all">{o.onlineClassUrl}</a>
         )}
@@ -62,7 +65,7 @@ function OfferingRow({ o, onSaved }) {
 }
 
 /** One card for a merged (combined) class: its member offerings are listed inside, not as separate rows. */
-function CombinedRow({ c }) {
+function CombinedRow({ c, progress }) {
   return (
     <article className="tdash-course-row flex-wrap">
       <div className="min-w-0">
@@ -75,6 +78,7 @@ function CombinedRow({ c }) {
         <ul className="mrg-groups mt-1">
           {c.groups.map((g) => <li key={g.offeringId}>{[g.program, g.sections.join(', ')].filter(Boolean).join(' ') || 'Group'} · {g.students}</li>)}
         </ul>
+        <ClassProgress summary={progress} />
       </div>
       <div className="tdash-course-actions">
         <Link to={`/teacher/merged-classes/${c._id}`} className="tdash-pill teal">Open class</Link>
@@ -103,7 +107,7 @@ export default function TeacherUmsPanel({ dash, onChange }) {
             <p className="tdash-muted text-sm">No course offerings are allocated to you yet.</p>
           ) : (
             <div className="tdash-course-list">
-              {combined.map((c) => <CombinedRow key={c._id} c={c} />)}
+              {combined.map((c) => <CombinedRow key={c._id} c={c} progress={dash.offerings.find((o) => c.groups.some((g) => String(g.offeringId) === String(o._id) || g.offeringId === o.offeringId))?.progress} />)}
               {single.map((o) => <OfferingRow key={o._id} o={o} onSaved={saved} />)}
             </div>
           )}
@@ -125,6 +129,12 @@ export default function TeacherUmsPanel({ dash, onChange }) {
                 </li>
               ))}
             </ul>
+          )}
+          {dash.cancelledClasses?.length > 0 && (
+            <>
+              <h3 className="font-bold text-sm mt-4 mb-2">Cancelled classes <Link to="/teacher/makeup" className="text-[#0d8f84] font-semibold">Open →</Link></h3>
+              <CancelledList items={dash.cancelledClasses.slice(0, 5)} />
+            </>
           )}
         </section>
       </div>

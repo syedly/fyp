@@ -4,14 +4,16 @@
  * - Super Admin (role Admin, adminType SuperAdmin) bypasses every check.
  * - Sub Admin (adminType SubAdmin) works in one office (SUB_ADMIN_OFFICES). The Super Admin picks the office
  *   preset (OFFICE_PRESETS) and then adjusts the checkboxes; only the stored `permissions` are enforced.
- * - Department Coordinator (adminType DepartmentCoordinator) is limited to one academic department.
+ * - Department Coordinator (adminType DepartmentCoordinator) is limited to one academic department, and a Faculty Dean
+ *   (adminType FacultyDean) to the departments of one faculty. Both may only hold the permissions in SCOPED_ASSIGNABLE:
+ *   the ones whose endpoints filter by department (services/adminScope.js).
  * Permission keys are "<module>.<resource>.<action>". The server enforces them with requirePermission;
  * the client only hides what the user lacks.
  */
 
 const PERMISSIONS = {
   // Department Coordinator (academic department scope)
-  'dept.dashboard.view': 'View Department Dashboard',
+  'dept.dashboard.view': 'View Department / Faculty Dashboard',
   'dept.teachers.view': 'View Department Teachers',
   'dept.teachers.manage': 'Manage Department Teachers',
   'dept.students.view': 'View Department Students',
@@ -130,8 +132,8 @@ const PERMISSIONS = {
   'admin.makeup.view': 'Makeup Classes — View Applications',
   'admin.makeup.approve': 'Makeup Classes — Approve / Reject',
   'admin.makeup.schedule': 'Makeup Classes — Schedule / Reschedule / Cancel',
-  'admin.syllabus.view': 'Course Syllabus — View Progress',
-  'admin.syllabus.manage': 'Course Syllabus — Edit',
+  'admin.syllabus.view': 'Course Outlines — View (and syllabus progress)',
+  'admin.syllabus.manage': 'Course Outlines — Edit',
   'admin.attendance.view': 'Attendance Reports — View (all departments)',
   'admin.teacher_attendance.view': 'Teacher Attendance — View',
   'admin.teacher_attendance.manage': 'Teacher Attendance — Mark',
@@ -237,6 +239,23 @@ const OFFICE_PRESETS = {
   ],
 };
 
+/** Account types limited to a part of the university (services/adminScope.js). */
+const SCOPED_TYPES = ['DepartmentCoordinator', 'FacultyDean'];
+
+/** The only permissions a scoped account may hold: every endpoint behind them filters by the account's departments. */
+const SCOPED_ASSIGNABLE = [
+  ...byPrefix('dept.'),
+  'admin.faculties.view', 'admin.departments.view', 'admin.programs.view',
+  'admin.courses.view', 'admin.courses.create', 'admin.courses.edit', 'admin.sessions.view', 'admin.semesters.view', 'admin.sections.view',
+  'admin.offerings.view', 'admin.allocation.view', 'admin.allocation.manage', 'admin.enrollment.view', 'admin.merged.view',
+  'admin.teachers.view', 'admin.students.view', 'admin.timetable.view', 'admin.classrooms.view',
+  'admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule',
+  'admin.syllabus.view', 'admin.syllabus.manage', 'admin.attendance.view', 'admin.teacher_attendance.view', 'admin.reports.view',
+  'admin.calendar.manage', 'announcements.view', 'announcements.department.publish', 'messaging.use',
+];
+// A Dean's account uses the ordinary module permissions (limited to the faculty); the older dept.* keys belong to Coordinators.
+const DEAN_ASSIGNABLE = SCOPED_ASSIGNABLE.filter((k) => !k.startsWith('dept.') || k === 'dept.dashboard.view');
+
 const ROLE_PRESETS = {
   SuperAdmin: ALL_PERMISSIONS,
   // Legacy name of the Academic office preset (accounts are migrated to SubAdmin + Academic).
@@ -244,6 +263,13 @@ const ROLE_PRESETS = {
   DepartmentCoordinator: [
     ...byPrefix('dept.'),
     'admin.courses.view', 'admin.offerings.view', 'admin.allocation.view', 'admin.enrollment.view', 'admin.merged.view',
+    ...STAFF_BASICS,
+  ],
+  FacultyDean: [
+    'dept.dashboard.view', 'admin.faculties.view', 'admin.departments.view', 'admin.programs.view', 'admin.courses.view', 'admin.sections.view',
+    'admin.offerings.view', 'admin.allocation.view', 'admin.enrollment.view', 'admin.merged.view',
+    'admin.teachers.view', 'admin.students.view', 'admin.timetable.view', 'admin.syllabus.view', 'admin.attendance.view',
+    'admin.teacher_attendance.view', 'admin.reports.view', 'admin.makeup.view', 'announcements.department.publish',
     ...STAFF_BASICS,
   ],
   Teacher: byPrefix('teacher.'),
@@ -259,7 +285,7 @@ const MODULE_GROUPS = [
   { key: 'audit', label: 'Audit', prefix: 'audit.' },
   { key: 'announcements', label: 'Announcements', prefix: 'announcements.' },
   { key: 'messaging', label: 'Messaging', prefix: 'messaging.' },
-  { key: 'department', label: 'Department Coordinator', prefix: 'dept.' },
+  { key: 'department', label: 'Own faculty / department', prefix: 'dept.' },
   { key: 'teacher', label: 'Teacher', prefix: 'teacher.' },
   { key: 'student', label: 'Student', prefix: 'student.' },
 ].map((g) => ({ key: g.key, label: g.label, permissions: byPrefix(g.prefix) }));
@@ -275,6 +301,27 @@ const PERMISSION_GROUPS = {
 /** Permissions an admin may hold (staff modules, not the Teacher / Student ones). */
 const ADMIN_ASSIGNABLE = ALL_PERMISSIONS.filter((k) => !k.startsWith('teacher.') && !k.startsWith('student.'));
 
+/**
+ * The checkbox table: one row per module with its View / Create / Edit / Delete boxes; every other right of the module
+ * (approve, publish, schedule, ...) is listed under Manage. Built from the catalog, so a new permission shows up by itself.
+ */
+const LEVELS = ['view', 'create', 'edit', 'delete', 'manage'];
+const DEPT_LABELS = { dashboard: 'Dashboard', allocation: 'Course allocation', makeup: 'Makeup classes', syllabus: 'Course outlines', performance: 'Academic performance' };
+const PERMISSION_MATRIX = [];
+for (const key of ADMIN_ASSIGNABLE) {
+  const [area, resource, action = ''] = key.split('.');
+  const id = action ? `${area}.${resource}` : area;
+  const [head, tail] = PERMISSIONS[key].split(' — ');
+  const label = area === 'dept' ? DEPT_LABELS[resource] || resource[0].toUpperCase() + resource.slice(1) : head;
+  const same = PERMISSION_MATRIX.find((m) => m.id === id || (m.area === area && m.label === label));
+  const row = same || { id, area, label, view: null, create: null, edit: null, delete: null, manage: [] };
+  if (!same) PERMISSION_MATRIX.push(row);
+  const level = LEVELS.slice(0, 4).includes(action) && !row[action] ? action : 'manage';
+  if (level === 'manage') row.manage.push({ key, label: action === 'manage' && !tail ? 'Manage' : tail || PERMISSIONS[key] });
+  else row[level] = key;
+}
+const AREA_LABELS = { admin: 'Academic administration', exam: 'Examinations', admission: 'Admission', student_affairs: 'Student Affairs', audit: 'Audit', announcements: 'Announcements', messaging: 'Messaging', dept: 'Own faculty / department' };
+
 /** Drops unknown keys (and wildcards) so only catalog permissions are ever stored. */
 function sanitizePermissions(list, allowed = ALL_PERMISSIONS) {
   if (!Array.isArray(list)) return [];
@@ -286,11 +333,22 @@ function isSuperAdmin(user) {
   return !!user && user.role === 'Admin' && user.adminType === 'SuperAdmin';
 }
 
+/** An admin limited to one department or faculty. */
+function isScoped(user) {
+  return !!user && user.role === 'Admin' && SCOPED_TYPES.includes(user.adminType);
+}
+
+// Office staff work for the whole university, so the "own faculty / department" rights mean nothing on their accounts.
+const OFFICE_ASSIGNABLE = ADMIN_ASSIGNABLE.filter((k) => !k.startsWith('dept.'));
+
+/** Permissions the Super Admin may give to an admin type. */
+const assignableFor = (adminType) => ({ FacultyDean: DEAN_ASSIGNABLE, DepartmentCoordinator: SCOPED_ASSIGNABLE }[adminType] || OFFICE_ASSIGNABLE);
+
 /** What the user can actually do: everything for a Super Admin, otherwise their stored checkboxes. */
 function effectivePermissions(user) {
   if (!user) return [];
   if (isSuperAdmin(user)) return ALL_PERMISSIONS;
-  if (user.role === 'Admin') return sanitizePermissions(user.permissions, ADMIN_ASSIGNABLE);
+  if (user.role === 'Admin') return sanitizePermissions(user.permissions, assignableFor(user.adminType));
   return ROLE_PRESETS[user.role] || [];
 }
 
@@ -311,6 +369,14 @@ module.exports = {
   MODULE_GROUPS,
   PERMISSION_GROUPS,
   sanitizePermissions,
+  LEVELS,
+  PERMISSION_MATRIX: [...PERMISSION_MATRIX.filter((m) => m.area !== 'dept'), ...PERMISSION_MATRIX.filter((m) => m.area === 'dept')],
+  AREA_LABELS,
+  SCOPED_TYPES,
+  DEAN_ASSIGNABLE,
+  SCOPED_ASSIGNABLE,
+  assignableFor,
+  isScoped,
   isSuperAdmin,
   effectivePermissions,
   hasPermission,

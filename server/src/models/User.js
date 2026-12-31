@@ -11,6 +11,7 @@ const { SUB_ADMIN_OFFICES, LEGACY_OFFICES } = require('../constants/permissions'
  *   SuperAdmin            — full access, bypasses permission checks
  *   SubAdmin              — one office (`subAdminOffice`), only its checkbox `permissions`
  *   DepartmentCoordinator — one academic department (`departmentId`), only its `permissions`
+ *   FacultyDean           — one faculty (`facultyId`) with all its departments, only its `permissions`
  *   AdminStaff            — legacy name; migrated to SubAdmin + Academic by `npm run seed:admin`
  */
 const userSchema = new Schema({
@@ -43,11 +44,16 @@ const userSchema = new Schema({
   roles: [{ type: String, trim: true }],
   adminType: {
     type: String,
-    enum: ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', 'AdminStaff'],
+    enum: ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', 'FacultyDean', 'AdminStaff'],
     default: undefined,
   },
   subAdminOffice: { type: String, enum: [...SUB_ADMIN_OFFICES, ...LEGACY_OFFICES], default: undefined, index: true },
   permissions: [{ type: String, trim: true }],
+  // Staff (admin) accounts: the faculty of a Dean, and the office details shown on the profile.
+  facultyId: { type: Schema.Types.ObjectId, ref: 'AcademicFaculty', default: undefined },
+  username: { type: String, trim: true, lowercase: true, maxlength: 40, default: undefined },
+  employeeId: { type: String, trim: true, maxlength: 40, default: undefined },
+  designation: { type: String, trim: true, maxlength: 100, default: undefined },
   // Set when an admin creates the account or resets its password; the user must choose a new one before using the API.
   mustChangePassword: { type: Boolean, default: false },
   lastLoginAt: { type: Date, default: null },
@@ -92,6 +98,7 @@ const userSchema = new Schema({
 });
 
 userSchema.index({ registrationNo: 1 }, { unique: true, partialFilterExpression: { registrationNo: { $type: 'string' } } });
+userSchema.index({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } });
 userSchema.index({ rollNumber: 1 }, { unique: true, partialFilterExpression: { rollNumber: { $type: 'string' } } });
 
 // Every new student gets a roll number (BSCS-F27-1) from the atomic counter of their admission batch.
@@ -124,6 +131,7 @@ userSchema.pre('save', function ensureRoles() {
   } else if (this.adminType !== 'SubAdmin') {
     this.subAdminOffice = undefined;
   }
+  if (this.adminType !== 'FacultyDean') this.facultyId = undefined;
 });
 
 // Any write to an account clears the auth cache, so status / role / permission changes apply at once.

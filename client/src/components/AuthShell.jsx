@@ -7,11 +7,8 @@ const POINTS = [
   'AI turns a topic or PDF into a ready quiz',
 ];
 
-/**
- * Fixed split auth: brand left (md+), form right. Small screens = form only.
- * Optional: `wide` for long forms (admission), and `brandCopy` / `points` to change the brand panel text.
- */
-export default function AuthShell({ title, subtitle, footer, children, wide = false, brandCopy, points = POINTS, mobileBrand = null }) {
+/** Fixed split auth: brand left (md+), form right. Small screens = form only. */
+export default function AuthShell({ title, subtitle, footer, children }) {
   return (
     <div className="feham-auth-split">
       <aside className="feham-auth-brand" aria-label="Feham">
@@ -21,10 +18,10 @@ export default function AuthShell({ title, subtitle, footer, children, wide = fa
             سمجھ کے ساتھ سیکھو
           </p>
           <p className="feham-auth-brand-copy">
-            {brandCopy || 'Courses, live quizzes, attendance, and clear progress for teachers and students.'}
+            Courses, live quizzes, attendance, and clear progress for teachers and students.
           </p>
           <ul className="feham-auth-points">
-            {points.map((text) => (
+            {POINTS.map((text) => (
               <li key={text}>
                 <span className="feham-auth-check" aria-hidden="true">
                   <Check className="w-3.5 h-3.5" strokeWidth={3} />
@@ -37,8 +34,7 @@ export default function AuthShell({ title, subtitle, footer, children, wide = fa
       </aside>
 
       <main className="feham-auth-form-pane">
-        <div className={`feham-auth-form-card ${wide ? 'is-wide' : ''}`} data-enter>
-          {mobileBrand}
+        <div className="feham-auth-form-card" data-enter>
           <h1 className="feham-auth-form-title">{title}</h1>
           {subtitle && <p className="feham-auth-form-subtitle">{subtitle}</p>}
           <div className="feham-auth-form-body">{children}</div>

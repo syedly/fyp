@@ -794,3 +794,48 @@ The live server had no email service, so the code step of `/apply` could not fin
 - The API still admits an application that was not accepted first, for walk-in applicants whose documents are already there; the page offers it only for applications entered by the office.
 - **Email header:** the Feham logo (`client/public/feham-email-logo.png`, read from the website) instead of the Urdu line. The round picture beside the sender in Gmail is not part of the email: it needs an own domain with BIMI.
 - **The visit:** with the approval the office chooses the day, the time and the required documents (tick list plus one free line). They are kept on the application (`visitDate`, `visitTime`, `requiredDocuments`, `otherDocuments`) and written in the email: "Please come to the Admission office on Monday, 4 January 2027 at 10:00 AM with the required documents below". The day is optional; a past day or a time without a day is refused. For an approved applicant `PATCH` with `status: Accepted` and a day sends "New time for your visit".
+
+## Academic calendar, automatic classes, makeup and admin permissions (31 Dec 2026)
+
+There are still three dashboards (Admin, Teacher, Student) and one calendar.
+
+### Term dates and the 14 classes
+
+- **`Semester.classesStart` and `finalClassesStart`** (both optional) are set in the session form: the day classes begin, and the day classes 8–14 begin after the midterm exams. Empty means the first day of the term and the day after the midterms. A second half that begins inside the midterms, or classes before the term, are refused (400).
+- **The 14 dates are computed, not stored** (`services/termPlan.js`): one class a week from the course's weekly slot, 7 + 7, none in an exam period. Changing a date of a term moves its own classes only; other sessions keep theirs.
+- **Midterm and final dates** come from the exam schedule of the examination office. Publishing or moving it moves the exam period and tells the students and teachers.
+- **No makeup class in an exam period**, also while its week is only planned.
+
+### Classes that are not held
+
+- **`MissedClass`** stores only the exceptions: offering, class number, date, `Holiday` or `Cancelled`, the reason, and the makeup status (`Makeup Required`, `Makeup Scheduled`, `Makeup Completed`, `Restored`).
+- **`services/missedClasses.js` → `syncTerm()`** compares the 14 dates with the holidays after every change of a term, a holiday or the timetable, and hourly. A new holiday cancels its classes, tells the teachers and students and asks for makeups; taking the holiday back restores them. A Holiday event on the University Calendar is written into the terms it touches (`holidays[].eventId`).
+- **One class** can be cancelled with a reason: Academics → Makeup Classes → Class tracking → All classes.
+- **Makeup:** `POST /api/makeup/missed/:id/check` and `/schedule` check the teacher, the section, the students, the room and its seats. The booking is a `MakeupSession` with `missedClassId`, so it uses the same clash rules, timetable, calendar and register as the makeups teachers apply for.
+- **Counting** (`services/classPlan.js`): a class is completed when its register was submitted. "8 of 14 regular classes completed (57.14%)" is the same number for admin, teacher and student. A completed makeup fulfils the missed class and is counted on its own; the 14 never changes.
+
+### Calendar
+
+- `CalendarEvent.scope`: the whole university, or one faculty, department, program, class or course. `services/calendarFeed.js` gives each person the terms and exams, the events meant for them, their own classes, cancelled and makeup classes, papers, deadlines and announcements. The "Academic calendar" box of the dashboards reads the same feed.
+
+### Admin accounts
+
+- **New type `FacultyDean`** (`User.facultyId`), beside Super Admin, office staff (Sub Admin) and Department Coordinator. Accounts also have `username`, `employeeId`, `designation` and `phone`. Only the Super Admin makes admin accounts and ticks permissions; the table of View / Create / Edit / Delete / Manage boxes is built from `constants/permissions.js`.
+- **The server limits a Dean or Coordinator in two layers** (`services/adminScope.js`): `requirePermission` refuses a request that names a faculty, department, program, section, course, offering or student outside the area (403 `OUT_OF_SCOPE`), and every list is filtered by the area. Permissions whose endpoints cannot be filtered may not be ticked for these accounts.
+- **Office staff** work for the whole university, inside their modules. In a room's schedule a Dean sees other departments' classes only as "Booked".
+- **Signing in with the username does not work yet**: it is saved and unique, but login still takes the email.
+
+### Course outlines
+
+- University Structure → Course Outlines: description, objectives, weekly plan, chapters, textbooks, assessment criteria (`CatalogCourse.assessmentCriteria`), and the curriculum per semester. A Dean reads those of the faculty and edits them with the "Course Outlines — Edit" box.
+
+### Checks
+
+`npm run verify:calendar` (15 checks, own test database) covers the whole chain.
+
+## Accounts & Permissions page, admission page look (31 Dec 2026)
+
+- **System → Accounts & Permissions** (`/admin/system?tab=accounts`, Super Admin only; `pages/admin/AdminAccounts.jsx`) lists every admin account and, next to it, its permission boxes, with create, edit details, reset password and activate/deactivate. It replaces the *Roles & Permissions* tab of People; `/admin/roles` redirects to it. Teachers and students are not listed: their permissions are fixed. No new API: it uses the user management routes, which refuse anyone but the Super Admin.
+- The account fields and the one-time-password window are shared with People → All Users (`components/admin/AdminAccountFields.jsx`).
+- Below 1024 px the list and the open account take turns (`?account=<id>`). Unsaved boxes show a bar with Undo and Save permissions, placed above the AI button.
+- **Admission page** (`/apply`): the same card and campus backdrop as the login page (`LoginBackdrop`, `login.css`); the backdrop stays still while the form scrolls. The email code step, the phone mode and the closed state are unchanged.

@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const authCache = require('../services/authCache');
+const { loadScope, scopeGuard, scopeDepts, deny } = require('../services/adminScope');
 
 // Verifies an ACCESS token (refresh tokens are rejected even though they share the secret).
 function verifyAccessToken(token) {
@@ -10,7 +11,7 @@ function verifyAccessToken(token) {
 }
 
 // sectionId / programId let student-facing endpoints (exam schedules, calendar) skip re-reading the account.
-const AUTH_USER_FIELDS = 'name email role adminType subAdminOffice permissions departmentId sectionId programId status mustChangePassword';
+const AUTH_USER_FIELDS = 'name email role adminType subAdminOffice permissions departmentId facultyId sectionId programId status mustChangePassword';
 /** The account fields plus the logged-out sessions, needed only for the check below. */
 const SESSION_CHECK_FIELDS = `${AUTH_USER_FIELDS} +endedSessions`;
 
@@ -35,7 +36,7 @@ async function requireAuth(req, res, next) {
     return res.status(401).json({ error: 'Invalid or expired token' });
   }
   try {
-    const user = await authCache.lookup(payload.sub, () => User.findById(payload.sub).select(SESSION_CHECK_FIELDS).lean());
+    const user = await authCache.lookup(payload.sub, async () => loadScope(await User.findById(payload.sub).select(SESSION_CHECK_FIELDS).lean()));
     if (!user || user.role !== payload.role) {
       return res.status(401).json({ error: 'Session is no longer valid — please log in again', code: 'SESSION_INVALID' });
     }
@@ -51,6 +52,8 @@ async function requireAuth(req, res, next) {
     if (user.mustChangePassword && !PASSWORD_CHANGE_ALLOWED.some((re) => re.test(path))) {
       return res.status(403).json({ error: 'Please choose a new password first', code: 'PASSWORD_CHANGE_REQUIRED' });
     }
+    // A Dean or Coordinator asking for another faculty / department is refused here, whatever the endpoint is.
+    if (scopeDepts(user) && !(await scopeGuard(user, path, req.query, req.body))) return deny(res);
     next();
   } catch (err) {
     next(err);

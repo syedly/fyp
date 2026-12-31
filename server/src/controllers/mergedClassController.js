@@ -19,6 +19,7 @@ const merged = require('../services/mergedClasses');
 const ca = require('../services/classAttendance');
 const att = require('./classAttendanceController');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
+const scope = require('../services/adminScope');
 const { notify } = require('../services/notify');
 const { sendCsv } = require('../services/csv');
 const { dayDate, isoDay, todayUTC } = require('../services/timetable');
@@ -46,6 +47,10 @@ function accessTo(user, mc) {
 async function loadClass(req, res) {
   const mc = isId(req.params.id) ? await MergedClass.findById(req.params.id) : null;
   const access = accessTo(req.authUser, mc);
+  if (access === 'office' && scope.isScoped(req.authUser)) {
+    const mine = new Set(await scope.offeringIdsOf(req.authUser));
+    if (![...mc.courseOfferingIds, ...(mc.formerOfferingIds || [])].some((id) => mine.has(str(id)))) { scope.deny(res); return {}; }
+  }
   if (!mc || !access) { fail(res, 404, 'Merged class not found', 'NOT_FOUND'); return {}; }
   return { mc, access };
 }
@@ -106,7 +111,8 @@ async function options(req, res, next) {
 /** Offerings of a term that could be merged, with a quick compatibility note against `baseOfferingId`. */
 async function offerings(req, res, next) {
   try {
-    const q = { semesterId: req.query.semesterId };
+    const area = await scope.offeringFilter(req.authUser);
+    const q = { semesterId: req.query.semesterId, ...(area ? { $and: [area] } : {}) };
     const rows = await CourseOffering.find(q).select('_id').lean();
     let cards = (await merged.loadOfferings(rows.map((r) => r._id))).map((l) => l.card);
     if (req.query.q) {
@@ -139,6 +145,8 @@ async function offerings(req, res, next) {
 
 async function preview(req, res, next) {
   try {
+    const mine = await scope.offeringIdsOf(req.authUser);
+    if (mine && req.body.offeringIds.some((id) => !mine.includes(String(id)))) return scope.deny(res);
     const ev = await merged.evaluate(req.body.offeringIds, {
       coTeaching: req.body.coTeaching, equivalence: req.body.equivalence, actor: req.authUser, mergeId: req.body.mergedClassId || null,
     });
@@ -161,6 +169,8 @@ async function list(req, res, next) {
     const q = {};
     if (req.query.semesterId) q.semesterId = req.query.semesterId;
     if (req.query.status) q.status = req.query.status;
+    const mine = await scope.offeringIdsOf(req.authUser);
+    if (mine) q.courseOfferingIds = t({ $in: mine });
     let rows = await MergedClass.find(q).populate('semesterId', 'name').populate('sessionId', 'name').populate('teacherIds', 'name').sort({ status: 1, createdAt: -1 }).limit(300).lean();
     if (req.query.q) {
       const needle = String(req.query.q).toLowerCase();

@@ -22,7 +22,8 @@ const User = require('../models/User');
 const MergedClass = require('../models/MergedClass');
 const ClassSection = require('../models/ClassSection');
 const { SHIFTS, CUSTOM, DAY_NAMES, clock, overlaps, slotOf } = require('../constants/timetable');
-const { DAY_MS, dayDate, isoDay, closedDay, blockedDay, weekOf, noClass } = require('./termPlan');
+const { DAY_MS, dayDate, isoDay, closedDay, blockedDay, examDay, weekOf, noClass } = require('./termPlan');
+const { offOn } = require('./missedClasses');
 
 const t = mongoose.trusted;
 const LIVE_OFFERING = ['Planned', 'Active'];
@@ -87,7 +88,7 @@ function bookingFromMakeup(m) {
   return {
     kind: 'makeup', id: String(m._id), offeringId: String(o._id), teacherId: o.teacherId ? String(o.teacherId._id || o.teacherId) : null, teacherIds: teacherIdsOf(o),
     memberIds: (mergeOn(o)?.courseOfferingIds || []).map(String), sectionIds: sectionIdsOf(o), roomId: String(m.roomId?._id || m.roomId), room: m.roomId?.roomNumber || '', day: new Date(m.date).getUTCDay(), date: m.date,
-    startMin: m.startMin, endMin: m.endMin, requestId: String(m.requestId), status: m.status,
+    startMin: m.startMin, endMin: m.endMin, requestId: m.requestId ? String(m.requestId) : null, status: m.status,
     label: `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim(),
   };
 }
@@ -145,12 +146,13 @@ function savedProblems(bookings, ids) {
   return out;
 }
 
-/** Everything taught on one date: weekly classes of the running semesters (not on their holidays and exam dates) + makeup sessions. */
+/** Everything taught on one date: weekly classes of the running semesters (not on their holidays and exam dates, nor when cancelled) + makeup sessions. */
 async function bookingsOn(date) {
   const sems = await semestersBetween(date, date);
   const open = sems.filter((s) => !blockedDay(s, date));
   const day = date.getUTCDay();
-  const regular = (await regularBookings(open.map((s) => s._id))).filter((b) => b.day === day);
+  const [weekly, off] = await Promise.all([regularBookings(open.map((s) => s._id)), offOn(date)]);
+  const regular = weekly.filter((b) => b.day === day && !off.has(b.offeringId));
   const makeups = await MakeupSession.find({ date, status: t({ $ne: 'Cancelled' }) }).populate(OFFERING_POP).populate('roomId', 'roomNumber').lean();
   return [...regular, ...makeups.filter((m) => m.offeringId).map(bookingFromMakeup)];
 }
@@ -226,8 +228,8 @@ function dateProblems(semester, date) {
   const out = [];
   if (date < todayUTC()) out.push({ type: 'date', message: 'Date is in the past' });
   if (semester && (date < dayDate(semester.startDate) || date > dayDate(semester.endDate))) out.push({ type: 'date', message: 'Date is outside the semester' });
-  // A planned exam week (no dates set yet) does not stop a makeup class; real exam dates do.
-  const closed = blockedDay(semester, date);
+  // No class of any kind in an exam period, also while its week is only planned (the calendar shows it as exams).
+  const closed = closedDay(semester, date) || examDay(semester, date);
   if (closed) out.push({ type: 'holiday', message: `${closed.type}: ${closed.name}` });
   return out;
 }

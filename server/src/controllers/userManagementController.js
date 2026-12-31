@@ -4,8 +4,12 @@ const User = require('../models/User');
 const Department = require('../models/Department');
 const {
   PERMISSIONS, ROLE_PRESETS, PERMISSION_GROUPS, MODULE_GROUPS, OFFICE_PRESETS, SUB_ADMIN_OFFICES,
-  ADMIN_ASSIGNABLE, sanitizePermissions, isSuperAdmin, hasPermission,
+  ADMIN_ASSIGNABLE, PERMISSION_MATRIX, AREA_LABELS, LEVELS,
+  assignableFor, sanitizePermissions, isSuperAdmin, hasPermission,
 } = require('../constants/permissions');
+const AcademicFaculty = require('../models/AcademicFaculty');
+const scope = require('../services/adminScope');
+const { photoFromDataUrl, setPhoto } = require('../services/profilePhotos');
 const { listPage } = require('../services/listPage');
 const { passwordProblem, currentPolicy, generateTempPassword } = require('../services/passwords');
 const { disconnectUser } = require('../sockets');
@@ -15,7 +19,7 @@ const DegreeProgram = require('../models/DegreeProgram');
 const autoEnroll = require('../services/autoEnroll');
 const { officialEmailFor, splitName } = require('../services/officialEmail');
 
-const ADMIN_TYPES = ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator'];
+const ADMIN_TYPES = ['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', 'FacultyDean'];
 
 function escapeRegex(s = '') {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -38,6 +42,11 @@ function permissionCatalog(req, res) {
     offices: SUB_ADMIN_OFFICES,
     officePresets: OFFICE_PRESETS,
     adminAssignable: ADMIN_ASSIGNABLE,
+    // Which boxes each account type may have, and the View / Create / Edit / Delete / Manage table.
+    assignable: Object.fromEntries(['SubAdmin', 'DepartmentCoordinator', 'FacultyDean'].map((k) => [k, assignableFor(k)])),
+    matrix: PERMISSION_MATRIX,
+    levels: LEVELS,
+    areas: AREA_LABELS,
   });
 }
 
@@ -84,11 +93,13 @@ async function enrollFromSection(student, section, by) {
   return { section: { _id: section._id, name: section.name }, curriculumCourses: offered.total, courses: synced.courses, added: synced.added, dropped: synced.dropped };
 }
 
+const duplicateMessage = (err) => (err.keyPattern?.username ? 'That username is already taken' : 'Email already registered');
+
 /** Validates and normalises admin-type fields. Returns { error } or { fields }. */
 async function adminFields(body, existing = {}) {
   const adminType = body.adminType ?? existing.adminType ?? 'SubAdmin';
   if (!ADMIN_TYPES.includes(adminType)) return { error: `adminType must be one of: ${ADMIN_TYPES.join(', ')}` };
-  const fields = { adminType, subAdminOffice: undefined };
+  const fields = { adminType, subAdminOffice: undefined, facultyId: undefined, departmentId: null };
 
   if (adminType === 'SubAdmin') {
     const office = body.subAdminOffice ?? existing.subAdminOffice;
@@ -102,11 +113,24 @@ async function adminFields(body, existing = {}) {
     }
     fields.departmentId = departmentId;
   }
+  if (adminType === 'FacultyDean') {
+    const facultyId = body.facultyId !== undefined ? body.facultyId : existing.facultyId;
+    if (!facultyId || !(await AcademicFaculty.exists({ _id: facultyId }))) return { error: 'A Faculty Dean needs a valid faculty' };
+    fields.facultyId = facultyId;
+  }
+  // Office details of the account.
+  for (const k of ['username', 'employeeId', 'designation']) {
+    if (body[k] !== undefined) fields[k] = String(body[k] || '').trim() || undefined;
+  }
+  if (body.phone !== undefined) fields['contact.phone'] = String(body.phone || '').trim() || undefined;
+  if (fields.username && await User.exists({ username: fields.username.toLowerCase(), _id: mongoose.trusted({ $ne: existing._id || null }) })) {
+    return { error: 'That username is already taken' };
+  }
 
   if (adminType === 'SuperAdmin') {
     fields.permissions = [];
   } else if (Array.isArray(body.permissions)) {
-    fields.permissions = sanitizePermissions(body.permissions, ADMIN_ASSIGNABLE);
+    fields.permissions = sanitizePermissions(body.permissions, assignableFor(adminType));
   } else if (!existing._id || body.adminType || body.subAdminOffice) {
     // New account, or type/office changed without explicit checkboxes: start from the preset.
     fields.permissions = adminType === 'SubAdmin' ? OFFICE_PRESETS[fields.subAdminOffice] : ROLE_PRESETS[adminType];
@@ -136,14 +160,17 @@ async function listUsers(req, res, next) {
     if (req.query.subAdminOffice) q.subAdminOffice = req.query.subAdminOffice;
     if (req.query.search) {
       const r = new RegExp(escapeRegex(req.query.search), 'i');
-      q.$or = mongoose.trusted([{ name: r }, { email: r }]);
+      q.$or = mongoose.trusted([{ name: r }, { email: r }, { rollNumber: r }, { username: r }, { employeeId: r }]);
     }
-    if (actor?.adminType === 'DepartmentCoordinator' && actor.departmentId) {
-      q.departmentId = actor.departmentId;
+    if (req.query.departmentId) q.departmentId = req.query.departmentId;
+    if (scope.isScoped(actor)) {
+      const [students, teacherIds] = await Promise.all([scope.studentFilter(actor), scope.teacherIdsOf(actor)]);
+      q.$and = [{ $or: [{ role: 'Student', ...students }, { role: 'Teacher', _id: mongoose.trusted({ $in: teacherIds }) }] }];
     }
     const query = User.find(q)
       .select('-passwordHash -refreshTokenHash')
       .populate('departmentId', 'name code')
+      .populate('facultyId', 'name code')
       .populate('programId', 'name code')
       .populate('sectionId', 'name semesterNumber')
       .sort({ createdAt: -1, _id: -1 })
@@ -228,7 +255,9 @@ async function createUser(req, res, next) {
       }
     }
 
+    const picture = role === 'Admin' ? photoFromDataUrl(body.photo) : null; // a broken picture is refused before anything is saved
     const user = await User.create(doc);
+    if (picture) await setPhoto(user._id, picture);
     let enrollment = null;
     if (role === 'Student') {
       enrollment = await enrollFromSection(user, placement?.section, req.user.sub);
@@ -237,7 +266,8 @@ async function createUser(req, res, next) {
     }
     res.status(201).json({ user: publicUser(user), temporaryPassword, enrollment });
   } catch (err) {
-    if (err.code === 11000) return res.status(409).json({ error: 'Email already registered' });
+    if (err.code === 11000) return res.status(409).json({ error: duplicateMessage(err) });
+    if (err.status === 400) return res.status(400).json({ error: err.message, code: err.code });
     next(err);
   }
 }
@@ -269,7 +299,7 @@ async function updateUser(req, res, next) {
         return res.status(403).json({ error: 'You cannot change your own role, permissions or status', code: 'SELF_CHANGE' });
       }
       // Own profile edit: keep role / type / permissions exactly as they are.
-      delete body.role; delete body.adminType; delete body.subAdminOffice; delete body.permissions; delete body.status;
+      for (const k of ['role', 'adminType', 'subAdminOffice', 'permissions', 'status', 'departmentId', 'facultyId']) delete body[k];
     }
 
     // Students: remember the record before the edit, so promotions and other changes go into the record history.
@@ -311,7 +341,7 @@ async function updateUser(req, res, next) {
     if (nextRole === 'Admin') {
       const r = await adminFields(body, wasAdmin ? user : {});
       if (r.error) return res.status(400).json({ error: r.error, code: 'VALIDATION_ERROR' });
-      Object.assign(user, r.fields);
+      user.set(r.fields);
     } else {
       user.permissions = ROLE_PRESETS[nextRole];
     }
@@ -342,7 +372,7 @@ async function updateUser(req, res, next) {
     }
     res.json({ user: publicUser(user), enrollment });
   } catch (err) {
-    if (err.code === 11000) return res.status(409).json({ error: 'Email already registered' });
+    if (err.code === 11000) return res.status(409).json({ error: duplicateMessage(err) });
     next(err);
   }
 }

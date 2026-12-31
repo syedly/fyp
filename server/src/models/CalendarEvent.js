@@ -7,6 +7,8 @@ const { Schema, model } = require('mongoose');
  */
 const EVENT_TYPES = ['Midterm Exam', 'Final Exam', 'Semester Start', 'Semester End', 'Holiday', 'Announcement', 'Event', 'Deadline', 'Other'];
 const AUDIENCES = ['All', 'Students', 'Teachers', 'Staff'];
+/** Whom an event concerns: everybody, or one faculty, department, program, class section or course. */
+const SCOPE_LEVELS = ['university', 'faculty', 'department', 'program', 'class', 'course'];
 
 const calendarEventSchema = new Schema(
   {
@@ -19,6 +21,14 @@ const calendarEventSchema = new Schema(
     endTime: { type: String, trim: true, maxlength: 5, default: '' },
     location: { type: String, trim: true, maxlength: 120, default: '' },
     audience: { type: String, enum: AUDIENCES, default: 'All', index: true },
+    scope: {
+      level: { type: String, enum: SCOPE_LEVELS, default: 'university' },
+      facultyId: { type: Schema.Types.ObjectId, ref: 'AcademicFaculty', default: null },
+      departmentId: { type: Schema.Types.ObjectId, ref: 'Department', default: null },
+      programId: { type: Schema.Types.ObjectId, ref: 'DegreeProgram', default: null },
+      sectionId: { type: Schema.Types.ObjectId, ref: 'ClassSection', default: null },
+      courseId: { type: Schema.Types.ObjectId, ref: 'CatalogCourse', default: null },
+    },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
   },
@@ -32,4 +42,5 @@ calendarEventSchema.pre('validate', function checkDates() {
 const CalendarEvent = model('CalendarEvent', calendarEventSchema);
 CalendarEvent.EVENT_TYPES = EVENT_TYPES;
 CalendarEvent.AUDIENCES = AUDIENCES;
+CalendarEvent.SCOPE_LEVELS = SCOPE_LEVELS;
 module.exports = CalendarEvent;

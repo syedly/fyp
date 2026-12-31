@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useSearchParams } from 'react-router-dom';
 import { BookOpenCheck, CalendarPlus, Clock, FileDown, Loader2, Printer } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
@@ -14,7 +15,10 @@ import { courseLook, savePreferences, usePreferences } from '../lib/preferencesS
 import WeekGrid, { MakeupBadge, StatusTag, ProgressBar } from '../components/timetable/WeekGrid';
 import { friendlyError } from '../lib/api';
 import * as tt from '../lib/timetableStore';
-import { WeekBanner, UpcomingList, SyllabusDetail } from './TeacherAcademics';
+import { CoursePlans, WeekBanner, UpcomingList, SyllabusDetail } from './TeacherAcademics';
+import CancelledList, { cancelledOfTimetable } from '../components/makeup/CancelledList';
+
+const SAVED_VIEWS = ['sheet', 'week', 'upcoming']; // the last one chosen opens first next time
 
 const LINKS = [
   { to: '/student/timetable', label: 'Timetable', icon: <Clock className="w-4 h-4" /> },
@@ -26,12 +30,13 @@ export function StudentTimetablePage() {
   const [data, setData] = useState(null);
   const [sheet, setSheet] = useState(null);
   const [err, setErr] = useState('');
-  const [picked, setPicked] = useState('');
+  const [params] = useSearchParams();
+  const [picked, setPicked] = useState(['cancelled', 'plan', 'makeup'].includes(params.get('view')) ? params.get('view') : '');
   const [busy, setBusy] = useState('');
   const [calendar, setCalendar] = useState(false);
   const tab = picked || preferences.timetableView;
   // The view chosen last opens first next time (also on another device).
-  const setTab = (k) => { setPicked(k); if (k !== 'makeup' && k !== preferences.timetableView) savePreferences({ timetableView: k }).catch(() => {}); };
+  const setTab = (k) => { setPicked(k); if (SAVED_VIEWS.includes(k) && k !== preferences.timetableView) savePreferences({ timetableView: k }).catch(() => {}); };
   const load = useCallback(() => {
     setErr('');
     Promise.all([tt.myTimetable(), tt.mySheet()]).then(([d, s]) => { setSheet(s); setData(d); }).catch((e) => setErr(friendlyError(e)));
@@ -77,7 +82,7 @@ export function StudentTimetablePage() {
           <WeekBanner semesters={data.semesters} />
           <div className="stt-bar">
           <div className="feham-tabs" role="tablist" aria-label="Timetable view">
-            {[['sheet', 'Timetable'], ['week', 'This week'], ['upcoming', 'Next 7 days'], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
+            {[['sheet', 'Timetable'], ['week', 'This week'], ['upcoming', 'Next 7 days'], ['plan', '14 classes'], ['cancelled', `Cancelled (${data.cancelled.length})`], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
@@ -98,6 +103,8 @@ export function StudentTimetablePage() {
           {tab === 'week' && (week.length ? <div className="feham-card p-3"><WeekGrid items={week} days={days} highlightDay={new Date().getDay()} /></div>
             : <EmptyState title="No timetable yet">Your classes appear here once the timetable office schedules your courses.</EmptyState>)}
           {tab === 'upcoming' && <div className="feham-card p-4"><UpcomingList items={data.upcoming} /></div>}
+          {tab === 'plan' && <MyPlans />}
+          {tab === 'cancelled' && <div className="feham-card p-4"><CancelledList items={cancelledOfTimetable(data)} empty="None of your classes was cancelled in the last two weeks or the days to come." /></div>}
           {tab === 'makeup' && (
             <div className="feham-card p-4 overflow-x-auto">
               <p className="text-sm mb-2">Makeup attendance: {makeupStats.percent === null ? 'no classes held yet' : `${makeupStats.present} of ${makeupStats.held} attended (${makeupStats.percent}%) — counted in your course attendance`}</p>
@@ -120,6 +127,14 @@ export function StudentTimetablePage() {
       )}
     </AppShell>
   );
+}
+
+/** The 14 dated classes of each of the student's courses. */
+function MyPlans() {
+  const [state, setState] = useState({});
+  useEffect(() => { tt.progress().then((d) => setState({ items: d.items.map((p) => ({ offeringId: p.offeringId, course: p.course, sections: [] })) })).catch((e) => setState({ err: friendlyError(e) })); }, []);
+  if (state.err) return <ErrorState message={state.err} />;
+  return state.items ? <CoursePlans items={state.items} /> : <LoadingState />;
 }
 
 export function StudentSyllabusPage() {

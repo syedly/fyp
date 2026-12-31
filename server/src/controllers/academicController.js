@@ -27,6 +27,10 @@ const { listPage } = require('../services/listPage');
 const autoEnroll = require('../services/autoEnroll');
 const mergedClasses = require('../services/mergedClasses');
 const { calendarChanged } = require('../services/calendarBus');
+const scope = require('../services/adminScope');
+const { offeringConditions } = require('../services/offeringScope');
+const missed = require('../services/missedClasses');
+const { notify } = require('../services/notify');
 
 /** True when any of the [Model, filter] pairs has a record: the item is then archived instead of deleted (no broken references). */
 async function inUse(...uses) {
@@ -38,12 +42,7 @@ function escapeRegex(s = '') {
   return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function deptScopeFilter(req) {
-  if (req.adminUser?.adminType === 'DepartmentCoordinator' && req.adminUser.departmentId) {
-    return { departmentId: req.adminUser.departmentId };
-  }
-  return {};
-}
+const inIds = (ids) => mongoose.trusted({ $in: ids });
 
 /* ───────── Faculties ───────── */
 
@@ -55,6 +54,8 @@ async function listFaculties(req, res, next) {
       const r = new RegExp(escapeRegex(req.query.search), 'i');
       q.$or = mongoose.trusted([{ name: r }, { code: r }, { facultyId: r }, { deanName: r }]);
     }
+    const mine = await scope.facultyIdsOf(req.adminUser);
+    if (mine) q._id = inIds(mine);
     const items = await AcademicFaculty.find(q).sort({ name: 1 }).lean();
     res.json({ items });
   } catch (err) { next(err); }
@@ -116,7 +117,7 @@ async function deleteFaculty(req, res, next) {
 
 async function listDepartments(req, res, next) {
   try {
-    const q = { ...deptScopeFilter(req) };
+    const q = { ...scope.deptFilter(req.adminUser, '_id') };
     if (req.query.facultyId) q.facultyId = req.query.facultyId;
     if (req.query.status) q.status = req.query.status;
     if (req.query.search) {
@@ -214,9 +215,7 @@ async function listPrograms(req, res, next) {
       const r = new RegExp(escapeRegex(req.query.search), 'i');
       q.$or = mongoose.trusted([{ name: r }, { code: r }, { programId: r }]);
     }
-    if (req.adminUser?.adminType === 'DepartmentCoordinator' && req.adminUser.departmentId) {
-      q.departmentId = req.adminUser.departmentId;
-    }
+    if (!req.query.departmentId) Object.assign(q, scope.deptFilter(req.adminUser));
     const items = await DegreeProgram.find(q)
       .populate({ path: 'departmentId', populate: { path: 'facultyId', select: 'name code' } })
       .sort({ name: 1 })
@@ -312,7 +311,7 @@ async function listCatalogCourses(req, res, next) {
       const r = new RegExp(escapeRegex(req.query.search), 'i');
       q.$or = mongoose.trusted([{ title: r }, { code: r }, { courseId: r }, { shortName: r }]);
     }
-    Object.assign(q, deptScopeFilter(req));
+    if (!req.query.departmentId) Object.assign(q, scope.deptFilter(req.adminUser));
 
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(5, Number(req.query.limit) || 20));
@@ -366,6 +365,7 @@ function parseCourseBody(body = {}) {
       ? body.learningOutcomes.map((s) => String(s).trim()).filter(Boolean)
       : [],
     objectives: (body.objectives || '').trim(),
+    assessmentCriteria: (body.assessmentCriteria || '').trim(),
     recommendedBooks: (body.recommendedBooks || '').trim(),
     referenceMaterials: (body.referenceMaterials || '').trim(),
     status: body.status || 'Active',
@@ -480,8 +480,49 @@ async function deleteCatalogCourse(req, res, next) {
 // Fall / Spring terms: the ID (F27) and name (Fall 2027) come from the season and the calendar year (services/academicTerms).
 const terms = require('../services/academicTerms');
 const termGen = require('../services/termGenerator');
-const { examDateProblem, planView } = require('../services/termPlan');
+const { examDateProblem, dateProblemCode, planView, isoDay } = require('../services/termPlan');
 const SEASON_CODE = { Fall: 'F', Spring: 'S' };
+
+/** The dates people plan by, as text: what changed is told to the teachers and students of the term. */
+const PLAN_LINES = [
+  ['Classes begin', (p) => p.classesStart],
+  ['Midterm exams', (p) => `${p.midterm.start}|${p.midterm.end}`],
+  ['Classes begin again', (p) => p.finalClassesStart],
+  ['Final exams', (p) => `${p.final.start}|${p.final.end}`],
+];
+const planDates = (term) => { const p = planView(term); return p && Object.fromEntries(PLAN_LINES.map(([label, f]) => [label, f(p)])); };
+const showDates = (v) => v.split('|').map((d) => missed.nice(d)).join(' – ');
+
+/** Puts calendar fields into a term. Holidays announced on the University Calendar are not in the form and stay. */
+function applyCalendar(term, fields) {
+  if (fields.holidays) {
+    const announced = (term.holidays || []).filter((h) => h.eventId).map((h) => ({ date: h.date, name: h.name, eventId: h.eventId }));
+    const known = new Set(announced.map((h) => `${isoDay(h.date)}|${h.name}`));
+    fields.holidays = [...fields.holidays.filter((h) => !known.has(`${isoDay(h.date)}|${h.name || 'Holiday'}`) && !known.has(`${isoDay(h.date)}|${h.name || ''}`)), ...announced];
+  }
+  return Object.assign(term, fields);
+}
+
+/**
+ * After a term's dates or status changed: classes that now fall on a holiday (or no longer do) are cancelled / restored,
+ * and the people of the term are told about the new dates. `before` = planDates() of the term before the change.
+ */
+async function termChanged(req, termId, before = null) {
+  const io = req.app.get('io');
+  const term = await Semester.findById(termId).lean();
+  if (!term) return;
+  await missed.syncTerm(term._id, { io });
+  const after = planDates(term);
+  if (!before || !after || !['Upcoming', 'Active'].includes(term.status)) return;
+  const changed = Object.keys(after).filter((k) => after[k] !== before[k]);
+  if (!changed.length || !(await ClassSchedule.exists({ semesterId: term._id, ...ClassSchedule.visible() }))) return;
+  const offerings = await CourseOffering.find({ semesterId: term._id, status: mongoose.trusted({ $in: ['Planned', 'Active'] }) }).select('teacherId').lean();
+  const students = await CourseEnrollment.find({ offeringId: inIds(offerings.map((o) => o._id)), status: 'Enrolled' }).distinct('studentId');
+  await notify(io, [...offerings.map((o) => o.teacherId), ...students], {
+    type: 'calendar', title: `${term.name}: academic calendar updated`, link: '/calendar',
+    body: changed.map((k) => `${k}: ${showDates(after[k])}`).join(' · '),
+  });
+}
 
 /** Term (Semester record) fields that follow a Fall/Spring session. */
 function termFieldsFrom(body) {
@@ -528,8 +569,9 @@ async function createSeasonSession(req, res) {
       season, year, startDate: body.startDate, endDate: body.endDate, status: status || 'Upcoming',
       description: body.description || '', admissionStatus: body.admissionStatus || 'Closed', calendar: cal,
     });
+    await termChanged(req, term._id);
     calendarChanged(req);
-    return res.status(201).json({ item: { ...session.toObject(), term: term.toObject() } });
+    return res.status(201).json({ item: { ...session.toObject(), term: (await Semester.findById(term._id).lean()) || term.toObject() } });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message, code: err.code });
     throw err;
@@ -540,6 +582,7 @@ async function createSeasonSession(req, res) {
 async function generateTerms(req, res, next) {
   try {
     const { created, skipped } = await termGen.generateTerms(req.body?.count || 1);
+    await missed.syncTerms({ io: req.app.get('io') }); // holidays already on the calendar
     calendarChanged(req);
     res.status(201).json({ items: created, skipped });
   } catch (err) { next(err); }
@@ -551,6 +594,7 @@ async function sessionAction(req, res, next) {
     const item = await AcademicSession.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Session not found' });
     const action = req.body?.action;
+    const termBefore = await Semester.findOne({ sessionId: item._id }).sort({ startDate: 1 }).lean();
     const setStatus = async (status) => {
       item.status = status;
       if (status === 'Active') item.activatedAt = new Date();
@@ -572,6 +616,7 @@ async function sessionAction(req, res, next) {
       item.admissionStatus = action === 'open-admissions' ? 'Open' : 'Closed';
       await item.save();
     } else return res.status(400).json({ error: 'Unknown action', code: 'VALIDATION_ERROR' });
+    if (termBefore) await termChanged(req, termBefore._id, planDates(termBefore));
     calendarChanged(req);
     const term = await Semester.findOne({ sessionId: item._id }).sort({ startDate: 1 }).lean();
     res.json({ item: { ...item.toObject(), term } });
@@ -619,14 +664,17 @@ async function updateSeasonSession(req, res, item) {
   if (body.description !== undefined) item.description = body.description;
   if (body.admissionStatus) item.admissionStatus = body.admissionStatus;
   if (item.endDate < item.startDate) return res.status(400).json({ error: 'The session must end after it starts', code: 'VALIDATION_ERROR' });
-  Object.assign(term, { semesterId: sessionId, name, startDate: item.startDate, endDate: item.endDate, status: item.status }, termFieldsFrom(body));
+  const before = term.isNew ? null : planDates(term);
+  Object.assign(term, { semesterId: sessionId, name, startDate: item.startDate, endDate: item.endDate, status: item.status });
+  applyCalendar(term, termFieldsFrom(body));
   if (term.midtermEndWeek >= term.totalWeeks) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
   const early = examDateProblem(term);
-  if (early) return res.status(400).json({ error: early.message, code: 'EXAMS_TOO_EARLY' });
+  if (early) return res.status(400).json({ error: early.message, code: dateProblemCode(early) });
   await term.save();
   await item.save();
+  await termChanged(req, term._id, before);
   calendarChanged(req);
-  return res.json({ item: { ...item.toObject(), term: term.toObject() } });
+  return res.json({ item: { ...item.toObject(), term: (await Semester.findById(term._id).lean()) || term.toObject() } });
 }
 
 async function updateSession(req, res, next) {
@@ -720,7 +768,7 @@ function calendarFields(body) {
   const out = {};
   if (body.totalWeeks != null && body.totalWeeks !== '') out.totalWeeks = Number(body.totalWeeks);
   if (body.midtermEndWeek != null && body.midtermEndWeek !== '') out.midtermEndWeek = Number(body.midtermEndWeek);
-  for (const k of ['midtermExamStart', 'midtermExamEnd', 'finalExamStart', 'finalExamEnd']) if (body[k] !== undefined) out[k] = body[k] ? new Date(body[k]) : null;
+  for (const k of ['classesStart', 'finalClassesStart', 'midtermExamStart', 'midtermExamEnd', 'finalExamStart', 'finalExamEnd']) if (body[k] !== undefined) out[k] = body[k] ? new Date(body[k]) : null;
   for (const k of ['holidays', 'prepDays']) {
     if (Array.isArray(body[k])) out[k] = body[k].filter((h) => h && h.date).map((h) => ({ date: new Date(`${String(h.date).slice(0, 10)}T00:00:00.000Z`), ...(h.name ? { name: String(h.name).trim() } : {}) }));
   }
@@ -738,7 +786,7 @@ async function createSemester(req, res, next) {
     const cal = calendarFields(req.body || {});
     if ((cal.midtermEndWeek || 7) >= (cal.totalWeeks || 14)) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
     const early = examDateProblem({ startDate, endDate, ...cal });
-    if (early) return res.status(400).json({ error: early.message, code: 'EXAMS_TOO_EARLY' });
+    if (early) return res.status(400).json({ error: early.message, code: dateProblemCode(early) });
     const semesterId = await nextSimpleId(Semester, 'semesterId', 'SEM');
     const item = await Semester.create({
       semesterId,
@@ -752,6 +800,7 @@ async function createSemester(req, res, next) {
       status: status || 'Upcoming',
       ...calendarFields(req.body || {}),
     });
+    await termChanged(req, item._id);
     const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
     calendarChanged(req);
     res.status(201).json({ item: populated });
@@ -763,6 +812,7 @@ async function updateSemester(req, res, next) {
     const item = await Semester.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'Semester not found' });
     const body = req.body || {};
+    const before = planDates(item);
     if (body.name != null) item.name = body.name.trim();
     if (body.sessionId) item.sessionId = body.sessionId;
     if (body.semesterNumber != null) item.semesterNumber = Number(body.semesterNumber) || 1;
@@ -775,12 +825,13 @@ async function updateSemester(req, res, next) {
       item.registrationEnd = body.registrationEnd ? new Date(body.registrationEnd) : null;
     }
     if (body.status) item.status = body.status;
-    Object.assign(item, calendarFields(body));
+    applyCalendar(item, calendarFields(body));
     if (item.midtermEndWeek >= item.totalWeeks) return res.status(400).json({ error: 'The midterm period must end before the last week', code: 'VALIDATION_ERROR' });
     if (item.endDate < item.startDate) return res.status(400).json({ error: 'The semester must end after it starts', code: 'VALIDATION_ERROR' });
     const early = examDateProblem(item);
-    if (early) return res.status(400).json({ error: early.message, code: 'EXAMS_TOO_EARLY' });
+    if (early) return res.status(400).json({ error: early.message, code: dateProblemCode(early) });
     await item.save();
+    await termChanged(req, item._id, before);
     const populated = await Semester.findById(item._id).populate('sessionId', 'name sessionId').lean();
     calendarChanged(req);
     res.json({ item: populated });
@@ -814,6 +865,7 @@ async function listSections(req, res, next) {
   try {
     const q = {};
     if (req.query.programId) q.programId = req.query.programId;
+    else { const mine = await scope.programIdsOf(req.adminUser); if (mine) q.programId = inIds(mine); }
     if (req.query.sessionId) q.sessionId = req.query.sessionId;
     if (req.query.semesterId) q.semesterId = req.query.semesterId;
     if (req.query.status) q.status = req.query.status;
@@ -979,33 +1031,6 @@ async function resolveOfferingSections(item, body, previousPrimary = null) {
 }
 
 
-/**
- * Conditions of the Course Offerings page: faculty, department and program semester of the offering, and the
- * search text (offering id, course code or title, teacher). An offering without a program counts for the
- * department of its course.
- */
-async function offeringConditions({ facultyId, departmentId, semesterNumber, search }) {
-  const and = [];
-  const idsOf = (Model, filter) => Model.find(filter).distinct('_id');
-  const inList = (ids) => mongoose.trusted({ $in: ids });
-  if (facultyId || departmentId) {
-    const deps = await idsOf(Department, { ...(facultyId ? { facultyId } : {}), ...(departmentId ? { _id: departmentId } : {}) });
-    const [programs, courses] = await Promise.all([
-      idsOf(DegreeProgram, { departmentId: inList(deps) }), idsOf(CatalogCourse, { departmentId: inList(deps) }),
-    ]);
-    and.push({ $or: [{ programId: inList(programs) }, { programId: null, catalogCourseId: inList(courses) }] });
-  }
-  if (semesterNumber) and.push({ sectionId: inList(await idsOf(ClassSection, { semesterNumber: Number(semesterNumber) || 0 })) });
-  if (typeof search === 'string' && search.trim()) {
-    const r = new RegExp(escapeRegex(search.trim()), 'i');
-    const [courses, teachers] = await Promise.all([
-      idsOf(CatalogCourse, { $or: mongoose.trusted([{ code: r }, { title: r }]) }), idsOf(User, { role: 'Teacher', name: r }),
-    ]);
-    and.push({ $or: [{ offeringId: r }, { catalogCourseId: inList(courses) }, { teacherId: inList(teachers) }] });
-  }
-  return and;
-}
-
 async function listOfferings(req, res, next) {
   try {
     const q = {};
@@ -1018,6 +1043,8 @@ async function listOfferings(req, res, next) {
     if (req.query.status === 'open') q.status = mongoose.trusted({ $nin: ['Cancelled', 'Archived'] });
     else if (req.query.status) q.status = req.query.status;
     const and = await offeringConditions(req.query);
+    const area = await scope.offeringFilter(req.adminUser);
+    if (area) and.push(area);
     if (and.length) q.$and = mongoose.trusted(and);
     const query = CourseOffering.find(q)
       .populate('catalogCourseId', 'code title courseId creditHours facultyId departmentId')
@@ -1174,6 +1201,8 @@ async function listAllocations(req, res, next) {
     if (req.query.semesterId) q.semesterId = req.query.semesterId;
     if (req.query.teacherId) q.teacherId = req.query.teacherId;
     if (req.query.status) q.status = req.query.status;
+    const mine = await scope.offeringIdsOf(req.adminUser);
+    if (mine) q.offeringId = inIds(mine);
     const query = CourseAllocation.find(q)
       .populate({ path: 'offeringId', populate: { path: 'catalogCourseId', select: 'code title' } })
       .populate('teacherId', 'name email')
@@ -1239,6 +1268,10 @@ async function listEnrollments(req, res, next) {
         $or: mongoose.trusted([{ name: r }, { email: r }]),
       }).select('_id').lean();
       q.studentId = mongoose.trusted({ $in: users.map((u) => u._id) });
+    }
+    if (!req.query.offeringId) {
+      const mine = await scope.offeringIdsOf(req.adminUser);
+      if (mine) q.offeringId = inIds(mine);
     }
     // A university has thousands of enrollments: the page asks for one page at a time.
     const query = CourseEnrollment.find(q)
@@ -1330,18 +1363,26 @@ async function dropEnrollment(req, res, next) {
   } catch (err) { next(err); }
 }
 
+const STUDENT_LOOKUP = ['admin.students.view', 'admin.students.manage', 'admin.users.view', 'admin.enrollment.view', 'admin.enrollment.manage', 'exam.transcripts.view', 'exam.marks.view', 'dept.students.view', 'dept.students.manage'];
+
 async function academicLookups(req, res, next) {
   try {
+    const me = req.adminUser;
+    // A Dean or Coordinator chooses only from their own part of the university.
+    const [myFaculties, myPrograms, myTeachers, myStudents] = await Promise.all([scope.facultyIdsOf(me), scope.programIdsOf(me), scope.teacherIdsOf(me), scope.studentFilter(me)]);
+    const only = (field, ids) => (ids ? { [field]: inIds(ids) } : {});
+    // Student names and emails only for accounts that work with students.
+    const seesStudents = hasPermission(me, ...STUDENT_LOOKUP);
     const [faculties, departments, programs, sessions, semesters, sections, teachers, students, courses] = await Promise.all([
-      AcademicFaculty.find({ status: 'Active' }).select('name code facultyId').sort({ name: 1 }).lean(),
-      Department.find({ status: 'Active' }).select('name code facultyId departmentId').sort({ name: 1 }).lean(),
-      DegreeProgram.find({ status: 'Active' }).select('name code departmentId programId totalSemesters').sort({ name: 1 }).lean(),
+      AcademicFaculty.find({ status: 'Active', ...only('_id', myFaculties) }).select('name code facultyId').sort({ name: 1 }).lean(),
+      Department.find({ status: 'Active', ...scope.deptFilter(me, '_id') }).select('name code facultyId departmentId').sort({ name: 1 }).lean(),
+      DegreeProgram.find({ status: 'Active', ...scope.deptFilter(me) }).select('name code departmentId programId totalSemesters').sort({ name: 1 }).lean(),
       AcademicSession.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId').sort({ startDate: -1 }).lean(),
       Semester.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId semesterId').sort({ startDate: -1 }).lean(),
-      ClassSection.find({ status: 'Active' }).select('name programId sessionId semesterId sectionId semesterNumber shift').sort({ name: 1 }).lean(),
-      User.find({ role: 'Teacher', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
-      User.find({ role: 'Student', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }) }).select('name email').sort({ name: 1 }).lean(),
-      CatalogCourse.find({ status: 'Active' }).select('code title courseId departmentId facultyId creditHours').sort({ code: 1 }).lean(),
+      ClassSection.find({ status: 'Active', ...only('programId', myPrograms) }).select('name programId sessionId semesterId sectionId semesterNumber shift').sort({ name: 1 }).lean(),
+      User.find({ role: 'Teacher', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }), ...only('_id', myTeachers) }).select('name email').sort({ name: 1 }).lean(),
+      !seesStudents ? [] : User.find({ role: 'Student', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }), ...myStudents }).select('name email').sort({ name: 1 }).lean(),
+      CatalogCourse.find({ status: 'Active', ...scope.deptFilter(me) }).select('code title courseId departmentId facultyId creditHours').sort({ code: 1 }).lean(),
     ]);
     res.json({ faculties, departments, programs, sessions, semesters, sections, teachers, students, courses });
   } catch (err) { next(err); }

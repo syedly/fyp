@@ -21,6 +21,7 @@ const Semester = require('../models/Semester');
 const MergedClass = require('../models/MergedClass');
 const { getSettings } = require('./settings');
 const { dayDate, isoDay, noClass, weekOf, DAY_MS } = require('./termPlan');
+const { offDates, classGroups } = require('./missedClasses');
 const { DAY_NAMES } = require('../constants/timetable');
 
 const t = mongoose.trusted;
@@ -134,18 +135,24 @@ async function meetingOn(offering, date) {
   if (semester?.startDate && (date < dayDate(semester.startDate) || date > dayDate(semester.endDate))) return { code: 'OUTSIDE_SEMESTER', error: 'This date is outside the semester', schedule };
   const closed = noClass(semester, date);
   if (closed) return { code: closed.outside ? 'OUTSIDE_TEACHING_WEEKS' : 'CLOSED_DAY', error: `No classes: ${closed.type.toLowerCase()} (${closed.name})`, schedule };
+  const off = (await offDates([owner])).get(owner).get(isoDay(date));
+  if (off) return { code: 'CLASS_CANCELLED', error: `This class was cancelled${off.reason ? ` (${off.reason})` : ''}; its makeup class has its own register`, schedule };
   return { schedule, semester, classNo: weekOf(semester, date) };
 }
 
-/** Meeting dates of a weekly schedule between from and to (inclusive): teaching weeks only, no holidays or exam days. */
-function meetingDates(schedule, semester, from, to) {
+/**
+ * Meeting dates of a weekly schedule between from and to (inclusive): teaching weeks only, no holidays or exam days.
+ * `off` = the offDates() map, whose cancelled classes are left out.
+ */
+function meetingDates(schedule, semester, from, to, off) {
+  const cancelled = off?.get(String(schedule.offeringId));
   const out = [];
   let start = dayDate(from);
   let end = dayDate(to);
   if (semester?.startDate && start < dayDate(semester.startDate)) start = dayDate(semester.startDate);
   if (semester?.endDate && end > dayDate(semester.endDate)) end = dayDate(semester.endDate);
   for (let d = start; d <= end; d = new Date(d.getTime() + DAY_MS)) {
-    if (d.getUTCDay() === schedule.day && !noClass(semester, d)) out.push(d);
+    if (d.getUTCDay() === schedule.day && !noClass(semester, d) && !cancelled?.has(isoDay(d))) out.push(d);
   }
   return out;
 }
@@ -192,17 +199,30 @@ async function entriesFor(offeringIds, { studentIds = null, from = null, to = nu
   const dateQ = Object.keys(range).length ? { date: t(range) } : {};
   const only = studentIds ? new Set(studentIds.map(String)) : null;
   const keep = (sid) => !only || only.has(String(sid));
+  // A makeup class of a merged class is stored once, for the students of every member offering.
+  const groups = await classGroups(ids);
+  const makeupIds = [...new Set([...groups.values()].flat())];
   const [sheets, makeups, linked] = await Promise.all([
     ClassAttendance.find({ offeringId: t({ $in: ids }), status: 'Submitted', ...dateQ }).select('offeringId date records.studentId records.status').lean(),
-    MakeupSession.find({ offeringId: t({ $in: ids }), status: t({ $ne: 'Cancelled' }), attendanceTakenAt: t({ $ne: null }), ...dateQ }).select('offeringId date attendance').lean(),
+    MakeupSession.find({ offeringId: t({ $in: makeupIds }), status: t({ $ne: 'Cancelled' }), attendanceTakenAt: t({ $ne: null }), ...dateQ }).select('offeringId date attendance').lean(),
     lmsTargets(ids),
   ]);
   const out = [];
   for (const s of sheets) {
     for (const r of s.records) if (keep(r.studentId)) out.push({ offeringId: String(s.offeringId), studentId: String(r.studentId), date: s.date, kind: 'regular', status: r.status });
   }
+  const wanted = new Set(ids);
+  const shared = makeups.length && [...groups.values()].some((g) => g.length > 1)
+    ? await CourseEnrollment.find({ offeringId: t({ $in: makeupIds }), status: t({ $in: ['Enrolled', 'Completed'] }) }).select('offeringId studentId').lean() : [];
+  const enrolledIn = new Set(shared.map((e) => `${e.offeringId}|${e.studentId}`));
   for (const m of makeups) {
-    for (const r of m.attendance || []) if (keep(r.studentId)) out.push({ offeringId: String(m.offeringId), studentId: String(r.studentId), date: m.date, kind: 'makeup', status: r.status });
+    const id = String(m.offeringId);
+    const group = groups.get(id) || [...groups.values()].find((g) => g.includes(id)) || [id];
+    for (const r of m.attendance || []) {
+      if (!keep(r.studentId)) continue;
+      const own = group.length > 1 ? group.find((g) => enrolledIn.has(`${g}|${r.studentId}`)) || id : id;
+      if (wanted.has(own)) out.push({ offeringId: own, studentId: String(r.studentId), date: m.date, kind: 'makeup', status: r.status });
+    }
   }
   if (linked.size) {
     const lmsQ = { courseId: t({ $in: [...linked.keys()] }) };
@@ -284,6 +304,7 @@ async function applyApprovedLeave(app) {
   const owners = await scheduleOwners(offerings);
   const schedules = await ClassSchedule.find({ offeringId: t({ $in: [...new Set(owners.values())] }), ...ClassSchedule.visible() }).lean();
   const byOwner = new Map(schedules.map((s) => [String(s.offeringId), s]));
+  const off = await offDates([...owners.values()]);
   const scheduleOf = new Map(offerings.map((o) => [String(o._id), byOwner.get(owners.get(String(o._id)))]).filter(([, s]) => s));
   const teachers = new Set();
   const courses = new Set();
@@ -291,7 +312,7 @@ async function applyApprovedLeave(app) {
   for (const o of offerings) {
     const s = scheduleOf.get(String(o._id));
     if (!s) continue;
-    for (const d of meetingDates(s, o.semesterId, from, to)) {
+    for (const d of meetingDates(s, o.semesterId, from, to, off)) {
       if (await markLeaveOnSheet({ offering: o, schedule: s, date: d, studentId: app.studentId, leaveId: app._id })) {
         classes += 1;
         if (o.teacherId) teachers.add(String(o.teacherId));
@@ -300,7 +321,8 @@ async function applyApprovedLeave(app) {
     }
   }
   const byId = new Map(offerings.map((o) => [String(o._id), o]));
-  const sessions = await MakeupSession.find({ offeringId: t({ $in: offerings.map((o) => o._id) }), status: t({ $ne: 'Cancelled' }), date: t({ $gte: from, $lte: to }) });
+  const groups = await classGroups(offeringIds);
+  const sessions = await MakeupSession.find({ offeringId: t({ $in: [...new Set([...groups.values()].flat())] }), status: t({ $ne: 'Cancelled' }), date: t({ $gte: from, $lte: to }) });
   let makeups = 0;
   for (const m of sessions) {
     const i = m.attendance.findIndex((a) => String(a.studentId) === String(app.studentId));
@@ -310,7 +332,7 @@ async function applyApprovedLeave(app) {
     else m.attendance.push(row);
     await m.save();
     makeups += 1;
-    const o = byId.get(String(m.offeringId));
+    const o = byId.get(String(m.offeringId)) || byId.get([...groups].find(([, g]) => g.includes(String(m.offeringId)))?.[0]);
     if (o?.teacherId) teachers.add(String(o.teacherId));
   }
   return { classes, makeups, teacherIds: [...teachers], courses: [...courses].filter(Boolean) };

@@ -5,7 +5,7 @@ const User = require('../models/User');
 const CourseOffering = require('../models/CourseOffering');
 const { threshold, attendanceCounts, row } = require('../services/attendanceStats');
 const ca = require('../services/classAttendance');
-const { hasPermission } = require('../constants/permissions');
+const { offeringInScope } = require('../services/adminScope');
 
 function randomCode() {
   return String(Math.floor(1000 + Math.random() * 9000));
@@ -160,7 +160,7 @@ async function myAttendance(req, res, next) {
 
 // Admin report: students below the threshold in academic offerings (optionally one offering / semester), from the
 // official attendance (registers, makeup classes, code check-ins) under the attendance policy. A Department
-// Coordinator sees only their department.
+// Coordinator or Dean sees only their own departments.
 async function shortageReport(req, res, next) {
   try {
     const q = { status: mongoose.trusted({ $nin: ['Cancelled', 'Archived'] }) };
@@ -169,10 +169,7 @@ async function shortageReport(req, res, next) {
     let offerings = await CourseOffering.find(q).select('offeringId catalogCourseId teacherId programId')
       .populate('catalogCourseId', 'code title departmentId').populate('teacherId', 'name').populate('programId', 'departmentId').lean();
     const me = req.authUser;
-    if (me?.adminType === 'DepartmentCoordinator' && !hasPermission(me, 'admin.reports.view', 'admin.attendance.view')) {
-      const dep = String(me.departmentId || '');
-      offerings = offerings.filter((o) => [o.catalogCourseId?.departmentId, o.programId?.departmentId].some((d) => d && String(d) === dep));
-    }
+    offerings = offerings.filter((o) => offeringInScope(me, o));
     const [entries, p] = await Promise.all([ca.entriesFor(offerings.map((o) => o._id)), ca.policy()]);
     const per = ca.summarize(entries, (e) => `${e.offeringId}|${e.studentId}`);
     const shortRows = [...per.entries()].map(([k, c]) => [k, ca.withPercent(c, p)]).filter(([, r]) => r.short);

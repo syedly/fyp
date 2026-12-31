@@ -23,6 +23,7 @@ const teacherAcademics = require('../services/teacherAcademics');
 const SystemSetting = require('../models/SystemSetting');
 const { getSettings } = require('../services/settings');
 const { hasPermission } = require('../constants/permissions');
+const scope = require('../services/adminScope');
 
 const ACADEMIC_FIELDS = ['facultyDepartmentAssignments', 'specialties', 'maxCreditHours'];
 // Salary is private: only admins who manage teacher profiles see or set it.
@@ -236,8 +237,31 @@ async function nextIds() {
   };
 }
 
+/** The same figures for a Coordinator or Dean: only their own departments, without the office-only ones. */
+async function scopedStats(req, res) {
+  const me = req.authUser;
+  const { trusted: t } = mongoose;
+  const [faculties, offerings, teacherIds, studentScope] = await Promise.all([scope.facultyIdsOf(me), scope.offeringIdsOf(me), scope.teacherIdsOf(me), scope.studentFilter(me)]);
+  const students = { role: 'Student', ...studentScope };
+  const own = scope.deptFilter(me);
+  const [studentCount, teachers, activeFaculty, departments, programs, catalogCourses, courses, activeOfferings, enrollments, newStudentsLast30d] = await Promise.all([
+    User.countDocuments(students),
+    User.countDocuments({ role: 'Teacher', _id: t({ $in: teacherIds }) }),
+    FacultyMember.countDocuments({ status: 'Active', userId: t({ $in: teacherIds }) }),
+    Department.countDocuments({ status: 'Active', ...scope.deptFilter(me, '_id') }),
+    DegreeProgram.countDocuments({ status: 'Active', ...own }),
+    CatalogCourse.countDocuments({ ...own }),
+    CatalogCourse.countDocuments({ status: 'Active', ...own }),
+    CourseOffering.countDocuments({ status: t({ $in: ['Planned', 'Active'] }), _id: t({ $in: offerings }) }),
+    CourseEnrollment.countDocuments({ status: 'Enrolled', offeringId: t({ $in: offerings }) }),
+    User.countDocuments({ ...students, createdAt: t({ $gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) }) }),
+  ]);
+  res.json({ stats: { students: studentCount, teachers, facultyProfiles: activeFaculty, activeFaculty, faculties: faculties.length, departments, programs, courses, catalogCourses, offerings: activeOfferings, enrollments, enrollmentSeats: enrollments, newStudentsLast30d, scoped: true } });
+}
+
 async function getAdminStats(req, res, next) {
   try {
+    if (scope.isScoped(req.authUser)) return await scopedStats(req, res);
     const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     const [
       students,
@@ -312,6 +336,8 @@ async function getAdminStats(req, res, next) {
 
 async function getDashboardExtras(req, res, next) {
   try {
+    const me = req.authUser;
+    const may = (...keys) => !scope.isScoped(me) && hasPermission(me, ...keys);
     const today = new Date().getDay();
     const [
       agenda,
@@ -366,7 +392,8 @@ async function getDashboardExtras(req, res, next) {
     }
 
     const reminders = [];
-    if (pendingLeaves > 0) {
+    const seesLeaves = may('student_affairs.applications.view', 'student_affairs.applications.review');
+    if (pendingLeaves > 0 && seesLeaves) {
       reminders.push({
         id: 'leaves',
         tone: 'amber',
@@ -374,7 +401,7 @@ async function getDashboardExtras(req, res, next) {
         detail: `${pendingLeaves} application${pendingLeaves === 1 ? '' : 's'} waiting for review`,
       });
     }
-    if (unassignedOfferings > 0) {
+    if (unassignedOfferings > 0 && may('admin.allocation.view', 'admin.offerings.view')) {
       reminders.push({
         id: 'offerings',
         tone: 'amber',
@@ -382,7 +409,7 @@ async function getDashboardExtras(req, res, next) {
         detail: `${unassignedOfferings} active offering${unassignedOfferings === 1 ? '' : 's'} without allocation`,
       });
     }
-    if (academicFacultyCount === 0 || departmentCount === 0) {
+    if ((academicFacultyCount === 0 || departmentCount === 0) && may('admin.faculties.create', 'admin.departments.create')) {
       reminders.push({
         id: 'structure',
         tone: 'navy',
@@ -390,7 +417,7 @@ async function getDashboardExtras(req, res, next) {
         detail: 'Add faculties and departments under University Structure',
       });
     }
-    if (catalogCount === 0) {
+    if (catalogCount === 0 && may('admin.courses.create')) {
       reminders.push({
         id: 'catalog',
         tone: 'teal',
@@ -398,7 +425,7 @@ async function getDashboardExtras(req, res, next) {
         detail: 'Create courses under Academic Management → Courses',
       });
     }
-    if (facultyCount === 0) {
+    if (facultyCount === 0 && may('admin.teachers.manage')) {
       reminders.push({
         id: 'faculty',
         tone: 'navy',
@@ -406,7 +433,7 @@ async function getDashboardExtras(req, res, next) {
         detail: 'Add your first faculty member from Teachers / Faculty',
       });
     }
-    if (studentCount === 0) {
+    if (studentCount === 0 && may('admin.students.manage', 'admin.users.create')) {
       reminders.push({
         id: 'students',
         tone: 'teal',
@@ -414,7 +441,7 @@ async function getDashboardExtras(req, res, next) {
         detail: 'Student accounts will appear under Students',
       });
     }
-    recentLeaves.slice(0, 2).forEach((l) => {
+    if (seesLeaves) recentLeaves.slice(0, 2).forEach((l) => {
       reminders.push({
         id: `leave-${l._id}`,
         tone: 'amber',
@@ -426,7 +453,7 @@ async function getDashboardExtras(req, res, next) {
     res.json({
       todaySchedule,
       reminders: reminders.slice(0, 6),
-      pendingLeaves,
+      pendingLeaves: seesLeaves ? pendingLeaves : 0,
       markedDays: [...new Set(markedDays)].sort((a, b) => a - b),
     });
   } catch (err) {
@@ -437,7 +464,8 @@ async function getDashboardExtras(req, res, next) {
 async function listFaculty(req, res, next) {
   try {
     const withSalary = canSeeSalary(req.authUser);
-    const docs = await FacultyMember.find().select(withSalary ? SALARY_FIELDS : '').sort({ createdAt: -1 }).lean();
+    const mine = await scope.teacherIdsOf(req.authUser);
+    const docs = await FacultyMember.find(mine ? { userId: mongoose.trusted({ $in: mine }) } : {}).select(withSalary ? SALARY_FIELDS : '').sort({ createdAt: -1 }).lean();
     const live = await liveCoursesByUser(docs.map((d) => d.userId));
     res.json({ faculty: docs.map((d) => toListItem(d, { withSalary, live: live.get(String(d.userId)) || [] })) });
   } catch (err) {
@@ -450,6 +478,7 @@ async function getFaculty(req, res, next) {
     const withSalary = canSeeSalary(req.authUser);
     const doc = await FacultyMember.findById(req.params.id).select(withSalary ? SALARY_FIELDS : '').lean();
     if (!doc) return res.status(404).json({ error: 'Faculty member not found' });
+    if (doc.userId ? !(await scope.mayUse(req.authUser, 'teacher', doc.userId)) : scope.isScoped(req.authUser)) return scope.deny(res);
     const live = await liveCoursesByUser([doc.userId]);
     res.json({ faculty: toListItem(doc, { withSalary, live: live.get(String(doc.userId)) || [] }) });
   } catch (err) {
@@ -739,7 +768,8 @@ async function deleteFaculty(req, res, next) {
 /** Legacy list of Teacher users (accounts only). Prefer /faculty for profiles. */
 async function listTeachers(req, res, next) {
   try {
-    const teachers = await User.find({ role: 'Teacher' })
+    const mine = await scope.teacherIdsOf(req.authUser);
+    const teachers = await User.find({ role: 'Teacher', ...(mine ? { _id: mongoose.trusted({ $in: mine }) } : {}) })
       .select('name email teachingCourses createdAt')
       .sort({ createdAt: -1 })
       .lean();
@@ -751,7 +781,7 @@ async function listTeachers(req, res, next) {
 
 async function listStudents(req, res, next) {
   try {
-    const students = await User.find({ role: 'Student' })
+    const students = await User.find({ role: 'Student', ...(await scope.studentFilter(req.authUser)) })
       .select('name email enrolledCourses createdAt streak rollNumber programId currentSemester status')
       .populate('programId', 'name code')
       .sort({ createdAt: -1 })

@@ -7,7 +7,7 @@
  *   any row, with a reason (kept on the register and in the audit log).
  * - Student: own attendance by subject, by month and day by day, with their approved leaves.
  * - Office: daily, subject-wise, monthly, semester and teacher reports (admin.attendance.view / admin.reports.view
- *   for everything; a Department Coordinator with dept.attendance.view for their department), CSV on request.
+ *   for everything; a Department Coordinator or Dean only for their own departments), CSV on request.
  */
 const mongoose = require('mongoose');
 const ClassAttendance = require('../models/ClassAttendance');
@@ -26,6 +26,8 @@ const { weekOf } = require('../services/termPlan');
 const { notify } = require('../services/notify');
 const { sendCsv } = require('../services/csv');
 const { currentSemesters } = require('./timetableController');
+const { isScoped, offeringInScope } = require('../services/adminScope');
+const { groupIds, classGroups, offDates } = require('../services/missedClasses');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code, extra = {}) => res.status(status).json({ error, ...(code ? { code } : {}), ...extra });
@@ -49,18 +51,15 @@ const offeringView = (o) => ({
   combined: o.mergedClassId?.status === 'Active' ? { _id: o.mergedClassId._id, code: o.mergedClassId.mergedClassCode, label: o.mergedClassId.label } : null,
 });
 const deptsOf = (o) => [o?.catalogCourseId?.departmentId, o?.programId?.departmentId].filter(Boolean).map((d) => String(d._id || d));
-const coordinatorDept = (u) => (u?.role === 'Admin' && u.adminType === 'DepartmentCoordinator' ? String(u.departmentId || '') : null);
-const seesAll = (u) => u?.role === 'Admin' && (isSuperAdmin(u) || hasPermission(u, 'admin.attendance.view', 'admin.reports.view'));
-const seesDept = (u) => u?.role === 'Admin' && !!coordinatorDept(u) && hasPermission(u, 'dept.attendance.view');
+// Whether an admin may see attendance at all; which offerings is decided by offeringInScope.
+const seesReports = (u) => u?.role === 'Admin' && (isSuperAdmin(u) || hasPermission(u, 'admin.attendance.view', 'admin.reports.view', ...(isScoped(u) ? ['dept.attendance.view'] : [])));
 const countBy = (rows) => rows.reduce((m, r) => (r.status ? { ...m, [r.status]: (m[r.status] || 0) + 1 } : m), {});
 const monthOf = (d) => isoDay(d).slice(0, 7);
 
 /** 'teacher' (own offering), 'office' (may view), or null. */
 function accessTo(user, offering) {
   if (user.role === 'Teacher') return String(offering.teacherId?._id || offering.teacherId || '') === String(user._id) ? 'teacher' : null;
-  if (seesAll(user)) return 'office';
-  if (seesDept(user) && deptsOf(offering).includes(coordinatorDept(user))) return 'office';
-  return null;
+  return seesReports(user) && offeringInScope(user, offering) ? 'office' : null;
 }
 
 const loadOffering = (id) => (mongoose.isValidObjectId(id) ? CourseOffering.findById(id).populate(OFFERING_POP).lean() : null);
@@ -102,10 +101,12 @@ async function myClasses(req, res, next) {
     const today = todayUTC();
     const offerings = await CourseOffering.find({ teacherId: me._id, status: t({ $in: LIVE }) }).populate(OFFERING_POP).lean();
     const ids = offerings.map((o) => o._id);
+    const [groups, off] = await Promise.all([classGroups(ids), offDates(ids)]);
+    const together = [...new Set([...groups.values()].flat())]; // with the offerings taught together with mine
     const [schedules, sheets, makeups, rosterCounts] = await Promise.all([
       ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').lean(),
       ClassAttendance.find({ offeringId: t({ $in: ids }), date: t({ $gte: new Date(today.getTime() - 13 * DAY_MS), $lte: date > today ? date : today }) }).select('offeringId date status records.status').lean(),
-      MakeupSession.find({ offeringId: t({ $in: ids }), date, status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
+      MakeupSession.find({ offeringId: t({ $in: together }), date, status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').lean(),
       CourseEnrollment.aggregate([{ $match: { offeringId: { $in: [...ids, ...offerings.flatMap((o) => (o.mergedClassId?.status === 'Active' ? o.mergedClassId.courseOfferingIds : []))] }, status: { $in: ['Enrolled', 'Completed'] } } }, { $group: { _id: '$offeringId', n: { $sum: 1 } } }]),
     ]);
     const perOffering = new Map(rosterCounts.map((r) => [String(r._id), r.n]));
@@ -120,7 +121,7 @@ async function myClasses(req, res, next) {
     for (const s of schedules) {
       const o = byId.get(String(s.offeringId));
       if (!o) continue;
-      if (ca.meetingDates(s, o.semesterId, date, date).length) {
+      if (ca.meetingDates(s, o.semesterId, date, date, off).length) {
         const sheet = sheetOf.get(`${o._id}|${isoDay(date)}`);
         classes.push({
           kind: 'regular', offering: offeringView(o), date: isoDay(date), startMin: s.startMin, endMin: s.endMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`,
@@ -129,13 +130,13 @@ async function myClasses(req, res, next) {
         });
       }
       // Registers not submitted in the last 14 days (up to today).
-      for (const d of ca.meetingDates(s, o.semesterId, new Date(today.getTime() - 13 * DAY_MS), today)) {
+      for (const d of ca.meetingDates(s, o.semesterId, new Date(today.getTime() - 13 * DAY_MS), today, off)) {
         const sheet = sheetOf.get(`${o._id}|${isoDay(d)}`);
         if (sheet?.status !== 'Submitted') missing.push({ offering: offeringView(o), date: isoDay(d), time: `${clock(s.startMin)}–${clock(s.endMin)}`, draft: !!sheet });
       }
     }
     for (const m of makeups) {
-      const o = byId.get(String(m.offeringId));
+      const o = byId.get(String(m.offeringId)) || offerings.find((x) => groups.get(String(x._id)).includes(String(m.offeringId)));
       if (!o) continue;
       classes.push({
         kind: 'makeup', sessionId: m._id, offering: offeringView(o), date: isoDay(m.date), startMin: m.startMin, endMin: m.endMin, time: `${clock(m.startMin)}–${clock(m.endMin)}`,
@@ -326,7 +327,7 @@ async function offeringSummary(req, res, next) {
     const [roster, entries, p, sheets, makeups] = await Promise.all([
       ca.rosterOf(offering._id), ca.entriesFor([offering._id]), ca.policy(),
       ClassAttendance.find({ offeringId: offering._id }).select('date status records.status submittedAt startMin endMin').sort({ date: -1 }).lean(),
-      MakeupSession.find({ offeringId: offering._id, status: t({ $ne: 'Cancelled' }) }).select('date status attendance.status attendanceTakenAt startMin endMin').sort({ date: -1 }).lean(),
+      MakeupSession.find({ offeringId: t({ $in: await groupIds([offering._id]) }), status: t({ $ne: 'Cancelled' }) }).select('date status attendance.status attendanceTakenAt startMin endMin').sort({ date: -1 }).lean(),
     ]);
     const per = ca.summarize(entries, (e) => e.studentId);
     const students = roster.map((st) => ({ ...st, ...ca.withPercent(per.get(String(st._id)) || ca.emptyCounts(), p) }));
@@ -386,8 +387,7 @@ async function scopedOfferings(user, q, statuses = ['Planned', 'Active', 'Comple
   if (q.sectionId) f.$or = [{ sectionId: q.sectionId }, { sectionIds: q.sectionId }];
   let rows = await CourseOffering.find(f).populate(OFFERING_POP).lean();
   if (q.departmentId) rows = rows.filter((o) => deptsOf(o).includes(q.departmentId));
-  if (!seesAll(user)) rows = rows.filter((o) => deptsOf(o).includes(coordinatorDept(user)));
-  return rows;
+  return rows.filter((o) => offeringInScope(user, o));
 }
 
 function monthRange(m) {
@@ -411,7 +411,7 @@ async function studentRows(entries, p) {
 async function report(req, res, next) {
   try {
     const me = req.authUser;
-    if (!seesAll(me) && !seesDept(me)) return fail(res, 403, 'You cannot view attendance reports', 'MISSING_PERMISSION');
+    if (!seesReports(me)) return fail(res, 403, 'You cannot view attendance reports', 'MISSING_PERMISSION');
     const view = req.query.view || 'daily';
     const p = await ca.policy();
     const csv = ['csv', 'xlsx'].includes(req.query.format);
@@ -432,9 +432,10 @@ async function report(req, res, next) {
       const sheetOf = new Map(sheets.map((s) => [String(s.offeringId), s]));
       const byId = new Map(offerings.map((o) => [String(o._id), o]));
       const items = [];
+      const off = await offDates(ids);
       for (const s of schedules) {
         const o = byId.get(String(s.offeringId));
-        if (!o || !ca.meetingDates(s, o.semesterId, date, date).length) continue;
+        if (!o || !ca.meetingDates(s, o.semesterId, date, date, off).length) continue;
         const sheet = sheetOf.get(String(o._id));
         items.push({ kind: 'regular', offering: offeringView(o), startMin: s.startMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', enrolled: enrolled.get(String(o._id)) || 0,
           register: sheet ? sheet.status : 'Not taken', counts: countBy(sheet?.records || []) });
@@ -513,6 +514,7 @@ async function report(req, res, next) {
         ClassAttendance.find({ offeringId: t({ $in: ids }), status: 'Submitted', date: t({ $gte: m.from, $lte: end }) }).select('offeringId date').lean(),
         MakeupSession.find({ offeringId: t({ $in: ids }), status: t({ $ne: 'Cancelled' }), date: t({ $gte: m.from, $lte: end }) }).select('offeringId attendanceTakenAt').lean(),
       ]);
+      const off = await offDates(ids);
       const submitted = new Set(sheets.map((s) => `${s.offeringId}|${isoDay(s.date)}`));
       const byId = new Map(offerings.map((o) => [String(o._id), o]));
       const per = new Map();
@@ -526,7 +528,7 @@ async function report(req, res, next) {
         if (!o || end < m.from) continue;
         const r = row(o);
         r.courses.add(String(o._id));
-        for (const d of ca.meetingDates(s, o.semesterId, m.from, end)) {
+        for (const d of ca.meetingDates(s, o.semesterId, m.from, end, off)) {
           r.scheduled += 1;
           if (submitted.has(`${o._id}|${isoDay(d)}`)) r.taken += 1;
         }
@@ -554,7 +556,7 @@ async function report(req, res, next) {
 async function reportOptions(req, res, next) {
   try {
     const me = req.authUser;
-    if (!seesAll(me) && !seesDept(me)) return fail(res, 403, 'You cannot view attendance reports', 'MISSING_PERMISSION');
+    if (!seesReports(me)) return fail(res, 403, 'You cannot view attendance reports', 'MISSING_PERMISSION');
     const offerings = await scopedOfferings(me, {});
     const semesters = [...new Map(offerings.filter((o) => o.semesterId).map((o) => [String(o.semesterId._id), { _id: o.semesterId._id, name: o.semesterId.name, status: o.semesterId.status }])).values()];
     const current = (await currentSemesters()).map((s) => String(s._id));

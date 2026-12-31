@@ -10,6 +10,7 @@ const SyllabusProgress = require('../models/SyllabusProgress');
 const MakeupSession = require('../models/MakeupSession');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { currentSemesters } = require('./timetableController');
+const scope = require('../services/adminScope');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json({ error, code });
@@ -42,13 +43,12 @@ async function statsFor(offerings) {
   return new Map(offerings.map((o) => [String(o._id), statsOf(o.catalogCourseId, byOffering.get(String(o._id)) || [])]));
 }
 
-const coordinatorDept = (u) => (u?.role === 'Admin' && u.adminType === 'DepartmentCoordinator' ? String(u.departmentId || '') : null);
-
 /* ───────── Syllabus content (admin) ───────── */
 
 async function getCourseSyllabus(req, res, next) {
   try {
-    const course = await CatalogCourse.findById(req.params.id).select('code title description objectives learningOutcomes recommendedBooks syllabus departmentId').lean();
+    const course = await CatalogCourse.findById(req.params.id).select('code title description category level courseType creditHours theoryCreditHours labCreditHours recommendedSemester prerequisites objectives learningOutcomes recommendedBooks referenceMaterials assessmentCriteria syllabus departmentId facultyId programIds updatedAt')
+      .populate('departmentId', 'name code').populate('facultyId', 'name code').populate('programIds', 'name code').populate('prerequisites', 'code title').lean();
     if (!course) return fail(res, 404, 'Course not found', 'NOT_FOUND');
     res.json({ course, totalTopics: topicsOf(course).length });
   } catch (err) { next(err); }
@@ -58,9 +58,8 @@ async function saveCourseSyllabus(req, res, next) {
   try {
     const course = await CatalogCourse.findById(req.params.id);
     if (!course) return fail(res, 404, 'Course not found', 'NOT_FOUND');
-    const dept = coordinatorDept(req.adminUser);
-    if (dept && String(course.departmentId) !== dept) return fail(res, 403, 'This course is outside your department', 'FORBIDDEN');
-    const { chapters, weeklyPlan, practicalWork, description, objectives, learningOutcomes, recommendedBooks } = req.body;
+    if (!scope.inScope(req.adminUser, course.departmentId)) return scope.deny(res);
+    const { chapters, weeklyPlan, practicalWork, description, objectives, learningOutcomes, recommendedBooks, referenceMaterials, assessmentCriteria } = req.body;
     if (Array.isArray(chapters)) {
       // Keep the ids of existing topics so teachers' progress stays attached to them.
       course.syllabus.chapters = chapters.filter((c) => c && String(c.title || '').trim()).map((c) => ({
@@ -77,6 +76,8 @@ async function saveCourseSyllabus(req, res, next) {
     if (objectives != null) course.objectives = objectives;
     if (Array.isArray(learningOutcomes)) course.learningOutcomes = learningOutcomes.filter((x) => String(x).trim());
     if (recommendedBooks != null) course.recommendedBooks = recommendedBooks;
+    if (referenceMaterials != null) course.referenceMaterials = referenceMaterials;
+    if (assessmentCriteria != null) course.assessmentCriteria = assessmentCriteria;
     await course.save();
     const saved = course.toObject();
     res.json({ course: saved, totalTopics: topicsOf(saved).length });
@@ -89,15 +90,13 @@ async function saveCourseSyllabus(req, res, next) {
 async function canRead(user, offering) {
   if (user.role === 'Teacher') return String(offering.teacherId?._id || offering.teacherId || '') === String(user._id);
   if (user.role === 'Student') return !!(await CourseEnrollment.exists({ offeringId: offering._id, studentId: user._id, status: t({ $in: ['Enrolled', 'Completed'] }) }));
-  if (isSuperAdmin(user) || hasPermission(user, 'admin.syllabus.view', 'admin.offerings.view', 'admin.makeup.view')) return true;
-  const dept = coordinatorDept(user);
-  if (dept && hasPermission(user, 'dept.syllabus.view')) return [offering.catalogCourseId?.departmentId, offering.programId?.departmentId].some((d) => d && String(d._id || d) === dept);
-  return false;
+  const may = isSuperAdmin(user) || hasPermission(user, 'admin.syllabus.view', 'admin.offerings.view', 'admin.makeup.view', ...(scope.isScoped(user) ? ['dept.syllabus.view'] : []));
+  return may && scope.offeringInScope(user, offering);
 }
 
 async function offeringSyllabus(req, res, next) {
   try {
-    const offering = await CourseOffering.findById(req.params.id).populate('catalogCourseId', 'code title description objectives learningOutcomes recommendedBooks syllabus departmentId')
+    const offering = await CourseOffering.findById(req.params.id).populate('catalogCourseId', 'code title description creditHours theoryCreditHours labCreditHours objectives learningOutcomes recommendedBooks referenceMaterials assessmentCriteria syllabus departmentId')
       .populate('teacherId', 'name').populate('programId', 'code departmentId').populate('sectionId', 'name').lean();
     if (!offering) return fail(res, 404, 'Offering not found', 'NOT_FOUND');
     if (!(await canRead(req.authUser, offering))) return fail(res, 403, 'You cannot view this course syllabus', 'FORBIDDEN');
@@ -113,7 +112,7 @@ async function offeringSyllabus(req, res, next) {
     }));
     res.json({
       offering: { _id: offering._id, teacher: offering.teacherId?.name || '', section: offering.sectionId?.name || '', program: offering.programId?.code || '' },
-      course: { _id: course._id, code: course.code, title: course.title, description: course.description, objectives: course.objectives, learningOutcomes: course.learningOutcomes, recommendedBooks: course.recommendedBooks, weeklyPlan: course.syllabus?.weeklyPlan || '', practicalWork: course.syllabus?.practicalWork || '' },
+      course: { _id: course._id, code: course.code, title: course.title, description: course.description, objectives: course.objectives, learningOutcomes: course.learningOutcomes, recommendedBooks: course.recommendedBooks, referenceMaterials: course.referenceMaterials || '', assessmentCriteria: course.assessmentCriteria || '', creditHours: course.creditHours, theoryCreditHours: course.theoryCreditHours, labCreditHours: course.labCreditHours, weeklyPlan: course.syllabus?.weeklyPlan || '', practicalWork: course.syllabus?.practicalWork || '' },
       chapters,
       stats: statsOf(course, rows),
       canEdit: req.user.role === 'Teacher' && String(offering.teacherId?._id || '') === String(req.user.sub),
@@ -151,8 +150,8 @@ async function progressReport(req, res, next) {
     if (req.query.teacherId) q.teacherId = req.query.teacherId;
     let offerings = await CourseOffering.find(q).populate('catalogCourseId', 'code title syllabus departmentId').populate('teacherId', 'name')
       .populate('sectionId', 'name').populate('programId', 'code departmentId').lean();
-    const dept = coordinatorDept(req.adminUser) || req.query.departmentId || null;
-    if (dept) offerings = offerings.filter((o) => [o.catalogCourseId?.departmentId, o.programId?.departmentId].some((d) => d && String(d) === String(dept)));
+    offerings = offerings.filter((o) => scope.offeringInScope(req.adminUser, o));
+    if (req.query.departmentId) offerings = offerings.filter((o) => scope.offeringDepts(o).includes(String(req.query.departmentId)));
     const stats = await statsFor(offerings);
     const items = offerings.map((o) => ({
       offeringId: o._id, course: { code: o.catalogCourseId?.code, title: o.catalogCourseId?.title }, teacher: o.teacherId?.name || '—',

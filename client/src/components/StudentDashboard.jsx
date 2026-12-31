@@ -13,6 +13,8 @@ import StudentDashLayout from './StudentDashLayout';
 import { CalendarList } from './dashboard/DashWidgets';
 import { ErrorState, LoadingState } from './ui';
 import ExamScheduleList from './exams/ExamScheduleList';
+import ClassProgress from './timetable/ClassProgress';
+import CancelledList from './makeup/CancelledList';
 
 const SHORTCUTS = [
   ['/student/timetable', 'Timetable'], ['/student/attendance', 'Attendance'], ['/student/syllabus', 'Course syllabus'],
@@ -170,6 +172,7 @@ export default function StudentDashboard() {
                                 {c.slot ? <><span><Clock className="w-3.5 h-3.5" aria-hidden="true" /> {DAYS[c.slot.day]} · {c.slot.time}</span><Room room={c.slot.room} /></> : <span className="tdash-muted">Class time and room not published yet</span>}
                               </p>
                             )}
+                            {c.slot && <ClassProgress summary={c.progress} />}
                           </div>
                           <div className="tdash-course-actions">
                             {c.courseId && (
@@ -215,6 +218,11 @@ export default function StudentDashboard() {
                       {status.scheduled < status.courses && <p className="tdash-muted text-xs">{status.courses - status.scheduled} more course{status.courses - status.scheduled === 1 ? '' : 's'} waiting for a class time.</p>}
                     </div>
                   )}
+                </Card>
+              )}
+              {show('timetable') && dash.cancelledClasses?.length > 0 && (
+                <Card title="Cancelled classes" link="/student/timetable?view=cancelled">
+                  <CancelledList items={dash.cancelledClasses.slice(0, 5)} nameOf={(c) => look(c.offeringId, c.course).name} />
                 </Card>
               )}
               {show('exams') && (

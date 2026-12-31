@@ -54,3 +54,23 @@ test('a holiday loses its class but keeps the numbering; nothing is held before 
   assert.match(stageOf(s, day('2027-08-31')), /starts 1 Sept? 2027/);
   assert.match(stageOf(s, day('2027-10-21')), /Midterm exams/);
 });
+
+test('the office sets when classes begin and when classes 8–14 begin; both halves stay 7 classes', () => {
+  const s = { ...FALL, classesStart: day('2027-09-13'), finalClassesStart: day('2027-11-15') };
+  const p = planView(s);
+  assert.deepStrictEqual(p.problems, []);
+  assert.strictEqual(p.midterm.start, '2027-11-01');
+  const mon = classDates(s, 1).map((c) => iso(c.date));
+  assert.strictEqual(mon.length, 14);
+  assert.strictEqual(mon[0], '2027-09-13');
+  assert.strictEqual(mon[6], '2027-10-25');
+  assert.strictEqual(mon[7], '2027-11-15');
+  assert.strictEqual(mon[13], '2027-12-27');
+  assert.strictEqual(p.classesEnd, '2028-01-02');
+});
+
+test('classes before the term, or a second half inside the midterm exams, are refused', () => {
+  assert.strictEqual(examDateProblem({ ...FALL, classesStart: day('2027-08-30') }).code, 'CLASSES_BEFORE_TERM');
+  assert.strictEqual(examDateProblem({ ...FALL, finalClassesStart: day('2027-10-26') }).code, 'SECOND_HALF_TOO_EARLY');
+  assert.strictEqual(examDateProblem({ ...FALL, finalClassesStart: day('2027-10-27') }), null);
+});

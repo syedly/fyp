@@ -15,6 +15,8 @@ const ClassAttendance = require('../models/ClassAttendance');
 const AuditLog = require('../models/AuditLog');
 const AiUsage = require('../models/AiUsage');
 const User = require('../models/User');
+const { hasPermission, isSuperAdmin } = require('../constants/permissions');
+const scope = require('../services/adminScope');
 
 const HUBS = ['structure', 'academics', 'people', 'teaching', 'communication', 'system'];
 const dayStart = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
@@ -29,23 +31,47 @@ async function nextExam() {
   return { text: new Date(x.startDate).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), hint: x.title || x.type };
 }
 
+/** Cards that say something about a module need a permission of that module (any one of these prefixes / keys). */
+const NEEDS = {
+  faculties: ['admin.faculties.view', 'dept.courses.view'], departments: ['admin.departments.view', 'dept.dashboard.view'],
+  programs: ['admin.programs.view', 'dept.courses.view'], courses: ['admin.courses.view', 'dept.courses.view'],
+  sections: ['admin.sections.view', 'admin.offerings.view', 'dept.offerings.view'], offerings: ['admin.offerings.view', 'dept.offerings.view'],
+  students: ['admin.students.view', 'admin.users.view', 'dept.students.view'], teachers: ['admin.teachers.view', 'admin.users.view', 'dept.teachers.view'],
+  admins: ['admin.users.view'], pending: ['admission.applications.view'], apps: ['admission.applications.view'],
+  att: ['admin.attendance.view', 'dept.attendance.view', 'admin.reports.view'], imp: ['exam.improvement.view'],
+  users: ['admin.users.view'], audit: ['audit.logs.view'], ai: ['admin.ai.usage', 'admin.ai.manage'],
+};
+
+/** Filters of an account's own part of the university ({} everywhere for the whole university). */
+async function areaOf(user) {
+  if (!scope.isScoped(user)) return { faculty: {}, department: {}, own: {}, program: {}, offering: {}, students: {}, teachers: {}, held: {} };
+  const [faculties, programs, offerings, teachers, students] = await Promise.all([
+    scope.facultyIdsOf(user), scope.programIdsOf(user), scope.offeringIdsOf(user), scope.teacherIdsOf(user), scope.studentFilter(user),
+  ]);
+  const within = (ids) => t({ $in: ids });
+  return {
+    faculty: { _id: within(faculties) }, department: scope.deptFilter(user, '_id'), own: scope.deptFilter(user), program: { programId: within(programs) },
+    offering: { _id: within(offerings) }, held: { offeringId: within(offerings) }, teachers: { _id: within(teachers) }, students,
+  };
+}
+
 const BUILD = {
-  async structure() {
+  async structure(user, area) {
     const [f, d, p, c] = await Promise.all([
-      AcademicFaculty.countDocuments({ status: 'Active' }),
-      Department.countDocuments({ status: 'Active' }),
-      DegreeProgram.countDocuments({ status: 'Active' }),
-      CatalogCourse.countDocuments({}),
+      AcademicFaculty.countDocuments({ status: 'Active', ...area.faculty }),
+      Department.countDocuments({ status: 'Active', ...area.department }),
+      DegreeProgram.countDocuments({ status: 'Active', ...area.own }),
+      CatalogCourse.countDocuments({ ...area.own }),
     ]);
     return [stat('faculties', 'Faculties', f, { icon: 'landmark' }), stat('departments', 'Departments', d, { icon: 'building' }),
       stat('programs', 'Degree Programs', p, { icon: 'cap' }), stat('courses', 'Courses', c, { icon: 'book' })];
   },
-  async academics() {
+  async academics(user, area) {
     const [terms, sections, withTeacher, offerings, exam] = await Promise.all([
       AcademicSession.countDocuments({ status: 'Active' }),
-      ClassSection.countDocuments({ status: 'Active' }),
-      CourseOffering.distinct('sectionId', { status: live(), teacherId: t({ $ne: null }), sectionId: t({ $ne: null }) }),
-      CourseOffering.countDocuments({ status: live() }),
+      ClassSection.countDocuments({ status: 'Active', ...area.program }),
+      CourseOffering.distinct('sectionId', { status: live(), ...area.program, teacherId: t({ $ne: null }), sectionId: t({ $ne: null }) }),
+      CourseOffering.countDocuments({ status: live(), ...area.offering }),
       nextExam(),
     ]);
     return [
@@ -55,19 +81,19 @@ const BUILD = {
       stat('exam', 'Upcoming Exams', exam ? exam.text : 'Not set', { icon: 'calendar', hint: exam?.hint || '' }),
     ];
   },
-  async people() {
+  async people(user, area) {
     const [s, tc, a, pending] = await Promise.all([
-      User.countDocuments({ role: 'Student', status: 'Active' }),
-      User.countDocuments({ role: 'Teacher', status: 'Active' }),
+      User.countDocuments({ role: 'Student', status: 'Active', ...area.students }),
+      User.countDocuments({ role: 'Teacher', status: 'Active', ...area.teachers }),
       User.countDocuments({ role: 'Admin', status: 'Active' }),
       AdmissionApplication.countDocuments({ status: t({ $in: ['Submitted', 'UnderReview'] }) }),
     ]);
     return [stat('students', 'Students', s, { icon: 'cap' }), stat('teachers', 'Teachers', tc, { icon: 'users' }),
       stat('admins', 'Admin accounts', a, { icon: 'shield' }), stat('pending', 'Pending Admissions', pending, { icon: 'inbox', pill: pending ? 'Needs review' : '' })];
   },
-  async teaching() {
+  async teaching(user, area) {
     const [today, exam, imp, published] = await Promise.all([
-      ClassAttendance.countDocuments({ date: t({ $gte: dayStart() }) }),
+      ClassAttendance.countDocuments({ date: t({ $gte: dayStart() }), ...area.held }),
       nextExam(),
       ImprovementRequest.countDocuments({ status: 'Pending' }),
       ExamSchedule.countDocuments({ status: 'Published', endDate: t({ $gte: dayStart() }) }),
@@ -103,7 +129,9 @@ async function getHubStats(req, res, next) {
   try {
     const hub = String(req.query.hub || '');
     if (!HUBS.includes(hub)) return res.status(400).json({ error: 'Unknown hub' });
-    res.json({ hub, stats: await BUILD[hub](req.authUser) });
+    const user = req.authUser;
+    const stats = await BUILD[hub](user, await areaOf(user));
+    res.json({ hub, stats: stats.filter((s) => isSuperAdmin(user) || !NEEDS[s.key] || hasPermission(user, ...NEEDS[s.key])) });
   } catch (err) { next(err); }
 }
 

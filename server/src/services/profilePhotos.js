@@ -7,6 +7,7 @@ const FacultyMember = require('../models/FacultyMember');
 const { imageFormat } = require('./fileSignatures');
 const { storePhoto, removeFile } = require('./mediaStorage');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
+const { inScope } = require('./adminScope');
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const GROUPS = { Student: 'students', Teacher: 'teachers', Admin: 'staff' };
@@ -31,7 +32,7 @@ function canChangePhoto(actor, target) {
   if (actor.role !== 'Admin') return false;
   if (isSuperAdmin(actor)) return true;
   if (target.role === 'Admin') return false;
-  if (actor.adminType === 'DepartmentCoordinator' && String(actor.departmentId || '') !== String(target.departmentId || '')) return false;
+  if (!inScope(actor, target.departmentId)) return false;
   return target.role === 'Teacher'
     ? hasPermission(actor, 'admin.users.edit', 'admin.teachers.manage')
     : hasPermission(actor, 'admin.users.edit', 'admin.students.manage', 'dept.students.manage');

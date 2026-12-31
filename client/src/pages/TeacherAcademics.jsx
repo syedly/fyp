@@ -9,6 +9,8 @@ import TeacherDashLayout, { useTeacherCourses } from '../components/TeacherDashL
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import WeekGrid, { MakeupBadge, StatusTag, ProgressBar } from '../components/timetable/WeekGrid';
 import ClassPlan from '../components/timetable/ClassPlan';
+import ClassProgress from '../components/timetable/ClassProgress';
+import CancelledList, { cancelledOfTimetable, cancelledRow } from '../components/makeup/CancelledList';
 import { friendlyError } from '../lib/api';
 import * as tt from '../lib/timetableStore';
 
@@ -117,7 +119,7 @@ export function TeacherOfficialTimetablePage() {
         <>
           <WeekBanner semesters={data.semesters} />
           <div className="feham-tabs mb-3" role="tablist">
-            {[['week', 'Weekly'], ['day', 'Today & upcoming'], ['plan', '14 classes'], ['free', 'Free slots'], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
+            {[['week', 'Weekly'], ['day', 'Today & upcoming'], ['plan', '14 classes'], ['cancelled', `Cancelled (${data.cancelled.length})`], ['free', 'Free slots'], ['makeup', `Makeup classes (${data.makeup.length})`]].map(([k, l]) => (
               <button key={k} type="button" role="tab" aria-selected={tab === k} className="feham-tab" onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
@@ -125,6 +127,7 @@ export function TeacherOfficialTimetablePage() {
             : <EmptyState title="No classes on the timetable yet">When the timetable office schedules your course offerings they appear here.</EmptyState>)}
           {tab === 'day' && <div className="tdash-card"><UpcomingList items={data.upcoming} /></div>}
           {tab === 'plan' && <CoursePlans items={data.regular} />}
+          {tab === 'cancelled' && <div className="tdash-card"><CancelledList items={cancelledOfTimetable(data)} empty="None of your classes was cancelled in the last two weeks or the days to come." /></div>}
           {tab === 'free' && (
             <div className="tdash-card overflow-x-auto">
               <table className="w-full text-sm">
@@ -220,6 +223,7 @@ export function SyllabusDetail({ offeringId, onChanged }) {
       ))}
       {data.course.weeklyPlan && <><h3 className="font-semibold text-sm mt-3">Weekly teaching plan</h3><p className="text-sm whitespace-pre-line">{data.course.weeklyPlan}</p></>}
       {data.course.recommendedBooks && <><h3 className="font-semibold text-sm mt-3">Recommended books</h3><p className="text-sm whitespace-pre-line">{data.course.recommendedBooks}</p></>}
+      {data.course.assessmentCriteria && <><h3 className="font-semibold text-sm mt-3">Assessment criteria</h3><p className="text-sm whitespace-pre-line">{data.course.assessmentCriteria}</p></>}
       {data.course.practicalWork && <><h3 className="font-semibold text-sm mt-3">Assignments and practical work</h3><p className="text-sm whitespace-pre-line">{data.course.practicalWork}</p></>}
     </div>
   );
@@ -235,6 +239,8 @@ export function TeacherMakeupPage() {
   const [shifts, setShifts] = useState(null);
   const [requests, setRequests] = useState(null);
   const [sessions, setSessions] = useState(null);
+  const [missed, setMissed] = useState(null);
+  const [progress, setProgress] = useState(null);
   const [form, setForm] = useState(null);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -243,6 +249,8 @@ export function TeacherMakeupPage() {
   const load = useCallback(() => {
     tt.listMakeup().then((d) => setRequests(d.items || [])).catch((e) => setErr(friendlyError(e)));
     tt.listSessions().then((d) => setSessions(d.items || [])).catch(() => {});
+    tt.listMissed({ limit: 100 }).then((d) => setMissed(d.items || [])).catch(() => setMissed([]));
+    tt.progress().then((d) => setProgress(d.items || [])).catch(() => setProgress([]));
   }, []);
   useEffect(() => {
     tt.makeupContext().then(setCtx).catch((e) => setErr(friendlyError(e)));
@@ -317,6 +325,21 @@ export function TeacherMakeupPage() {
           <div className="flex gap-2 mt-3"><button type="submit" className="tdash-btn-primary" disabled={busy}>{busy ? 'Submitting…' : 'Submit application'}</button><button type="button" className="tdash-btn-ghost" onClick={() => setForm(null)}>Cancel</button></div>
         </form>
       )}
+      <div className="grid gap-3 lg:grid-cols-2 mb-4">
+        <section className="tdash-card" aria-label="Class progress">
+          <h2 className="font-bold mb-2">Regular classes of my courses</h2>
+          {!progress ? <LoadingState /> : progress.length === 0 ? <p className="text-sm tdash-muted">No courses this term.</p> : (
+            <ul className="space-y-3">{progress.map((p) => (
+              <li key={p.offeringId}><p className="text-sm font-semibold">{p.course.code} {p.course.title} <span className="tdash-muted font-normal">{p.section}</span></p><ClassProgress summary={p.summary} /></li>
+            ))}</ul>
+          )}
+        </section>
+        <section className="tdash-card" aria-label="Cancelled classes">
+          <h2 className="font-bold mb-2">Cancelled classes</h2>
+          {!missed ? <LoadingState /> : <CancelledList items={missed.map(cancelledRow)} empty="None of your classes was cancelled." />}
+          {missed?.some((m) => m.status === 'Makeup Required') && <p className="tdash-muted text-xs mt-2">The office schedules the makeup of a cancelled class; no application is needed. You are told as soon as it is booked.</p>}
+        </section>
+      </div>
       <h2 className="font-bold mb-2">My applications</h2>
       {!requests ? <LoadingState /> : requests.length === 0 ? <p className="text-sm tdash-muted mb-4">No applications yet.</p> : (
         <div className="tdash-card overflow-x-auto mb-4">

@@ -137,11 +137,15 @@ export function AdminSessionsManagePage() {
         registrationEnd: dateInput(t.registrationEnd),
         totalWeeks: t.totalWeeks || 14,
         midtermEndWeek: t.midtermEndWeek || 7,
+        classesStart: dateInput(t.classesStart),
+        finalClassesStart: dateInput(t.finalClassesStart),
         midtermExamStart: dateInput(t.midtermExamStart),
         midtermExamEnd: dateInput(t.midtermExamEnd),
         finalExamStart: dateInput(t.finalExamStart),
         finalExamEnd: dateInput(t.finalExamEnd),
-        holidaysText: daysText(t.holidays),
+        // Holidays announced on the University Calendar are changed there; they are only listed here.
+        announced: (t.holidays || []).filter((h) => h.eventId),
+        holidaysText: daysText((t.holidays || []).filter((h) => !h.eventId)),
         prepText: daysText(t.prepDays),
       });
       return;
@@ -150,7 +154,7 @@ export function AdminSessionsManagePage() {
     const season = month >= 1 && month <= 6 ? 'Spring' : 'Fall';
     const year = new Date().getFullYear();
     setEditing('new');
-    setForm({ season, year, description: '', admissionStatus: 'Closed', ...defaultDates(season, year), status: 'Upcoming', totalWeeks: 14, midtermEndWeek: 7, holidaysText: '', prepText: '' });
+    setForm({ season, year, description: '', admissionStatus: 'Closed', ...defaultDates(season, year), status: 'Upcoming', totalWeeks: 14, midtermEndWeek: 7, classesStart: '', finalClassesStart: '', holidaysText: '', prepText: '' });
   }
 
   // Changing the season or year moves the dates to the usual ones while adding (editing keeps what was set).
@@ -163,7 +167,7 @@ export function AdminSessionsManagePage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const { holidaysText, prepText, ...rest } = form;
+      const { holidaysText, prepText, announced, ...rest } = form;
       const body = { ...rest, year: Number(rest.year), holidays: parseDays(holidaysText), prepDays: parseDays(prepText) };
       if (editing === 'new') await api.createSession(body);
       else await api.updateSession(editing._id, body);
@@ -178,6 +182,7 @@ export function AdminSessionsManagePage() {
   }
 
   const preview = seasonPreview(form.season, form.year);
+  const dates = editing ? teachingDates(form) : null;
   return (
     <AcademicShell>
       <PageHead
@@ -201,12 +206,14 @@ export function AdminSessionsManagePage() {
           { key: 'sessionId', label: 'ID', render: (r) => <strong>{r.sessionId}</strong> },
           { key: 'name', label: 'Session' },
           { key: 'dates', label: 'Dates', render: (r) => `${dateInput(r.startDate)} → ${dateInput(r.endDate)}` },
-          { key: 'exams', label: 'Exams', render: (r) => {
+          { key: 'exams', label: 'Classes and exams', render: (r) => {
             const p = r.term?.plan;
             if (!p) return <span className="tdash-muted">Not set</span>;
             return (
               <>
+                <div>Classes {p.classesStart}</div>
                 <div>Mid {p.midterm.start}{p.midterm.planned && <span className="tdash-muted"> (planned)</span>}</div>
+                <div>Classes again {p.finalClassesStart}</div>
                 <div>Final {p.final.start}{p.final.planned && <span className="tdash-muted"> (planned)</span>}</div>
                 {p.problems.map((m) => <div key={m} className="text-xs text-red-700">{m}</div>)}
                 {p.notes.map((m) => <div key={m} className="text-xs text-amber-700">{m}</div>)}
@@ -403,9 +410,12 @@ export function AdminSessionsManagePage() {
               <Field label="Classes before the midterm exams (normally 7)">
                 <input className="feham-field" type="number" min="1" max="29" value={form.midtermEndWeek || 7} onChange={(e) => set({ midtermEndWeek: e.target.value })} />
               </Field>
-              <div className="self-end">
+              <Field label="Regular classes begin on">
+                <input className="feham-field" type="date" min={form.startDate} max={form.endDate} value={form.classesStart || ''} onChange={(e) => set({ classesStart: e.target.value })} />
+              </Field>
+              <div className="self-end sm:col-span-2">
                 <button type="button" className="tdash-btn-ghost" disabled={!form.startDate} onClick={() => set(examWeeks(form))}>Fill the exam weeks</button>
-                <p className="tdash-muted text-xs mt-1">Midterms in the week after class {form.midtermEndWeek || 7}, finals in the week after class {form.totalWeeks || 14}.</p>
+                <p className="tdash-muted text-xs mt-1">Midterms in the week after class {dates.half}, finals in the week after class {dates.total}. An empty date uses the usual one: classes begin on the first day of the term, and again the day after the midterm exams.</p>
               </div>
               <Field label="Midterm exams from">
                 <input className="feham-field" type="date" value={form.midtermExamStart || ''} onChange={(e) => set({ midtermExamStart: e.target.value })} />
@@ -413,14 +423,24 @@ export function AdminSessionsManagePage() {
               <Field label="Midterm exams to">
                 <input className="feham-field" type="date" value={form.midtermExamEnd || ''} onChange={(e) => set({ midtermExamEnd: e.target.value })} />
               </Field>
+              <Field label={`Last ${dates.total - dates.half} weeks of classes begin on`}>
+                <input className="feham-field" type="date" min={form.midtermExamEnd || form.startDate} max={form.endDate} value={form.finalClassesStart || ''} onChange={(e) => set({ finalClassesStart: e.target.value })} />
+              </Field>
+              <Field label="They end on (worked out)">
+                <input className="feham-field bg-[#f6f8fb]" readOnly aria-readonly="true" value={dates.classesEnd ? new Date(`${dates.classesEnd}T00:00:00Z`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : ''} placeholder="Set the start date first" />
+              </Field>
               <Field label="Final exams from">
                 <input className="feham-field" type="date" value={form.finalExamStart || ''} onChange={(e) => set({ finalExamStart: e.target.value })} />
               </Field>
               <Field label="Final exams to">
                 <input className="feham-field" type="date" value={form.finalExamEnd || ''} onChange={(e) => set({ finalExamEnd: e.target.value })} />
               </Field>
+              <div className="sm:col-span-2 stu-plan text-sm" aria-live="polite">
+                {dates.start ? <>Classes 1–{dates.half}: <strong>{dates.start}</strong> to <strong>{dates.firstEnd}</strong> · Classes {dates.half + 1}–{dates.total}: <strong>{dates.secondStart}</strong> to <strong>{dates.classesEnd}</strong>. Every course has one class a week, {dates.total} in all; no class falls in the midterm period.</> : 'Set the start date to see the teaching weeks.'}
+              </div>
               <Field label="University holidays (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
                 <textarea className="feham-field" rows={3} value={form.holidaysText || ''} onChange={(e) => set({ holidaysText: e.target.value })} placeholder="2027-03-23 Pakistan Day" />
+                <span className="tdash-muted text-xs block mt-1">The classes of a holiday are cancelled and need a makeup.{form.announced?.length > 0 && ` Announced on the University Calendar (change them there): ${daysText(form.announced).split('\n').join(', ')}.`}</span>
               </Field>
               <Field label="Exam preparation days (one per line: YYYY-MM-DD Name)" className="sm:col-span-2">
                 <textarea className="feham-field" rows={2} value={form.prepText || ''} onChange={(e) => set({ prepText: e.target.value })} placeholder="2027-02-20 Midterm preparation" />
@@ -434,14 +454,26 @@ export function AdminSessionsManagePage() {
   );
 }
 
-/** The usual exam weeks: one week right after the last class before each exam (the rule of the server's termPlan). */
-function examWeeks({ startDate, totalWeeks, midtermEndWeek }) {
-  const half = Number(midtermEndWeek) || 7;
-  const rest = Math.max(0, (Number(totalWeeks) || 14) - half);
-  const at = (days) => new Date(Date.parse(`${startDate}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
-  const mid = half * 7;
-  const fin = mid + 7 + rest * 7;
-  return { midtermExamStart: at(mid), midtermExamEnd: at(mid + 6), finalExamStart: at(fin), finalExamEnd: at(fin + 6) };
+const plusDays = (iso, days) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86400000).toISOString().slice(0, 10);
+
+/** The teaching weeks of the form's dates (the rule of the server's termPlan, which checks them again on save). */
+function teachingDates({ startDate, classesStart, finalClassesStart, midtermExamStart, midtermExamEnd, totalWeeks, midtermEndWeek }) {
+  const total = Number(totalWeeks) || 14;
+  const half = Math.min(Number(midtermEndWeek) || 7, total);
+  if (!startDate) return { total, half };
+  const start = classesStart || startDate;
+  const firstEnd = plusDays(start, half * 7 - 1);
+  const midEnd = midtermExamStart ? midtermExamEnd || midtermExamStart : plusDays(firstEnd, 7);
+  const secondStart = finalClassesStart || plusDays(midEnd > firstEnd ? midEnd : firstEnd, 1);
+  return { total, half, start, firstEnd, secondStart, classesEnd: total > half ? plusDays(secondStart, (total - half) * 7 - 1) : firstEnd };
+}
+
+/** The usual exam weeks: one week right after the last class before each exam; the last weeks of classes follow the midterms. */
+function examWeeks(form) {
+  const { firstEnd } = teachingDates(form);
+  const mid = { midtermExamStart: plusDays(firstEnd, 1), midtermExamEnd: plusDays(firstEnd, 7), finalClassesStart: plusDays(firstEnd, 8) };
+  const { classesEnd } = teachingDates({ ...form, ...mid });
+  return { ...mid, finalExamStart: plusDays(classesEnd, 1), finalExamEnd: plusDays(classesEnd, 7) };
 }
 
 export function AdminSectionsPage() {

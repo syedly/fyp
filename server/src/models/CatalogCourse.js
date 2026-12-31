@@ -28,6 +28,8 @@ const catalogCourseSchema = new Schema(
     objectives: { type: String, trim: true, default: '' },
     recommendedBooks: { type: String, trim: true, default: '' },
     referenceMaterials: { type: String, trim: true, default: '' },
+    // How the course is marked, e.g. "Midterm 30%, assignments 20%, final 50%" (part of the outline).
+    assessmentCriteria: { type: String, trim: true, maxlength: 4000, default: '' },
     // Course syllabus: chapters -> topics (each topic has a stable _id that SyllabusProgress points to).
     syllabus: {
       chapters: [{

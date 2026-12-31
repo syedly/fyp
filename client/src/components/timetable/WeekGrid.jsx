@@ -9,6 +9,7 @@ export function StatusTag({ status }) {
   const tone = {
     Pending: 'amber', 'Under Review': 'blue', Approved: 'teal', Scheduled: 'teal', Completed: 'green', Rejected: 'red', Cancelled: 'gray',
     'Not Started': 'gray', 'In Progress': 'amber', Present: 'green', Late: 'amber', Absent: 'red', 'Approved Leave': 'blue',
+    Holiday: 'red', 'Makeup Required': 'amber', 'Makeup Scheduled': 'blue', 'Makeup Completed': 'green', Today: 'teal', 'Not marked': 'amber',
   }[status] || 'gray';
   return <span className={`tt-tag tt-${tone}`}>{status}</span>;
 }

@@ -8,7 +8,7 @@ const AcademicSession = require('../models/AcademicSession');
 const Semester = require('../models/Semester');
 const terms = require('./academicTerms');
 const { getSettings } = require('./settings');
-const { examDateProblem } = require('./termPlan');
+const { examDateProblem, dateProblemCode } = require('./termPlan');
 
 const t = mongoose.trusted;
 const DAY = 24 * 60 * 60 * 1000;
@@ -23,7 +23,7 @@ async function createTerm({ season, year, startDate = null, endDate = null, stat
   const dates = startDate && endDate ? { startDate: new Date(startDate), endDate: new Date(endDate) } : await terms.datesFor(season, y, settings);
   if (dates.endDate < dates.startDate) throw fail(400, 'VALIDATION_ERROR', 'The term must end after it starts');
   const early = examDateProblem({ ...dates, ...calendar });
-  if (early) throw fail(400, 'EXAMS_TOO_EARLY', early.message);
+  if (early) throw fail(400, dateProblemCode(early), early.message);
   if (await AcademicSession.exists({ sessionId: id.sessionId }) || await Semester.exists({ semesterId: id.sessionId })) {
     throw fail(409, 'DUPLICATE', `${id.name} already exists (${id.sessionId})`);
   }
@@ -93,8 +93,9 @@ async function postponeTerm(session, days) {
   session.endDate = shift(session.endDate);
   const term = await Semester.findOne({ sessionId: session._id }).sort({ startDate: 1 });
   if (term) {
-    for (const k of ['startDate', 'endDate', 'registrationStart', 'registrationEnd', 'midtermExamStart', 'midtermExamEnd', 'finalExamStart', 'finalExamEnd']) term[k] = shift(term[k]);
-    term.holidays = (term.holidays || []).map((h) => ({ date: shift(h.date), name: h.name }));
+    for (const k of ['startDate', 'endDate', 'registrationStart', 'registrationEnd', 'classesStart', 'finalClassesStart', 'midtermExamStart', 'midtermExamEnd', 'finalExamStart', 'finalExamEnd']) term[k] = shift(term[k]);
+    // Days announced on the University Calendar stay on their real date; the term's own days move with it.
+    term.holidays = (term.holidays || []).map((h) => (h.eventId ? h.toObject() : { date: shift(h.date), name: h.name }));
     term.prepDays = (term.prepDays || []).map((h) => ({ date: shift(h.date), name: h.name }));
     await term.save();
   }

@@ -12,16 +12,11 @@ import { useAuth } from '../../context/AuthContext';
 import * as api from '../../lib/academicStore';
 import { TermPlanStrip } from '../../components/timetable/ClassPlan';
 import * as tt from '../../lib/timetableStore';
+import { Conflicts } from '../../components/makeup/TimeFields';
 import TimetableSheet from './TimetableSheet';
 
 const SHIFT_DAYS = { Regular: [1, 2, 3, 4, 5, 6], Weekend: [6, 0] };
 const ALL_DAYS = [1, 2, 3, 4, 5, 6, 0];
-
-/** The server's clash list as readable lines. */
-export function Conflicts({ list }) {
-  if (!list?.length) return null;
-  return <ul className="tt-problems">{list.map((c, i) => <li key={i}>{c.message}</li>)}</ul>;
-}
 
 /* ───────── Classrooms ───────── */
 

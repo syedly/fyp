@@ -1,7 +1,7 @@
 /**
  * Reports: department, teacher and student summaries (attendance, results), as JSON, CSV or PDF
  * (?format=csv|xlsx|pdf). Access: admin.reports.view (all), dept.reports.view
- * (a Department Coordinator: their own department only).
+ * (a Department Coordinator or Dean: their own departments only).
  * Attendance % = official attendance (registers, makeup classes, code check-ins) under the attendance policy in
  * System Settings; see services/classAttendance.
  * CGPA counts a repeated course once (latest result), like the transcript.
@@ -17,6 +17,7 @@ const Exam = require('../models/Exam');
 const User = require('../models/User');
 const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { threshold } = require('../services/attendanceStats');
+const { scopeDepts } = require('../services/adminScope');
 const ca = require('../services/classAttendance');
 const { transcriptFor } = require('../services/results');
 const { getSettings } = require('../services/settings');
@@ -33,8 +34,9 @@ const fail = (res, status, error, code) => res.status(status).json(code ? { erro
 
 /** Department ids the admin may report on, or null for all. */
 function scopeOf(user) {
-  if (isSuperAdmin(user) || hasPermission(user, 'admin.reports.view')) return null;
-  return user.departmentId ? [String(user.departmentId)] : [];
+  const mine = scopeDepts(user);
+  if (mine) return mine;
+  return isSuperAdmin(user) || hasPermission(user, 'admin.reports.view') ? null : [];
 }
 
 /**

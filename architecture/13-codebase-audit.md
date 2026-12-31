@@ -47,7 +47,7 @@ Teacher Assignment → Student Enrollment** is in place, with references and val
 | Announcements & notifications | `/admin/announcements`, notification bell | KEEP |
 | Reports | `/admin/reports` | KEEP |
 | AI management | `/admin/ai` | KEEP |
-| Roles & permissions, sub-admins | `/admin/roles`, `/admin/users` | KEEP |
+| Roles & permissions, sub-admins | `/admin/system?tab=accounts` (was `/admin/roles`), `/admin/users` | KEEP |
 | Settings | `/admin/settings` | KEEP |
 | Audit logs | `/admin/audit-logs` | KEEP |
 | Fees & Finance, Library, Human Resources, IT Office, Admissions, Student Applications | "Offices" group | Needs a decision: §5 |

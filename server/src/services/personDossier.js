@@ -49,22 +49,22 @@ function accessFor(user) {
 }
 const canSearch = (access) => access.students.any || access.teachers.any;
 
-async function deptProgramIds(deptId) {
-  return (await DegreeProgram.find({ departmentId: deptId }).select('_id').lean()).map((p) => p._id);
+async function deptProgramIds(deptIds) {
+  return (await DegreeProgram.find({ departmentId: t({ $in: deptIds }) }).select('_id').lean()).map((p) => p._id);
 }
 
-/** Is this student / teacher inside the admin's department (for coordinators)? */
+/** Is this student / teacher inside the admin's departments (for Coordinators and Deans)? */
 async function inScope(user, access) {
   if (user.role === 'Student') {
     if (!access.students.any) return false;
     if (access.students.all) return true;
-    return (await deptProgramIds(access.students.dept)).some((p) => str(p) === str(user.programId));
+    return (await deptProgramIds(access.students.depts)).some((p) => str(p) === str(user.programId));
   }
   if (user.role === 'Teacher') {
     if (!access.teachers.any) return false;
     if (access.teachers.all) return true;
-    if (str(user.departmentId) === access.teachers.dept) return true;
-    return !!(await FacultyMember.exists({ userId: user._id, 'facultyDepartmentAssignments.departmentIds': access.teachers.dept }));
+    if (access.teachers.depts.includes(str(user.departmentId))) return true;
+    return !!(await FacultyMember.exists({ userId: user._id, 'facultyDepartmentAssignments.departmentIds': t({ $in: access.teachers.depts }) }));
   }
   return false;
 }
@@ -115,16 +115,16 @@ async function searchPeople(rawQ, access, { role = '', limit = 10 } = {}) {
   if (mongoose.isValidObjectId(core)) or.push({ _id: core });
 
   const filter = { role: t({ $in: roles }), $or: or };
-  // Coordinators: only their department's students and teachers.
+  // Coordinators and Deans: only the students and teachers of their departments.
   const scopeOr = [];
   if (roles.includes('Student')) {
-    scopeOr.push(access.students.all ? { role: 'Student' } : { role: 'Student', programId: t({ $in: await deptProgramIds(access.students.dept) }) });
+    scopeOr.push(access.students.all ? { role: 'Student' } : { role: 'Student', programId: t({ $in: await deptProgramIds(access.students.depts) }) });
   }
   if (roles.includes('Teacher')) {
     if (access.teachers.all) scopeOr.push({ role: 'Teacher' });
     else {
-      const deptTeachers = await FacultyMember.find({ 'facultyDepartmentAssignments.departmentIds': access.teachers.dept }).distinct('userId');
-      scopeOr.push({ role: 'Teacher', $or: [{ departmentId: access.teachers.dept }, { _id: t({ $in: deptTeachers }) }] });
+      const deptTeachers = await FacultyMember.find({ 'facultyDepartmentAssignments.departmentIds': t({ $in: access.teachers.depts }) }).distinct('userId');
+      scopeOr.push({ role: 'Teacher', $or: [{ departmentId: t({ $in: access.teachers.depts }) }, { _id: t({ $in: deptTeachers }) }] });
     }
   }
   const max = Math.min(Math.max(Number(limit) || 10, 1), 25);

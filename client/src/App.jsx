@@ -66,12 +66,11 @@ import {
   AdminAllocationPage,
   AdminEnrollmentPage,
 } from './pages/admin/AdminAcademicOpsPages';
-import {
-  AdminUsersManagePage,
-  AdminRolesPermissionsPage,
-} from './pages/admin/AdminUsersManage';
+import { AdminUsersManagePage } from './pages/admin/AdminUsersManage';
+import { AdminAccountsPage } from './pages/admin/AdminAccounts';
 import AdminAuditLogsPage from './pages/admin/AdminAuditLogs';
 import AdminCurriculumPage from './pages/admin/AdminCurriculum';
+import AdminOutlinesPage from './pages/admin/AdminOutlines';
 import { AdminClassroomsPage, AdminTimetablePage } from './pages/admin/AdminTimetable';
 import AdminMakeupPage from './pages/admin/AdminMakeup';
 import { TeacherOfficialTimetablePage, TeacherSyllabusPage, TeacherMakeupPage } from './pages/TeacherAcademics';
@@ -175,7 +174,7 @@ const PAGE_TITLES = [
   [/^\/admin\/teachers\/add$/, 'Add Faculty'],
   [/^\/admin\/students$/, 'Students'],
   [/^\/admin\/users$/, 'Users & Roles'],
-  [/^\/admin\/roles$/, 'Roles & Permissions'],
+  [/^\/admin\/accounts$/, 'Accounts & Permissions'],
   [/^\/admin\/audit-logs$/, 'Audit Logs'],
   [/^\/change-password$/, 'Change password'],
   [/^\/admin\/faculties$/, 'Faculties'],
@@ -188,6 +187,7 @@ const PAGE_TITLES = [
   [/^\/admin\/batches$/, 'Admission Batches'],
   [/^\/admin\/sections$/, 'Class Sections'],
   [/^\/admin\/curriculum$/, 'Curriculum'],
+  [/^\/admin\/outlines$/, 'Course Outlines'],
   [/^\/admin\/timetable$/, 'Timetable & Rooms'],
   [/^\/admin\/classrooms$/, 'Classrooms'],
   [/^\/admin\/makeup$/, 'Makeup Classes'],
@@ -233,6 +233,7 @@ const HUB_SCREENS = {
   '/admin/programs': AdminProgramsManagePage,
   '/admin/courses': AdminCatalogCoursesPage,
   '/admin/curriculum': AdminCurriculumPage,
+  '/admin/outlines': AdminOutlinesPage,
   '/admin/sessions': AdminSessionsManagePage,
   '/admin/batches': AdminBatchesPage,
   '/admin/sections': AdminSectionsPage,
@@ -244,7 +245,7 @@ const HUB_SCREENS = {
   '/admin/classrooms': AdminClassroomsPage,
   '/admin/makeup': AdminMakeupPage,
   '/admin/users': AdminUsersManagePage,
-  '/admin/roles': AdminRolesPermissionsPage,
+  '/admin/accounts': AdminAccountsPage,
   '/admin/students': AdminStudentsPage,
   '/admin/student-sites': AdminStudentSitesPage,
   '/admin/records': AdminRecordsPage,
@@ -428,12 +429,12 @@ function AppRoutes() {
           <Route key={hub.path} path={hub.path} element={<ProtectedRoute roles={[role]}><PortalHub hub={hub} screens={PORTAL_SCREENS} /></ProtectedRoute>} />
         )))}
         {/* Hubs: one page per job, related screens as tabs (lib/permissions ADMIN_HUBS). Old URLs open the matching tab. */}
-        <Route path="/admin/structure" element={<AdminRoute path="/admin/structure"><AdminHub title="University Structure" subtitle="Faculties, departments, degree programs, the course catalog and each program's semester-wise curriculum." tabs={hubTabs('/admin/structure')} /></AdminRoute>} />
+        <Route path="/admin/structure" element={<AdminRoute path="/admin/structure"><AdminHub title="University Structure" subtitle="Faculties, departments, degree programs, the course catalog with its outlines, and each program's semester-wise curriculum." tabs={hubTabs('/admin/structure')} /></AdminRoute>} />
         <Route path="/admin/academics" element={<AdminRoute path="/admin/academics"><AdminHub title="Academics" subtitle="Run a term step by step: sessions and sections, course offerings with teachers and student enrollment, then the timetable, rooms and the university calendar." tabs={hubTabs('/admin/academics')} /></AdminRoute>} />
         <Route path="/admin/people" element={<AdminRoute path="/admin/people"><AdminHub title="People" subtitle="Every account and staff role, the teachers, the students with their records, and admission applications." tabs={hubTabs('/admin/people')} /></AdminRoute>} />
         <Route path="/admin/teaching" element={<AdminRoute path="/admin/teaching"><AdminHub title="Teaching & Exams" subtitle="Student and teacher attendance, exam schedules, marks, grading and results." tabs={hubTabs('/admin/teaching')} /></AdminRoute>} />
         <Route path="/admin/communication" element={<AdminRoute path="/admin/communication"><AdminHub title="Communication" subtitle="Publish announcements, read the notice board, answer messages and student applications." tabs={hubTabs('/admin/communication')} /></AdminRoute>} />
-        <Route path="/admin/system" element={<AdminRoute path="/admin/system"><AdminHub title="System" subtitle="Reports and analytics, the audit trail, system settings and the AI assistant." tabs={hubTabs('/admin/system')} /></AdminRoute>} />
+        <Route path="/admin/system" element={<AdminRoute path="/admin/system"><AdminHub title="System" subtitle="Reports and analytics, the audit trail, system settings, admin accounts with their permissions, and the AI assistant." tabs={hubTabs('/admin/system')} /></AdminRoute>} />
         {Object.entries(HUB_REDIRECTS).map(([from, to]) => <Route key={from} path={from} element={<HubRedirect to={to} />} />)}
 
         <Route path="/admin/courses/archived" element={<AdminRoute path="/admin/courses"><AdminArchivedCoursesPage /></AdminRoute>} />

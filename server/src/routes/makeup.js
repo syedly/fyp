@@ -6,6 +6,7 @@ const { requirePermission } = require('../middleware/requirePermission');
 const { validate, body, query, idParam, oneOf, intIn, text } = require('../middleware/validate');
 const { plainQuery, str, strs } = require('../middleware/fieldRules');
 const { MAKEUP_STATUSES } = require('../models/MakeupRequest');
+const { MISSED_STATUSES } = require('../models/MissedClass');
 const c = require('../controllers/makeupController');
 
 const minute = (f, optional = false) => intIn(f, 0, 1440, { optional });
@@ -46,6 +47,22 @@ router.post('/requests/:id/sessions', requirePermission('admin.makeup.schedule')
   body('sessions.*.date').isISO8601().withMessage('must be a date'), body('sessions.*.startMin').isInt({ min: 0, max: 1440 }), body('sessions.*.endMin').isInt({ min: 0, max: 1440 }),
   body('sessions.*.roomId').isMongoId().withMessage('must be a valid id'),
 ), c.scheduleRequest);
+
+// Classes cancelled by a holiday or the office, and their makeup (teacher: own; admins: by permission and department)
+const optId = (f) => query(f).optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id');
+const sessionRules = [body('date').isISO8601().withMessage('must be a date'), minute('startMin'), minute('endMin')];
+router.get('/missed', requireRole('Admin', 'Teacher'), validate(
+  oneOf('status', MISSED_STATUSES, { optional: true, location: query }), ...['semesterId', 'facultyId', 'departmentId', 'programId', 'sectionId', 'teacherId', 'courseId'].map(optId),
+  query('search').optional().isString().isLength({ max: 80 }), query('from').optional({ values: 'falsy' }).isISO8601(), query('to').optional({ values: 'falsy' }).isISO8601(),
+  query('page').optional().isInt({ min: 1, max: 10000 }), query('limit').optional().isInt({ min: 1, max: 100 }),
+), c.listMissed);
+router.post('/missed', requirePermission('admin.makeup.schedule', 'admin.timetable.manage'), validate(
+  body('offeringId').isMongoId().withMessage('must be a valid id'), body('date').isISO8601().withMessage('must be a date'), text('reason', { min: 3, max: 300 }),
+), c.cancelRegular);
+router.post('/missed/:id/check', requirePermission('admin.makeup.schedule'), validate(idParam(), ...sessionRules, body('roomId').optional({ values: 'falsy' }).isMongoId().withMessage('must be a valid id')), c.checkMissed);
+router.post('/missed/:id/schedule', requirePermission('admin.makeup.schedule'), validate(idParam(), ...sessionRules, body('roomId').isMongoId().withMessage('must be a valid id'), str('title', 200)), c.scheduleMissed);
+router.post('/missed/:id/restore', requirePermission('admin.makeup.schedule', 'admin.timetable.manage'), validate(idParam()), c.restoreRegular);
+
 router.get('/report.csv', requirePermission('admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule', 'dept.makeup.review'), c.report);
 
 // Sessions

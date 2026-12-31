@@ -22,9 +22,9 @@ const matches = (needle, ...values) => {
 
 /**
  * Offerings without a primary teacher. q filters by course code / title, program, section, department or term
- * (every word must match). deptId limits a Department Coordinator to their department's courses.
+ * (every word must match). deptIds limits a Coordinator or Dean to the courses of their departments.
  */
-async function allocationGaps({ q = '', deptId = null, limit = 10, candidates = 3 } = {}) {
+async function allocationGaps({ q = '', deptIds = null, limit = 10, candidates = 3 } = {}) {
   const offerings = await CourseOffering.find({ status: t({ $in: ta.LIVE }) })
     .select('offeringId catalogCourseId semesterId programId sectionId sectionIds teacherId status')
     .populate({ path: 'catalogCourseId', select: COURSE_FIELDS, populate: { path: 'departmentId', select: 'name code' } })
@@ -34,7 +34,7 @@ async function allocationGaps({ q = '', deptId = null, limit = 10, candidates = 
   const primaries = new Set((await CourseAllocation.find({ offeringId: t({ $in: ids }), status: 'Active', instructorRole: t({ $ne: 'Assistant' }) }).distinct('offeringId')).map(str));
 
   let open = offerings.filter((o) => o.catalogCourseId && !o.teacherId && !primaries.has(str(o._id)));
-  if (deptId) open = open.filter((o) => str(o.catalogCourseId.departmentId?._id) === str(deptId));
+  if (deptIds) open = open.filter((o) => deptIds.includes(str(o.catalogCourseId.departmentId?._id)));
   if (q) {
     open = open.filter((o) => matches(q, o.catalogCourseId.code, o.catalogCourseId.title, o.programId?.code, o.programId?.name,
       o.sectionId?.name, o.catalogCourseId.departmentId?.name, o.catalogCourseId.departmentId?.code, o.semesterId?.name, o.offeringId));

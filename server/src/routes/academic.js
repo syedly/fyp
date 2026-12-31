@@ -5,6 +5,7 @@ const { requirePermission, requireActiveAdmin } = require('../middleware/require
 const { validate, body, query, idParam, oneOf, intIn } = require('../middleware/validate');
 const { plainQuery, str, id, ids, strs, num, date, bool, status } = require('../middleware/fieldRules');
 const { SUB_ADMIN_OFFICES } = require('../constants/permissions');
+const { scopeParam } = require('../services/adminScope');
 const ac = require('../controllers/academicController');
 const um = require('../controllers/userManagementController');
 const bc = require('../controllers/batchController');
@@ -32,12 +33,12 @@ const courseRules = [
   id('facultyId'), id('departmentId'), ...ids('programIds'), ...ids('prerequisites'),
   num('recommendedSemester', 1, 20), num('creditHours', 0, 30), num('theoryCreditHours', 0, 30),
   num('labCreditHours', 0, 30), num('durationWeeks', 1, 60), ...strs('learningOutcomes', 500),
-  str('objectives', 4000), str('recommendedBooks', 4000), str('referenceMaterials', 4000),
+  str('objectives', 4000), str('recommendedBooks', 4000), str('referenceMaterials', 4000), str('assessmentCriteria', 4000),
   status(['Active', 'Inactive', 'Archived']),
 ];
 const termCalendarRules = [
   date('registrationStart'), date('registrationEnd'),
-  num('totalWeeks', 1, 30), num('midtermEndWeek', 1, 29), date('midtermExamStart'), date('midtermExamEnd'), date('finalExamStart'), date('finalExamEnd'),
+  num('totalWeeks', 1, 30), num('midtermEndWeek', 1, 29), date('classesStart'), date('finalClassesStart'), date('midtermExamStart'), date('midtermExamEnd'), date('finalExamStart'), date('finalExamEnd'),
   body('holidays').optional().isArray({ max: 100 }).withMessage('must be a list'), body('holidays.*.date').isISO8601().withMessage('must be a date'), str('holidays.*.name', 120),
   body('prepDays').optional().isArray({ max: 100 }).withMessage('must be a list'), body('prepDays.*.date').isISO8601().withMessage('must be a date'), str('prepDays.*.name', 120),
 ];
@@ -69,10 +70,14 @@ const userRules = (creating) => [
   body('password').optional({ values: 'falsy' }).isString().withMessage('must be text').bail()
     .isLength({ max: 128 }).withMessage('must be at most 128 characters'), // policy checked in the controller
   oneOf('role', ['Admin', 'Teacher', 'Student'], { optional: !creating }),
-  body('adminType').optional({ values: 'null' }).isIn(['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', '']).withMessage('is not a valid admin type'),
+  body('adminType').optional({ values: 'null' }).isIn(['SuperAdmin', 'SubAdmin', 'DepartmentCoordinator', 'FacultyDean', '']).withMessage('is not a valid admin type'),
   body('subAdminOffice').optional({ values: 'null' }).isIn([...SUB_ADMIN_OFFICES, '']).withMessage(`must be one of: ${SUB_ADMIN_OFFICES.join(', ')}`),
   ...strs('permissions', 80, 300),
-  id('departmentId'), id('programId'), id('sectionId'), num('currentSemester', 1, 20),
+  id('departmentId'), id('facultyId'), id('programId'), id('sectionId'), num('currentSemester', 1, 20),
+  body('username').optional({ values: 'falsy' }).isString().withMessage('must be text').bail().trim()
+    .matches(/^[A-Za-z0-9][A-Za-z0-9._-]{2,39}$/).withMessage('must be 3–40 letters, numbers, dots, dashes or underscores'),
+  str('employeeId', 40), str('designation', 100),
+  body('phone').optional({ values: 'falsy' }).isString().withMessage('must be text').bail().trim().matches(/^[+0-9][0-9 ()-]{6,29}$/).withMessage('must be a valid phone number'),
   oneOf('academicStatus', ['Active', 'Graduated', 'Withdrawn', 'Suspended'], { optional: true }),
   oneOf('status', USER_STATUS, { optional: true }),
   bool('mustChangePassword'),
@@ -100,21 +105,21 @@ router.patch('/programs/:id', requirePermission('admin.programs.edit'), withId(.
 router.delete('/programs/:id', requirePermission('admin.programs.delete'), withId(), ac.deleteProgram);
 
 /* Catalog courses */
-router.get('/courses', requirePermission('admin.courses.view', 'dept.courses.view'), ac.listCatalogCourses);
-router.get('/courses/:id', requirePermission('admin.courses.view', 'dept.courses.view'), withId(), ac.getCatalogCourse);
+router.get('/courses', requirePermission('admin.courses.view', 'admin.syllabus.view', 'admin.syllabus.manage', 'dept.courses.view', 'dept.syllabus.view'), ac.listCatalogCourses);
+router.get('/courses/:id', requirePermission('admin.courses.view', 'dept.courses.view'), withId(), scopeParam('course'), ac.getCatalogCourse);
 // Course syllabus (chapters -> topics); topic ids are kept on save so teachers' progress stays attached.
 const syl = require('../controllers/syllabusController');
-router.get('/courses/:id/syllabus', requirePermission('admin.courses.view', 'admin.syllabus.view', 'admin.syllabus.manage', 'dept.courses.view', 'dept.syllabus.view'), withId(), syl.getCourseSyllabus);
+router.get('/courses/:id/syllabus', requirePermission('admin.courses.view', 'admin.syllabus.view', 'admin.syllabus.manage', 'dept.courses.view', 'dept.syllabus.view'), withId(), scopeParam('course'), syl.getCourseSyllabus);
 router.put('/courses/:id/syllabus', requirePermission('admin.syllabus.manage', 'admin.courses.edit', 'dept.courses.manage'), withId(
   body('chapters').optional().isArray({ max: 60 }).withMessage('must be a list of chapters'), str('chapters.*.title', 200), body('chapters.*._id').optional({ values: 'falsy' }).isMongoId(),
   body('chapters.*.topics').optional().isArray({ max: 80 }), str('chapters.*.topics.*.title', 300), body('chapters.*.topics.*._id').optional({ values: 'falsy' }).isMongoId(),
   body('chapters.*.topics.*.week').optional({ values: 'null' }).isInt({ min: 1, max: 30 }).withMessage('must be a week 1-30'),
-  str('weeklyPlan', 5000), str('practicalWork', 3000), str('description', 4000), str('objectives', 4000), ...strs('learningOutcomes', 500, 50), str('recommendedBooks', 4000),
-), syl.saveCourseSyllabus);
+  str('weeklyPlan', 5000), str('practicalWork', 3000), str('description', 4000), str('objectives', 4000), ...strs('learningOutcomes', 500, 50), str('recommendedBooks', 4000), str('assessmentCriteria', 4000), str('referenceMaterials', 4000),
+), scopeParam('course'), syl.saveCourseSyllabus);
 router.post('/courses', requirePermission('admin.courses.create', 'dept.courses.manage'), validate(...courseRules), ac.createCatalogCourse);
-router.patch('/courses/:id', requirePermission('admin.courses.edit', 'dept.courses.manage'), withId(...courseRules), ac.updateCatalogCourse);
-router.post('/courses/:id/archive', requirePermission('admin.courses.edit'), withId(), ac.archiveCatalogCourse);
-router.post('/courses/:id/duplicate', requirePermission('admin.courses.create'), withId(), ac.duplicateCatalogCourse);
+router.patch('/courses/:id', requirePermission('admin.courses.edit', 'dept.courses.manage'), withId(...courseRules), scopeParam('course'), ac.updateCatalogCourse);
+router.post('/courses/:id/archive', requirePermission('admin.courses.edit'), withId(), scopeParam('course'), ac.archiveCatalogCourse);
+router.post('/courses/:id/duplicate', requirePermission('admin.courses.create'), withId(), scopeParam('course'), ac.duplicateCatalogCourse);
 router.delete('/courses/:id', requirePermission('admin.courses.delete'), withId(), ac.deleteCatalogCourse);
 
 /* Admission batches and roll numbers */
@@ -145,7 +150,7 @@ router.delete('/semesters/:id', requirePermission('admin.semesters.delete'), wit
 // Curriculum: semester-wise courses of a degree program
 const cur = require('../controllers/curriculumController');
 const CURRICULUM_TYPES = ['Core', 'Elective', 'General Education', 'University Required'];
-router.get('/curriculum', requirePermission('admin.programs.view', 'admin.courses.view', 'dept.courses.view'), validate(query('programId').isMongoId().withMessage('must be a valid id')), cur.list);
+router.get('/curriculum', requirePermission('admin.programs.view', 'admin.courses.view', 'admin.syllabus.view', 'admin.syllabus.manage', 'dept.courses.view', 'dept.syllabus.view'), validate(query('programId').isMongoId().withMessage('must be a valid id')), cur.list);
 router.post('/curriculum', requirePermission('admin.programs.edit'), validate(
   body('programId').isMongoId().withMessage('must be a valid id'), body('catalogCourseId').isMongoId().withMessage('must be a valid id'),
   body('semesterNumber').isInt({ min: 1, max: 20 }).withMessage('must be 1–20').toInt(), body('courseType').optional().isIn(CURRICULUM_TYPES).withMessage('is not a valid course type'),
@@ -162,7 +167,7 @@ router.post('/sections', requirePermission('admin.sections.create'), validate(..
 router.patch('/sections/:id', requirePermission('admin.sections.edit'), withId(...sectionRules), ac.updateSection);
 router.delete('/sections/:id', requirePermission('admin.sections.delete'), withId(), ac.deleteSection);
 // One section per program semester by default; the office divides a section in two, or joins two back into one.
-router.get('/sections/:id/split', requirePermission('admin.sections.view'), withId(oneOf('order', ['roll', 'name'], { optional: true, location: query })), ac.sectionSplitPreview);
+router.get('/sections/:id/split', requirePermission('admin.sections.view'), withId(oneOf('order', ['roll', 'name'], { optional: true, location: query })), scopeParam('section'), ac.sectionSplitPreview);
 router.post('/sections/:id/split', requirePermission('admin.sections.create'), requirePermission('admin.sections.edit'),
   withId(intIn('moveCount', 1, 1000, { optional: true }), oneOf('order', ['roll', 'name'], { optional: true }), bool('keepTeachers'), str('keepName', 60), str('newName', 60)), ac.splitSection);
 router.post('/sections/:id/join', requirePermission('admin.sections.edit'), requirePermission('admin.sections.delete'),
@@ -177,7 +182,7 @@ router.delete('/offerings/:id', requirePermission('admin.offerings.delete'), wit
 /* Allocation */
 router.get('/allocations', requirePermission('admin.allocation.view', 'dept.allocation.review'), ac.listAllocations);
 router.post('/allocations', requirePermission('admin.allocation.manage'), validate(...allocationRules), ac.createAllocation);
-router.delete('/allocations/:id', requirePermission('admin.allocation.manage'), withId(), ac.deleteAllocation);
+router.delete('/allocations/:id', requirePermission('admin.allocation.manage'), withId(), scopeParam('allocation'), ac.deleteAllocation);
 
 /* Enrollment */
 router.get('/enrollments', requirePermission('admin.enrollment.view'), ac.listEnrollments);

@@ -125,7 +125,7 @@ export function MiniCalendar({ markedDays = [], viewMonth }) {
                 >
                   {d}
                   <span className="tdash-cal-dots" aria-hidden="true">
-                    {[...new Set(list.map((e) => toneOf(e.type)))].slice(0, 3).map((tone) => <i key={tone} className={`is-${tone}`} />)}
+                    {[...new Set(list.map((e) => toneOf(e.type)))].slice(0, 4).map((tone) => <i key={tone} className={`is-${tone}`} />)}
                   </span>
                 </button>
               ) : d}
@@ -136,7 +136,7 @@ export function MiniCalendar({ markedDays = [], viewMonth }) {
                     <span key={e._id} className="tdash-cal-tip-item">
                       <span className={`tdash-cal-tip-type is-${toneOf(e.type)}`}>{e.type}</span>
                       <strong>{e.title}</strong>
-                      <span className="tdash-cal-tip-meta">{fmtRange(e)}{fmtTime(e) ? ` · ${fmtTime(e)}` : ''}{e.location ? ` · ${e.location}` : ''}</span>
+                      <span className="tdash-cal-tip-meta">{fmtRange(e)}{fmtTime(e) ? ` · ${fmtTime(e)}` : ''}{e.location ? ` · ${e.location}` : ''}{e.scope?.label ? ` · ${e.scope.label}` : ''}</span>
                       {e.description && <span className="tdash-cal-tip-desc">{e.description}</span>}
                     </span>
                   ))}

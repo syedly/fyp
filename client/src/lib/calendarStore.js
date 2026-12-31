@@ -29,13 +29,27 @@ export function fmtTime(e) {
   return e.endTime ? `${t(e.startTime)} – ${t(e.endTime)}` : t(e.startTime);
 }
 
+/** Whom an event is for: "Everyone", "You", "Students · Faculty of Computing". */
+export const forWhom = (e) => [e.audience === 'All' ? 'Everyone' : e.audience, e.scope?.label].filter(Boolean).join(' · ');
+
+/** What an event can be limited to: level → the id it sends and the list (academic lookups) it is chosen from. */
+export const SCOPES = {
+  university: { label: 'Whole university' },
+  faculty: { label: 'One faculty', field: 'facultyId', list: 'faculties', name: (x) => x.name },
+  department: { label: 'One department', field: 'departmentId', list: 'departments', name: (x) => x.name },
+  program: { label: 'One degree program', field: 'programId', list: 'programs', name: (x) => `${x.code} · ${x.name}` },
+  class: { label: 'One class section', field: 'sectionId', list: 'sections', name: (x) => x.name },
+  course: { label: 'One course', field: 'courseId', list: 'courses', name: (x) => `${x.code} ${x.title}` },
+};
+
 /** Colour family per event type (dots, chips and the legend use the same one). */
 export const TYPE_TONE = {
   'Midterm Exam': 'exam', 'Final Exam': 'exam', 'Improvement Exam': 'exam', 'Makeup Exam': 'exam', Exam: 'exam',
-  'Semester Start': 'semester', 'Semester End': 'semester', Semester: 'semester',
+  'Classes Begin': 'semester', 'Semester Start': 'semester', 'Semester End': 'semester', Semester: 'semester',
   Holiday: 'holiday',
   Announcement: 'announce',
   Deadline: 'deadline',
+  Class: 'class', 'Cancelled Class': 'cancelled', 'Makeup Class': 'makeup',
 };
 export const toneOf = (type) => TYPE_TONE[type] || 'event';
-export const TONE_LABELS = [['exam', 'Exams'], ['semester', 'Semester'], ['holiday', 'Holidays'], ['announce', 'Announcements'], ['deadline', 'Deadlines'], ['event', 'Events']];
+export const TONE_LABELS = [['exam', 'Exams'], ['semester', 'Semester'], ['holiday', 'Holidays'], ['class', 'Classes'], ['cancelled', 'Cancelled classes'], ['makeup', 'Makeup classes'], ['announce', 'Announcements'], ['deadline', 'Deadlines'], ['event', 'Events']];

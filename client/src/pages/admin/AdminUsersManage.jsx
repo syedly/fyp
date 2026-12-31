@@ -5,24 +5,17 @@ import {
   Modal, Field, FormGrid, FormActions, PrimaryAdd, RowActions, labelOf, selectValue,
   ErrorState, Pager,
 } from '../../components/admin/AcademicUI';
-import { CopyButton } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { usePagedList } from '../../hooks/useCrudList';
 import { adminTitle, isSuperAdmin } from '../../lib/permissions';
 import * as api from '../../lib/academicStore';
 import UserAvatar from '../../components/UserAvatar';
+import PermissionMatrix from '../../components/admin/PermissionMatrix';
+import { AdminAccountFields, CredentialsModal, EMPTY_CATALOG, adminFormOf, adminPayload, adminPreset } from '../../components/admin/AdminAccountFields';
 import PhotoEditor from '../../components/PhotoEditor';
 import { uploadPhoto } from '../../lib/photoStore';
 
 const PRIMARY_ROLES = ['Admin', 'Teacher', 'Student'];
-const ADMIN_TYPES = [
-  { value: 'SubAdmin', label: 'Sub Admin (office)' },
-  { value: 'DepartmentCoordinator', label: 'Department Coordinator' },
-  { value: 'SuperAdmin', label: 'Super Admin (full access)' },
-];
-// Teacher / Student permissions are fixed by role; admins pick from the staff modules only.
-const STAFF_GROUP_KEYS = ['academic', 'exams', 'finance', 'library', 'admission', 'student_affairs', 'hr', 'it', 'audit', 'announcements', 'messaging', 'department'];
-const EMPTY_CATALOG = { permissions: {}, presets: {}, moduleGroups: [], offices: [], officePresets: {} };
 
 /** " · section BSCS-1A · enrolled in 6 course(s)" after a student is created or moved (automatic enrollment). */
 function enrollmentNote(e) {
@@ -31,89 +24,24 @@ function enrollmentNote(e) {
   return ` · section ${e.section.name}${e.sectionCreated ? ' (new)' : ''} · enrolled in ${e.courses} course(s)${e.courses === 0 ? ' (add courses to this semester on the Curriculum page)' : ''}`;
 }
 
-function presetFor(catalog, form) {
-  if (form.role !== 'Admin') return catalog.presets?.[form.role] || [];
-  if (form.adminType === 'SubAdmin') return catalog.officePresets?.[form.subAdminOffice] || [];
-  if (form.adminType === 'DepartmentCoordinator') return catalog.presets?.DepartmentCoordinator || [];
-  return [];
-}
+const presetFor = (catalog, form) => (form.role === 'Admin' ? adminPreset(catalog, form) : catalog.presets?.[form.role] || []);
 
 function formatDate(d) {
   return d ? new Date(d).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never';
 }
 
-/** Shown once after the server generated a one-time password. */
-function CredentialsModal({ creds, onClose }) {
-  return (
-    <Modal title="One-time password" subtitle="Shown only once — share it securely with the user." onClose={onClose}>
-      <div className="space-y-3 text-sm">
-        <p><span className="tdash-muted">Login email:</span> <strong>{creds.email}</strong></p>
-        <p className="flex items-center gap-3 flex-wrap">
-          <span className="tdash-muted">Password:</span>
-          <code className="px-2 py-1 rounded bg-[#eef5f4] font-bold tracking-wide">{creds.password}</code>
-          <CopyButton text={creds.password} />
-        </p>
-        <p className="tdash-muted text-xs">The user must choose their own password the first time they log in.</p>
-      </div>
-      <footer className="afac-modal-foot">
-        <button type="button" className="tdash-btn-primary" onClick={onClose}>Done</button>
-      </footer>
-    </Modal>
-  );
-}
-
 function PermissionPicker({ catalog, form, setForm }) {
-  const groups = (catalog.moduleGroups || []).filter((g) => STAFF_GROUP_KEYS.includes(g.key));
-  const selected = new Set(form.permissions || []);
-  const setPerms = (next) => setForm((f) => ({ ...f, permissions: [...next] }));
-
-  function toggle(key) {
-    const next = new Set(selected);
-    if (next.has(key)) next.delete(key); else next.add(key);
-    setPerms(next);
-  }
-  function toggleGroup(group, on) {
-    const next = new Set(selected);
-    group.permissions.forEach((k) => (on ? next.add(k) : next.delete(k)));
-    setPerms(next);
-  }
-
+  const setPerms = (next) => setForm((f) => ({ ...f, permissions: next }));
+  const kind = form.adminType === 'SubAdmin' ? `${form.subAdminOffice || 'office'} office` : adminTitle({ role: 'Admin', adminType: form.adminType });
   return (
     <fieldset className="afac-modal-fieldset mt-3">
-      <legend>Permissions ({selected.size} selected)</legend>
-      <div className="flex flex-wrap gap-2 mb-3">
-        {form.adminType !== 'SuperAdmin' && (
-          <button type="button" className="tdash-btn-ghost" onClick={() => setPerms(presetFor(catalog, form))}>
-            Reset to {form.adminType === 'SubAdmin' ? `${form.subAdminOffice || 'office'} preset` : 'preset'}
-          </button>
-        )}
-        <button type="button" className="tdash-btn-ghost" onClick={() => setPerms(groups.flatMap((g) => g.permissions))}>Select all</button>
+      <legend>Permissions ({(form.permissions || []).length} selected)</legend>
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <button type="button" className="tdash-btn-ghost" onClick={() => setPerms(presetFor(catalog, form))}>Usual set of the {kind}</button>
         <button type="button" className="tdash-btn-ghost" onClick={() => setPerms([])}>Clear all</button>
+        <p className="tdash-muted text-xs">Only the ticked modules open for this account. {form.adminType === 'FacultyDean' && 'Everything it shows is limited to the chosen faculty.'}{form.adminType === 'DepartmentCoordinator' && 'Everything it shows is limited to the chosen department.'}</p>
       </div>
-      <div className="space-y-3">
-        {groups.map((g) => {
-          const count = g.permissions.filter((k) => selected.has(k)).length;
-          return (
-            <details key={g.key} className="tdash-card p-3" open={count > 0}>
-              <summary className="flex items-center justify-between gap-2 cursor-pointer font-semibold text-[#1e2f4d]">
-                <span>{g.label} <span className="tdash-muted text-xs font-normal">({count}/{g.permissions.length})</span></span>
-                <span className="flex gap-2" onClick={(e) => e.preventDefault()}>
-                  <button type="button" className="tdash-muted text-xs font-bold hover:text-[#0d8f84]" onClick={() => toggleGroup(g, true)}>All</button>
-                  <button type="button" className="tdash-muted text-xs font-bold hover:text-[#0d8f84]" onClick={() => toggleGroup(g, false)}>None</button>
-                </span>
-              </summary>
-              <div className="acad-perm-grid mt-2">
-                {g.permissions.map((key) => (
-                  <label key={key} className="acad-perm-item">
-                    <input type="checkbox" checked={selected.has(key)} onChange={() => toggle(key)} />
-                    <span>{catalog.permissions?.[key] || key}</span>
-                  </label>
-                ))}
-              </div>
-            </details>
-          );
-        })}
-      </div>
+      <PermissionMatrix catalog={catalog} adminType={form.adminType} value={form.permissions || []} onChange={setPerms} />
     </fieldset>
   );
 }
@@ -198,7 +126,7 @@ export function AdminUsersManagePage() {
     setForm({
       name: '', firstName: '', middleName: '', lastName: '', email: '', personalEmail: '', password: '', role: 'Student', adminType: 'SubAdmin', subAdminOffice: catalog.offices?.[0] || '',
       permissions: [], departmentId: '', programId: '', sectionId: '', currentSemester: 1, academicStatus: 'Active', status: 'Active', mustChangePassword: true,
-      stuFacultyId: '', stuDepartmentId: '',
+      stuFacultyId: '', stuDepartmentId: '', facultyId: '', username: '', employeeId: '', designation: '', phone: '',
     });
   }
 
@@ -223,10 +151,7 @@ export function AdminUsersManagePage() {
       personalEmail: row.personalEmail || '',
       password: '',
       role: row.role,
-      adminType: row.adminType === 'AdminStaff' ? 'SubAdmin' : (row.adminType || 'SubAdmin'),
-      subAdminOffice: row.subAdminOffice || (row.adminType === 'AdminStaff' ? 'Academic' : ''),
-      permissions: row.permissions || [],
-      departmentId: selectValue(row.departmentId),
+      ...adminFormOf(row),
       programId: selectValue(row.programId),
       sectionId: selectValue(row.sectionId),
       ...structureOf(selectValue(row.programId)),
@@ -249,24 +174,6 @@ export function AdminUsersManagePage() {
     });
   }
 
-  function onAdminTypeChange(adminType) {
-    setForm((f) => {
-      const next = { ...f, adminType };
-      if (adminType === 'SubAdmin' && !next.subAdminOffice) next.subAdminOffice = catalog.offices?.[0] || '';
-      next.permissions = presetFor(catalog, next);
-      return next;
-    });
-  }
-
-  // Picking an office loads its preset; the Super Admin can then adjust the checkboxes.
-  function onOfficeChange(subAdminOffice) {
-    setForm((f) => {
-      const next = { ...f, subAdminOffice };
-      next.permissions = presetFor(catalog, next);
-      return next;
-    });
-  }
-
   async function save(e) {
     e.preventDefault();
     setSaving(true);
@@ -281,7 +188,7 @@ export function AdminUsersManagePage() {
         ...(!isAdmin ? { personalEmail: form.personalEmail || '' } : {}),
         role: form.role,
         status: form.status,
-        departmentId: (isAdmin && form.adminType === 'DepartmentCoordinator') || form.role === 'Teacher' ? form.departmentId || null : null,
+        departmentId: form.role === 'Teacher' ? form.departmentId || null : null,
         programId: form.role === 'Student' ? form.programId || null : null,
       };
       if (form.role === 'Student') {
@@ -290,11 +197,7 @@ export function AdminUsersManagePage() {
         if (editing !== 'new') payload.academicStatus = form.academicStatus;
       }
       if (form.password) payload.password = form.password;
-      if (isAdmin) {
-        payload.adminType = form.adminType;
-        payload.subAdminOffice = form.adminType === 'SubAdmin' ? form.subAdminOffice : null;
-        payload.permissions = form.adminType === 'SuperAdmin' ? [] : form.permissions;
-      }
+      if (isAdmin) Object.assign(payload, adminPayload(form));
       if (editing === 'new') {
         payload.mustChangePassword = form.mustChangePassword !== false;
         const res = await api.createUser(payload);
@@ -382,9 +285,9 @@ export function AdminUsersManagePage() {
         rows={items}
         columns={[
           { key: 'name', label: 'Name', render: (r) => <span className="with-av"><UserAvatar id={r._id} name={r.name} /><strong>{r.name}</strong></span> },
-          { key: 'email', label: 'Email', render: (r) => (<>{r.email}{r.registrationNo && <div className="tdash-muted text-xs">{r.registrationNo}</div>}</>) },
-          { key: 'role', label: 'Role', render: (r) => (r.role === 'Admin' ? adminTitle(r) : r.role) },
-          { key: 'dept', label: 'Department / Program', render: (r) => (<>{labelOf(r.departmentId, '') || labelOf(r.programId)}{r.role === 'Student' && r.sectionId && <div className="tdash-muted text-xs">Section {r.sectionId.name} · Semester {r.currentSemester || r.sectionId.semesterNumber || 1}</div>}</>) },
+          { key: 'email', label: 'Email', render: (r) => (<>{r.email}{(r.registrationNo || r.username || r.employeeId) && <div className="tdash-muted text-xs">{r.registrationNo || [r.username && `@${r.username}`, r.employeeId].filter(Boolean).join(' · ')}</div>}</>) },
+          { key: 'role', label: 'Role', render: (r) => (r.role === 'Admin' ? <>{r.designation || adminTitle(r)}{r.designation && <div className="tdash-muted text-xs">{adminTitle(r)}</div>}</> : r.role) },
+          { key: 'dept', label: 'Faculty / Department / Program', render: (r) => (<>{labelOf(r.facultyId, '') || labelOf(r.departmentId, '') || labelOf(r.programId)}{r.role === 'Student' && r.sectionId && <div className="tdash-muted text-xs">Section {r.sectionId.name} · Semester {r.currentSemester || r.sectionId.semesterNumber || 1}</div>}</>) },
           { key: 'last', label: 'Last login', render: (r) => <span className="tdash-muted text-xs">{formatDate(r.lastLoginAt)}</span> },
           { key: 'status', label: 'Status', render: (r) => <StatusPill status={r.status || 'Active'} /> },
           {
@@ -470,24 +373,11 @@ export function AdminUsersManagePage() {
                   {roleOptions.map((r) => <option key={r} value={r}>{r}</option>)}
                 </select>
               </Field>
-              {isAdminForm && (
-                <Field label="Admin type" required>
-                  <select className="feham-field" value={form.adminType} onChange={(e) => onAdminTypeChange(e.target.value)} disabled={editing !== 'new' && isSelf(editing)}>
-                    {ADMIN_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                  </select>
-                </Field>
-              )}
-              {isAdminForm && form.adminType === 'SubAdmin' && (
-                <Field label="Office" required>
-                  <select className="feham-field" value={form.subAdminOffice || ''} onChange={(e) => onOfficeChange(e.target.value)} required disabled={editing !== 'new' && isSelf(editing)}>
-                    {(catalog.offices || []).map((o) => <option key={o} value={o}>{o}</option>)}
-                  </select>
-                </Field>
-              )}
-              {((isAdminForm && form.adminType === 'DepartmentCoordinator') || form.role === 'Teacher') && (
-                <Field label="Department" required={isAdminForm}>
-                  <select className="feham-field" value={form.departmentId || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })} required={isAdminForm}>
-                    <option value="">{isAdminForm ? 'Select' : 'Optional'}</option>
+              {isAdminForm && <AdminAccountFields form={form} setForm={setForm} catalog={catalog} lookups={lookups} locked={editing !== 'new' && isSelf(editing)} />}
+              {form.role === 'Teacher' && (
+                <Field label="Department">
+                  <select className="feham-field" value={form.departmentId || ''} onChange={(e) => setForm({ ...form, departmentId: e.target.value })}>
+                    <option value="">Optional</option>
                     {(lookups.departments || []).map((d) => <option key={d._id} value={d._id}>{d.name}</option>)}
                   </select>
                 </Field>
@@ -628,50 +518,6 @@ export function AdminUsersManagePage() {
           </form>
         </Modal>
       )}
-    </AcademicShell>
-  );
-}
-
-export function AdminRolesPermissionsPage() {
-  const [catalog, setCatalog] = useState(EMPTY_CATALOG);
-  const [office, setOffice] = useState('');
-  useEffect(() => {
-    api.fetchPermissionCatalog().then((c) => {
-      setCatalog({ ...EMPTY_CATALOG, ...c });
-      setOffice(c.offices?.[0] || '');
-    }).catch(() => {});
-  }, []);
-  const preset = new Set(catalog.officePresets?.[office] || []);
-
-  return (
-    <AcademicShell>
-      <PageHead
-        title="Roles & Permissions"
-        subtitle="Every permission by module, and the default checkboxes of each Sub Admin office. The Super Admin has full access."
-      />
-      <div className="tdash-card mb-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="font-semibold text-[#1e2f4d]" htmlFor="office-preview">Office preset</label>
-          <select id="office-preview" className="feham-field max-w-xs" value={office} onChange={(e) => setOffice(e.target.value)}>
-            {(catalog.offices || []).map((o) => <option key={o} value={o}>{o}</option>)}
-          </select>
-          <span className="tdash-muted text-sm">{preset.size} permissions ticked by default — highlighted below.</span>
-        </div>
-      </div>
-      <div className="space-y-4">
-        {(catalog.moduleGroups || []).map((g) => (
-          <div key={g.key} className="tdash-card">
-            <h2 className="font-bold text-[#1e2f4d] mb-2">{g.label}</h2>
-            <ul className="grid sm:grid-cols-2 gap-1 text-sm">
-              {g.permissions.map((k) => (
-                <li key={k} className={preset.has(k) ? 'text-[#0d8f84] font-semibold' : 'text-[#5a6b7d]'}>
-                  {preset.has(k) ? '✓' : '•'} {catalog.permissions?.[k] || k}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
     </AcademicShell>
   );
 }

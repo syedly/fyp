@@ -7,12 +7,12 @@ import { getSocket } from '../../lib/socket';
 import { listEvents } from '../../lib/calendarStore';
 
 export default function useUniversityCalendar(from, to) {
-  const [state, setState] = useState({ items: [], canEdit: false, types: [], audiences: [], loading: true, error: '' });
+  const [state, setState] = useState({ items: [], canEdit: false, types: [], audiences: [], scopes: [], loading: true, error: '' });
 
   const load = useCallback(() => {
     let alive = true;
     listEvents(from, to)
-      .then((d) => { if (alive) setState({ items: d.items || [], canEdit: !!d.canEdit, types: d.types || [], audiences: d.audiences || [], loading: false, error: '' }); })
+      .then((d) => { if (alive) setState({ items: d.items || [], canEdit: !!d.canEdit, types: d.types || [], audiences: d.audiences || [], scopes: d.scopes || [], loading: false, error: '' }); })
       .catch((e) => { if (alive) setState((s) => ({ ...s, loading: false, error: e.message || 'Could not load the calendar' })); });
     return () => { alive = false; };
   }, [from, to]);

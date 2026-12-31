@@ -420,7 +420,7 @@ function FullAdminDashLayout({
                           <span className="tdash-time">—</span>
                           <div>
                             <p className="tdash-timeline-title">No agenda items today</p>
-                            <p className="tdash-muted text-xs">Add items via Sessions or agenda API</p>
+                            <p className="tdash-muted text-xs">Classes, exams and events of the day appear here</p>
                           </div>
                         </li>
                       ) : schedule.map((item) => (

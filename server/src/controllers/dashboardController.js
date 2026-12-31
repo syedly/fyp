@@ -32,19 +32,24 @@ const { hasPermission, isSuperAdmin } = require('../constants/permissions');
 const { threshold, attendanceCounts, row } = require('../services/attendanceStats');
 const classAtt = require('../services/classAttendance');
 const { transcriptFor } = require('../services/results');
-const CalendarEvent = require('../models/CalendarEvent');
-const { audiencesFor } = require('./calendarController');
+const { officeEvents, termItems } = require('../services/calendarFeed');
+const { plansFor } = require('../services/classPlan');
+const missed = require('../services/missedClasses');
+const MissedClass = require('../models/MissedClass');
+const scope = require('../services/adminScope');
 
 const t = mongoose.trusted;
 const OPEN_OFFERING = ['Planned', 'Active'];
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Next events from the University Calendar for this role (the one calendar; see architecture/13). */
-async function upcomingCalendar(role, limit = 6) {
+/** Next events from the University Calendar for this person (the one calendar; see architecture/13). */
+async function upcomingCalendar(user, limit = 6) {
   const today = new Date(new Date().toISOString().slice(0, 10));
-  const rows = await CalendarEvent.find({ endDate: t({ $gte: today }), audience: t({ $in: audiencesFor(role) }) })
-    .sort({ startDate: 1 }).limit(limit).select('title type startDate endDate').lean();
-  return rows.map((e) => ({ title: e.title, type: e.type, startDate: e.startDate, endDate: e.endDate }));
+  const until = new Date(today.getTime() + 400 * DAY_MS);
+  const [events, terms] = await Promise.all([officeEvents(user, today, until), termItems(user, today, until)]);
+  return [...events, ...terms.map((e) => ({ ...e, startDate: new Date(e.start), endDate: new Date(e.end) }))]
+    .sort((a, b) => a.startDate - b.startDate).slice(0, limit)
+    .map((e) => ({ title: e.title, type: e.type, startDate: e.startDate, endDate: e.endDate }));
 }
 
 const courseName = (o) => `${o.catalogCourseId?.code || ''} ${o.catalogCourseId?.title || ''}`.trim();
@@ -71,25 +76,42 @@ function examItem(e, offeringsById) {
   };
 }
 
+/* ───────── The 14 classes of each course ───────── */
+
+/** Plans of a person's offerings (populated for the dashboard; the whole terms are read here). */
+async function plansOf(offerings) {
+  if (!offerings.length) return new Map();
+  const terms = new Map((await Semester.find({ _id: t({ $in: [...new Set(offerings.map((o) => String(o.semesterId?._id)))] }) }).lean()).map((s) => [String(s._id), s]));
+  return plansFor(offerings.filter((o) => terms.has(String(o.semesterId?._id))).map((o) => ({ ...o, semesterId: terms.get(String(o.semesterId._id)) })));
+}
+
+/** Classes of the last two weeks and the coming ones that are not held, each once (a merged class is one class). */
+function cancelledOf(plans, offeringsById) {
+  const from = new Date(Date.now() - 14 * DAY_MS).toISOString().slice(0, 10);
+  const seen = new Set();
+  const out = [];
+  for (const [id, p] of plans) {
+    const o = offeringsById[id];
+    for (const c of p.classes) {
+      if (!['Cancelled', 'Holiday'].includes(c.state) || c.date < from) continue;
+      const key = String(c.missedId || `${id}|${c.number}`);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ _id: key, offeringId: id, code: o?.catalogCourseId?.code || '', course: o?.catalogCourseId?.title || '', number: c.number, date: c.date, time: p.slot?.time || '', kind: c.state, reason: c.reason || '', makeup: c.makeup, makeupClass: c.makeupClass });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
 /* ───────── Student ───────── */
 
-/**
- * The student's next classes with their dates: weekly classes in the teaching weeks (holidays and exam weeks left
- * out) and makeup classes, looking two weeks ahead from today or, before the term begins, from its first day.
- */
-function nextClasses(regular, makeups, semesters, limit = 6) {
-  const { noClass, dayDate, todayUTC, isoDay } = require('../services/timetable');
-  const today = todayUTC();
+/** The student's next classes with their dates: weekly classes that are held and makeup classes. */
+function nextClasses(regular, makeups, plans, limit = 6) {
+  const today = new Date().toISOString().slice(0, 10);
   const out = makeups.map((m) => ({ ...m }));
-  for (const sem of semesters) {
-    const mine = regular.filter((r) => String(r.semesterId) === String(sem._id));
-    const [start, end] = [dayDate(sem.startDate), dayDate(sem.endDate)];
-    const from = start > today ? start : today;
-    for (let i = 0; mine.length && i < 14; i += 1) {
-      const date = new Date(from.getTime() + i * DAY_MS);
-      if (date > end) break;
-      if (!noClass(sem, date)) out.push(...mine.filter((r) => r.day === date.getUTCDay()).map((r) => ({ ...r, date: isoDay(date) })));
-    }
+  for (const r of regular) {
+    const coming = (plans.get(String(r.offeringId))?.classes || []).filter((c) => c.state === 'Scheduled' && c.date >= today);
+    out.push(...coming.slice(0, limit).map((c) => ({ ...r, date: c.date, number: c.number })));
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.startMin - b.startMin).slice(0, limit);
 }
@@ -109,7 +131,7 @@ async function student(req, res, next) {
       Application.find({ studentId: sid }).select('applicationNo type subject status updatedAt').sort({ updatedAt: -1 }).lean(),
       threshold(),
       classAtt.policy(),
-      upcomingCalendar('Student'),
+      upcomingCalendar(req.authUser),
     ]);
     const current = enrollments.filter((e) => e.status === 'Enrolled');
     const sectionId = me.sectionId || current[0]?.sectionId || enrollments[0]?.sectionId || null;
@@ -127,10 +149,10 @@ async function student(req, res, next) {
       Exam.find({ offeringId: t({ $in: current.map((e) => e.offeringId) }), endsAt: t({ $gte: now }) }).sort({ startsAt: 1 }).limit(8).lean(),
       Assignment.find({ courseId: t({ $in: courseIds }), dueAt: t({ $gte: now }) }).select('title dueAt courseId').sort({ dueAt: 1 }).limit(20).lean(),
       hostsFor(currentIds).then((hosts) => ClassSchedule.find({ offeringId: t({ $in: [...currentIds, ...hosts] }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber building').lean()),
-      MakeupSession.find({ offeringId: t({ $in: currentIds }), status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber building').lean(),
+      missed.groupIds(currentIds).then((ids) => MakeupSession.find({ offeringId: t({ $in: ids }), status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber building').lean()),
       // Official attendance of the current offerings (registers, MAKEUP classes, code check-ins; spec v2 Phase 10).
       classAtt.entriesFor(currentIds, { studentIds: [sid] }),
-      Semester.find({ _id: t({ $in: [...new Set(current.map((e) => String(e.semesterId)))] }) }).select('name status startDate endDate totalWeeks midtermEndWeek midtermExamStart midtermExamEnd finalExamStart finalExamEnd holidays prepDays').sort({ startDate: 1 }).lean(),
+      Semester.find({ _id: t({ $in: [...new Set(current.map((e) => String(e.semesterId)))] }) }).select('name startDate endDate').sort({ startDate: 1 }).lean(),
     ]);
     // The department comes from the account, else from the program (populated above).
     const dept = department || (program?.departmentId?.name ? program.departmentId : null);
@@ -138,8 +160,9 @@ async function student(req, res, next) {
     // A merged class's shared slot sits on its host offering; show it as the student's own course.
     for (const o of offerings) {
       const m = mergeOf(o);
-      if (m && !offeringsById[String(m.hostOfferingId)]) offeringsById[String(m.hostOfferingId)] = o;
+      for (const id of m ? [m.hostOfferingId, ...m.courseOfferingIds] : []) if (!offeringsById[String(id)]) offeringsById[String(id)] = o;
     }
+    const plans = await plansOf(current.map((e) => offeringsById[String(e.offeringId)]).filter(Boolean));
     // While a class is merged, its lectures, materials, assignments and quizzes are in the combined course.
     const courseOf = (o) => mergeOf(o)?.lmsCourseId || o.lmsCourseId || null;
 
@@ -162,6 +185,7 @@ async function student(req, res, next) {
       offeringId: o._id, code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '', creditHours: o.catalogCourseId?.creditHours ?? null,
       teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null, courseId: courseOf(o), combined: combinedTag(o),
       onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '', semester: o.semesterId?.name || '', sections: sectionNames(o), slot: slotOf.get(String(o._id)) || null,
+      progress: plans.get(String(o._id))?.summary || null,
     }));
     lmsCourses.filter((c) => !lmsOfOffering.has(String(c._id))).forEach((c) => courses.push({
       offeringId: null, code: '', title: c.title, creditHours: null, teacher: c.teacherId ? { _id: c.teacherId._id, name: c.teacherId.name } : null,
@@ -194,7 +218,8 @@ async function student(req, res, next) {
       timetable: [...regular, ...makeupItems].sort((a, b) => a.day - b.day || a.startMin - b.startMin),
       // How many of the enrolled courses already have a published class time and room.
       timetableStatus: { courses: current.length, scheduled: slotOf.size },
-      nextClasses: nextClasses(regular, makeupItems, semesters),
+      nextClasses: nextClasses(regular, makeupItems, plans),
+      cancelledClasses: cancelledOf(plans, offeringsById),
       terms: semesters.map((s) => ({ _id: s._id, name: s.name, startDate: s.startDate, endDate: s.endDate })),
       attendance: { threshold: limit, policy, overall: held ? Math.round((attended / held) * 1000) / 10 : null, counts: overallCounts, courses: attendance, short: attendance.filter((a) => a.short).length },
       exams: exams.map((e) => examItem(e, offeringsById)),
@@ -223,7 +248,7 @@ async function studentCourse(req, res, next) {
     if (!enrollment) return res.status(404).json({ error: 'Course not found', code: 'NOT_FOUND' });
     const o = await CourseOffering.findById(enrollment.offeringId).populate([
       ...OFFERING_POPULATE.filter((p) => p.path !== 'catalogCourseId'),
-      { path: 'catalogCourseId', select: 'code title creditHours theoryCreditHours labCreditHours description courseType category objectives learningOutcomes recommendedBooks referenceMaterials prerequisites syllabus', populate: { path: 'prerequisites', select: 'code title' } },
+      { path: 'catalogCourseId', select: 'code title creditHours theoryCreditHours labCreditHours description courseType category objectives learningOutcomes recommendedBooks referenceMaterials assessmentCriteria prerequisites syllabus', populate: { path: 'prerequisites', select: 'code title' } },
     ]).lean();
     if (!o) return res.status(404).json({ error: 'Course not found', code: 'NOT_FOUND' });
 
@@ -231,7 +256,7 @@ async function studentCourse(req, res, next) {
     const now = new Date();
     const [slots, makeups, exams, progress, entries, policy] = await Promise.all([
       ClassSchedule.find({ offeringId: t({ $in: ids }), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber building').sort({ day: 1, startMin: 1 }).lean(),
-      MakeupSession.find({ offeringId: o._id, status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').sort({ date: 1 }).lean(),
+      missed.groupIds([o._id]).then((g) => MakeupSession.find({ offeringId: t({ $in: g }), status: t({ $ne: 'Cancelled' }) }).populate('roomId', 'roomNumber').sort({ date: 1 }).lean()),
       Exam.find({ offeringId: o._id }).sort({ startsAt: 1 }).lean(),
       SyllabusProgress.find({ offeringId: o._id }).select('topicId status').lean(),
       classAtt.entriesFor([o._id], { studentIds: [sid] }),
@@ -247,7 +272,7 @@ async function studentCourse(req, res, next) {
         offeringId: o._id, offeringCode: o.offeringId, code: cat.code || '', title: cat.title || '', creditHours: cat.creditHours ?? null,
         theoryCreditHours: cat.theoryCreditHours ?? null, labCreditHours: cat.labCreditHours ?? null, courseType: cat.courseType || '',
         description: cat.description || '', objectives: cat.objectives || '', learningOutcomes: cat.learningOutcomes || [],
-        recommendedBooks: cat.recommendedBooks || '', referenceMaterials: cat.referenceMaterials || '',
+        recommendedBooks: cat.recommendedBooks || '', referenceMaterials: cat.referenceMaterials || '', assessmentCriteria: cat.assessmentCriteria || '',
         prerequisites: (cat.prerequisites || []).map((p) => `${p.code} ${p.title}`.trim()),
         teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name, email: o.teacherId.email } : null,
         session: o.semesterId?.name || '', sections: sectionNames(o), status: o.status, teachingType: o.teachingType || '',
@@ -304,13 +329,14 @@ async function combinedForTeacher(me) {
 async function officialToday(offeringIds, offeringsById, now) {
   const { noClass, todayUTC } = require('../services/timetable');
   const today = todayUTC();
-  const [regular, makeups] = await Promise.all([
-    ClassSchedule.find({ offeringId: t({ $in: offeringIds }), day: today.getUTCDay(), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').populate('semesterId', 'startDate endDate totalWeeks midtermEndWeek midtermExamStart midtermExamEnd finalExamStart finalExamEnd holidays prepDays').lean(),
-    MakeupSession.find({ offeringId: t({ $in: offeringIds }), status: 'Scheduled', date: today }).populate('roomId', 'roomNumber').lean(),
+  const [regular, makeups, off] = await Promise.all([
+    ClassSchedule.find({ offeringId: t({ $in: offeringIds }), day: today.getUTCDay(), ...ClassSchedule.visible() }).populate('roomId', 'roomNumber').populate('semesterId').lean(),
+    MakeupSession.find({ offeringId: t({ $in: await missed.groupIds(offeringIds) }), status: 'Scheduled', date: today }).populate('roomId', 'roomNumber').lean(),
+    missed.offOn(today),
   ]);
   const name = (id) => courseName(offeringsById[String(id)] || {});
   return [
-    ...regular.filter((s) => !noClass(s.semesterId, today)).map((s) => ({ _id: s._id, kind: 'regular', startMin: s.startMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', title: name(s.offeringId), course: name(s.offeringId) })),
+    ...regular.filter((s) => !noClass(s.semesterId, today) && !off.has(String(s.offeringId))).map((s) => ({ _id: s._id, kind: 'regular', startMin: s.startMin, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', title: name(s.offeringId), course: name(s.offeringId) })),
     ...makeups.map((m) => ({ _id: m._id, kind: 'makeup', startMin: m.startMin, time: `${clock(m.startMin)}–${clock(m.endMin)}`, room: m.roomId?.roomNumber || '', title: `MAKEUP CLASS · ${name(m.offeringId)}`, course: name(m.offeringId) })),
   ].sort((a, b) => a.startMin - b.startMin);
 }
@@ -325,7 +351,7 @@ async function teacher(req, res, next) {
       CourseOffering.find({ teacherId: me, status: t({ $in: OPEN_OFFERING }) }).populate(OFFERING_POPULATE).lean(),
       combinedForTeacher(me),
       Course.find({ teacherId: me }).select('title enrolledStudents').lean(),
-      upcomingCalendar('Teacher'),
+      upcomingCalendar(req.authUser),
     ]);
     const offeringIds = offerings.map((o) => o._id);
     const combined = combinedRaw.map((c) => ({ ...c, owner: offerings.some((o) => String(o._id) === String(c.hostOfferingId)) }));
@@ -333,12 +359,12 @@ async function teacher(req, res, next) {
     const courseIds = courses.map((c) => c._id);
     for (const o of offerings) {
       const m = mergeOf(o);
-      if (m && !offeringsById[String(m.hostOfferingId)]) offeringsById[String(m.hostOfferingId)] = o;
+      for (const id of m ? [m.hostOfferingId, ...m.courseOfferingIds] : []) if (!offeringsById[String(id)]) offeringsById[String(id)] = o;
     }
     const todayIds = [...offeringIds, ...combined.map((c) => c.hostOfferingId)];
 
     // Round 2: everything that needs those ids.
-    const [enrolCounts, upcoming, heldDraft, pendingRows, todayList] = await Promise.all([
+    const [enrolCounts, upcoming, heldDraft, pendingRows, todayList, plans] = await Promise.all([
       CourseEnrollment.aggregate([
         { $match: { offeringId: { $in: offeringIds }, status: 'Enrolled' } },
         { $group: { _id: '$offeringId', n: { $sum: 1 } } },
@@ -352,7 +378,9 @@ async function teacher(req, res, next) {
         { $lookup: { from: Assignment.collection.name, localField: '_id', foreignField: '_id', as: 'a', pipeline: [{ $project: { title: 1 } }] } },
       ]),
       officialToday(todayIds, offeringsById, now),
+      plansOf(offerings),
     ]);
+    const cancelledClasses = cancelledOf(plans, offeringsById);
     const nOf = Object.fromEntries(enrolCounts.map((r) => [String(r._id), r.n]));
     const titleOf = Object.fromEntries(courses.map((c) => [String(c._id), c.title]));
     const assignments = pendingRows.map((r) => ({ _id: r._id, title: r.a?.[0]?.title }));
@@ -366,12 +394,14 @@ async function teacher(req, res, next) {
         pendingGrading: pendingRows.reduce((n, r) => n + r.pending, 0),
         marksToEnter: heldDraft.length,
         upcomingExams: upcoming.length,
+        makeupsRequired: cancelledClasses.filter((c) => c.makeup === 'Makeup Required').length,
       },
+      cancelledClasses,
       offerings: offerings.map((o) => ({
         _id: o._id, offeringId: o.offeringId, course: courseName(o), creditHours: o.catalogCourseId?.creditHours ?? null,
         semester: o.semesterId?.name || '', sections: sectionNames(o), students: nOf[String(o._id)] || 0, status: o.status,
         courseId: o.lmsCourseId || null, onlineClassUrl: o.onlineClassUrl || '', scheduleNote: o.scheduleNote || '',
-        combined: combinedTag(o),
+        combined: combinedTag(o), progress: plans.get(String(o._id))?.summary || null,
       })),
       // One card per merged class (its member offerings are listed inside it, not as separate cards).
       combined,
@@ -405,19 +435,27 @@ const countBy = (Model, field, match = {}) => Model.aggregate([{ $match: match }
 
 const WIDGETS = [
   {
-    key: 'department', title: 'My department', link: '/admin/reports', perms: ['dept.dashboard.view'],
-    // Coordinators only: built when the admin belongs to a department.
+    key: 'department', title: (user) => (user.adminType === 'FacultyDean' ? 'My faculty' : 'My department'), link: '/admin/reports', perms: ['dept.dashboard.view'],
+    // Coordinators and Deans only: their own department or faculty.
     async build(user) {
-      if (!user.departmentId) return null;
-      const dep = user.departmentId;
-      const programs = await DegreeProgram.find({ departmentId: dep }).select('_id').lean();
-      const catalog = await CatalogCourse.find({ departmentId: dep }).select('_id').lean();
-      const [students, teachers, offerings] = await Promise.all([
-        User.countDocuments({ role: 'Student', status: 'Active', departmentId: dep }),
-        User.countDocuments({ role: 'Teacher', status: 'Active', departmentId: dep }),
-        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), catalogCourseId: t({ $in: catalog.map((c) => c._id) }) }),
+      if (!scope.isScoped(user) || !scope.scopeDepts(user).length) return null;
+      const [studentsOf, teacherIds, area, programs] = await Promise.all([
+        scope.studentFilter(user), scope.teacherIdsOf(user), scope.offeringFilter(user), DegreeProgram.countDocuments(scope.deptFilter(user)),
       ]);
-      return [['Students', students], ['Teachers', teachers], ['Programs', programs.length], ['Open offerings', offerings]];
+      const [students, teachers, offerings] = await Promise.all([
+        User.countDocuments({ role: 'Student', status: 'Active', ...studentsOf }),
+        User.countDocuments({ role: 'Teacher', status: 'Active', _id: t({ $in: teacherIds }) }),
+        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), $and: [area] }),
+      ]);
+      return [['Students', students], ['Teachers', teachers], ['Programs', programs], ['Open offerings', offerings]];
+    },
+  },
+  {
+    key: 'makeup', title: 'Makeup classes', link: '/admin/makeup?view=missed', perms: ['admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule', 'dept.makeup.review'],
+    async build(user) {
+      const [terms, ids] = await Promise.all([Semester.find({ status: t({ $in: ['Upcoming', 'Active'] }) }).distinct('_id'), scope.offeringIdsOf(user)]);
+      const by = await countBy(MissedClass, 'status', { semesterId: { $in: terms }, ...(ids ? { offeringId: { $in: ids.map((x) => new mongoose.Types.ObjectId(x)) } } : {}) });
+      return [['Makeup required', by['Makeup Required'] || 0], ['Makeup scheduled', by['Makeup Scheduled'] || 0], ['Makeup completed', by['Makeup Completed'] || 0]];
     },
   },
   {
@@ -457,12 +495,14 @@ const WIDGETS = [
   },
   {
     key: 'coordination', title: 'Classes & allocation', link: '/admin/offerings', perms: ['admin.offerings.view', 'admin.sections.view', 'admin.allocation.view'],
-    async build() {
+    async build(user) {
+      const [area, programs] = await Promise.all([scope.offeringFilter(user), scope.programIdsOf(user)]);
+      const mine = area ? { $and: [area] } : {};
       const [offerings, unassigned, sections, enrolled] = await Promise.all([
-        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }) }),
-        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), teacherId: null }),
-        ClassSection.countDocuments({ status: 'Active' }),
-        CourseEnrollment.countDocuments({ status: 'Enrolled' }),
+        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), ...mine }),
+        CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), teacherId: null, ...mine }),
+        ClassSection.countDocuments({ status: 'Active', ...(programs ? { programId: t({ $in: programs }) } : {}) }),
+        CourseEnrollment.countDocuments({ status: 'Enrolled', ...(programs ? { programId: t({ $in: programs }) } : {}) }),
       ]);
       return [['Open offerings', offerings], ['Without a teacher', unassigned], ['Active sections', sections], ['Enrollments', enrolled]];
     },
@@ -486,18 +526,22 @@ async function studentDepartments() {
   return out;
 }
 
-async function universityStats() {
+/** University figures; for a Dean or Coordinator the same figures of their own area. */
+async function universityStats(user) {
   const since30d = new Date(Date.now() - 30 * DAY_MS);
+  const [studentsOf, teacherIds, faculties_, area, programIds] = await Promise.all([
+    scope.studentFilter(user), scope.teacherIdsOf(user), scope.facultyIdsOf(user), scope.offeringFilter(user), scope.programIdsOf(user),
+  ]);
   const [students, newStudents, teachers, faculties, departments, programs, catalog, offerings, enrollments, activeSemester, studentsByDept] = await Promise.all([
-    User.countDocuments({ role: 'Student', status: 'Active' }),
-    User.countDocuments({ role: 'Student', createdAt: t({ $gte: since30d }) }),
-    User.countDocuments({ role: 'Teacher', status: 'Active' }),
-    AcademicFaculty.countDocuments({ status: 'Active' }),
-    Department.find({ status: 'Active' }).select('name code').lean(),
-    DegreeProgram.countDocuments({ status: 'Active' }),
-    CatalogCourse.countDocuments({ status: 'Active' }),
-    CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }) }),
-    CourseEnrollment.countDocuments({ status: 'Enrolled' }),
+    User.countDocuments({ role: 'Student', status: 'Active', ...studentsOf }),
+    User.countDocuments({ role: 'Student', createdAt: t({ $gte: since30d }), ...studentsOf }),
+    User.countDocuments({ role: 'Teacher', status: 'Active', ...(teacherIds ? { _id: t({ $in: teacherIds }) } : {}) }),
+    AcademicFaculty.countDocuments({ status: 'Active', ...(faculties_ ? { _id: t({ $in: faculties_ }) } : {}) }),
+    Department.find({ status: 'Active', ...scope.deptFilter(user, '_id') }).select('name code').lean(),
+    DegreeProgram.countDocuments({ status: 'Active', ...scope.deptFilter(user) }),
+    CatalogCourse.countDocuments({ status: 'Active', ...scope.deptFilter(user) }),
+    CourseOffering.countDocuments({ status: t({ $in: OPEN_OFFERING }), ...(area ? { $and: [area] } : {}) }),
+    CourseEnrollment.countDocuments({ status: 'Enrolled', ...(programIds ? { programId: t({ $in: programIds }) } : {}) }),
     Semester.findOne({ status: 'Active' }).select('name startDate endDate').sort({ startDate: -1 }).lean(),
     studentDepartments(),
   ]);
@@ -513,17 +557,17 @@ async function universityStats() {
 async function admin(req, res, next) {
   try {
     const user = req.authUser;
-    const showUniversity = isSuperAdmin(user) || hasPermission(user, 'admin.reports.view');
+    const showUniversity = isSuperAdmin(user) || hasPermission(user, 'admin.reports.view', ...(scope.isScoped(user) ? ['dept.dashboard.view'] : []));
     const widgets = [];
     for (const w of WIDGETS) {
       if (!hasPermission(user, ...w.perms)) continue;
       const items = await w.build(user);
-      if (items) widgets.push({ key: w.key, title: w.title, link: w.link, items: items.map(([label, value]) => ({ label, value })) });
+      if (items) widgets.push({ key: w.key, title: typeof w.title === 'function' ? w.title(user) : w.title, link: w.link, items: items.map(([label, value]) => ({ label, value })) });
     }
     res.json({
-      university: showUniversity ? await universityStats() : null,
+      university: showUniversity ? await universityStats(user) : null,
       widgets,
-      calendar: await upcomingCalendar('Admin'),
+      calendar: await upcomingCalendar(user),
     });
   } catch (err) { next(err); }
 }

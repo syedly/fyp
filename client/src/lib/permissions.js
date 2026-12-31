@@ -4,6 +4,11 @@ export function isSuperAdmin(user) {
   return user?.role === 'Admin' && user?.adminType === 'SuperAdmin';
 }
 
+/** Not a permission of the server: "works in an office", for the pages every office has (its own applications). */
+const OFFICE = '@office';
+/** Nobody holds this one, so only the Super Admin gets in. */
+const SUPER = '@super';
+
 /** True when the user holds at least one of the permissions (Super Admin: always). No permissions listed = any admin. */
 export function can(user, ...perms) {
   if (!user) return false;
@@ -11,6 +16,7 @@ export function can(user, ...perms) {
   const flat = perms.flat().filter(Boolean);
   if (!flat.length) return true;
   const mine = new Set(user.effectivePermissions || []);
+  if (user.adminType === 'SubAdmin') mine.add(OFFICE); // has an office of its own
   return flat.some((p) => mine.has(p));
 }
 
@@ -19,6 +25,7 @@ export function adminTitle(user) {
   if (user.adminType === 'SuperAdmin') return 'Super Admin';
   if (user.adminType === 'SubAdmin') return user.subAdminOffice ? `${user.subAdminOffice} Office` : 'Sub Admin';
   if (user.adminType === 'DepartmentCoordinator') return 'Department Coordinator';
+  if (user.adminType === 'FacultyDean') return 'Faculty Dean';
   return 'Admin';
 }
 
@@ -29,19 +36,20 @@ export const TAB_PERMS = {
   '/admin/programs': ['admin.programs.view', 'dept.courses.view'],
   '/admin/courses': ['admin.courses.view', 'dept.courses.view'],
   '/admin/curriculum': ['admin.programs.view', 'admin.courses.view', 'dept.courses.view'],
+  '/admin/outlines': ['admin.syllabus.view', 'admin.syllabus.manage', 'admin.courses.view', 'dept.syllabus.view'],
   '/admin/sessions': ['admin.sessions.view', 'admin.semesters.view'],
   '/admin/batches': ['admin.batches.view'],
   '/admin/sections': ['admin.sections.view'],
   '/admin/timetable': ['admin.timetable.view', 'admin.timetable.manage', 'dept.timetable.view'],
   '/admin/classrooms': ['admin.classrooms.view', 'admin.classrooms.manage'],
-  '/admin/makeup': ['admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule', 'dept.makeup.review', 'admin.syllabus.view', 'dept.syllabus.view'],
+  '/admin/makeup': ['admin.makeup.view', 'admin.makeup.approve', 'admin.makeup.schedule', 'dept.makeup.review', 'admin.syllabus.view', 'dept.syllabus.view', 'admin.timetable.view', 'admin.timetable.manage'],
   '/admin/offerings': ['admin.offerings.view', 'dept.offerings.view'],
   '/admin/allocation': ['admin.allocation.view', 'dept.allocation.review'],
   '/admin/teacher-assignment': ['admin.allocation.view', 'admin.allocation.manage'],
   '/admin/merged-classes': ['admin.merged.view', 'admin.merged.manage'],
   '/admin/enrollment': ['admin.enrollment.view'],
   '/admin/users': ['admin.users.view'],
-  '/admin/roles': ['admin.users.view'],
+  '/admin/accounts': [SUPER],
   '/admin/teachers': ['admin.teachers.view'],
   '/admin/teachers/add': ['admin.teachers.manage'],
   '/admin/students': ['admin.students.view'],
@@ -61,7 +69,7 @@ export const TAB_PERMS = {
   '/messages': [],
   '/calendar': [],
   // Any Sub Admin (own office) and the Super Admin; the server decides which offices each one sees.
-  '/admin/applications': [],
+  '/admin/applications': [OFFICE, 'student_affairs.applications.view', 'student_affairs.applications.review'],
   '/admin/admissions': ['admission.applications.view', 'admission.applications.review'],
   '/admin/reports': ['admin.reports.view', 'dept.reports.view'],
   '/admin/feedback': ['admin.teachers.view', 'admin.reports.view', 'dept.teachers.view', 'dept.reports.view'],
@@ -78,6 +86,7 @@ export const ADMIN_HUBS = {
     ['programs', 'Degree Programs', '/admin/programs'],
     ['courses', 'Courses', '/admin/courses'],
     ['curriculum', 'Curriculum', '/admin/curriculum'],
+    ['outlines', 'Course Outlines', '/admin/outlines'],
   ],
   // Workflow order; the 4th item groups the tabs under a step heading.
   '/admin/academics': [
@@ -96,7 +105,6 @@ export const ADMIN_HUBS = {
   ],
   '/admin/people': [
     ['users', 'All Users', '/admin/users', 'Accounts'],
-    ['roles', 'Roles & Permissions', '/admin/roles', 'Accounts'],
     ['teachers', 'Teachers', '/admin/teachers', 'Teachers'],
     ['students', 'Students', '/admin/students', 'Students'],
     ['records', 'Academic Records', '/admin/records', 'Students'],
@@ -119,6 +127,7 @@ export const ADMIN_HUBS = {
     ['reports', 'Reports & Analytics', '/admin/reports'],
     ['audit', 'Audit Logs', '/admin/audit-logs'],
     ['settings', 'System Settings', '/admin/settings'],
+    ['accounts', 'Accounts & Permissions', '/admin/accounts'],
     ['ai', 'AI Settings & Usage', '/admin/ai'],
   ],
 };
@@ -127,6 +136,7 @@ export const ADMIN_HUBS = {
 export const HUB_REDIRECTS = Object.fromEntries(Object.entries(ADMIN_HUBS).flatMap(([hub, tabs]) => tabs
   .filter(([, , perm]) => perm !== hub && perm.startsWith('/admin/'))
   .map(([key, , perm]) => [perm, `${hub}?tab=${key}`])));
+HUB_REDIRECTS['/admin/roles'] = HUB_REDIRECTS['/admin/accounts']; // the page's old address
 
 const union = (keys) => {
   const lists = keys.map((k) => TAB_PERMS[k] || []);

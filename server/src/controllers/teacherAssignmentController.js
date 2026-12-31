@@ -18,6 +18,7 @@ const FacultyMember = require('../models/FacultyMember');
 const autoEnroll = require('../services/autoEnroll');
 const ta = require('../services/teacherAcademics');
 const { notify } = require('../services/notify');
+const scope = require('../services/adminScope');
 
 const t = mongoose.trusted;
 const OPEN = ['Upcoming', 'Active', 'Completed'];
@@ -28,11 +29,8 @@ function fail(res, err, next) {
   return next(err);
 }
 
-/** A Department Coordinator only assigns teachers to their own department's courses. */
-function outOfScope(req, course) {
-  const u = req.adminUser;
-  return u?.adminType === 'DepartmentCoordinator' && u.departmentId && String(u.departmentId) !== String(course.departmentId);
-}
+/** A Coordinator or Dean only assigns teachers to the courses of their own departments. */
+const outOfScope = (req, course) => !scope.inScope(req.adminUser, course.departmentId);
 
 const credits = (c) => ({
   theory: Number(c?.theoryCreditHours) || 0,
@@ -40,15 +38,17 @@ const credits = (c) => ({
   total: Number(c?.creditHours) || 0,
 });
 
-/** Years, terms and the structure for the cascading selects (all from the database). */
+/** Years, terms and the structure for the cascading selects (all from the database; a Dean gets their own faculty). */
 async function options(req, res, next) {
   try {
+    const dean = req.adminUser.adminType === 'FacultyDean';
+    const faculty = dean ? { _id: t({ $in: await scope.facultyIdsOf(req.adminUser) }) } : {};
     const [sessions, terms, faculties, departments, programs] = await Promise.all([
       AcademicSession.find({ status: t({ $in: OPEN }) }).select('name sessionId status startDate').sort({ startDate: -1 }).lean(),
       Semester.find({ status: t({ $in: OPEN }) }).select('name semesterId sessionId status startDate').sort({ startDate: -1 }).lean(),
-      AcademicFaculty.find({ status: 'Active' }).select('name code').sort({ name: 1 }).lean(),
-      Department.find({ status: 'Active' }).select('name code facultyId').sort({ name: 1 }).lean(),
-      DegreeProgram.find({ status: 'Active' }).select('name code departmentId totalSemesters degreeLevel').sort({ name: 1 }).lean(),
+      AcademicFaculty.find({ status: 'Active', ...faculty }).select('name code').sort({ name: 1 }).lean(),
+      Department.find({ status: 'Active', ...(dean ? scope.deptFilter(req.adminUser, '_id') : {}) }).select('name code facultyId').sort({ name: 1 }).lean(),
+      DegreeProgram.find({ status: 'Active', ...(dean ? scope.deptFilter(req.adminUser) : {}) }).select('name code departmentId totalSemesters degreeLevel').sort({ name: 1 }).lean(),
     ]);
     const facOfDept = new Map(departments.map((d) => [String(d._id), String(d.facultyId)]));
     res.json({
@@ -122,6 +122,8 @@ async function courses(req, res, next) {
           faculty: c.facultyId ? { _id: c.facultyId._id, name: c.facultyId.name } : null,
           department: c.departmentId ? { _id: c.departmentId._id, name: c.departmentId.name } : null,
           credits: credits(c),
+          // Another department's courses are listed (they are part of the program) but not open to a Coordinator or Dean.
+          locked: outOfScope(req, c),
           sections: sections.map((s) => {
             const o = offeringFor(c._id, s._id);
             return {
@@ -151,6 +153,7 @@ async function teachers(req, res, next) {
 /** One teacher's current workload (active assignments in planned / active offerings). */
 async function workload(req, res, next) {
   try {
+    if (req.adminUser.adminType === 'FacultyDean' && !(await scope.mayUse(req.adminUser, 'teacher', req.params.id))) return scope.deny(res);
     const profile = await FacultyMember.findOne({ userId: req.params.id }).select('maxCreditHours').lean();
     const w = (await ta.workloadFor([req.params.id])).get(String(req.params.id)) || { creditHours: 0, courses: 0, rows: [] };
     res.json({ ...w, limit: await ta.limitFor(profile) });

@@ -20,6 +20,7 @@ const rules = (creating) => [
   day('startDate', creating), day('endDate', false),
   body(['startTime', 'endTime']).optional({ values: 'falsy' }).matches(HHMM).withMessage('must be HH:MM'),
   body('location').optional().isString().isLength({ max: 120 }).withMessage('must be at most 120 characters'),
+  body('scope').optional({ values: 'null' }).isObject().withMessage('must be an object'),
   body('notify').optional().isBoolean().withMessage('must be true or false'),
 ];
 
