@@ -23,6 +23,13 @@ const applicant = (optional) => [
 
 // Details the office adds when the applicant comes in.
 const officeDetails = [str('fatherName', 120), str('guardianPhone', 30), ...strs('documents', 60, DOCUMENTS.length), body('documents.*').isIn(DOCUMENTS).withMessage(`must be one of: ${DOCUMENTS.join(', ')}`)];
+// The visit an accepted applicant is asked to make.
+const realDay = (v) => { const d = new Date(`${v}T00:00:00Z`); return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v; };
+const visit = [
+  body('visitDate').optional({ values: 'falsy' }).isString().withMessage('must be text').bail().matches(/^\d{4}-\d{2}-\d{2}$/).withMessage('must be a date like 2027-01-31').bail().custom(realDay).withMessage('is not a real date'),
+  body('visitTime').optional({ values: 'falsy' }).isString().withMessage('must be text').bail().matches(/^([01]\d|2[0-3]):[0-5]\d$/).withMessage('must be a time like 14:30'),
+  ...strs('requiredDocuments', 60, DOCUMENTS.length), body('requiredDocuments.*').isIn(DOCUMENTS).withMessage(`must be one of: ${DOCUMENTS.join(', ')}`), str('otherDocuments', 200),
+];
 
 router.get('/public', a.publicInfo);
 // Online form: verify the email with a code first, then apply with the token the check returns.
@@ -41,7 +48,7 @@ router.post('/', ...office, review, validate(...applicant(false), ...officeDetai
 router.get('/pending', ...office, view, a.pending);
 router.get('/:id', ...office, view, validate(idParam()), a.getOne);
 router.get('/:id/sections', ...office, view, validate(idParam()), a.sectionsFor);
-router.patch('/:id', ...office, review, validate(idParam(), ...applicant(true), ...officeDetails, oneOf('status', ['UnderReview', 'Accepted', 'Rejected'], { optional: true }), str('remarks', 2000)), a.update);
+router.patch('/:id', ...office, review, validate(idParam(), ...applicant(true), ...officeDetails, ...visit, oneOf('status', ['UnderReview', 'Accepted', 'Rejected'], { optional: true }), str('remarks', 2000)), a.update);
 router.post('/:id/email', ...office, review, officeEmailLimiter, validate(idParam(), text('subject', { min: 3, max: 120 }).matches(/^[^\r\n]*$/).withMessage('must be one line'), text('message', { min: 5, max: 4000 })), a.emailOne);
 router.post('/:id/approve', ...office, review, validate(idParam(), body('sectionId').isMongoId().withMessage('must be a valid id'), str('remarks', 2000)), a.approve);
 

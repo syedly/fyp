@@ -93,6 +93,29 @@ function EmailApplicant({ app, emailOn, onSent }) {
   );
 }
 
+/** Approve: the day and time of the visit and what to bring; all of it goes into the approval email. */
+const visitDay = (d, time) => (d ? new Date(`${d}T${time || '00:00'}`).toLocaleString(undefined, { dateStyle: 'full', ...(time ? { timeStyle: 'short' } : {}) }) : '');
+function VisitFields({ value: v, onChange }) {
+  const set = (k) => (e) => onChange({ ...v, [k]: e.target.value });
+  const toggle = (d) => (e) => onChange({ ...v, requiredDocuments: ums.ADMISSION_DOCUMENTS.filter((x) => (x === d ? e.target.checked : v.requiredDocuments.includes(x))) });
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
+  return (
+    <div className="space-y-3">
+      <FormGrid>
+        <Field label="Come to the Admission office on"><input type="date" className="feham-field" min={today} value={v.visitDate} onChange={set('visitDate')} /></Field>
+        <Field label="Time"><input type="time" className="feham-field" value={v.visitTime} onChange={set('visitTime')} /></Field>
+      </FormGrid>
+      <fieldset>
+        <legend className="text-sm font-medium text-gray-700">Required documents</legend>
+        <div className="flex flex-wrap gap-x-5 gap-y-1 mt-1 text-sm">
+          {ums.ADMISSION_DOCUMENTS.map((d) => <label key={d} className="inline-flex items-center gap-2 py-1.5"><input type="checkbox" checked={v.requiredDocuments.includes(d)} onChange={toggle(d)} /> {d}</label>)}
+        </div>
+      </fieldset>
+      <input className="feham-field" maxLength={200} aria-label="Other document" placeholder="Other document, e.g. character certificate" value={v.otherDocuments} onChange={set('otherDocuments')} />
+    </div>
+  );
+}
+
 /** The applicant is at the Admission department: take the remaining details and documents, then make the student account. */
 function CompleteAdmission({ app, sections, busy, onSave, onAdmit }) {
   const [f, setF] = useState({
@@ -106,7 +129,7 @@ function CompleteAdmission({ app, sections, busy, onSave, onAdmit }) {
   const set = (k) => (e) => { setF((x) => ({ ...x, [k]: e.target.value })); setSaved(false); };
   const details = () => ({ ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '')), ...(f.marksPercent !== '' ? { marksPercent: Number(f.marksPercent) } : {}), documents });
   const input = (k, label, props = {}) => <Field label={label}><input className="feham-field" value={f[k]} onChange={set(k)} {...props} /></Field>;
-  const missing = ums.ADMISSION_DOCUMENTS.filter((d) => !documents.includes(d));
+  const missing = (app.requiredDocuments || ums.ADMISSION_DOCUMENTS).filter((d) => !documents.includes(d));
   return (
     <form className="mt-4 border border-slate-200 rounded-lg p-3" aria-label="Complete the admission" onSubmit={(e) => { e.preventDefault(); onAdmit(details(), sectionId); }}>
       <p className="text-sm font-semibold text-gray-800">Complete the admission</p>
@@ -149,6 +172,10 @@ function Review({ app: opened, emailOn, canCreate, canWrite, onClose, onSaved, o
   const [app, setApp] = useState(opened);
   const [sections, setSections] = useState(null);
   const [remarks, setRemarks] = useState('');
+  const [visit, setVisit] = useState({
+    visitDate: opened.visitDate || '', visitTime: opened.visitTime || '', requiredDocuments: opened.requiredDocuments || ums.ADMISSION_DOCUMENTS, otherDocuments: opened.otherDocuments || '',
+  });
+  const visitChanged = !!visit.visitDate && (['visitDate', 'visitTime', 'otherDocuments'].some((k) => visit[k] !== (app[k] || '')) || visit.requiredDocuments.join() !== (app.requiredDocuments || ums.ADMISSION_DOCUMENTS).join());
   const [result, setResult] = useState(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -203,13 +230,14 @@ function Review({ app: opened, emailOn, canCreate, canWrite, onClose, onSaved, o
       <ErrorState message={err} />
       {open && canWrite && (
         <section className="space-y-3 border border-slate-200 rounded-lg p-3" aria-label="Decision">
-          <p className="text-sm font-semibold text-gray-800">{accepted ? 'Approved. The applicant should now visit the Admission department.' : 'Decision'}</p>
+          <p className="text-sm font-semibold text-gray-800">{accepted ? `Approved. Visit: ${visitDay(app.visitDate, app.visitTime) || 'no day given'}` : 'Decision'}</p>
+          <VisitFields value={visit} onChange={setVisit} />
           <textarea className="feham-field" rows={2} maxLength={2000} aria-label="Message to the applicant" value={remarks} onChange={(e) => setRemarks(e.target.value)}
-            placeholder={accepted ? 'Reason (required to reject)' : 'Message to the applicant, e.g. the day to visit. Required to reject.'} />
+            placeholder="Extra message in the email (optional). To reject, write the reason here." />
           <div className="flex flex-wrap gap-2 justify-end">
             <button type="button" className="tdash-btn-ghost text-red-700" disabled={busy || !remarks.trim()} onClick={() => act(() => ums.updateAdmission(app._id, { status: 'Rejected', remarks }), 'Application rejected')}>Reject{emailOn && ' and email'}</button>
             {app.status === 'Submitted' && <button type="button" className="tdash-btn-ghost" disabled={busy} onClick={() => act(() => ums.updateAdmission(app._id, { status: 'UnderReview', remarks: remarks || undefined }), 'Marked under review')}>Mark under review</button>}
-            {!accepted && <button type="button" className="tdash-btn-primary" disabled={busy} onClick={() => act(() => ums.updateAdmission(app._id, { status: 'Accepted', remarks: remarks || undefined }), emailOn ? 'Application approved' : 'Application approved. Open it again to write to the applicant')}>Approve{emailOn && ' and email'}</button>}
+            <button type="button" className="tdash-btn-primary" disabled={busy || (visit.visitTime && !visit.visitDate) || (accepted && !visitChanged)} onClick={() => act(() => ums.updateAdmission(app._id, { status: 'Accepted', ...visit, remarks: remarks || (accepted ? '' : undefined) }), accepted ? 'New visit time saved' : emailOn ? 'Application approved' : 'Application approved. Open it again to write to the applicant')}>{accepted ? 'Change the visit' : 'Approve'}{emailOn && ' and email'}</button>
           </div>
         </section>
       )}

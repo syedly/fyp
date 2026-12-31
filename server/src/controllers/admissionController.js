@@ -34,6 +34,7 @@ const fail = (res, status, error, code) => res.status(status).json(code ? { erro
 const FIELDS = ['name', 'email', 'phone', 'cnic', 'dateOfBirth', 'gender', 'address', 'previousQualification', 'marksPercent', 'programId', 'sessionId'];
 const OFFICE_FIELDS = [...FIELDS, 'fatherName', 'guardianPhone', 'documents']; // only the office fills in the last three
 const pick = (b, fields = FIELDS) => Object.fromEntries(fields.filter((k) => b[k] !== undefined && b[k] !== '').map((k) => [k, b[k]]));
+const universityToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Karachi' });
 const LABELS = { Submitted: 'New', UnderReview: 'Under review', Accepted: 'Approved (visit due)', Approved: 'Admitted', Rejected: 'Rejected' };
 const newNo = () => `ADM-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 const POPULATE = [
@@ -223,15 +224,22 @@ async function update(req, res, next) {
       if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
     }
     const before = app.status;
-    if ((status === 'UnderReview' && before !== 'Submitted') || (status === 'Accepted' && before === 'Accepted')) {
+    const newVisit = status === 'Accepted' && before === 'Accepted' && !!req.body.visitDate; // another day for the visit
+    if ((status === 'UnderReview' && before !== 'Submitted') || (status === 'Accepted' && before === 'Accepted' && !newVisit)) {
       return fail(res, 409, `This application is already ${LABELS[before].toLowerCase()}`, 'ALREADY_DONE');
+    }
+    if (status === 'Accepted') {
+      const { visitDate = '', visitTime = '', requiredDocuments, otherDocuments = '' } = req.body;
+      if (visitTime && !visitDate) return fail(res, 400, 'visitDate: choose the day of the visit too', 'VALIDATION_ERROR');
+      if (visitDate && visitDate < universityToday()) return fail(res, 400, 'visitDate: this day has already passed', 'VALIDATION_ERROR');
+      Object.assign(app, { visitDate, visitTime, requiredDocuments, otherDocuments });
     }
     Object.assign(app, pick(req.body, OFFICE_FIELDS));
     if (status) { app.status = status; app.reviewedBy = req.user.sub; app.reviewedAt = new Date(); }
     if (remarks !== undefined) app.remarks = remarks;
     await app.save();
     // Tell the applicant when the status changes (under review / accepted / rejected).
-    const mail = status && status !== before ? await emailApplicant(app, status) : null;
+    const mail = status && (status !== before || newVisit) ? await emailApplicant(app, status, { newVisit }) : null;
     res.json({ item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean(), emailSent: mail ? mail.sent : undefined });
   } catch (err) { next(err); }
 }

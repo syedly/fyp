@@ -23,6 +23,11 @@ const admissionApplicationSchema = new Schema(
     fatherName: { type: String, trim: true, maxlength: 120, default: '' },
     guardianPhone: { type: String, trim: true, maxlength: 30, default: '' },
     documents: [{ type: String, enum: DOCUMENTS }],
+    // The visit an accepted applicant is asked to make: university (Pakistan) date and time as written, and what to bring.
+    visitDate: { type: String, default: '' }, // YYYY-MM-DD
+    visitTime: { type: String, default: '' }, // HH:MM, 24 hours
+    requiredDocuments: { type: [{ type: String, enum: DOCUMENTS }], default: undefined },
+    otherDocuments: { type: String, trim: true, maxlength: 200, default: '' },
     programId: { type: Schema.Types.ObjectId, ref: 'DegreeProgram', required: true, index: true },
     sessionId: { type: Schema.Types.ObjectId, ref: 'AcademicSession', default: null },
     source: { type: String, enum: ['online', 'office'], default: 'online' },

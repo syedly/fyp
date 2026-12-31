@@ -2033,9 +2033,12 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     const [forOffice, forSuper, forOther, forTeacher] = await Promise.all([seen(ctx.adm), seen(ctx.super), seen(ctx.office), seen(ctx.teacher)]);
     const [count, count403] = await Promise.all([call('GET', '/admissions/pending', ctx.adm), call('GET', '/admissions/pending', ctx.teacher)]);
     const accept403 = await call('PATCH', `/admissions/${id}`, ctx.teacher, { status: 'Accepted' });
-    const accept = await call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'Accepted', remarks: 'Come on Monday at 10' });
+    const badVisits = await Promise.all([{ visitDate: '2020-01-01' }, { visitDate: '2031-02-30' }, { visitDate: '6 January' }, { visitTime: '10:00' }, { visitDate: '2031-01-06', visitTime: '25:00' }, { requiredDocuments: ['Money'] }].map((v) => call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'Accepted', ...v })));
+    const accept = await call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'Accepted', remarks: 'Use gate 2', visitDate: '2031-01-06', visitTime: '14:30', requiredDocuments: ['CNIC or B-Form', 'Photo'], otherDocuments: 'Character certificate' });
     const [twice, back, countAfter] = await Promise.all([call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'Accepted' }), call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'UnderReview' }), call('GET', '/admissions/pending', ctx.adm)]);
     const mail = mailTo(addr).at(-1);
+    const moved = await call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'Accepted', visitDate: '2031-01-07' });
+    const movedMail = mailTo(addr).at(-1);
     const again = await call('POST', '/admissions/public/apply', null, { name: 'Verify Visitor', email: addr, programId: ctx.progId, verificationToken: token });
     const badDoc = await call('PATCH', `/admissions/${id}`, ctx.adm, { documents: ['Passport of a friend'] });
     const save = await call('PATCH', `/admissions/${id}`, ctx.adm, { fatherName: 'Verify Father', guardianPhone: '0300-2222222', documents: ['CNIC or B-Form', 'Photo'] });
@@ -2045,11 +2048,13 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     return pass(made.status === 201 && row.documents?.length === 0 && !row.fatherName && forOffice && forSuper && !forOther && !forTeacher
       && count.data.pending >= 1 && countAfter.data.pending === count.data.pending - 1 && count403.status === 403 && accept403.status === 403
       && accept.status === 200 && accept.data.item?.status === 'Accepted' && accept.data.emailSent === true && !accept.data.item?.studentUserId
-      && /visit the Admission department/.test(mail?.text || '') && /Come on Monday at 10/.test(mail.text) && !/password/i.test(mail.text)
+      && badVisits.every((r) => r.status === 400) && /come to the Admission office on Monday, 6 January 2031 at 2:30 PM with the required documents/.test(mail?.text || '')
+      && /- CNIC or B-Form\n- Passport size photos\n- Character certificate/.test(mail.text) && !/Domicile/.test(mail.text) && /Use gate 2/.test(mail.text) && !/password/i.test(mail.text)
+      && moved.status === 200 && /^New time for your visit/.test(movedMail.subject) && /on Tuesday, 7 January 2031 with/.test(movedMail.text)
       && twice.status === 409 && back.status === 409 && again.status === 409 && badDoc.status === 400 && save.status === 200 && save.data.item?.documents?.length === 2
       && admit.status === 200 && student?.contact?.phone === '0300-1111111' && student.contact.emergencyName === 'Verify Father' && student.contact.emergencyPhone === '0300-2222222'
-      && kinds === 'Submitted,Accepted,Approved' && mailTo(addr).at(-1).text.includes(admit.data.temporaryPassword),
-    `apply ${made.status}, notified office ${forOffice} super ${forSuper} other office ${forOther} teacher ${forTeacher}, waiting ${count.data.pending} -> ${countAfter.data.pending}, accept ${accept.status} ${accept.data.item?.status}, mail ${mail?.subject}, twice ${twice.status}, back ${back.status}, apply again ${again.status}, bad document ${badDoc.status}, details ${save.status}, admit ${admit.status}, emergency ${student?.contact?.emergencyName}, emails ${kinds}`);
+      && kinds === 'Submitted,Accepted,Accepted,Approved' && mailTo(addr).at(-1).text.includes(admit.data.temporaryPassword),
+    `apply ${made.status}, notified office ${forOffice} super ${forSuper} other office ${forOther} teacher ${forTeacher}, waiting ${count.data.pending} -> ${countAfter.data.pending}, accept ${accept.status} ${accept.data.item?.status}, mail ${mail?.subject}, bad visits ${badVisits.map((r) => r.status)}, moved ${moved.status} ${movedMail?.subject}, twice ${twice.status}, back ${back.status}, apply again ${again.status}, bad document ${badDoc.status}, details ${save.status}, admit ${admit.status}, emergency ${student?.contact?.emergencyName}, emails ${kinds}`);
   });
 
   await check('admission emails: every step is emailed to the applicant and logged (received, under review, approved / rejected with reason); templates escape what the applicant typed', async () => {

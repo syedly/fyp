@@ -151,23 +151,39 @@ function rejected({ university, contactEmail, app, program }) {
   };
 }
 
-/** The decision: approved, now come in with the documents. The login follows when the admission is complete. */
-function accepted({ university, contactEmail, contactPhone, address, app, program }) {
-  const bring = ['CNIC or B-Form', 'Matric and Intermediate result cards', 'Domicile', 'Passport size photos'];
+const VISIT_DOCUMENTS = {
+  'CNIC or B-Form': 'CNIC or B-Form', 'Matric result': 'Matric result card', 'Intermediate result': 'Intermediate result card',
+  Photo: 'Passport size photos', Domicile: 'Domicile certificate',
+};
+/** '2027-01-04' + '10:00' → 'Monday, 4 January 2027 at 10:00 AM'. '' without a date. */
+function visitText(date, time) {
+  if (!date) return '';
+  const day = new Date(`${date}T00:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+  if (!time) return day;
+  const [h, m] = time.split(':').map(Number);
+  return `${day} at ${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** The decision: approved, now come in on this day with these documents. The login follows when the admission is complete. */
+function accepted({ university, contactEmail, contactPhone, address, app, program, newVisit }) {
+  const when = visitText(app.visitDate, app.visitTime);
+  const bring = [...(app.requiredDocuments || Object.keys(VISIT_DOCUMENTS)).map((d) => VISIT_DOCUMENTS[d] || d), ...(app.otherDocuments ? [app.otherDocuments] : [])];
+  const come = `Please come to the Admission office${when ? ` on ${when}` : ' during office hours'}${bring.length ? ' with the required documents below' : ''}.`;
+  const title = newVisit ? 'New time for your visit' : 'Your application is approved';
   return {
-    subject: `Your application is approved - ${app.applicationNo}`,
+    subject: `${title} - ${app.applicationNo}`,
     html: layout({
-      university, contactEmail, canReply: true, title: 'Your application is approved', preheader: 'Please visit the Admission department with your documents to complete your admission.',
+      university, contactEmail, canReply: true, title, preheader: come,
       status: badge('Approved', 'success'),
       body: p(`Dear ${esc(app.name)},`)
-        + p(`Congratulations! Your application for <strong>${esc(program)}</strong> has been <strong style="color:#166534;">approved</strong>.`)
-        + p('<strong>What to do now:</strong> visit the Admission department to give your remaining details and complete your admission. Your student login is made there.')
-        + details([['Application no.', app.applicationNo], ['Program', program], ['Where', ['Admission department', address].filter(Boolean).join(', ')], ['Phone', contactPhone]])
-        + (app.remarks ? note(`<strong>Message from the Admission department:</strong><br>${esc(app.remarks).replace(/\n/g, '<br>')}`) : '')
-        + p('<strong>Please bring (original and copy):</strong>', 'margin:18px 0 6px;')
-        + `<ul style="margin:0 0 14px;padding-left:20px;font-size:14px;line-height:1.7;color:${C.ink};">${bring.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>`,
+        + p(newVisit ? `The time of your visit for <strong>${esc(program)}</strong> has changed.` : `Congratulations! Your application for <strong>${esc(program)}</strong> has been <strong style="color:#166534;">approved</strong>.`)
+        + p(`<strong>${esc(come)}</strong> We will take your remaining details there and make your student login.`)
+        + details([['Date and time', when || 'Any working day, in office hours'], ['Where', ['Admission office', address].filter(Boolean).join(', ')], ['Phone', contactPhone], ['Application no.', app.applicationNo], ['Program', program]])
+        + (bring.length ? p('<strong>Required documents (original and copy):</strong>', 'margin:18px 0 6px;')
+          + `<ul style="margin:0 0 14px;padding-left:20px;font-size:14px;line-height:1.7;color:${C.ink};">${bring.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : '')
+        + (app.remarks ? note(`<strong>Message from the Admission office:</strong><br>${esc(app.remarks).replace(/\n/g, '<br>')}`) : ''),
     }),
-    text: plain([`Dear ${app.name},`, '', `Congratulations! Your application ${app.applicationNo} for ${program} has been approved.`, '', 'Please visit the Admission department to give your remaining details and complete your admission. Your student login is made there.', address ? `Address: ${address}` : null, contactPhone ? `Phone: ${contactPhone}` : null, app.remarks ? `Message: ${app.remarks}` : null, '', `Please bring (original and copy): ${bring.join(', ')}.`, '', 'Admission Office', university]),
+    text: plain([`Dear ${app.name},`, '', newVisit ? `The time of your visit has changed (application ${app.applicationNo}, ${program}).` : `Congratulations! Your application ${app.applicationNo} for ${program} has been approved.`, '', `${come} We will take your remaining details there and make your student login.`, address ? `Address: ${address}` : null, contactPhone ? `Phone: ${contactPhone}` : null, ...(bring.length ? ['', 'Required documents (original and copy):', ...bring.map((b) => `- ${b}`)] : []), app.remarks ? `\nMessage: ${app.remarks}` : null, '', 'Admission Office', university]),
   };
 }
 
