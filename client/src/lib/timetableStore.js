@@ -1,4 +1,4 @@
-import { apiJSON, apiDownload, apiFetch } from './api';
+import { apiJSON, apiDownload, apiFetch, publicMediaUrl } from './api';
 
 /** Timetable, classrooms, syllabus and makeup classes (spec v2 Phase 9). */
 function qs(params = {}) {
@@ -43,9 +43,25 @@ const sheetPdfPath = ({ semesterId, programId, semesters, layout }) => `/timetab
 export const downloadSheetPdf = (p) => apiDownload(sheetPdfPath(p), 'timetable.pdf');
 const mySheetPdfPath = (semesterId) => `/timetable/my/sheet/pdf${qs({ semesterId })}`;
 export const downloadMySheet = (semesterId) => apiDownload(mySheetPdfPath(semesterId), 'my-timetable.pdf');
-export const printMySheet = (semesterId) => printPdf(mySheetPdfPath(semesterId));
-/** Classes, makeup classes and exams as a file for Google Calendar, Outlook or the phone's calendar. */
+/** Classes, makeup classes and exams as a file to import by hand. */
 export const downloadMyCalendar = () => apiDownload('/timetable/my/calendar.ics', 'feham-timetable.ics');
+const FEED_SERVER = import.meta.env.VITE_PUBLIC_SERVER_URL;
+/**
+ * The student's calendar link and where to add it. Google and Outlook read the link from their own servers, so on a
+ * developer's computer it must name the public server (VITE_PUBLIC_SERVER_URL); `reachable` says whether it does.
+ */
+export async function myCalendarLink(renew = false) {
+  const { path } = await apiJSON('/timetable/my/calendar-link', send('POST', renew ? { renew } : {}));
+  const url = FEED_SERVER ? `${FEED_SERVER.replace(/\/$/, '')}${path}` : publicMediaUrl(path);
+  const app = url.replace(/^https?:/, 'webcal:');
+  return {
+    url,
+    app,
+    google: `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(app)}`,
+    outlook: `https://outlook.live.com/calendar/0/addfromweb?url=${encodeURIComponent(url)}&name=${encodeURIComponent('Feham timetable')}`,
+    reachable: url.startsWith('https:'),
+  };
+}
 /** Opens the browser's print dialog for the same PDF (a hidden frame), so the printout matches the download. */
 export const printSheetPdf = (p) => printPdf(sheetPdfPath(p));
 async function printPdf(path) {

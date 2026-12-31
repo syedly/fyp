@@ -348,3 +348,10 @@
   .tts-roman { transform: none; box-shadow: none; }
   .tts-slot-btn, .tts-slot-txt { box-shadow: none; padding: 0; background: none; }
 }
+
+/* A page with a print area prints only that, whichever view is open on the screen. */
+.print-area { display: none; }
+@media print {
+  body:has(> .print-area) > :not(.print-area) { display: none !important; }
+  .print-area { display: block !important; }
+}

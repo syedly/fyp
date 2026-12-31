@@ -790,7 +790,7 @@ Details are in `architecture/12-as-built-changes.md`.
 
 - 121 commits of `main` (admin AI assistant, Site Studio, blog, Vercel support) were merged with the student portal and timetable work. How the parts fit together is in `architecture/12-as-built-changes.md`.
 - **Checks on the merged code:** `npm run verify` 48/48, `verify:lms` 38/38, `verify:legacy` 115/116 (the last one expected the old AI feature list of students; the check now has the new one and was not run again), server unit tests 109/109, AI engine 478/478, ESLint 0 errors, client build, `npm audit` 0. In the browser: 13 pages as student and admin, and one AI chat question answered from live data.
-- **Off by default:** Site Studio and My Blog say "not turned on yet" until `STUDENT_SITES_ENABLED=true` is set on the server.
+- Site Studio and My Blog were off by default until 31 Dec 2026; now they are on unless `STUDENT_SITES_ENABLED=false`.
 
 ### Production deployment (29 Dec 2026) — done
 
@@ -827,3 +827,15 @@ How it works is in `architecture/12-as-built-changes.md`.
 - 🟡 Cloudinary: the code is ready and the keys are read, but the API key may not upload yet (403 "missing permissions: create"). Until its role is changed, photos stay on the server.
 - ✅ AI memory works locally with `npm run dev` (four chats at the same moment each saved and found their own memory). Live since 31 Dec 2026: a demo student told the chat a fact and a new chat knew it (test data removed). The live AI engine used 608 of 954 MiB. Scheduled AI tasks are switched on.
 - Verified: `npm run verify` 51 of 51 (new check "profile photos", AI engine on), `npm run verify:legacy` 116 of 116, 120 server unit tests, 480 AI engine tests; in Chrome at 1280 and 390 px on the test database as student, teacher and Super Admin: add, change, remove, set for others, create an account with a photo.
+
+## Student timetable: print and calendar (31 Dec 2026)
+
+- ✅ **Print** opens the print window with the timetable on one A4 page; it no longer downloads a PDF.
+- ✅ **Add to calendar** opens Google Calendar, the Apple calendar app or Outlook.com with the student's own calendar link; the file is only a small extra choice.
+- Verified: `npm run verify` 50 of 52 (new check "calendar link"; the 2 AI checks were skipped, AI engine off), 120 server unit tests, Chrome at 1280 and 390 px on the test database: no download, no errors, one printed page from both views.
+- Not tested: adding the link inside a real Google, Apple or Outlook account (it needs the live server).
+
+## AI Site Studio switched on (31 Dec 2026)
+
+- ✅ The studio, My Blog and the admin's Site Studio Approvals work without any setting. Before, everything answered "not turned on".
+- Verified in Chrome on the test database with the real AI: open the studio, one AI edit (9 seconds), submit, approve as Super Admin, public page 404 before and 200 after approval; no console errors; the studio fits 390 px.

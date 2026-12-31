@@ -156,6 +156,7 @@ app.use('/api/admissions', admissionRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/timetable', timetableRoutes);
+app.use('/api/timetable-feed', require('./routes/timetableFeed'));
 app.use('/api/preferences', require('./routes/preferences'));
 app.use('/api/photos', require('./routes/photos'));
 app.use('/api/calendar', require('./routes/calendar'));

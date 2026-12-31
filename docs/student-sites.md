@@ -6,7 +6,7 @@ general Feham AI chat ("make me a portfolio website"). The site shows **verified
 created, their quiz results and success rate, achievements, and their published blog posts. **Nothing is public
 until an administrator approves the exact version**, and an administrator can take any site offline at once.
 
-The platform is pre-live: every flag defaults to **off**.
+Since 31 Dec 2026 the studio and its AI are **on** by default; set `STUDENT_SITES_ENABLED=false` to switch everything off.
 
 ## Where things are
 
@@ -43,8 +43,8 @@ Server (`server/.env`):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `STUDENT_SITES_ENABLED` | `false` | Turns on the studio, blog, admin queue and `/org/<slug>`. Off: all of them answer 404. |
-| `STUDENT_SITES_AI_ENABLED` | `false` | Turns on AI editing (studio and general chat). Off: the studio still syncs, restores and submits. |
+| `STUDENT_SITES_ENABLED` | `true` | Turns on the studio, blog, admin queue and `/org/<slug>`. Off: all of them answer 404. |
+| `STUDENT_SITES_AI_ENABLED` | `true` | Turns on AI editing (studio and general chat). Off: the studio still syncs, restores and submits. |
 | `STUDENT_SITES_AI_EDITS_PER_HOUR` | `10` | Per-student AI edit cap per hour (failed attempts count). |
 | `STUDENT_SITES_AI_EDITS_PER_DAY` | `30` | Per-student AI edit cap per day. |
 | `STUDENT_SITES_AI_TIMEOUT_SECONDS` | `25` | Time limit of each AI call, 5–30 (the harness retries at most once). |
@@ -200,8 +200,7 @@ Public: `GET /org/<slug>` (and, with `STUDENT_SITES_BASE_DOMAIN`, any path on `o
 
 ## Local testing
 
-1. In `server/.env` set `STUDENT_SITES_ENABLED=true` and `STUDENT_SITES_AI_ENABLED=true`, then `npm start` in
-   the repository root.
+1. Run `npm run dev` in the repository root (nothing to switch on).
 2. Sign in as a student and open **AI Tools → AI Site Studio** (`/studio`). Try a quick edit ("Dark mode portfolio")
    and watch the progress steps and the preview update. Optional: write and publish a post under **Learning → My
    Blog**, then **Sync LMS data**.

@@ -1,13 +1,15 @@
 /**
  * Student: official timetable (the office's printed sheet with only their own courses, a week view, MAKEUP classes),
- * print / PDF / calendar file, upcoming classes, makeup attendance and the syllabus
+ * print / PDF / calendar link, upcoming classes, makeup attendance and the syllabus
  * coverage of their courses (spec v2 Phase 9). The server returns only the student's own enrolled offerings.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BookOpenCheck, CalendarPlus, Clock, FileDown, Loader2, Printer } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { EmptyState, ErrorState, LoadingState } from '../components/ui';
 import StudentSheet from '../components/timetable/StudentSheet';
+import CalendarLinks from '../components/timetable/CalendarLinks';
 import { courseLook, savePreferences, usePreferences } from '../lib/preferencesStore';
 import WeekGrid, { MakeupBadge, StatusTag, ProgressBar } from '../components/timetable/WeekGrid';
 import { friendlyError } from '../lib/api';
@@ -26,6 +28,7 @@ export function StudentTimetablePage() {
   const [err, setErr] = useState('');
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState('');
+  const [calendar, setCalendar] = useState(false);
   const tab = picked || preferences.timetableView;
   // The view chosen last opens first next time (also on another device).
   const setTab = (k) => { setPicked(k); if (k !== 'makeup' && k !== preferences.timetableView) savePreferences({ timetableView: k }).catch(() => {}); };
@@ -39,6 +42,13 @@ export function StudentTimetablePage() {
     try { await fn(); } catch (e) { setErr(friendlyError(e)); } finally { setBusy(''); }
   }
   useEffect(() => { load(); }, [load]);
+  // The browser's print window for the sheet itself (see .print-area): a PDF would be downloaded by many browsers instead.
+  function print() {
+    const title = document.title;
+    document.title = `Feham timetable ${sheet.student.rollNumber || ''}`.trim(); // the name offered by "Save as PDF"
+    window.print();
+    document.title = title;
+  }
 
   const week = useMemo(() => {
     if (!data) return [];
@@ -72,11 +82,13 @@ export function StudentTimetablePage() {
             ))}
           </div>
           <div className="stt-actions">
-            <button type="button" className="tdash-btn-ghost" disabled={!!busy || !sheet.terms.length} onClick={() => run('print', () => tt.printMySheet(sheet.terms[0].term._id))}>{busy === 'print' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />} Print</button>
-            <button type="button" className="tdash-btn-ghost" disabled={!!busy || !data.regular.length} title="A file for Google Calendar, Outlook or your phone" onClick={() => run('ics', tt.downloadMyCalendar)}>{busy === 'ics' ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarPlus className="w-4 h-4" />} Add to calendar</button>
+            <button type="button" className="tdash-btn-ghost" disabled={!!busy || !sheet.terms.length} onClick={print}><Printer className="w-4 h-4" /> Print</button>
+            <button type="button" className="tdash-btn-ghost" disabled={!!busy || !data.regular.length} title="Google Calendar, Outlook or your phone" onClick={() => setCalendar(true)}><CalendarPlus className="w-4 h-4" /> Add to calendar</button>
             <button type="button" className="tdash-btn-primary" disabled={!!busy || !sheet.terms.length} onClick={() => run('pdf', () => tt.downloadMySheet(sheet.terms[0].term._id))}>{busy === 'pdf' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />} Download PDF</button>
           </div>
           </div>
+          {calendar && <CalendarLinks onClose={() => setCalendar(false)} />}
+          {sheet.terms.length > 0 && createPortal(<div className="print-area" aria-hidden="true"><StudentSheet university={sheet.university} student={sheet.student} block={sheet.terms[0]} /></div>, document.body)}
           {tab === 'sheet' && (sheet.terms.length ? sheet.terms.map((b, i) => (
             <div key={b.term._id} className={i ? 'mt-4' : ''}>
               <StudentSheet university={sheet.university} student={sheet.student} block={b} />

@@ -80,4 +80,14 @@ const photoLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-module.exports = { photoLimiter, authLimiter, loginLimiter, passwordLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };
+// Calendar links, read without a login. Per student: Google and Outlook read many students' links from one address.
+const feedLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 120,
+  keyGenerator: (req) => `feed:${req.params.id}`,
+  message: { error: 'This calendar is read too often, please try again later', code: 'RATE_LIMITED' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+module.exports = { feedLimiter, photoLimiter, authLimiter, loginLimiter, passwordLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };

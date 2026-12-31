@@ -2,6 +2,7 @@
  * Official timetable (spec v2, Phase 9): classrooms, weekly regular classes, availability and the personal
  * timetables of teachers and students. Makeup classes live in makeupController; both share services/timetable.
  */
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const Classroom = require('../models/Classroom');
 const ClassSchedule = require('../models/ClassSchedule');
@@ -18,6 +19,7 @@ const sheetSvc = require('../services/timetableSheet');
 const autopilotSvc = require('../services/timetableAutopilot');
 const { studentSheets } = require('../services/studentTimetable');
 const ics = require('../services/ics');
+const User = require('../models/User');
 const Exam = require('../models/Exam');
 const { sendTimetablePdf } = require('../services/timetablePdf');
 const { getSettings } = require('../services/settings');
@@ -800,38 +802,71 @@ async function mySheetPdf(req, res, next) {
   } catch (err) { return next(err); }
 }
 
-/** The student's classes, makeup classes and exams as a calendar file (Google Calendar, Outlook, phones). */
+/** The student's published classes, makeup classes and exams as calendar events. */
+async function calendarEvents(studentId) {
+  const semesters = await currentSemesters();
+  const [sheet, enrolled] = await Promise.all([
+    studentSheets(studentId, semesters),
+    CourseEnrollment.find({ studentId, status: 'Enrolled', semesterId: t({ $in: semesters.map((s) => s._id) }) }).distinct('offeringId'),
+  ]);
+  const hosts = enrolled.length ? await MergedClass.find({ courseOfferingIds: t({ $in: enrolled }), status: 'Active' }).distinct('hostOfferingId') : [];
+  const [makeups, exams] = await Promise.all([
+    MakeupSession.find({ offeringId: t({ $in: [...enrolled, ...hosts] }), status: 'Scheduled' }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').lean(),
+    Exam.find({ offeringId: t({ $in: enrolled }) }).populate({ path: 'offeringId', select: 'catalogCourseId', populate: { path: 'catalogCourseId', select: 'code title' } }).lean(),
+  ]);
+  const stamp = ics.utc(new Date());
+  const name = (c) => `${c?.code || ''} ${c?.title || ''}`.trim();
+  return [
+    ...(sheet?.terms || []).flatMap((x) => {
+      const sem = semesters.find((s) => String(s._id) === String(x.term._id));
+      return x.semester.rows.filter((r) => r.schedule).map((r) => ics.weekly({
+        uid: `class-${r.schedule._id}@feham`, stamp, title: name(r.course), location: r.schedule.room ? `Room ${r.schedule.room.roomNumber}${r.schedule.room.building ? `, ${r.schedule.room.building}` : ''}` : '',
+        description: [r.teacher?.name, r.section, x.term.name].filter(Boolean).join(' · '), day: r.schedule.day, startMin: r.schedule.startMin, endMin: r.schedule.endMin,
+        ...repeatOf(sem, r.schedule.day),
+      }));
+    }),
+    ...makeups.map((m) => ics.single({ uid: `makeup-${m._id}@feham`, stamp, title: `Makeup class: ${name(m.offeringId?.catalogCourseId)}`, location: m.roomId ? `Room ${m.roomId.roomNumber}` : '', date: m.date, startMin: m.startMin, endMin: m.endMin })),
+    ...exams.map((e) => ics.single({ uid: `exam-${e._id}@feham`, stamp, title: `${e.title}: ${name(e.offeringId?.catalogCourseId)}`, location: e.room || '', description: `${e.type} · ${e.totalMarks} marks`, startsAt: e.startsAt, endsAt: e.endsAt })),
+  ].filter(Boolean);
+}
+
+/** The timetable as a file to import by hand. */
 async function myCalendarFile(req, res, next) {
   try {
-    const semesters = await currentSemesters();
-    const [sheet, enrolled] = await Promise.all([
-      studentSheets(req.user.sub, semesters),
-      CourseEnrollment.find({ studentId: req.user.sub, status: 'Enrolled', semesterId: t({ $in: semesters.map((s) => s._id) }) }).distinct('offeringId'),
-    ]);
-    const hosts = enrolled.length ? await MergedClass.find({ courseOfferingIds: t({ $in: enrolled }), status: 'Active' }).distinct('hostOfferingId') : [];
-    const [makeups, exams] = await Promise.all([
-      MakeupSession.find({ offeringId: t({ $in: [...enrolled, ...hosts] }), status: 'Scheduled' }).populate(SCHEDULE_POP[0]).populate('roomId', 'roomNumber').lean(),
-      Exam.find({ offeringId: t({ $in: enrolled }) }).populate({ path: 'offeringId', select: 'catalogCourseId', populate: { path: 'catalogCourseId', select: 'code title' } }).lean(),
-    ]);
-    const stamp = ics.utc(new Date());
-    const name = (c) => `${c?.code || ''} ${c?.title || ''}`.trim();
-    const events = [
-      ...(sheet?.terms || []).flatMap((x) => {
-        const sem = semesters.find((s) => String(s._id) === String(x.term._id));
-        return x.semester.rows.filter((r) => r.schedule).map((r) => ics.weekly({
-          uid: `class-${r.schedule._id}@feham`, stamp, title: name(r.course), location: r.schedule.room ? `Room ${r.schedule.room.roomNumber}${r.schedule.room.building ? `, ${r.schedule.room.building}` : ''}` : '',
-          description: [r.teacher?.name, r.section, x.term.name].filter(Boolean).join(' · '), day: r.schedule.day, startMin: r.schedule.startMin, endMin: r.schedule.endMin,
-          ...repeatOf(sem, r.schedule.day),
-        }));
-      }),
-      ...makeups.map((m) => ics.single({ uid: `makeup-${m._id}@feham`, stamp, title: `Makeup class: ${name(m.offeringId?.catalogCourseId)}`, location: m.roomId ? `Room ${m.roomId.roomNumber}` : '', date: m.date, startMin: m.startMin, endMin: m.endMin })),
-      ...exams.map((e) => ics.single({ uid: `exam-${e._id}@feham`, stamp, title: `${e.title}: ${name(e.offeringId?.catalogCourseId)}`, location: e.room || '', description: `${e.type} · ${e.totalMarks} marks`, startsAt: e.startsAt, endsAt: e.endsAt })),
-    ].filter(Boolean);
+    const events = await calendarEvents(req.user.sub);
     if (!events.length) return fail(res, 404, 'There is nothing to add to a calendar yet: no class time is published and no exam is scheduled', 'NOTHING_SCHEDULED');
     res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="feham-timetable.ics"');
     res.setHeader('Cache-Control', 'private, no-store');
     return res.send(ics.calendarFile('Feham timetable', events));
+  } catch (err) { return next(err); }
+}
+
+/** The student's own calendar link, made on first use. { renew: true } makes a new one: the old link stops working. */
+async function myCalendarLink(req, res, next) {
+  try {
+    const key = crypto.randomBytes(24).toString('base64url');
+    // Two clicks at the same moment must get the same link, so the key is only written where there is none.
+    await User.updateOne({ _id: req.user.sub, ...(req.body?.renew ? {} : { calendarKey: null }) }, { $set: { calendarKey: key } });
+    const user = await User.findById(req.user.sub).select('calendarKey').lean();
+    if (!user) return fail(res, 404, 'Student not found', 'NOT_FOUND');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.json({ path: `/api/timetable-feed/${user._id}/${user.calendarKey}.ics` });
+  } catch (err) { return next(err); }
+}
+
+/** The calendar behind that link. Calendar apps cannot log in, so the key in the address is the permission. */
+async function calendarFeed(req, res, next) {
+  try {
+    const user = await User.findById(req.params.id).select('calendarKey role status').lean();
+    const [given, own] = [Buffer.from(req.params.file.slice(0, -4)), Buffer.from(user?.calendarKey || '')];
+    if (!user || user.role !== 'Student' || (user.status && user.status !== 'Active') || given.length !== own.length || !crypto.timingSafeEqual(given, own)) {
+      return fail(res, 404, 'This calendar link is no longer valid', 'NOT_FOUND');
+    }
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Cache-Control', 'private, no-store');
+    // Empty between two terms: the app keeps the calendar and fills it again when the next timetable is published.
+    return res.send(ics.calendarFile('Feham timetable', await calendarEvents(user._id)));
   } catch (err) { return next(err); }
 }
 
@@ -878,5 +913,5 @@ module.exports = {
   listClassrooms, createClassroom, updateClassroom, classroomSchedule,
   listSchedule, schedulableOfferings, grid, checkTime, offeringClassPlan, createSchedule, updateSchedule, deleteSchedule, publishSchedule, autoSchedule,
   programSheet, programSheetPdf, autoGenerate, autopilot, mergeSuggestion,
-  calendar, my, mySheet, mySheetPdf, myCalendarFile, slots, currentSemesters, inScope, scheduleView, makeupView, tellClass, SCHEDULE_POP,
+  calendar, my, mySheet, mySheetPdf, myCalendarFile, myCalendarLink, calendarFeed, slots, currentSemesters, inScope, scheduleView, makeupView, tellClass, SCHEDULE_POP,
 };

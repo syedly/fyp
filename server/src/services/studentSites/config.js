@@ -1,8 +1,10 @@
 /**
  * AI Site Studio settings, read from the environment on every call so a change takes effect on the next request
- * (after the server reloads its .env). Every flag defaults to OFF: the feature is pre-live.
+ * (after the server reloads its .env). The studio and its AI are on unless set to false; a site is still public only after
+ * an administrator approved it. Automatic approval stays off unless set to true.
  */
 const flag = (name) => String(process.env[name] || '').trim().toLowerCase() === 'true';
+const on = (name) => String(process.env[name] || '').trim().toLowerCase() !== 'false';
 const int = (name, fallback, min, max) => {
   const value = Number.parseInt(process.env[name], 10);
   return Number.isFinite(value) ? Math.min(Math.max(value, min), max) : fallback;
@@ -21,11 +23,11 @@ const PAGE_SLUG = /^[a-z][a-z0-9-]{1,29}$/;
 const RESERVED_PAGE_SLUGS = new Set(['index', 'home', 'api', 'admin', 'assets', 'static', 'org', 'studio', 'login']);
 
 function sitesEnabled() {
-  return flag('STUDENT_SITES_ENABLED');
+  return on('STUDENT_SITES_ENABLED');
 }
 
 function sitesAiEnabled() {
-  return sitesEnabled() && flag('STUDENT_SITES_AI_ENABLED');
+  return sitesEnabled() && on('STUDENT_SITES_AI_ENABLED');
 }
 
 /** Per-student caps on AI edits (failed attempts count too: they still cost an AI call). */

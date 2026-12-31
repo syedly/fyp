@@ -762,3 +762,11 @@ Every course has one class a week and 14 in the term. `services/termPlan.js` (pu
 - **One database connection** (`app/core/mongo.py`) for memory and the knowledge base.
 - **mem0 telemetry is off** (`app/__init__.py`). It opened a lock file, and a second chat at the same moment failed with "Storage folder is already accessed".
 - **`/health`** says `"memory": "on"` or `"off"`; the log says at start when `MONGODB_URI` is missing.
+
+## Student timetable: print and calendar link (31 Dec 2026)
+
+- **Print** opens the browser's print window for the sheet itself (`.print-area`, `client/src/timetable-sheet.css`). Before, it put the PDF in a hidden frame, and browsers that do not show PDFs inside a page downloaded it. "Download PDF" is unchanged.
+- **Add to calendar** opens Google Calendar, the Apple calendar app or Outlook.com with the student's calendar link. The app reads the link again by itself, so timetable changes arrive without another click.
+- **Link:** `POST /api/timetable/my/calendar-link` gives `/api/timetable-feed/<user id>/<key>.ics`. The key is random, made on first use and kept in `User.calendarKey`. `{ "renew": true }` makes a new one and the old link stops. The feed needs no login, because calendar apps cannot log in: only an active student's correct key gets an answer, everything else is 404.
+- **Time zone:** calendar events name `Asia/Karachi`. Google reads a link without a time zone as UTC.
+- **On a computer (`npm run dev`)** the link names the live server (`client/.env.development`), because Google cannot reach localhost. It works when both use the same database.

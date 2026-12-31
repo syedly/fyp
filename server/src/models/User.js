@@ -83,6 +83,8 @@ const userSchema = new Schema({
   refreshTokenHash: { type: String, default: null },
   // Ids of the last sessions that were logged out: their access tokens are refused at once (middleware/auth.js).
   endedSessions: { type: [String], default: undefined, select: false },
+  // Secret part of a student's calendar link: calendar apps read the timetable with it, without a login.
+  calendarKey: { type: String, default: undefined, select: false },
   streak: { type: Number, default: 0 },
   lastActivityDate: { type: Date, default: null },
   totalStudyMinutes: { type: Number, default: 0 },

@@ -47,6 +47,21 @@
   .stt-actions button { flex: 1 1 auto; justify-content: center; }
 }
 
+/* Add to calendar */
+.cal-links { display: grid; gap: .6rem; min-width: 0; }
+.cal-link { display: flex; align-items: center; gap: .8rem; padding: .7rem .85rem; border: 1px solid #d5e3e6; border-radius: 14px; color: #1e2f4d; background: #fff; }
+.cal-link:hover { border-color: #14b8a6; background: #f0fbf9; }
+.cal-link:focus-visible { outline: 2px solid #14b8a6; outline-offset: 2px; }
+.cal-link > svg { flex: none; width: 1.35rem; color: #0d8f84; }
+.cal-link > svg:last-child { width: 1rem; color: #64748b; }
+.cal-link > span { flex: 1; min-width: 0; }
+.cal-link strong, .cal-link small { display: block; }
+.cal-link small { color: #64748b; font-size: .78rem; }
+.cal-url > span:first-child { display: block; margin: .3rem 0 .25rem; font-size: .8rem; font-weight: 600; color: #475569; }
+.cal-url-row { display: flex; gap: .45rem; }
+.cal-url-row input { flex: 1; min-width: 0; padding: .5rem .7rem; border: 1px solid #d5dde6; border-radius: 10px; background: #f8fafc; color: #334155; }
+.cal-text-btn { font-weight: 600; color: #0f766e; text-decoration: underline; }
+
 /* Settings */
 .sset { display: grid; gap: .9rem; }
 .sset .tdash-card-head h3 { font: 800 1rem/1.3 var(--font-display); color: #1e2f4d; }

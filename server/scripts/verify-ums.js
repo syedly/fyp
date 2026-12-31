@@ -1195,6 +1195,23 @@ async function runChecks() {
       && ics.status === 200 && (text.match(/BEGIN:VEVENT/g) || []).length >= placed && /LOCATION:Room/.test(text) && badTerm.status === 400 && refused.map((r) => r.status).join() === '403,403,403,401',
     `draft: ${JSON.stringify(draft.data.terms?.[0]?.summary)}, calendar ${ics0.status}; published: ${JSON.stringify(block?.summary)}, equals office sheet ${same}; dashboard rooms ${dash.data.timetable.map((x) => x.room)}; PDF ${pdf.status} ${pdf.headers.get('content-disposition')}; calendar ${ics.status}; bad term ${badTerm.status}; refused ${refused.map((r) => r.status)}`);
   });
+  await check('calendar link: the same secret link on every click, readable without a login and equal to the file; a wrong key, another student\'s id and an old link after "new link" are refused; other roles get none', async () => {
+    const T = ctx.own.token;
+    const link = (tok, b = {}) => call('POST', '/timetable/my/calendar-link', tok, b);
+    const [a, b] = await Promise.all([link(T), link(T)]);
+    const path = String(a.data.path || '').replace(/^\/api/, '');
+    const [, , id, file] = path.split('/');
+    const read = (p) => call('GET', p, null, undefined, { raw: true });
+    const [feed, own, wrong, other, short] = await Promise.all([read(path), call('GET', '/timetable/my/calendar.ics', T, undefined, { raw: true }),
+      read(`/timetable-feed/${id}/${'A'.repeat(32)}.ics`), read(`/timetable-feed/${id.replace(/.$/, (c) => (c === '0' ? '1' : '0'))}/${file}`), read(`/timetable-feed/${id}/x.ics`)]);
+    const plain = (r) => r.data.toString().replace(/DTSTAMP:\S+/g, '');
+    const renewed = await link(T, { renew: true });
+    const [old, fresh] = await Promise.all([read(path), read(String(renewed.data.path).replace(/^\/api/, ''))]);
+    const refused = await Promise.all([link(ctx.asg.teacher), link(ctx.super), link(null), link(T, { renew: 'yes' })]);
+    return pass(a.status === 200 && a.data.path === b.data.path && feed.status === 200 && /text\/calendar/.test(feed.headers.get('content-type')) && plain(feed) === plain(own) && /TZID=Asia\/Karachi/.test(plain(feed))
+      && [wrong, other, old].every((r) => r.status === 404) && short.status === 400 && renewed.data.path !== a.data.path && fresh.status === 200 && refused.map((r) => r.status).join() === '403,403,401,400',
+    `two clicks same link ${a.data.path === b.data.path}; feed ${feed.status}, equals the file ${plain(feed) === plain(own)}; wrong key ${wrong.status}, other id ${other.status}, bad form ${short.status}; old after renew ${old.status}, new ${fresh.status}; refused ${refused.map((r) => r.status)}`);
+  });
   await check('student settings: saved per student and checked on the server; a muted notification is not delivered, exam news cannot be muted; own course names only for own courses; contact details reach the office report; other roles are refused', async () => {
     const T = ctx.own.token;
     const other = ctx.asg.teacher;

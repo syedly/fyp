@@ -24,6 +24,7 @@ router.get('/my', requireRole('Teacher', 'Student'), cacheGet(), c.my);
 router.get('/my/sheet', requireRole('Student'), cacheGet(), c.mySheet);
 router.get('/my/sheet/pdf', requireRole('Student'), validate(optId('semesterId')), c.mySheetPdf);
 router.get('/my/calendar.ics', requireRole('Student'), c.myCalendarFile);
+router.post('/my/calendar-link', requireRole('Student'), validate(body('renew').optional().isBoolean({ strict: true }).withMessage('must be true or false')), c.myCalendarLink);
 
 // Classrooms
 const roomRules = [str('roomNumber', 20), str('building', 80), num('floor', 0, 50), num('capacity', 25, 50), ...strs('facilities', 60, 20), oneOf('status', ['Active', 'Inactive'], { optional: true })];
