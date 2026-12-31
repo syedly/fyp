@@ -14,7 +14,7 @@ import AdminDashLayout from '../components/AdminDashLayout';
 import { createFaculty } from '../lib/adminStore';
 import { photoDataUrl } from '../lib/photoStore';
 import { fetchLookups, suggestEmail } from '../lib/academicStore';
-import { Modal } from '../components/admin/AcademicUI';
+import { Modal, Toast, useFlash } from '../components/admin/AcademicUI';
 import { CopyButton } from '../components/ui';
 import TeacherAcademicFields, { emptyAcademics, academicsPayload, academicsProblem } from '../components/admin/TeacherAcademicFields';
 import { fetchSpecialties } from '../lib/teacherAssignmentStore';
@@ -131,7 +131,7 @@ export default function AdminAddFaculty() {
   const draft = loadDraft();
 
   const [step, setStep] = useState(0);
-  const [toast, setToast] = useState('');
+  const { toast, flash } = useFlash();
   const [saving, setSaving] = useState(false);
   const [creds, setCreds] = useState(null); // one-time teacher login, shown once after saving
   const [photoPreview, setPhotoPreview] = useState(draft?.photoPreview || '');
@@ -263,11 +263,6 @@ export default function AdminAddFaculty() {
     [academic.courses],
   );
 
-  function flash(msg) {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2200);
-  }
-
   function saveDraft(showToast = true) {
     const payload = {
       facultyId,
@@ -290,7 +285,7 @@ export default function AdminAddFaculty() {
   // Made smaller here, so a picture straight from a phone fits in the form that is sent.
   async function onPhoto(file) {
     if (!file) return;
-    try { setPhotoPreview(await photoDataUrl(file)); } catch (e) { flash(e.message); }
+    try { setPhotoPreview(await photoDataUrl(file)); } catch (e) { flash(e.message, 'error'); }
   }
 
   function validateStep() {
@@ -310,7 +305,7 @@ export default function AdminAddFaculty() {
   function next() {
     const err = validateStep();
     if (err) {
-      flash(err);
+      flash(err, 'error');
       return;
     }
     if (step === 1) {
@@ -343,12 +338,12 @@ export default function AdminAddFaculty() {
   async function finish() {
     const err = validateStep();
     if (err) {
-      flash(err);
+      flash(err, 'error');
       return;
     }
     const problem = academicsProblem(acad, lookups.faculties);
     if (problem) {
-      flash(problem);
+      flash(problem, 'error');
       setStep(1);
       return;
     }
@@ -423,7 +418,7 @@ export default function AdminAddFaculty() {
         window.setTimeout(() => navigate('/admin/teachers'), 900);
       }
     } catch (e) {
-      flash(e.message || 'Could not save faculty to database');
+      flash(e.message || 'Could not save faculty to database', 'error');
     } finally {
       setSaving(false);
     }
@@ -576,7 +571,7 @@ export default function AdminAddFaculty() {
           <span className="afadd-step-badge">Step {step + 1} of 5: {STEPS[step].label}</span>
         </div>
 
-        {toast && <p className="afac-toast" role="status">{toast}</p>}
+        <Toast message={toast} />
 
         <ol className="afadd-stepper" aria-label="Faculty onboarding steps">
           {STEPS.map((s, i) => {

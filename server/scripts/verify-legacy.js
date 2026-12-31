@@ -61,8 +61,12 @@ async function check(name, fn) {
   const last = results[results.length - 1];
   console.log(`${last.result.padEnd(7)} ${name}${last.detail ? `  —  ${last.detail}` : ''}`);
 }
+// VERIFY_ONLY=phase1Checks,phase2Checks,mergedClassChecks runs only these groups after the setup, to repeat a part of the suite.
+// Groups use records of earlier ones: nearly all need phase1Checks and phase2Checks (faculty, program, term).
+const ONLY = (process.env.VERIFY_ONLY || '').split(',').map((x) => x.trim()).filter(Boolean);
 /** Runs one group; an error between its checks fails that group only. */
 async function part(name, fn) {
+  if (ONLY.length && !ONLY.includes(name)) return undefined;
   try { return await fn(); } catch (err) {
     results.push({ name: `${name} stopped`, result: 'FAIL', detail: err.message });
     console.log(`FAIL    ${name} stopped  —  ${err.message}`);
@@ -74,7 +78,27 @@ const skip = (detail) => ({ skip: true, detail });
 
 const officialEmail = {}; // email asked for -> email the server gave (students and teachers get theirs from the name)
 let defaultProgramId = null; // a student needs a degree program (roll number), so checks that name none use this one
+// An access token lives 15 minutes and a run over a slow line takes longer. A token that is about to run out is
+// replaced by the account's newest one, or by a new login when that one is about to run out too.
+const logins = {}; // token -> { email, password, exp }
+const newest = {}; // email -> its newest token
+const renewing = {}; // email -> the login on its way
+const runsOut = (token) => logins[token].exp * 1000 - Date.now() < 60000;
+function rememberLogin({ email, password }, token) {
+  const { exp } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString());
+  logins[token] = { email, password, exp };
+  newest[email] = token;
+}
+async function freshToken(token) {
+  if (!logins[token] || !runsOut(token)) return token;
+  const { email, password } = logins[token];
+  if (!runsOut(newest[email])) return newest[email];
+  renewing[email] ||= call('POST', '/auth/login', null, { email, password }).finally(() => { renewing[email] = null; });
+  return (await renewing[email]).data.accessToken || token;
+}
+
 async function call(method, p, token, input, { raw = false, headers = {}, timeoutMs = 30000 } = {}) {
+  if (token) token = await freshToken(token);
   const body = p === '/academic/users' && method === 'POST' && input?.role === 'Student' && !input.programId && defaultProgramId ? { currentSemester: 8, ...input, programId: defaultProgramId } : input;
   const res = await fetch(API + p, {
     method,
@@ -83,6 +107,7 @@ async function call(method, p, token, input, { raw = false, headers = {}, timeou
     signal: AbortSignal.timeout(timeoutMs),
   });
   const data = raw ? Buffer.from(await res.arrayBuffer()) : await res.json().catch(() => ({}));
+  if (p === '/auth/login' && data.accessToken) rememberLogin(input, data.accessToken);
   if (p === '/academic/users' && method === 'POST' && res.status === 201 && body.email) officialEmail[body.email] = data.user.email;
   return { status: res.status, data, headers: res.headers };
 }

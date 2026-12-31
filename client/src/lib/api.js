@@ -28,11 +28,24 @@ export function setUnauthorizedHandler(fn) { _onUnauthorized = fn; }
 // Each refresh rotates the refresh token, so parallel refreshes would race (and could log the user out).
 // Concurrent callers share one request.
 let _refreshing = null;
+// The last refresh got no answer (no network, or the server had a fault): that is not a logout.
+let _refreshFailed = false;
+const RETRY_AFTER = [800, 2500];
+
+async function requestRefresh() {
+  for (let i = 0; ; i += 1) {
+    const res = await fetch(`${API_URL}/auth/refresh`, { method: 'POST', credentials: 'include' }).catch(() => null);
+    _refreshFailed = !res || res.status >= 500;
+    if (!_refreshFailed || i >= RETRY_AFTER.length) return res;
+    await new Promise((r) => setTimeout(r, RETRY_AFTER[i]));
+  }
+}
+
 export function silentRefresh() {
   _refreshing ??= (async () => {
     try {
-      const res = await fetch(`${API_URL}/auth/refresh`, { method: 'POST', credentials: 'include' });
-      if (res.status === 204) return null; // no session cookie (not logged in)
+      const res = await requestRefresh();
+      if (!res || res.status === 204) return null; // no session cookie (not logged in)
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         if (['SESSION_REPLACED', 'ACCOUNT_INACTIVE'].includes(data.code)) _sessionNotice = data.error || '';
@@ -65,7 +78,7 @@ export async function apiFetch(path, options = {}) {
   if (res.status === 401) {
     const newToken = await silentRefresh();
     if (!newToken) {
-      _onUnauthorized?.();
+      if (!_refreshFailed) _onUnauthorized?.();
       return res;
     }
     headers['Authorization'] = `Bearer ${newToken}`;

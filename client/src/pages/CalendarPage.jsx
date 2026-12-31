@@ -95,7 +95,7 @@ export default function CalendarPage() {
 
   async function remove(e) {
     if (!window.confirm(`Delete "${e.title}"? It disappears from every dashboard calendar.`)) return;
-    try { const r = await cal.deleteEvent(e._id); flash(`Event deleted${classNote(r?.classes)}`); setViewing(null); reload(); } catch (err) { flash(err.message); }
+    try { const r = await cal.deleteEvent(e._id); flash(`Event deleted${classNote(r?.classes)}`); setViewing(null); reload(); } catch (err) { flash(err.message, 'error'); }
   }
 
   return (

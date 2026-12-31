@@ -60,7 +60,7 @@ function clearOnWrite(req, res, next) {
 // models are compiled (app.js requires this file first). Not for the audit log, nor for a saved account whose only
 // change is its session fields (every page load refreshes the session).
 const IGNORED_MODELS = new Set(['AuditLog']);
-const SESSION_FIELDS = new Set(['refreshTokenHash', 'endedSessions', 'lastLoginAt', 'updatedAt']);
+const SESSION_FIELDS = new Set(['refreshTokenHash', 'previousRefreshHash', 'refreshIssuedAt', 'endedSessions', 'lastLoginAt', 'updatedAt']);
 const QUERY_WRITES = ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace', 'deleteOne', 'deleteMany', 'findOneAndDelete'];
 mongoose.plugin((schema) => {
   schema.pre('save', function markSessionOnly() {

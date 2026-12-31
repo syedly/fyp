@@ -302,7 +302,7 @@ export function AdminCatalogCoursesPage() {
       load();
       api.fetchLookups().then(setLookups).catch(() => {});
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -315,7 +315,7 @@ export function AdminCatalogCoursesPage() {
       flash('Course archived');
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 
@@ -325,7 +325,7 @@ export function AdminCatalogCoursesPage() {
       flash('Course duplicated');
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 
@@ -336,7 +336,7 @@ export function AdminCatalogCoursesPage() {
       flash(res.archived ? res.message : 'Course deleted');
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 

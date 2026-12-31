@@ -30,17 +30,22 @@ export function PageHead({ title, subtitle, actions }) {
 }
 
 export function Toast({ message }) {
-  if (!message) return null;
-  return <p className="afac-toast" role="status">{message}</p>;
+  if (!message?.text) return null;
+  const bad = message.tone === 'error';
+  return <p className={`afac-toast${bad ? ' is-error' : ''}`} role={bad ? 'alert' : 'status'}>{message.text}</p>;
 }
 
 export function useFlash() {
-  const [toast, setToast] = useState('');
-  function flash(msg) {
-    setToast(msg);
+  const [toast, setToast] = useState(null); // { text, tone }
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  /** Shows a message on the page; tone 'error' for something that did not work: red, and longer in sight. */
+  function flash(msg, tone = 'ok') {
+    setToast({ text: msg, tone });
     // The toast is on the page, behind an open form: the form shows the message itself (see Modal).
     window.dispatchEvent(new CustomEvent('feham:flash', { detail: msg }));
-    window.setTimeout(() => setToast(''), 2800);
+    window.clearTimeout(timer.current); // an earlier message must not take this one away
+    timer.current = window.setTimeout(() => setToast(null), tone === 'error' ? 6000 : 2800);
   }
   return { toast, flash };
 }

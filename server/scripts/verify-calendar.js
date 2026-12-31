@@ -135,6 +135,16 @@ async function runChecks() {
   });
 
   // ───── 2. Holiday announced later, office cancellation, makeups
+  await check('scope: an event or exam schedule that names a faculty without a level is refused (400), never shown to the whole university', async () => {
+    const scope = { facultyId: c.cs.f };
+    const ev = await S('POST', '/calendar/events', { title: `No level ${tag}`, type: 'Event', startDate: '2028-10-06', scope });
+    const ex = await S('POST', '/exam-schedules', { sessionId: c.f28._id, type: 'Midterm', title: `No level ${tag}`, startDate: '2028-10-24', endDate: '2028-11-01', scope });
+    const all = await S('POST', '/calendar/events', { title: `For all ${tag}`, type: 'Event', startDate: '2028-10-06', scope: { level: 'university' } });
+    const seen = (await titles(c.bus.stu.tok, '2028-10-06', '2028-10-06')).map((e) => e.title);
+    await S('DELETE', `/calendar/events/${all.data.item?._id}`);
+    return [ev.status === 400 && ex.status === 400 && all.status === 201 && seen.includes(`For all ${tag}`) && !seen.includes(`No level ${tag}`), `event ${ev.status}, exam schedule ${ex.status}, level university ${all.status}`];
+  });
+
   await check('holiday: announcing one cancels the classes of that day for everybody, tells them, shows on every calendar and dashboard and asks for makeups; taking it back restores them', async () => {
     const monday = '2028-09-11';
     const bad = await S('POST', '/calendar/events', { title: 'Half holiday', type: 'Holiday', audience: 'Students', startDate: monday });
@@ -281,6 +291,16 @@ async function runChecks() {
     const empty = ['faculties', 'departments', 'programs', 'courses', 'offerings', 'students', 'teachers', 'schedule', 'progress', 'missed'].filter((k) => !lists[k].includes(tag) && !lists[k].includes('Cal'));
     const uni = (await D('/dashboard/admin')).university;
     return [!leaks.length && !empty.length && uni?.faculties === 1 && uni.departments === 1, `leaks: ${leaks.join(', ') || 'none'}; empty: ${empty.join(', ') || 'none'}; dashboard ${uni?.faculties} faculty, ${uni?.departments} department, ${uni?.students} students`];
+  });
+
+  await check('timetable: the teacher list of a course can hold only teachers of its department; the server refuses the others', async () => {
+    const [look, sheet, list] = await Promise.all([S('GET', '/academic/lookups'), S('GET', `/timetable/sheet?semesterId=${c.sem}&programId=${c.bus.p}`), S('GET', `/timetable/offerings?semesterId=${c.sem}&sectionId=${c.bus.sec}`)]);
+    const of = (id) => (look.data.teachers || []).find((x) => String(x._id) === String(id));
+    const rows = (sheet.data.semesters || []).flatMap((x) => x.rows || []);
+    const refused = await S('POST', '/academic/allocations', { offeringId: c.bus.off[0], teacherId: c.cs.teacher });
+    const deps = [...new Set([...rows, ...(list.data.items || [])].map((r) => String(r.course.departmentId)))];
+    return [of(c.cs.teacher)?.departmentIds?.join() === String(c.cs.d) && of(c.bus.teacher)?.departmentIds?.join() === String(c.bus.d) && rows.length > 0 && list.data.items?.length > 0 && deps.join() === String(c.bus.d) && [400, 409].includes(refused.status),
+      `departments per teacher ${of(c.cs.teacher)?.departmentIds?.length}/${of(c.bus.teacher)?.departmentIds?.length}, sheet rows ${rows.length}, offerings ${list.data.items?.length}, other department's teacher ${refused.status}`];
   });
 
   await check('dean: another faculty\'s record is refused by its address or by a query (403/404), and so is everything outside the permissions', async () => {

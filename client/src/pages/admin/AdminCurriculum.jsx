@@ -78,7 +78,7 @@ export default function AdminCurriculumPage() {
       setAdding(null);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -89,7 +89,7 @@ export default function AdminCurriculumPage() {
       await api.updateCurriculumCourse(row._id, { semesterNumber: Number(semesterNumber) });
       flash(`Moved to semester ${semesterNumber}`);
       load();
-    } catch (err) { flash(err.message); }
+    } catch (err) { flash(err.message, 'error'); }
   }
 
   async function remove(row) {
@@ -98,7 +98,7 @@ export default function AdminCurriculumPage() {
       await api.removeCurriculumCourse(row._id);
       flash('Removed');
       load();
-    } catch (err) { flash(err.message); }
+    } catch (err) { flash(err.message, 'error'); }
   }
 
   const total = data?.program?.totalSemesters || 8;

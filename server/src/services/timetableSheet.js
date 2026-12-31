@@ -68,7 +68,7 @@ async function programSheet({ semesterId, programId }) {
     semesterId, status: t({ $in: LIVE }), $or: [{ sectionId: t({ $in: sectionIds }) }, { sectionIds: t({ $in: sectionIds }) }],
   })
     .select('catalogCourseId teacherId sectionId sectionIds programId mergedClassId status')
-    .populate('catalogCourseId', 'code title creditHours')
+    .populate('catalogCourseId', 'code title creditHours departmentId')
     .populate('teacherId', 'name')
     .populate('sectionId', 'name shift semesterNumber programId')
     .populate('sectionIds', 'name shift semesterNumber programId')
@@ -101,7 +101,7 @@ async function programSheet({ semesterId, programId }) {
         shift: section.shift || 'Regular',
         semesterNumber: section.semesterNumber || 1,
         classTitle: `${program.code}(${ROMAN[section.semesterNumber || 1] || section.semesterNumber})-${(section.shift || 'Regular')[0]}`,
-        course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '', creditHours: o.catalogCourseId?.creditHours ?? null },
+        course: { code: o.catalogCourseId?.code || '', title: o.catalogCourseId?.title || '', creditHours: o.catalogCourseId?.creditHours ?? null, departmentId: o.catalogCourseId?.departmentId },
         teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
         strength,
         merged: merged ? {

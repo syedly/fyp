@@ -73,6 +73,8 @@ const levelOf = (e) => e.scope?.level || 'university';
 async function checkScope(user, raw) {
   const level = raw?.level || 'university';
   if (!CalendarEvent.SCOPE_LEVELS.includes(level)) return { error: 'Choose whom the event is for', code: 'VALIDATION_ERROR' };
+  // An id without its level would otherwise go out to the whole university.
+  if (raw && !raw.level && Object.values(SCOPE_FIELD).some((field) => raw[field])) return { error: 'Choose whom the event is for: the level is missing', code: 'VALIDATION_ERROR' };
   if (level === 'university') {
     if (scope.isScoped(user)) return { error: 'Choose a faculty, department, program, class or course: university-wide events are made by the university office', code: 'OUT_OF_SCOPE', status: 403 };
     return { scope: { level } };

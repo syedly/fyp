@@ -206,7 +206,7 @@ export default function AdminTeacherAssignmentPage() {
       loadCourses();
       loadTeachers(1);
     } catch (e) {
-      flash(e.message);
+      flash(e.message, 'error');
     }
   }
 

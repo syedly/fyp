@@ -54,7 +54,7 @@ function PlanModal({ row, flash, onClose, onChanged }) {
       flash(`Class ${picked.number} cancelled; teacher and students notified. It now waits for a makeup class`);
       setPicked(null); setReason(''); setVersion(version + 1);
       onChanged();
-    } catch (err) { flash(err.message); } finally { setBusy(false); }
+    } catch (err) { flash(err.message, 'error'); } finally { setBusy(false); }
   }
   return (
     <Modal title={`${row.course.code} ${row.course.title}`} subtitle={[row.section, row.teacher?.name, row.term].filter(Boolean).join(' · ')} onClose={onClose} wide>

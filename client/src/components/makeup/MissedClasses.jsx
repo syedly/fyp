@@ -48,7 +48,7 @@ export default function MissedClasses({ flash }) {
 
   async function restore(r) {
     if (!window.confirm(`Hold class ${r.number} of ${r.course.code} on ${tt.fmtDate(r.date)} after all? The teacher and the students are told.`)) return;
-    try { await tt.restoreMissed(r._id); flash('The class is back on the timetable; teacher and students notified'); load(); } catch (e) { flash(e.message); }
+    try { await tt.restoreMissed(r._id); flash('The class is back on the timetable; teacher and students notified'); load(); } catch (e) { flash(e.message, 'error'); }
   }
 
   return (

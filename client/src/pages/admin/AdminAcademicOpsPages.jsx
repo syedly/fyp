@@ -71,10 +71,10 @@ export function AdminSessionsManagePage() {
       const r = await api.generateTerms(2);
       flash(r.items.length ? `Created ${r.items.map((x) => x.name).join(', ')} (Upcoming — review and activate them)` : 'Those terms already exist');
       load();
-    } catch (err) { flash(err.message); } finally { setGenerating(false); }
+    } catch (err) { flash(err.message, 'error'); } finally { setGenerating(false); }
   }
   async function act(row, action, extra) {
-    try { await api.sessionAction(row._id, action, extra); flash('Done'); load(); } catch (err) { flash(err.message); }
+    try { await api.sessionAction(row._id, action, extra); flash('Done'); load(); } catch (err) { flash(err.message, 'error'); }
   }
   function activate(row) {
     const active = items.filter((s) => s.status === 'Active' && s._id !== row._id).map((s) => s.name);
@@ -92,7 +92,7 @@ export function AdminSessionsManagePage() {
         autoGenerate: !!c.autoGenerate, generateAhead: c.generateAhead || 2,
         improvement: { enabled: true, maxAttempts: 1, resultPolicy: 'best', maxEligibleGradePoints: 3.5, ...(settings.improvementPolicy || {}) },
       });
-    } catch (err) { flash(err.message); }
+    } catch (err) { flash(err.message, 'error'); }
   }
   async function saveCalendar(e) {
     e.preventDefault();
@@ -100,7 +100,7 @@ export function AdminSessionsManagePage() {
       const { improvement, ...termCalendar } = cal;
       await api.saveSystemSettings({ termCalendar, improvementPolicy: improvement });
       flash('Saved'); setCal(null);
-    } catch (err) { flash(err.message); }
+    } catch (err) { flash(err.message, 'error'); }
   }
   // End of session: preview → confirm → result (students move to the next semester of the next session).
   const [ending, setEnding] = useState(null); // { row, preview?, result?, busy?, error? }
@@ -175,7 +175,7 @@ export function AdminSessionsManagePage() {
       setEditing(null);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -257,7 +257,7 @@ export function AdminSessionsManagePage() {
                         const res = await api.deleteSession(r._id);
                         flash(res.archived ? res.message : 'Deleted');
                         load();
-                      } catch (err) { flash(err.message); }
+                      } catch (err) { flash(err.message, 'error'); }
                     }}
                   >
                     Delete
@@ -526,7 +526,7 @@ export function AdminSectionsPage() {
       setEditing(null);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -595,7 +595,7 @@ export function AdminSectionsPage() {
                       try {
                         const res = await api.offerSemester({ sectionId: r._id });
                         flash(`Semester ${res.semesterNumber}: ${res.created} offering(s) created${res.skipped ? `, ${res.skipped} already offered` : ''}`);
-                      } catch (err) { flash(err.message); }
+                      } catch (err) { flash(err.message, 'error'); }
                     }}
                   >
                     Offer courses
@@ -611,7 +611,7 @@ export function AdminSectionsPage() {
                         const res = await api.deleteSection(r._id);
                         flash(res.archived ? res.message : 'Deleted');
                         load();
-                      } catch (err) { flash(err.message); }
+                      } catch (err) { flash(err.message, 'error'); }
                     }}
                   >
                     Delete
@@ -710,7 +710,7 @@ export function AdminOfferingsPage() {
   const needle = search.trim();
   const fetchPage = useCallback((p) => api.listOfferings({ ...filters, search: needle, ...p }), [filters, needle]);
   const { items, loading, error, load, pager } = usePagedList(fetchPage);
-  useEffect(() => { ta.fetchOptions().then(setOpts).catch((e) => flash(e.message)); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { ta.fetchOptions().then(setOpts).catch((e) => flash(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { departments, programs, program } = useStructure(opts, filters);
   const setF = (patch) => setFilters((f) => ({ ...f, ...patch }));
@@ -801,7 +801,7 @@ export function AdminOfferingsPage() {
                         flash(res.archived ? res.message : 'Deleted');
                         load();
                       } catch (err) {
-                        flash(err.message);
+                        flash(err.message, 'error');
                       }
                     }}
                   >
@@ -1133,7 +1133,7 @@ export function AdminAllocationPage() {
                       flash('Allocation cancelled');
                       load();
                     } catch (err) {
-                      flash(err.message);
+                      flash(err.message, 'error');
                     }
                   }}
                 >
@@ -1168,7 +1168,7 @@ export function AdminEnrollmentPage() {
     Promise.all([api.fetchLookups(), api.listOfferings()]).then(([l, o]) => {
       setLookups(l);
       setOfferings(o.items || []);
-    }).catch((err) => flash(err.message));
+    }).catch((err) => flash(err.message, 'error'));
   }, [open]);
 
   async function save(e) {
@@ -1180,7 +1180,7 @@ export function AdminEnrollmentPage() {
       setOpen(false);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -1223,7 +1223,7 @@ export function AdminEnrollmentPage() {
                       flash('Enrollment dropped');
                       load();
                     } catch (err) {
-                      flash(err.message);
+                      flash(err.message, 'error');
                     }
                   }}
                 >

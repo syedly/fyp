@@ -15,6 +15,7 @@ import {
   Rocket, BookOpen, UserCheck, CalendarClock, Loader2, Layers, FolderPlus, FileDown,
 } from 'lucide-react';
 import { Modal, DataTable, ErrorState } from '../../components/admin/AcademicUI';
+import TeacherSelect from '../../components/timetable/TeacherSelect';
 import { LoadingState } from '../../components/ui';
 import * as api from '../../lib/academicStore';
 import * as tt from '../../lib/timetableStore';
@@ -85,7 +86,7 @@ export default function TimetableSheet({
       const r = await tt.autoGenerate({ semesterId, programId });
       setResult(r);
       refresh();
-    } catch (e) { flash(e.message); } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   /** Runs the chosen autopilot steps; `only` opens just the given semesters (the "Open" button of one semester). */
@@ -110,11 +111,11 @@ export default function TimetableSheet({
       const r = await tt.autopilot(body);
       if (only) {
         const o = r.steps.open || {};
-        flash(o.denied || (o.opened?.length ? o.opened.map((x) => `${x.section.name} opened with ${x.courses} course(s)`).join('; ') : o.skipped?.[0]?.reason || 'Nothing to open'));
+        flash(o.denied || (o.opened?.length ? o.opened.map((x) => `${x.section.name} opened with ${x.courses} course(s)`).join('; ') : o.skipped?.[0]?.reason || 'Nothing to open'), o.denied ? 'error' : 'ok');
       } else setAutoResult(r);
       refresh();
       onSectionsChanged?.();
-    } catch (e) { flash(e.message); } finally { setBusy(false); setRunning(null); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); setRunning(null); }
   }
 
   async function publish() {
@@ -125,12 +126,12 @@ export default function TimetableSheet({
       const r = await tt.publishSchedule({ semesterId, programId });
       flash(r.published ? `Published ${r.published} class(es); ${r.notified} teacher(s) and student(s) notified` : r.message);
       refresh();
-    } catch (e) { flash(e.message); } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   async function remove(row) {
     if (!window.confirm(`Remove ${row.course.code} ${row.course.title} from the timetable?${row.schedule.published ? ' The teacher and students are notified.' : ''}`)) return;
-    try { await tt.deleteSchedule(row.schedule._id); flash('Removed from the timetable'); refresh(); } catch (e) { flash(e.message); }
+    try { await tt.deleteSchedule(row.schedule._id); flash('Removed from the timetable'); refresh(); } catch (e) { flash(e.message, 'error'); }
   }
 
   async function unmerge(row) {
@@ -140,13 +141,13 @@ export default function TimetableSheet({
       const r = await tt.unmerge(row.merged._id, reason);
       flash(r.needsSchedule?.length ? `Unmerged. ${r.needsSchedule.length} section(s) now need their own slot.` : 'Unmerged');
       refresh();
-    } catch (e) { flash(e.message); }
+    } catch (e) { flash(e.message, 'error'); }
   }
 
   async function assign(row, teacherId) {
     if (!teacherId) return;
     setBusy(true);
-    try { await api.createAllocation({ offeringId: row.offeringId, teacherId }); flash(`Teacher assigned to ${row.course.code} (${row.section})`); refresh(); } catch (e) { flash(e.message); } finally { setBusy(false); }
+    try { await api.createAllocation({ offeringId: row.offeringId, teacherId }); flash(`Teacher assigned to ${row.course.code} (${row.section})`); refresh(); } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   async function acceptSuggestion(s, teacherId) {
@@ -159,7 +160,7 @@ export default function TimetableSheet({
       flash(`Merged as ${r.item.code}${r.changed ? `; ${r.changed} section(s) moved to ${name}` : ''}. Run Auto-generate or Schedule it to give it a slot.`);
       setResult((prev) => prev && ({ ...prev, merges: { ...prev.merges, suggestions: prev.merges.suggestions.filter((x) => x !== s) } }));
       refresh();
-    } catch (e) { flash(e.message); } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   if (!programId) return <div className="tdash-card text-sm tdash-muted">Choose a degree program to see its timetable for every semester.</div>;
@@ -381,10 +382,7 @@ export default function TimetableSheet({
                               </span>
                             ) : ''}</td>
                             <td data-label="Instructor">{r.teacher ? r.teacher.name : canAllocate ? (
-                              <select className="feham-field tts-select no-print" aria-label={`Teacher for ${r.course.code} ${r.section}`} defaultValue="" disabled={busy} onChange={(e) => assign(r, e.target.value)}>
-                                <option value="">Assign…</option>
-                                {teachers.map((x) => <option key={x._id} value={x._id}>{x.name}</option>)}
-                              </select>
+                              <TeacherSelect className="tts-select no-print" label={`Teacher for ${r.course.code} ${r.section}`} teachers={teachers} course={r.course} disabled={busy} onPick={(id) => assign(r, id)} />
                             ) : <span className="tts-warn">Not allocated</span>}</td>
                             <td className={`nowrap ${s?.room ? '' : 'is-blank'}`} data-label="Room">{s?.room?.roomNumber || ''}</td>
                             <td className="center" data-label="Semester">{sem.roman}</td>

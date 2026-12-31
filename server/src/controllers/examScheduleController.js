@@ -32,6 +32,8 @@ async function list(req, res, next) {
 /** Checks the structure ids a schedule points at (they must exist and agree with each other). */
 async function checkScope(body) {
   const lvl = body.scope?.level || 'university';
+  // An id without its level would otherwise make a schedule for the whole university.
+  if (body.scope && !body.scope.level && ['facultyId', 'departmentId', 'programId', 'sectionId'].some((f) => body.scope[f])) return { error: 'Choose whom this schedule is for: the level is missing' };
   const sc = { level: lvl, facultyId: null, departmentId: null, programId: null, sectionId: null };
   const pick = { faculty: 'facultyId', department: 'departmentId', program: 'programId', class: 'sectionId' }[lvl];
   if (pick) {

@@ -21,9 +21,15 @@ function signAccess(user, sid) {
 }
 
 // remember = "Keep me signed in": a 7-day cookie. Otherwise the cookie ends with the browser session (and the token after 12h).
-function signRefresh(user, remember, sid) {
-  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'refresh', rem: remember, sid }, process.env.JWT_SECRET, { expiresIn: remember ? '7d' : '12h' });
+// The same values and issue time (iat, seconds) always give the same token: see refresh().
+function signRefresh(user, remember, sid, iat) {
+  return jwt.sign({ sub: user._id.toString(), role: user.role, type: 'refresh', rem: remember, sid, iat }, process.env.JWT_SECRET, { expiresIn: remember ? '7d' : '12h' });
 }
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+// How long the replaced refresh token still works. A page that is reloaded before its answer arrives, or a second
+// tab opened at the same moment, still holds that one.
+const REFRESH_GRACE_SECONDS = 60;
 
 /** The "Keep me signed in" choice of the current session (default: yes). */
 function rememberOf(req) {
@@ -85,12 +91,44 @@ function authAudit(req, user, action, success, extra = {}) {
 
 async function startSession(res, user, remember = true, sid = crypto.randomUUID()) {
   const accessToken = signAccess(user, sid);
-  const refreshToken = signRefresh(user, remember, sid);
+  const iat = nowSeconds();
+  const refreshToken = signRefresh(user, remember, sid, iat);
   user.refreshTokenHash = hashToken(refreshToken);
+  user.refreshIssuedAt = iat;
+  user.previousRefreshHash = null; // a new login or password: no older token may be used
   await user.save();
+  setRefreshCookie(res, refreshToken, remember);
+  return accessToken;
+}
+
+function setRefreshCookie(res, refreshToken, remember) {
   const { maxAge, ...sessionOpts } = COOKIE_OPTS;
   res.cookie('refreshToken', refreshToken, remember ? COOKIE_OPTS : sessionOpts);
-  return accessToken;
+}
+
+/** Replaces the presented refresh token by a new one. null = another request replaced it at the same moment. */
+async function rotateRefresh(user, payload, presented) {
+  const iat = nowSeconds();
+  // Not again within the grace time: a request that is still on its way with the token before this one must find its successor.
+  if (iat - (user.refreshIssuedAt || 0) <= REFRESH_GRACE_SECONDS) {
+    const same = signRefresh(user, payload.rem !== false, payload.sid, user.refreshIssuedAt);
+    if (hashToken(same) === presented) return same;
+  }
+  const next = signRefresh(user, payload.rem !== false, payload.sid, iat);
+  // Straight to the collection: a Mongoose write would empty the response cache on every page load.
+  const r = await User.collection.updateOne(
+    { _id: user._id, refreshTokenHash: presented },
+    { $set: { refreshTokenHash: hashToken(next), previousRefreshHash: presented, refreshIssuedAt: iat } },
+  );
+  return r.matchedCount ? next : null;
+}
+
+/** The current token of the session again, for a request that still holds the one just replaced; null when too old or another session's. */
+function currentRefresh(user, payload, presented) {
+  if (!user.previousRefreshHash || user.previousRefreshHash !== presented) return null;
+  if (nowSeconds() - user.refreshIssuedAt > REFRESH_GRACE_SECONDS) return null;
+  const current = signRefresh(user, payload.rem !== false, payload.sid, user.refreshIssuedAt);
+  return hashToken(current) === user.refreshTokenHash ? current : null;
 }
 
 // Public: what the login page needs (no account data). The academic calendar is meant for everyone.
@@ -172,11 +210,24 @@ async function refresh(req, res, next) {
     }
     catch { return res.status(401).json({ error: 'Invalid or expired refresh token' }); }
 
-    const user = await User.findById(payload.sub).select('+endedSessions');
-    if (!user || !user.refreshTokenHash || (payload.sid && user.endedSessions?.includes(payload.sid)))
-      return res.status(401).json({ error: 'Your session has ended. Please log in again.', code: 'SESSION_ENDED' });
+    const presented = hashToken(token);
+    const load = () => User.findById(payload.sub).select('+endedSessions +previousRefreshHash +refreshIssuedAt');
+    const ended = (u) => !u || !u.refreshTokenHash || (payload.sid && u.endedSessions?.includes(payload.sid));
+    const sayEnded = () => res.status(401).json({ error: 'Your session has ended. Please log in again.', code: 'SESSION_ENDED' });
+    let user = await load();
+    if (ended(user)) return sayEnded();
+
+    let refreshToken = null;
+    if (user.refreshTokenHash === presented && (!user.status || user.status === 'Active')) {
+      refreshToken = await rotateRefresh(user, payload, presented);
+      if (!refreshToken) { // another tab was faster
+        user = await load();
+        if (ended(user)) return sayEnded();
+      }
+    }
+    refreshToken ||= currentRefresh(user, payload, presented);
     // One session per account: a newer login (or a password change) replaced this one.
-    if (user.refreshTokenHash !== hashToken(token)) {
+    if (!refreshToken && user.refreshTokenHash !== presented) {
       return res.status(401).json({
         error: 'You were logged out because this account was used to log in on another device or browser. Please log in again.',
         code: 'SESSION_REPLACED',
@@ -189,8 +240,8 @@ async function refresh(req, res, next) {
       return res.status(401).json({ error: `Account is ${user.status.toLowerCase()}`, code: 'ACCOUNT_INACTIVE' });
     }
 
-    const accessToken = await startSession(res, user, payload.rem !== false, payload.sid);
-    res.json({ accessToken });
+    setRefreshCookie(res, refreshToken, payload.rem !== false);
+    res.json({ accessToken: signAccess(user, payload.sid) });
   } catch (err) { next(err); }
 }
 

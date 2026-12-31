@@ -18,7 +18,7 @@ export default function AdminBatchesPage() {
   const { items, loading, error, load } = useCrudList(loader);
 
   async function show(b) {
-    try { setOpen(await api.batchStudents(b._id)); } catch (err) { flash(err.message); }
+    try { setOpen(await api.batchStudents(b._id)); } catch (err) { flash(err.message, 'error'); }
   }
   async function saveFix(e) {
     e.preventDefault();
@@ -26,7 +26,7 @@ export default function AdminBatchesPage() {
       await api.correctRollNumber(fix.student._id, fix.rollNumber.trim(), fix.reason.trim());
       flash('Roll number corrected'); setFix(null);
       setOpen(await api.batchStudents(open.batch._id)); load();
-    } catch (err) { flash(err.message); }
+    } catch (err) { flash(err.message, 'error'); }
   }
 
   return (

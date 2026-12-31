@@ -839,3 +839,13 @@ There are still three dashboards (Admin, Teacher, Student) and one calendar.
 - The account fields and the one-time-password window are shared with People → All Users (`components/admin/AdminAccountFields.jsx`).
 - Below 1024 px the list and the open account take turns (`?account=<id>`). Unsaved boxes show a bar with Undo and Save permissions, placed above the AI button.
 - **Admission page** (`/apply`): the same card and campus backdrop as the login page (`LoginBackdrop`, `login.css`); the backdrop stays still while the form scrolls. The email code step, the phone mode and the closed state are unchanged.
+
+## Fixes of the full test (31 Dec 2026)
+
+- **Session refresh** (`client/src/lib/api.js`): no answer or a server fault (5xx) is tried again after 0.8 s and 2.5 s and no longer logs the user out. Only a clear refusal ends the session.
+- **Web fonts** (`client/src/lib/fonts.js`): added by script instead of `@import` in the CSS, which held back the whole page until Google Fonts answered. With a font answer after 6 s the login page now shows at 0.65 s instead of 9.6 s.
+- **Timetable, choosing a teacher** (`components/timetable/TeacherSelect.jsx`): lists only active teachers of the course's department, and shows "Assign…" again after each choice, so a refused teacher no longer looks assigned. `/academic/lookups` gives each teacher's `departmentIds`; the timetable sheet and offerings give the course's `departmentId`.
+- **Messages after an action** (`.afac-toast`) stay below the header when the page is scrolled down. Something that did not work is now red and stays 6 s (`flash(text, 'error')` of `useFlash`); before, a refusal looked like a success. Add Teacher and the teachers list use the same shared message.
+- **Events and exam schedules for one faculty, department, program, class or course** (`services/calendarFeed.js`, `controllers/examScheduleController.js`): a scope that names a record without its `level` is refused with 400. It used to be saved for the whole university. The website always sent the level.
+- **Test suites:** `verify:legacy` signs in again before a 15-minute access token runs out, so a long run on a slow line no longer ends in 401. `VERIFY_ONLY=phase1Checks,phase2Checks,…` repeats some of its groups.
+- **Login session** (`controllers/authController.js`, `models/User.js`): a refresh token that was just replaced still works for 60 s and gets the current cookie again, not another new one. Before, reloading while the refresh was on its way, or two tabs at once, sent the user to the login page with "used on another device". The replacement is atomic, and a token younger than 60 s is not replaced again. Another login, a new password, a logout and a deactivated account still end the session at once.

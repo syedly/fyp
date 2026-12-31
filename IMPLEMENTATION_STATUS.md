@@ -860,3 +860,12 @@ How it works is in `architecture/12-as-built-changes.md`.
 - ✅ The admission page has the design and backdrop of the login page.
 - Verified in Chrome on the test database at 1280, 1100, 768, 390 and 320 px: create, tick, undo, save and reload, deactivate, reset, edit, search; an office account and a Dean cannot open the page. The admission page in email mode, phone mode, closed and after sending, with stubbed answers.
 - Deployed on 31 Dec 2026.
+
+## Full test of every function (31 Dec 2026)
+
+- ✅ Browser, test database: every menu page of Admin, Dean, office, Teacher and Student at 1280, 768 and 375 px, and the detail pages; every button, menu and form of the five roles clicked (menu and detail pages). No broken page, 0 failed clicks.
+- ✅ Flows in the browser: assignment, quiz, attendance and marks between teacher and student; class cancel, holiday, makeup and its clash, midterm and holiday refusals; an event for one faculty is seen only there.
+- ✅ Fixed: slow internet no longer logs the user out by itself; the pages no longer wait for Google Fonts; the timetable offers only teachers of the course's department; error messages are red and stay in sight; an event or exam schedule with a target but no level is refused. Details in `architecture/12-as-built-changes.md`.
+- ✅ Fixed, with the owner's permission for the login file: reloading while the session refresh is still on its way, or several tabs at once, no longer logs the user out.
+- Suites: `verify` 54 checks (new: "session refresh"), `verify:lms` 38, `verify:calendar` 17 (2 new), `verify:legacy` 118, 133 server unit tests: every check passes. On a line that lost packets some checks timed out and were run again.
+- Deployed on 1 Jan 2027.

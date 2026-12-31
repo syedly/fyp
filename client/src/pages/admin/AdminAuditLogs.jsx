@@ -48,7 +48,7 @@ export default function AdminAuditLogsPage() {
       const { page: _p, limit: _l, ...rest } = params;
       await apiDownload(api.auditExportPath(type === 'xlsx' ? { ...rest, format: 'xlsx' } : rest), `feham-audit.${type}`);
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 

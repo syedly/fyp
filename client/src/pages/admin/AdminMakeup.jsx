@@ -40,7 +40,7 @@ export default function AdminMakeupPage() {
       <PageHead
         title="Makeup Classes"
         subtitle="A class cancelled by a holiday or by the office waits here for its makeup. Pick a free date, time and room; teacher and students are told and see it as MAKEUP CLASS. Teachers can also apply for extra classes."
-        actions={can(MAKEUP_VIEW) && <ExportButtons onExport={(type) => tt.makeupReport(type).catch((e) => flash(e.message))} />}
+        actions={can(MAKEUP_VIEW) && <ExportButtons onExport={(type) => tt.makeupReport(type).catch((e) => flash(e.message, 'error'))} />}
       />
       <Toast message={toast} />
       <div className="afac-tabs mb-3">
@@ -105,7 +105,7 @@ function RequestModal({ id, flash, onClose, onChanged }) {
 
   async function act(fn, message) {
     setBusy(true);
-    try { await fn(); flash(message); setMode(null); load(); onChanged(); } catch (e) { flash(e.message); } finally { setBusy(false); }
+    try { await fn(); flash(message); setMode(null); load(); onChanged(); } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   if (err) return <Modal title="Makeup application" onClose={onClose}><ErrorState message={err} /></Modal>;
@@ -304,7 +304,7 @@ function SessionTable({ rows, flash, onChanged }) {
                     <button type="button" className="afac-view" onClick={() => setViewing(s._id)}>View</button>
                     {s.status === 'Scheduled' && can('admin.makeup.schedule') && <button type="button" className="tdash-btn-ghost" onClick={() => setMoving(s)}>Reschedule</button>}
                     {s.status === 'Scheduled' && can('admin.makeup.schedule') && (
-                      <button type="button" className="tdash-btn-ghost" onClick={async () => { const reason = window.prompt('Reason for cancelling this makeup class:'); if (reason === null) return; try { await tt.cancelSession(s._id, reason); flash('Session cancelled; teacher and students notified'); onChanged(); } catch (e) { flash(e.message); } }}>Cancel</button>
+                      <button type="button" className="tdash-btn-ghost" onClick={async () => { const reason = window.prompt('Reason for cancelling this makeup class:'); if (reason === null) return; try { await tt.cancelSession(s._id, reason); flash('Session cancelled; teacher and students notified'); onChanged(); } catch (e) { flash(e.message, 'error'); } }}>Cancel</button>
                     )}
                   </RowActions>
                 </td>

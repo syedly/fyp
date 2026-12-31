@@ -1380,11 +1380,14 @@ async function academicLookups(req, res, next) {
       AcademicSession.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId').sort({ startDate: -1 }).lean(),
       Semester.find({ status: mongoose.trusted({ $in: ['Upcoming', 'Active'] }) }).select('name sessionId semesterId').sort({ startDate: -1 }).lean(),
       ClassSection.find({ status: 'Active', ...only('programId', myPrograms) }).select('name programId sessionId semesterId sectionId semesterNumber shift').sort({ name: 1 }).lean(),
-      User.find({ role: 'Teacher', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }), ...only('_id', myTeachers) }).select('name email').sort({ name: 1 }).lean(),
+      User.find({ role: 'Teacher', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }), ...only('_id', myTeachers) }).select('name email status departmentId').sort({ name: 1 }).lean(),
       !seesStudents ? [] : User.find({ role: 'Student', status: mongoose.trusted({ $in: ['Active', 'Inactive'] }), ...myStudents }).select('name email').sort({ name: 1 }).lean(),
       CatalogCourse.find({ status: 'Active', ...scope.deptFilter(me) }).select('code title courseId departmentId facultyId creditHours').sort({ code: 1 }).lean(),
     ]);
-    res.json({ faculties, departments, programs, sessions, semesters, sections, teachers, students, courses });
+    // The departments whose courses each teacher may take, so that lists offer only teachers who can be assigned.
+    const profiles = new Map((await FacultyMember.find({ userId: inIds(teachers.map((x) => x._id)) }).select('userId facultyDepartmentAssignments').lean()).map((p) => [String(p.userId), p]));
+    const teachersOut = teachers.map(({ departmentId, ...x }) => ({ ...x, departmentIds: teacherAcademics.teacherPairs(profiles.get(String(x._id)), { departmentId }).map((p) => p.departmentId) }));
+    res.json({ faculties, departments, programs, sessions, semesters, sections, teachers: teachersOut, students, courses });
   } catch (err) { next(err); }
 }
 

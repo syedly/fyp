@@ -570,6 +570,57 @@ async function runChecks() {
       && cookieAfter.status === 401 && cookieAfter.data.code === 'SESSION_ENDED' && me.status === 200 && !JSON.stringify(me.data).includes('endedSessions'),
     `replaced ${replaced.data.code}; me ${before.status} → logout ${out.status} → ${renewedAfter.status}/${secondAfter.status}, other session ${firstAfter.status}, cookie ${cookieAfter.data.code}; new login ${me.status}`);
   });
+  await check('session refresh: a reload before the new cookie arrived and several tabs at once stay logged in with one cookie; an older token, another login, a new password and a logout still end it', async () => {
+    const jwt = require('jsonwebtoken');
+    const crypto = require('crypto');
+    const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
+    const { email, _id } = await User.findById(ctx.asg.studentId).select('email').lean();
+    const set = (fields) => User.collection.updateOne({ _id }, { $set: fields });
+    const now = () => Math.floor(Date.now() / 1000);
+    const login = () => call('POST', '/auth/login', null, { email, password: PASSWORD });
+    const refresh = (cookie) => call('POST', '/auth/refresh', null, undefined, { headers: { Cookie: cookie } });
+    // A session whose cookie is ten minutes old, as on a page that has been open for a while.
+    const old = async () => {
+      const { sid, sub, role, rem } = jwt.decode(refreshCookie(await login()).split('=')[1]);
+      const t = jwt.sign({ sub, role, type: 'refresh', rem, sid, iat: now() - 600 }, process.env.JWT_SECRET, { expiresIn: '7d' });
+      await set({ refreshTokenHash: sha(t), refreshIssuedAt: now() - 600, previousRefreshHash: null });
+      return `refreshToken=${t}`;
+    };
+    const a = await old();
+    const [r1, r2] = [await refresh(a), await refresh(a)]; // the first answer never reached the browser
+    const r3 = await refresh(refreshCookie(r2));
+    const reload = [r1, r2, r3].every((r) => r.status === 200) && refreshCookie(r1) !== a && refreshCookie(r2) === refreshCookie(r1);
+    const works = (await call('GET', '/auth/me', r2.data.accessToken)).status;
+    const b = await old();
+    const tabs = await Promise.all([b, b, b, b].map(refresh));
+    const oneCookie = tabs.every((r) => r.status === 200) && new Set(tabs.map(refreshCookie)).size === 1;
+    await set({ refreshIssuedAt: now() - 61 });
+    const late = await refresh(b);
+    const c = await old();
+    await refresh(c);
+    await login();
+    const other = await refresh(c); // replaced by another login within the minute
+    const d = await old();
+    const rd = await refresh(d);
+    const changed = await call('POST', '/auth/change-password', rd.data.accessToken, { currentPassword: PASSWORD, newPassword: `${PASSWORD}x1` });
+    const afterChange = await refresh(d);
+    await set({ passwordHash: (await User.findById(ctx.students[0]._id).select('passwordHash').lean()).passwordHash });
+    const e = await old();
+    const re = await refresh(e);
+    await call('POST', '/auth/logout', re.data.accessToken);
+    const out = await refresh(e);
+    const f = await old();
+    await refresh(f);
+    await set({ status: 'Suspended' });
+    const off = await refresh(f);
+    await set({ status: 'Active' });
+    const codes = [late, other, afterChange, out, off].map((r) => `${r.status} ${r.data.code}`);
+    const me = await call('GET', '/auth/me', (await login()).data.accessToken);
+    return pass(reload && works === 200 && oneCookie && changed.status === 200
+      && codes.join() === '401 SESSION_REPLACED,401 SESSION_REPLACED,401 SESSION_REPLACED,401 SESSION_ENDED,401 ACCOUNT_INACTIVE'
+      && me.status === 200 && !/previousRefreshHash|refreshIssuedAt/.test(JSON.stringify(me.data)),
+    `reload ${r1.status}/${r2.status}/${r3.status} same cookie ${reload}, page ${works}; four tabs ${tabs.map((r) => r.status)} one cookie ${oneCookie}; after 61 s ${codes[0]}; other login ${codes[1]}; new password ${changed.status} ${codes[2]}; logout ${codes[3]}; deactivated ${codes[4]}`);
+  });
   await check('messages: no open check-in is a normal answer; wrong ids and logins are explained in plain words', async () => {
     const A = ctx.asg;
     const [open, id, mail, long, body] = await Promise.all([

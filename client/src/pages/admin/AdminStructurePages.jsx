@@ -58,7 +58,7 @@ export function AdminFacultiesManagePage() {
       setEditing(null);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -71,7 +71,7 @@ export function AdminFacultiesManagePage() {
       flash(res.archived ? res.message : 'Faculty deleted');
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 
@@ -206,7 +206,7 @@ export function AdminDepartmentsPage() {
       setEditing(null);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -219,7 +219,7 @@ export function AdminDepartmentsPage() {
       flash(res.archived ? res.message : 'Department deleted');
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 
@@ -363,7 +363,7 @@ export function AdminProgramsManagePage() {
       setEditing(null);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -376,7 +376,7 @@ export function AdminProgramsManagePage() {
       flash(res.archived ? res.message : 'Program deleted');
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 

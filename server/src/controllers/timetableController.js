@@ -222,7 +222,7 @@ async function schedulableOfferings(req, res, next) {
         const s = byOffering[String(o._id)];
         const sections = [o.sectionId, ...(o.sectionIds || [])].filter((x) => x && x.name);
         return {
-          _id: o._id, course: { code: o.catalogCourseId?.code, title: o.catalogCourseId?.title }, teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
+          _id: o._id, course: { code: o.catalogCourseId?.code, title: o.catalogCourseId?.title, departmentId: o.catalogCourseId?.departmentId }, teacher: o.teacherId ? { _id: o.teacherId._id, name: o.teacherId.name } : null,
           sections: [...new Set(sections.map((x) => x.name))], shift: sections[0]?.shift || 'Regular', program: o.programId?.code || '',
           combined: combinedOf(o) ? { ...combinedOf(o), host: String(o.mergedClassId.hostOfferingId) === String(o._id), hostOfferingId: o.mergedClassId.hostOfferingId } : null,
           schedule: s ? { _id: s._id, day: s.day, dayName: DAY_NAMES[s.day], slotKey: s.slotKey, time: `${clock(s.startMin)}–${clock(s.endMin)}`, room: s.roomId?.roomNumber || '', published: s.published !== false } : null,

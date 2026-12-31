@@ -83,7 +83,7 @@ export function AdminAccountsPage() {
       const r = await work(); flash(typeof done === 'function' ? done(r) : done);
       if (account && !found) { setTyped(''); setKind(''); } // filtered out of the list: show it again, with the new values
       await load(); return r;
-    } catch (e) { flash(e.message); return null; } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); return null; } finally { setBusy(false); }
   }
   const savePermissions = () => run(() => api.updateUser(account._id, adminPayload({ ...values, permissions: ticked })), `Permissions of ${account.name} saved; they count from now on`).then((r) => r && setBoxes(null));
   function toggleStatus() {

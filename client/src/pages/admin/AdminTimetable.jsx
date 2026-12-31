@@ -8,6 +8,7 @@ import {
 } from '../../components/admin/AcademicUI';
 import { LoadingState } from '../../components/ui';
 import WeekGrid, { MakeupBadge } from '../../components/timetable/WeekGrid';
+import TeacherSelect from '../../components/timetable/TeacherSelect';
 import { useAuth } from '../../context/AuthContext';
 import * as api from '../../lib/academicStore';
 import { TermPlanStrip } from '../../components/timetable/ClassPlan';
@@ -57,7 +58,7 @@ export function AdminClassroomsPage() {
       if (res.affected && (res.affected.regular.length || res.affected.makeup.length)) setAffected({ room: res.item, ...res.affected });
       setEditing(null);
       load();
-    } catch (err) { flash(err.message); } finally { setSaving(false); }
+    } catch (err) { flash(err.message, 'error'); } finally { setSaving(false); }
   }
 
   async function toggle(row) {
@@ -66,7 +67,7 @@ export function AdminClassroomsPage() {
       flash(res.message || `Room ${row.roomNumber} is ${res.item.status}`);
       if (res.affected && (res.affected.regular.length || res.affected.makeup.length)) setAffected({ room: res.item, ...res.affected });
       load();
-    } catch (err) { flash(err.message); }
+    } catch (err) { flash(err.message, 'error'); }
   }
 
   const totals = useMemo(() => ({ active: items.filter((r) => r.status === 'Active').length, seats: items.filter((r) => r.status === 'Active').reduce((n, r) => n + r.capacity, 0) }), [items]);
@@ -384,7 +385,7 @@ export function AdminTimetablePage() {
   async function remove(o) {
     const draft = o.schedule?.published === false;
     if (!window.confirm(`Remove ${o.course.code} from the timetable?${draft ? '' : ' The teacher and students are notified.'}`)) return;
-    try { await tt.deleteSchedule(o.schedule._id); flash('Removed from the timetable'); load(); } catch (e) { flash(e.message); }
+    try { await tt.deleteSchedule(o.schedule._id); flash('Removed from the timetable'); load(); } catch (e) { flash(e.message, 'error'); }
   }
 
   async function assignTeacher(o, teacherId) {
@@ -394,7 +395,7 @@ export function AdminTimetablePage() {
       await api.createAllocation({ offeringId: o._id, teacherId });
       flash(`Teacher assigned to ${o.course.code}; the section's students joined the course`);
       load();
-    } catch (e) { flash(e.message); } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   /** Places every unscheduled class of the term (or the chosen section) in a clash-free slot and a room that seats it. */
@@ -406,7 +407,7 @@ export function AdminTimetablePage() {
       const r = await tt.autoSchedule({ semesterId: view.semesterId, ...(view.mode === 'section' && view.sectionId ? { sectionId: view.sectionId } : {}) });
       setAutoResult(r);
       load();
-    } catch (e) { flash(e.message); } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   async function publish() {
@@ -415,7 +416,7 @@ export function AdminTimetablePage() {
       const r = await tt.publishSchedule({ semesterId: view.semesterId, ...(view.mode === 'section' && view.sectionId ? { sectionId: view.sectionId } : {}) });
       flash(r.published ? `Published ${r.published} class(es); ${r.notified} teacher(s) and student(s) notified` : r.message);
       load();
-    } catch (e) { flash(e.message); } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   /** Opens a section for the chosen program semester; its curriculum courses are offered automatically. */
@@ -430,7 +431,7 @@ export function AdminTimetablePage() {
       flash(`Section ${r.item.name} created with ${r.offeringsCreated || 0} curriculum course(s)`);
       await loadLookups();
       setView((v) => ({ ...v, sectionId: r.item._id }));
-    } catch (e) { flash(e.message); } finally { setBusy(false); }
+    } catch (e) { flash(e.message, 'error'); } finally { setBusy(false); }
   }
 
   const drafts = entries.filter((x) => x.published === false).length;
@@ -551,10 +552,7 @@ export function AdminTimetablePage() {
                 { key: 'course', label: 'Course', render: (o) => <><strong>{o.course.code}</strong> {o.course.title}{o.combined && <span className="mrg-badge ml-1" title={`Combined: ${o.combined.label}`}>Combined · {o.combined.code}</span>}</> },
                 {
                   key: 'teacher', label: 'Teacher', render: (o) => (o.teacher?.name ? o.teacher.name : canAllocate ? (
-                    <select className="feham-field" aria-label={`Teacher for ${o.course.code}`} defaultValue="" disabled={busy} onChange={(e) => assignTeacher(o, e.target.value)}>
-                      <option value="">Assign a teacher…</option>
-                      {(lookups.teachers || []).map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
-                    </select>
+                    <TeacherSelect label={`Teacher for ${o.course.code}`} teachers={lookups.teachers} course={o.course} disabled={busy} onPick={(id) => assignTeacher(o, id)} />
                   ) : <span className="text-amber-700">Not allocated</span>),
                 },
                 {

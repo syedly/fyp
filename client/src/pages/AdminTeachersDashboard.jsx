@@ -14,7 +14,7 @@ import AdminDashLayout from '../components/AdminDashLayout';
 import { deleteFaculty, fetchFacultyList, updateFaculty } from '../lib/adminStore';
 import { fetchLookups } from '../lib/academicStore';
 import { ErrorState, LoadingState } from '../components/ui';
-import { Modal, RowActions } from '../components/admin/AcademicUI';
+import { Modal, RowActions, Toast, useFlash } from '../components/admin/AcademicUI';
 import { useEmbedded } from '../components/admin/embed';
 import TeacherAcademicFields, { academicsFromProfile, academicsPayload, academicsProblem } from '../components/admin/TeacherAcademicFields';
 import { fetchSpecialties, updateTeacherAcademics } from '../lib/teacherAssignmentStore';
@@ -1021,7 +1021,7 @@ export default function AdminTeachersDashboard() {
   const embedded = useEmbedded();
   const [perPage, setPerPage] = useState(10);
   const [page, setPage] = useState(1);
-  const [toast, setToast] = useState('');
+  const { toast, flash } = useFlash();
   const [editing, setEditing] = useState(null);
   const [editingAcademics, setEditingAcademics] = useState(null);
 
@@ -1089,7 +1089,7 @@ export default function AdminTeachersDashboard() {
       flash('Faculty profile removed');
       loadFaculty();
     } catch (err) {
-      flash(err.message || 'Could not delete faculty');
+      flash(err.message || 'Could not delete faculty', 'error');
     }
   }
 
@@ -1113,11 +1113,6 @@ export default function AdminTeachersDashboard() {
   function selectPerson(id) {
     setSelectedId(id);
     setProfileTab('overview');
-  }
-
-  function flash(msg) {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2200);
   }
 
   function openEdit(person) {
@@ -1187,7 +1182,7 @@ export default function AdminTeachersDashboard() {
           </div>
         </div>
 
-        {toast && <p className="afac-toast" role="status">{toast}</p>}
+        <Toast message={toast} />
         {error && <ErrorState message={error} onRetry={loadFaculty} />}
         {loading && <LoadingState text="Loading faculty from database…" />}
 

@@ -212,7 +212,7 @@ export function AdminUsersManagePage() {
       setEditing(null);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     } finally {
       setSaving(false);
     }
@@ -224,7 +224,7 @@ export function AdminUsersManagePage() {
       const res = await api.resetUserPassword(row._id);
       setCreds({ email: row.email, password: res.temporaryPassword });
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 
@@ -240,7 +240,7 @@ export function AdminUsersManagePage() {
       flash(active ? `${row.name} deactivated` : `${row.name} activated`);
       load();
     } catch (err) {
-      flash(err.message);
+      flash(err.message, 'error');
     }
   }
 
