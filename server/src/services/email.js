@@ -1,6 +1,6 @@
 /**
  * Outgoing email. Two ways to send, set in server/.env (or the host's dashboard):
- *   Brevo:  BREVO_API_KEY, and BREVO_SENDER = an address verified in the Brevo account (default: EMAIL_FROM).
+ *   Brevo:  BREVO_API_KEY, and BREVO_SENDER = an address verified in the Brevo account (default: the first one there).
  *           Goes over HTTPS, so it also works on hosts that block SMTP (Railway below the Pro plan). Used first.
  *   Gmail:  SMTP_USER=you@gmail.com  SMTP_PASS=<16-letter Google App Password>  (SMTP_HOST may stay empty)
  *   Other:  SMTP_HOST, SMTP_PORT (465 = SSL, otherwise STARTTLS), SMTP_USER, SMTP_PASS
@@ -23,7 +23,7 @@ function addressOf(value) {
 }
 
 const brevoKey = () => String(process.env.BREVO_API_KEY || '').trim();
-const brevoSender = () => addressOf(process.env.BREVO_SENDER || process.env.EMAIL_FROM);
+const brevoSender = () => addressOf(process.env.BREVO_SENDER);
 const usesBrevo = () => !!(brevoKey() && brevoSender());
 
 function isEmailConfigured() {
@@ -56,12 +56,26 @@ function fromAddress(name) {
   return `"${String(name).replace(/["\\]/g, '')}" <${from}>`;
 }
 
+/** At server start: a key without BREVO_SENDER takes the first verified sender of the Brevo account. Never throws. */
+async function findSender() {
+  if (!brevoKey() || brevoSender() || String(process.env.EMAIL_ENABLED || '').trim().toLowerCase() === 'false') return;
+  try {
+    const url = (process.env.BREVO_API_URL || BREVO_URL).replace(/\/smtp\/email$/, '') + '/senders';
+    const res = await fetch(url, { headers: { 'api-key': brevoKey(), accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+    const data = await res.json().catch(() => ({}));
+    const sender = (data.senders || []).find((s) => s.active && addressOf(s.email));
+    if (sender) process.env.BREVO_SENDER = sender.email;
+    else console.warn(`[email] off: Brevo (${res.status}) has no verified sender for this key`);
+  } catch (err) { console.warn(`[email] off: Brevo could not be asked for the sender (${err.message})`); }
+}
+
 async function sendWithBrevo({ to, subject, html, text, fromName }) {
   const res = await fetch(process.env.BREVO_API_URL || BREVO_URL, {
     method: 'POST',
     headers: { 'api-key': brevoKey(), 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify({
       sender: { email: brevoSender(), name: fromName || 'Feham' },
+      replyTo: { email: brevoSender() }, // Brevo may show its own address as the sender; answers still come here
       to: [{ email: to }],
       subject,
       ...(html ? { htmlContent: html } : {}),
@@ -105,4 +119,4 @@ async function sendQuizShareEmail(toEmails, quizId, senderName) {
   return results.every((r) => r.sent);
 }
 
-module.exports = { sendEmail, isEmailConfigured, sendQuizShareEmail, addressOf };
+module.exports = { findSender, sendEmail, isEmailConfigured, sendQuizShareEmail, addressOf };

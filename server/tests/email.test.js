@@ -1,7 +1,8 @@
 const http = require('node:http');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sendEmail, sendQuizShareEmail, isEmailConfigured, addressOf } = require('../src/services/email');
+const { brevoKeyIn } = require('../src/config/env');
+const { findSender, sendEmail, sendQuizShareEmail, isEmailConfigured, addressOf } = require('../src/services/email');
 
 const NAMES = ['EMAIL_ENABLED', 'BREVO_API_KEY', 'BREVO_SENDER', 'BREVO_API_URL', 'EMAIL_FROM', 'SMTP_HOST', 'SMTP_USER', 'SMTP_PASS', 'CLIENT_URL'];
 
@@ -18,7 +19,7 @@ async function fakeBrevo(t, answer = () => [201, { messageId: '<m1>' }]) {
     let raw = '';
     req.on('data', (d) => { raw += d; });
     req.on('end', () => {
-      const body = JSON.parse(raw);
+      const body = JSON.parse(raw || '{}');
       calls.push({ headers: req.headers, body });
       const [status, data] = answer(body);
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(data));
@@ -61,8 +62,28 @@ test('Brevo gets the key, the sender and the message', async (t) => {
   assert.deepEqual(await sendEmail({ to: 'a@example.com', subject: 'Hello', html: '<p>Hi</p>', text: 'Hi', fromName: 'Feham University' }), { sent: true, id: '<m1>' });
   assert.equal(brevo.calls[0].headers['api-key'], 'key-1');
   assert.deepEqual(brevo.calls[0].body, {
-    sender: { email: 'office@example.com', name: 'Feham University' }, to: [{ email: 'a@example.com' }], subject: 'Hello', htmlContent: '<p>Hi</p>', textContent: 'Hi',
+    sender: { email: 'office@example.com', name: 'Feham University' }, replyTo: { email: 'office@example.com' }, to: [{ email: 'a@example.com' }], subject: 'Hello', htmlContent: '<p>Hi</p>', textContent: 'Hi',
   });
+});
+
+test('the key is read plain or inside the text Brevo calls the MCP API key', () => {
+  const wrapped = Buffer.from(JSON.stringify({ api_key: 'xkeysib-abc' })).toString('base64');
+  assert.equal(brevoKeyIn(wrapped), 'xkeysib-abc');
+  assert.equal(brevoKeyIn(' xkeysib-abc '), 'xkeysib-abc');
+  for (const v of ['', undefined, 'xsmtpsib-abc', 'not base64 json', Buffer.from('{}').toString('base64')]) assert.equal(brevoKeyIn(v), '');
+});
+
+test('a key without a sender takes the first verified sender; without one email stays off', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  let senders = [{ email: 'new@example.com', active: false }];
+  const brevo = await fakeBrevo(t, () => [200, { senders }]);
+  useEnv(t, { BREVO_API_KEY: 'k', BREVO_API_URL: brevo.url, EMAIL_FROM: 'noreply@example.com' });
+  await findSender();
+  assert.equal(isEmailConfigured(), false);
+  senders = [...senders, { email: 'office@example.com', active: true }];
+  await findSender();
+  assert.equal(process.env.BREVO_SENDER, 'office@example.com');
+  assert.equal(isEmailConfigured(), true);
 });
 
 test('a refusal is reported with the reason, without the key', async (t) => {

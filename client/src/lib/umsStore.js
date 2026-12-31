@@ -15,9 +15,12 @@ export const sendAdmissionCode = (email) => apiJSON('/admissions/public/email-co
 export const verifyAdmissionCode = (email, code) => apiJSON('/admissions/public/email-code/verify', json('POST', { email, code }));
 export const admissions = (p) => apiJSON(`/admissions${qs(p)}`);
 export const exportAdmissions = (p, type = 'csv') => apiDownload(`/admissions/export${qs({ ...p, format: type === 'xlsx' ? 'xlsx' : undefined })}`, `admissions.${type}`);
+export const admission = (id) => apiJSON(`/admissions/${encodeURIComponent(id)}`);
 export const createAdmission = (b) => apiJSON('/admissions', json('POST', b));
 export const updateAdmission = (id, b) => apiJSON(`/admissions/${id}`, json('PATCH', b));
+export const pendingAdmissions = () => apiJSON('/admissions/pending');
 export const admissionSections = (id) => apiJSON(`/admissions/${id}/sections`);
+export const emailApplicant = (id, b) => apiJSON(`/admissions/${id}/email`, json('POST', b));
 export const approveAdmission = (id, b) => apiJSON(`/admissions/${id}/approve`, json('POST', b));
 
 // Settings
@@ -32,7 +35,9 @@ export const downloadReport = (kind, format, p) => apiDownload(`/reports/${kind}
 export const studentReport = (id) => apiJSON(`/reports/students/${id}`);
 export const attendanceShortage = (p) => apiJSON(`/academic/reports/attendance-shortage${qs(p)}`);
 
-export const ADMISSION_STATUS_STYLE = { Submitted: 'bg-sky-100 text-sky-800', UnderReview: 'bg-amber-100 text-amber-800', Approved: 'bg-emerald-100 text-emerald-800', Rejected: 'bg-red-100 text-red-800' };
+export const ADMISSION_STATUS_STYLE = { Submitted: 'bg-sky-100 text-sky-800', UnderReview: 'bg-amber-100 text-amber-800', Accepted: 'bg-teal-100 text-teal-800', Approved: 'bg-emerald-100 text-emerald-800', Rejected: 'bg-red-100 text-red-800' };
+export const ADMISSION_LABEL = { Submitted: 'New', UnderReview: 'Under review', Accepted: 'Approved · visit due', Approved: 'Admitted', Rejected: 'Rejected' };
+export const ADMISSION_DOCUMENTS = ['CNIC or B-Form', 'Matric result', 'Intermediate result', 'Photo', 'Domicile'];
 export const spaced = (s) => String(s || '').replace(/([a-z])([A-Z])/g, '$1 $2');
 export const day = (d) => (d ? new Date(d).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '—');
 export const rs = (n) => `Rs ${Number(n || 0).toLocaleString('en-PK')}`;

@@ -2,6 +2,7 @@ const http = require('http');
 const app = require('./app');
 const connectDB = require('./config/db');
 const { activeProvider } = require('./services/mediaStorage');
+const { findSender, isEmailConfigured } = require('./services/email');
 const initSockets = require('./sockets');
 const { startScheduleRunner } = require('./services/scheduleRunner');
 
@@ -21,6 +22,9 @@ if (process.env.SCHEDULES_ENABLED === 'true') {
 }
 
 server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+
+// Email: with a Brevo key but no BREVO_SENDER, ask Brevo for the verified sender.
+findSender().then(() => console.log(`Email: ${isEmailConfigured() ? 'on' : 'off'}`));
 
 // Ended Fall/Spring sessions move their students to the next semester (checked hourly).
 if (process.env.NODE_ENV !== 'test') require('./services/sessionRollover').startScheduler(app);

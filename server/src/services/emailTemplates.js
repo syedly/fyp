@@ -1,12 +1,19 @@
 /**
  * Branded HTML emails (admission). Built for email clients (Gmail, Outlook, phones): table layout, inline styles,
- * no images or external CSS, and a plain-text version of every message. Every value that comes from a user is escaped.
+ * no external CSS, one small image (the logo, with "Feham" as its text), and a plain-text version of every message. Every value that comes from a user is escaped.
  */
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const C = { brand: '#0f5a56', accent: '#14a89a', ink: '#1e2f4d', muted: '#5a6b7d', line: '#e3ecea', soft: '#f3f8f7' };
 const FONT = "'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
+
+// The logo is read from the website, so its address must be public: a localhost address would show nothing in Gmail.
+const LIVE_SITE = 'https://feham-university.vercel.app';
+const logoUrl = () => {
+  const site = (process.env.CLIENT_URL || '').split(',')[0].trim().replace(/\/+$/, '');
+  return `${site.startsWith('https://') ? site : LIVE_SITE}/feham-email-logo.png`;
+};
 
 const TONES = {
   info: { bg: '#e0f2fe', fg: '#075985' },
@@ -41,7 +48,7 @@ const p = (html, style = '') => `<p style="margin:0 0 14px;font-size:15px;line-h
 const note = (html) => `<div style="margin:18px 0 0;padding:12px 14px;border-radius:8px;background:${C.soft};border-left:4px solid ${C.accent};font-size:13px;line-height:1.55;color:${C.muted};">${html}</div>`;
 
 /** The shared layout: header band, white card, footer. */
-function layout({ university, preheader, title, status, body, contactEmail }) {
+function layout({ university, preheader, title, status, body, contactEmail, canReply }) {
   const uni = esc(university || 'Feham University');
   const year = new Date().getFullYear();
   return `<!DOCTYPE html>
@@ -52,10 +59,12 @@ function layout({ university, preheader, title, status, body, contactEmail }) {
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;font-family:${FONT};">
     <tr><td style="background:${C.brand};background-image:linear-gradient(135deg,${C.brand},${C.accent});border-radius:14px 14px 0 0;padding:22px 28px;">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td style="width:60px;vertical-align:middle;padding-right:14px;">
+          <img src="${esc(logoUrl())}" width="60" height="60" alt="Feham" style="display:block;width:60px;height:60px;border:0;border-radius:12px;background:#ffffff;">
+        </td>
         <td style="vertical-align:middle;">
           <div style="font-size:20px;font-weight:800;letter-spacing:.5px;color:#ffffff;text-transform:uppercase;">${uni}</div>
           <div style="font-size:12px;color:#cdeee9;letter-spacing:.4px;margin-top:2px;">Admission Office · Online Admission</div>
-          <div style="font-size:15px;color:#e6fffb;margin-top:6px;" dir="rtl" lang="ur" align="left">سمجھ کے ساتھ سیکھو</div>
         </td>
       </tr></table>
     </td></tr>
@@ -66,7 +75,7 @@ function layout({ university, preheader, title, status, body, contactEmail }) {
       ${p(`Regards,<br><strong>Admission Office</strong><br>${uni}`, 'margin-top:22px;')}
     </td></tr>
     <tr><td style="background:#ffffff;border:1px solid ${C.line};border-top:0;border-radius:0 0 14px 14px;padding:16px 28px;font-size:12px;line-height:1.6;color:${C.muted};">
-      This is an automated message about your admission application, so please don't reply to it.${contactEmail ? ` For help, write to <a href="mailto:${esc(contactEmail)}" style="color:${C.brand};">${esc(contactEmail)}</a>.` : ''}<br>
+      ${canReply ? 'This message is about your admission application. You can reply to this email.' : "This is an automated message about your admission application, so please don't reply to it."}${contactEmail ? ` For help, write to <a href="mailto:${esc(contactEmail)}" style="color:${C.brand};">${esc(contactEmail)}</a>.` : ''}<br>
       © ${year} ${uni}
     </td></tr>
   </table>
@@ -103,7 +112,7 @@ function applicationReceived({ university, contactEmail, app, program }) {
         + p(`Thank you for applying to <strong>${esc(university)}</strong>. Your application has been received and will be reviewed by the Admission Office.`)
         + details([['Application no.', app.applicationNo], ['Program', program], ['Submitted on', new Date(app.createdAt || Date.now()).toDateString()], ['Email', app.email]])
         + p('<strong>What happens next?</strong>', 'margin-bottom:6px;')
-        + `<ol style="margin:0 0 14px;padding-left:20px;font-size:14px;line-height:1.7;color:${C.ink};"><li>The Admission Office reviews your documents and marks.</li><li>You get an email when your application is under review.</li><li>You get an email with the decision. If approved, it includes your student login.</li></ol>`
+        + `<ol style="margin:0 0 14px;padding-left:20px;font-size:14px;line-height:1.7;color:${C.ink};"><li>The Admission Office reviews your documents and marks.</li><li>You get an email when your application is under review.</li><li>You get an email with the decision. If you are approved, you then visit the Admission department with your documents, and your student login is made there.</li></ol>`
         + note('Please keep your application number for any communication with the Admission Office.'),
     }),
     text: plain([`Dear ${app.name},`, '', `Your application to ${university} has been received.`, `Application no.: ${app.applicationNo}`, `Program: ${program}`, '', 'You will receive an email when the status changes.', '', 'Admission Office', university]),
@@ -142,21 +151,54 @@ function rejected({ university, contactEmail, app, program }) {
   };
 }
 
-function approved({ university, contactEmail, app, program, section, registrationNo, loginEmail, temporaryPassword, loginUrl }) {
+/** The decision: approved, now come in with the documents. The login follows when the admission is complete. */
+function accepted({ university, contactEmail, contactPhone, address, app, program }) {
+  const bring = ['CNIC or B-Form', 'Matric and Intermediate result cards', 'Domicile', 'Passport size photos'];
   return {
-    subject: `Congratulations! Admission approved - ${app.applicationNo}`,
+    subject: `Your application is approved - ${app.applicationNo}`,
     html: layout({
-      university, contactEmail, title: `Welcome to ${university}!`, preheader: 'Your admission has been approved. Your student login is inside.',
+      university, contactEmail, canReply: true, title: 'Your application is approved', preheader: 'Please visit the Admission department with your documents to complete your admission.',
       status: badge('Approved', 'success'),
       body: p(`Dear ${esc(app.name)},`)
-        + p(`Congratulations! Your admission to <strong>${esc(program)}</strong> has been <strong style="color:#166534;">approved</strong>. Your student account is ready, and you have been enrolled in your class courses.`)
+        + p(`Congratulations! Your application for <strong>${esc(program)}</strong> has been <strong style="color:#166534;">approved</strong>.`)
+        + p('<strong>What to do now:</strong> visit the Admission department to give your remaining details and complete your admission. Your student login is made there.')
+        + details([['Application no.', app.applicationNo], ['Program', program], ['Where', ['Admission department', address].filter(Boolean).join(', ')], ['Phone', contactPhone]])
+        + (app.remarks ? note(`<strong>Message from the Admission department:</strong><br>${esc(app.remarks).replace(/\n/g, '<br>')}`) : '')
+        + p('<strong>Please bring (original and copy):</strong>', 'margin:18px 0 6px;')
+        + `<ul style="margin:0 0 14px;padding-left:20px;font-size:14px;line-height:1.7;color:${C.ink};">${bring.map((b) => `<li>${esc(b)}</li>`).join('')}</ul>`,
+    }),
+    text: plain([`Dear ${app.name},`, '', `Congratulations! Your application ${app.applicationNo} for ${program} has been approved.`, '', 'Please visit the Admission department to give your remaining details and complete your admission. Your student login is made there.', address ? `Address: ${address}` : null, contactPhone ? `Phone: ${contactPhone}` : null, app.remarks ? `Message: ${app.remarks}` : null, '', `Please bring (original and copy): ${bring.join(', ')}.`, '', 'Admission Office', university]),
+  };
+}
+
+function approved({ university, contactEmail, app, program, section, registrationNo, loginEmail, temporaryPassword, loginUrl }) {
+  return {
+    subject: `Admission complete: your student login - ${app.applicationNo}`,
+    html: layout({
+      university, contactEmail, title: `Welcome to ${university}!`, preheader: 'Your admission is complete. Your student login is inside.',
+      status: badge('Admitted', 'success'),
+      body: p(`Dear ${esc(app.name)},`)
+        + p(`Congratulations! Your admission to <strong>${esc(program)}</strong> is <strong style="color:#166534;">complete</strong>. Your student account is ready, and you have been enrolled in your class courses.`)
         + details([['Roll no.', registrationNo], ['Program', program], ['Class section', section], ['Login email', loginEmail],
           ['Temporary password', temporaryPassword ? { html: `<span style="font-family:Consolas,Menlo,monospace;font-size:15px;background:${C.soft};padding:2px 8px;border-radius:6px;">${esc(temporaryPassword)}</span>` } : '']])
         + button('Log in to the student portal', loginUrl)
         + note('For your security you will be asked to choose a new password the first time you log in. Never share your password with anyone: university staff will never ask for it.'),
     }),
-    text: plain([`Dear ${app.name},`, '', `Congratulations! Your admission to ${program} has been approved.`, '', `Roll no.: ${registrationNo || '-'}`, section ? `Class section: ${section}` : null, `Login email: ${loginEmail}`, temporaryPassword ? `Temporary password: ${temporaryPassword}` : null, loginUrl ? `Log in: ${loginUrl}` : null, '', 'You will be asked to choose a new password at first login.', '', 'Admission Office', university]),
+    text: plain([`Dear ${app.name},`, '', `Congratulations! Your admission to ${program} is complete.`, '', `Roll no.: ${registrationNo || '-'}`, section ? `Class section: ${section}` : null, `Login email: ${loginEmail}`, temporaryPassword ? `Temporary password: ${temporaryPassword}` : null, loginUrl ? `Log in: ${loginUrl}` : null, '', 'You will be asked to choose a new password at first login.', '', 'Admission Office', university]),
   };
 }
 
-module.exports = { verificationCode, applicationReceived, underReview, rejected, approved, esc };
+/** A message the Admission office wrote itself. */
+function officeMessage({ university, contactEmail, app, program, subject, message }) {
+  const paragraphs = String(message).trim().split(/\n{2,}/).map((x) => p(esc(x).replace(/\n/g, '<br>'))).join('');
+  return {
+    subject: `${subject} - ${app.applicationNo}`,
+    html: layout({
+      university, contactEmail, canReply: true, title: subject, preheader: `A message about application ${app.applicationNo}.`,
+      body: p(`Dear ${esc(app.name)},`) + paragraphs + details([['Application no.', app.applicationNo], ['Program', program]]),
+    }),
+    text: plain([`Dear ${app.name},`, '', String(message).trim(), '', `Application no.: ${app.applicationNo}`, `Program: ${program}`, '', 'Admission Office', university]),
+  };
+}
+
+module.exports = { officeMessage, verificationCode, applicationReceived, underReview, rejected, accepted, approved, esc };

@@ -2,12 +2,13 @@
 const router = require('express').Router();
 const requireAuth = require('../middleware/auth');
 const { requirePermission } = require('../middleware/requirePermission');
-const { plainQuery, str, num, date } = require('../middleware/fieldRules');
-const { admissionLimiter, emailCodeLimiter } = require('../middleware/rateLimiter');
+const { DOCUMENTS } = require('../models/AdmissionApplication');
+const { plainQuery, str, strs, num, date } = require('../middleware/fieldRules');
+const { admissionLimiter, emailCodeLimiter, officeEmailLimiter } = require('../middleware/rateLimiter');
 const { validate, body, query, idParam, text, oneOf } = require('../middleware/validate');
 const a = require('../controllers/admissionController');
 
-const STATUSES = ['Submitted', 'UnderReview', 'Approved', 'Rejected'];
+const STATUSES = ['Submitted', 'UnderReview', 'Accepted', 'Approved', 'Rejected'];
 // Same normalisation everywhere, so the verified email matches the one on the application.
 const emailField = (optional) => (optional ? body('email').optional() : body('email').exists().withMessage('is required'))
   .isString().withMessage('must be text').bail().trim().isEmail().withMessage('must be a valid email').isLength({ max: 200 }).normalizeEmail({ gmail_remove_dots: false });
@@ -19,6 +20,9 @@ const applicant = (optional) => [
   str('phone', 30), str('cnic', 20), str('address', 500), str('previousQualification', 200), date('dateOfBirth'), num('marksPercent', 0, 100),
   oneOf('gender', ['Male', 'Female', 'Other', ''], { optional: true }),
 ];
+
+// Details the office adds when the applicant comes in.
+const officeDetails = [str('fatherName', 120), str('guardianPhone', 30), ...strs('documents', 60, DOCUMENTS.length), body('documents.*').isIn(DOCUMENTS).withMessage(`must be one of: ${DOCUMENTS.join(', ')}`)];
 
 router.get('/public', a.publicInfo);
 // Online form: verify the email with a code first, then apply with the token the check returns.
@@ -33,10 +37,12 @@ const review = requirePermission('admission.applications.review');
 
 router.get('/', ...office, view, validate(oneOf('status', STATUSES, { optional: true, location: query }), query('programId').optional().isMongoId().withMessage('must be a valid id'), query('q').optional().isLength({ max: 60 })), a.list);
 router.get('/export', ...office, view, validate(oneOf('status', STATUSES, { optional: true, location: query })), a.exportCsv);
-router.post('/', ...office, review, validate(...applicant(false)), a.create);
+router.post('/', ...office, review, validate(...applicant(false), ...officeDetails), a.create);
+router.get('/pending', ...office, view, a.pending);
 router.get('/:id', ...office, view, validate(idParam()), a.getOne);
 router.get('/:id/sections', ...office, view, validate(idParam()), a.sectionsFor);
-router.patch('/:id', ...office, review, validate(idParam(), ...applicant(true), oneOf('status', ['UnderReview', 'Rejected'], { optional: true }), str('remarks', 2000)), a.update);
+router.patch('/:id', ...office, review, validate(idParam(), ...applicant(true), ...officeDetails, oneOf('status', ['UnderReview', 'Accepted', 'Rejected'], { optional: true }), str('remarks', 2000)), a.update);
+router.post('/:id/email', ...office, review, officeEmailLimiter, validate(idParam(), text('subject', { min: 3, max: 120 }).matches(/^[^\r\n]*$/).withMessage('must be one line'), text('message', { min: 5, max: 4000 })), a.emailOne);
 router.post('/:id/approve', ...office, review, validate(idParam(), body('sectionId').isMongoId().withMessage('must be a valid id'), str('remarks', 2000)), a.approve);
 
 module.exports = router;

@@ -1,6 +1,6 @@
 /**
  * The notification bell: unread badge, a dropdown of recent notifications, live updates from the
- * 'notification' socket event. `alert` adds one pinned item on top (e.g. pending leave requests).
+ * 'notification' socket event (passed on to the open page as the window event 'feham:notification'). `alert` adds one pinned item on top (e.g. pending leave requests).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -21,7 +21,7 @@ export default function NotificationBell({ className = 'tdash-icon-btn', alert =
   // Live updates; the socket may connect after this mounts, so re-check briefly.
   useEffect(() => {
     let socket = null;
-    const onNote = (n) => { setItems((xs) => [{ ...n, readAt: null }, ...xs].slice(0, 15)); setUnread((u) => u + 1); };
+    const onNote = (n) => { setItems((xs) => [{ ...n, readAt: null }, ...xs].slice(0, 15)); setUnread((u) => u + 1); window.dispatchEvent(new CustomEvent('feham:notification', { detail: n })); };
     const attach = () => {
       const s = getSocket();
       if (!s || s === socket) return;
@@ -57,7 +57,7 @@ export default function NotificationBell({ className = 'tdash-icon-btn', alert =
     setUnread(0);
   }
 
-  const badge = unread + (alert?.active ? 1 : 0);
+  const badge = unread || (alert?.active ? 1 : 0); // the pinned item usually has its own notification too
   return (
     <div className="relative" ref={box}>
       <button type="button" className={`${className} relative`} aria-label={`Notifications${badge ? ` (${badge} unread)` : ''}`} aria-expanded={open} onClick={() => { setOpen((o) => !o); if (!open) load(); }}>

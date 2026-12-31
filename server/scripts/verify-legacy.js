@@ -2002,6 +2002,56 @@ async function phase6Checks(ctx, { email, login, stamp }) {
       `listed ${!!app}, other office ${acc.status}, teacher ${tch.status}, review ${review.data.item?.status}, reject w/o reason ${bareReject.status}, approve ${ok.status} enrolled ${ok.data.enrolledOfferings}, again ${again.status}, new student login ${newLogin.status} must change ${newLogin.data.user?.mustChangePassword}, same name ${takenApprove.status} ${takenApprove.data.student?.email} (first ${ok.data.student?.email})`);
   });
 
+  await check('admission: the office writes to the applicant; it arrives at the address on the form and is kept on the application with the writer; bad input 400; other offices and teachers 403; a refused address 502', async () => {
+    const id = String((await mongoose.connection.db.collection('admissionapplications').findOne({ applicationNo: ctx.applicationNo }))._id);
+    const msg = { subject: 'Documents needed', message: 'Please send your CNIC.\n\n<b>Thank you</b>' };
+    const post = (tok, b, i = id) => call('POST', `/admissions/${i}/email`, tok, b);
+    const ok = await post(ctx.adm, msg);
+    const [empty, short, twoLines, missing, acc, tch, anon] = await Promise.all([
+      post(ctx.adm, { subject: 'Hello there' }), post(ctx.adm, { subject: 'x', message: 'long enough' }), post(ctx.adm, { subject: 'one\r\nBcc: x@y.z', message: 'long enough' }),
+      post(ctx.adm, msg, ctx.progId), post(ctx.office, msg), post(ctx.teacher, msg), post(null, msg),
+    ]);
+    const bad = await call('POST', '/admissions', ctx.adm, { name: 'Verify Refused', email: `undeliverable.${email('w')}`, programId: ctx.progId });
+    const refused = await post(ctx.adm, msg, bad.data.item?._id);
+    const mail = mailTo(ctx.applicantEmail).filter((m) => m.subject.startsWith('Documents needed'));
+    const log = ok.data.item?.emails?.at(-1);
+    const html = require('../src/services/emailTemplates').officeMessage({ university: 'U', app: { name: 'A', applicationNo: '1' }, program: 'P', ...msg }).html;
+    return pass(ok.status === 200 && mail.length === 1 && mail[0].text.includes('Please send your CNIC.') && log?.kind === 'Message' && log.sent && log.message === msg.message && log.by?.name === 'Verify Admission'
+      && [empty, short, twoLines].every((r) => r.status === 400) && missing.status === 404 && acc.status === 403 && tch.status === 403 && anon.status === 401 && refused.status === 502
+      && html.includes('&lt;b&gt;') && html.includes('You can reply'),
+    `send ${ok.status}, arrived ${mail.length}, log ${log?.kind}/${log?.sent}/${log?.by?.name}, bad ${[empty, short, twoLines].map((r) => r.status)}, missing ${missing.status}, other office ${acc.status}, teacher ${tch.status}, no login ${anon.status}, refused ${refused.status}`);
+  });
+
+  await check('admission: a new application notifies the Admission office and the Super Admin at once; accepting emails the decision and asks to visit; the office adds details and documents; admitting makes the account with them; wrong order 409, bad documents 400, others 403', async () => {
+    const addr = email(`visit${tag}`);
+    const token = await verifiedToken(addr);
+    const made = await call('POST', '/admissions/public/apply', null, { name: 'Verify Visitor', email: addr, phone: '0300-1111111', programId: ctx.progId, documents: ['Photo'], fatherName: 'Not allowed here', verificationToken: token });
+    const row = await mongoose.connection.db.collection('admissionapplications').findOne({ email: addr });
+    const id = String(row._id);
+    const link = `/admin/admissions?open=${id}`;
+    const seen = async (tok) => (await call('GET', '/notifications?limit=30', tok)).data.notifications?.some((n) => n.type === 'admission' && n.link === link && n.title.includes('Verify Visitor'));
+    const [forOffice, forSuper, forOther, forTeacher] = await Promise.all([seen(ctx.adm), seen(ctx.super), seen(ctx.office), seen(ctx.teacher)]);
+    const [count, count403] = await Promise.all([call('GET', '/admissions/pending', ctx.adm), call('GET', '/admissions/pending', ctx.teacher)]);
+    const accept403 = await call('PATCH', `/admissions/${id}`, ctx.teacher, { status: 'Accepted' });
+    const accept = await call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'Accepted', remarks: 'Come on Monday at 10' });
+    const [twice, back, countAfter] = await Promise.all([call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'Accepted' }), call('PATCH', `/admissions/${id}`, ctx.adm, { status: 'UnderReview' }), call('GET', '/admissions/pending', ctx.adm)]);
+    const mail = mailTo(addr).at(-1);
+    const again = await call('POST', '/admissions/public/apply', null, { name: 'Verify Visitor', email: addr, programId: ctx.progId, verificationToken: token });
+    const badDoc = await call('PATCH', `/admissions/${id}`, ctx.adm, { documents: ['Passport of a friend'] });
+    const save = await call('PATCH', `/admissions/${id}`, ctx.adm, { fatherName: 'Verify Father', guardianPhone: '0300-2222222', documents: ['CNIC or B-Form', 'Photo'] });
+    const admit = await call('POST', `/admissions/${id}/approve`, ctx.adm, { sectionId: ctx.C });
+    const student = await mongoose.connection.db.collection('users').findOne({ email: admit.data.student?.email });
+    const kinds = (admit.data.item?.emails || []).map((e) => e.kind).join(',');
+    return pass(made.status === 201 && row.documents?.length === 0 && !row.fatherName && forOffice && forSuper && !forOther && !forTeacher
+      && count.data.pending >= 1 && countAfter.data.pending === count.data.pending - 1 && count403.status === 403 && accept403.status === 403
+      && accept.status === 200 && accept.data.item?.status === 'Accepted' && accept.data.emailSent === true && !accept.data.item?.studentUserId
+      && /visit the Admission department/.test(mail?.text || '') && /Come on Monday at 10/.test(mail.text) && !/password/i.test(mail.text)
+      && twice.status === 409 && back.status === 409 && again.status === 409 && badDoc.status === 400 && save.status === 200 && save.data.item?.documents?.length === 2
+      && admit.status === 200 && student?.contact?.phone === '0300-1111111' && student.contact.emergencyName === 'Verify Father' && student.contact.emergencyPhone === '0300-2222222'
+      && kinds === 'Submitted,Accepted,Approved' && mailTo(addr).at(-1).text.includes(admit.data.temporaryPassword),
+    `apply ${made.status}, notified office ${forOffice} super ${forSuper} other office ${forOther} teacher ${forTeacher}, waiting ${count.data.pending} -> ${countAfter.data.pending}, accept ${accept.status} ${accept.data.item?.status}, mail ${mail?.subject}, twice ${twice.status}, back ${back.status}, apply again ${again.status}, bad document ${badDoc.status}, details ${save.status}, admit ${admit.status}, emergency ${student?.contact?.emergencyName}, emails ${kinds}`);
+  });
+
   await check('admission emails: every step is emailed to the applicant and logged (received, under review, approved / rejected with reason); templates escape what the applicant typed', async () => {
     const approvedApp = await mongoose.connection.db.collection('admissionapplications').findOne({ applicationNo: ctx.applicationNo });
     const kinds = (approvedApp?.emails || []).map((e) => e.kind).join(',');
@@ -2018,7 +2068,7 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     const evil = tpl.approved({ university: 'Feham University', app: { name: '<script>alert(1)</script>', applicationNo: 'ADM-1' }, program: 'BSCS', section: 'A', registrationNo: 'FU-1', loginEmail: 'x@y.z', temporaryPassword: 'Tmp#123', loginUrl: 'http://localhost:5173/login' });
     const code = tpl.verificationCode({ university: 'Feham University', code: '123456', minutes: 10 });
     const rkinds = (rejected?.emails || []).map((e) => e.kind).join(',');
-    return pass(kinds === 'Submitted,UnderReview,Approved' && made.status === 201 && rej.status === 200 && rej.data.emailSent === true && approvedMail && rejectedMail && rkinds === 'Submitted,Rejected'
+    return pass(kinds === 'Submitted,UnderReview,Approved,Message' && made.status === 201 && rej.status === 200 && rej.data.emailSent === true && approvedMail && rejectedMail && rkinds === 'Submitted,Rejected'
       && !evil.html.includes('<script>') && evil.html.includes('&lt;script&gt;') && evil.html.includes('Tmp#123') && evil.text.includes('Temporary password: Tmp#123')
       && code.subject.startsWith('123456') && code.html.includes('10 minutes'),
       `approved application emails ${kinds}, rejected application emails ${rkinds} (emailed ${rej.data.emailSent}), login details arrived ${approvedMail}, reason arrived ${rejectedMail}, script escaped ${!evil.html.includes('<script>')}`);

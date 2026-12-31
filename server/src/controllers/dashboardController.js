@@ -426,7 +426,7 @@ const WIDGETS = [
       const by = await countBy(AdmissionApplication, 'status');
       return [
         ['New applications', by.Submitted || 0], ['Under review', by.UnderReview || 0],
-        ['Approved', by.Approved || 0], ['Rejected', by.Rejected || 0],
+        ['Approved, visit due', by.Accepted || 0], ['Admitted', by.Approved || 0], ['Rejected', by.Rejected || 0],
       ];
     },
   },

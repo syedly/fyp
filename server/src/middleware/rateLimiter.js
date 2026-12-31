@@ -70,6 +70,16 @@ const emailCodeLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Emails an office writes to applicants, per account (after requireAuth): the free email plan allows 300 a day for everybody.
+const officeEmailLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 60,
+  keyGenerator: (req) => String(req.user.sub),
+  message: { error: 'Too many emails in one hour, please try again later', code: 'TOO_MANY_EMAILS' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // Profile photos, per account (after requireAuth). An office may add the photos of a whole class in one go.
 const photoLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -90,4 +100,4 @@ const feedLimiter = rateLimit({
   legacyHeaders: false,
 });
 
-module.exports = { feedLimiter, photoLimiter, authLimiter, loginLimiter, passwordLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };
+module.exports = { officeEmailLimiter, feedLimiter, photoLimiter, authLimiter, loginLimiter, passwordLimiter, aiLimiter, admissionLimiter, emailCodeLimiter };

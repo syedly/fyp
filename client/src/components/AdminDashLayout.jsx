@@ -29,6 +29,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { can, adminTitle, ADMIN_PAGE_PERMS } from '../lib/permissions';
 import { fetchAdminExtras } from '../lib/adminStore';
+import { pendingAdmissions } from '../lib/umsStore';
 import BrandMark from './BrandMark';
 import AdminQuickSearch from './admin/AdminQuickSearch';
 import NotificationBell from './comm/NotificationBell';
@@ -90,6 +91,24 @@ const NAV_SECTIONS = [
   },
 ];
 
+/** Pinned in the bell while admission applications wait for a decision; follows new ones as they arrive. */
+function useAdmissionAlert(user) {
+  const allowed = can(user, ADMIN_PAGE_PERMS['/admin/admissions']);
+  const { pathname, search } = useLocation();
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    if (!allowed) return undefined;
+    let off = false;
+    const load = () => pendingAdmissions().then((d) => { if (!off) setCount(d.pending); }).catch(() => {});
+    const onNote = (e) => { if (e.detail?.type === 'admission') load(); };
+    load();
+    window.addEventListener('feham:notification', onNote);
+    window.addEventListener('feham:admissions-changed', load);
+    return () => { off = true; window.removeEventListener('feham:notification', onNote); window.removeEventListener('feham:admissions-changed', load); };
+  }, [allowed, pathname, search]);
+  return allowed && count ? { active: true, to: '/admin/admissions', label: `${count} admission application${count === 1 ? '' : 's'} waiting for a decision` } : null;
+}
+
 /** Only the sections and links this admin may open (same permission map as the route guards). */
 function visibleSections(user) {
   return NAV_SECTIONS
@@ -134,6 +153,7 @@ function FullAdminDashLayout({
   bodyClassName = '',
 }) {
   const { user, logout } = useAuth();
+  const admissionAlert = useAdmissionAlert(user);
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [menuQuery, setMenuQuery] = useState('');
@@ -354,7 +374,7 @@ function FullAdminDashLayout({
           <AdminQuickSearch />
 
           <div className="tdash-top-actions">
-            <NotificationBell />
+            <NotificationBell alert={admissionAlert} />
             <button type="button" className="tdash-icon-btn" aria-label="Open Feham AI" onClick={openAssistant}>
               <MessageSquare className="w-4 h-4" />
             </button>

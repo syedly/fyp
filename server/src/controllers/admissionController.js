@@ -1,7 +1,8 @@
 /**
  * Admission office. Prospective students apply through the public form (while System Settings
- * `admissionsOpen` is on) or the office enters an application. Submitted → UnderReview → Approved / Rejected.
- * Approving creates the student account (one-time password, must change at first login) and enrolls the
+ * `admissionsOpen` is on) or the office enters an application. Submitted → UnderReview → Accepted or Rejected (the
+ * decision, emailed) → Approved: the applicant came to the Admission department and gave the remaining details.
+ * That last step (approve) creates the student account (one-time password, must change at first login) and enrolls the
  * student in every open offering of the chosen class section. Needs admission.applications.review and
  * admission.students.create.
  */
@@ -26,15 +27,18 @@ const { logRecord, snapshotOf } = require('../services/studentRecords');
 const { sendEmail, isEmailConfigured } = require('../services/email');
 const templates = require('../services/emailTemplates');
 const { emailApplicant } = require('../services/admissionEmails');
+const { notify, officeStaff } = require('../services/notify');
 
 const t = mongoose.trusted;
 const fail = (res, status, error, code) => res.status(status).json(code ? { error, code } : { error });
 const FIELDS = ['name', 'email', 'phone', 'cnic', 'dateOfBirth', 'gender', 'address', 'previousQualification', 'marksPercent', 'programId', 'sessionId'];
-const pick = (b) => Object.fromEntries(FIELDS.filter((k) => b[k] !== undefined && b[k] !== '').map((k) => [k, b[k]]));
+const OFFICE_FIELDS = [...FIELDS, 'fatherName', 'guardianPhone', 'documents']; // only the office fills in the last three
+const pick = (b, fields = FIELDS) => Object.fromEntries(fields.filter((k) => b[k] !== undefined && b[k] !== '').map((k) => [k, b[k]]));
+const LABELS = { Submitted: 'New', UnderReview: 'Under review', Accepted: 'Approved (visit due)', Approved: 'Admitted', Rejected: 'Rejected' };
 const newNo = () => `ADM-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 const POPULATE = [
   { path: 'programId', select: 'name code departmentId' }, { path: 'sessionId', select: 'name' },
-  { path: 'sectionId', select: 'name' }, { path: 'studentUserId', select: 'name email' }, { path: 'reviewedBy', select: 'name' },
+  { path: 'sectionId', select: 'name' }, { path: 'studentUserId', select: 'name email' }, { path: 'reviewedBy', select: 'name' }, { path: 'emails.by', select: 'name' },
 ];
 
 async function checkProgram(body) {
@@ -143,9 +147,13 @@ async function apply(req, res, next) {
     if (!emailCheck && String(req.body.phone || '').replace(/\D/g, '').length < 7) return fail(res, 400, 'phone: enter a number the Admission office can call', 'VALIDATION_ERROR');
     const problem = await checkProgram(req.body);
     if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
-    const dup = await AdmissionApplication.exists({ email: req.body.email.toLowerCase(), programId: req.body.programId, status: t({ $in: ['Submitted', 'UnderReview'] }) });
+    const dup = await AdmissionApplication.exists({ email: req.body.email.toLowerCase(), programId: req.body.programId, status: t({ $in: ['Submitted', 'UnderReview', 'Accepted'] }) });
     if (dup) return fail(res, 409, 'An application with this email for this program is already being processed', 'DUPLICATE_APPLICATION');
     const app = await AdmissionApplication.create({ ...pick(req.body), applicationNo: newNo(), source: 'online', emailVerified: emailCheck });
+    const program = await DegreeProgram.findById(app.programId).select('name').lean();
+    notify(req.app.get('io'), await officeStaff('Admission', 'admission.applications.view'), {
+      type: 'admission', title: `New admission application: ${app.name}`, body: `${program?.name || 'Program'} · ${app.applicationNo}`, link: `/admin/admissions?open=${app._id}`,
+    });
     const mail = await emailApplicant(app, 'Submitted');
     res.status(201).json({ applicationNo: app.applicationNo, status: app.status, emailSent: mail.sent });
   } catch (err) { next(err); }
@@ -167,15 +175,20 @@ async function list(req, res, next) {
       AdmissionApplication.find(filter).populate(POPULATE).sort({ createdAt: -1 }).limit(500).lean(),
       AdmissionApplication.aggregate([{ $group: { _id: '$status', n: { $sum: 1 } } }]),
     ]);
-    res.json({ items, counts: Object.fromEntries(counts.map((c) => [c._id, c.n])) });
+    res.json({ items, emailOn: isEmailConfigured(), counts: Object.fromEntries(counts.map((c) => [c._id, c.n])) });
   } catch (err) { next(err); }
+}
+
+/** How many applications wait for a decision (the bell of the admin pages). */
+async function pending(req, res, next) {
+  try { res.json({ pending: await AdmissionApplication.countDocuments({ status: t({ $in: ['Submitted', 'UnderReview'] }) }) }); } catch (err) { next(err); }
 }
 
 async function exportCsv(req, res, next) {
   try {
     const items = await AdmissionApplication.find(req.query.status ? { status: req.query.status } : {}).populate(POPULATE).sort({ createdAt: -1 }).limit(10000).lean();
     sendCsv(res, 'admissions.csv', ['Application', 'Name', 'Email', 'Phone', 'Program', 'Qualification', 'Marks %', 'Status', 'Applied', 'Section', 'Remarks'],
-      items.map((a) => [a.applicationNo, a.name, a.email, a.phone, a.programId?.code, a.previousQualification, a.marksPercent, a.status, new Date(a.createdAt).toISOString().slice(0, 10), a.sectionId?.name, a.remarks]));
+      items.map((a) => [a.applicationNo, a.name, a.email, a.phone, a.programId?.code, a.previousQualification, a.marksPercent, LABELS[a.status] || a.status, new Date(a.createdAt).toISOString().slice(0, 10), a.sectionId?.name, a.remarks]));
   } catch (err) { next(err); }
 }
 
@@ -183,7 +196,7 @@ async function create(req, res, next) {
   try {
     const problem = await checkProgram(req.body);
     if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
-    const app = await AdmissionApplication.create({ ...pick(req.body), applicationNo: newNo(), source: 'office' });
+    const app = await AdmissionApplication.create({ ...pick(req.body, OFFICE_FIELDS), applicationNo: newNo(), source: 'office' });
     const mail = await emailApplicant(app, 'Submitted');
     res.status(201).json({ item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean(), emailSent: mail.sent });
   } catch (err) { next(err); }
@@ -197,7 +210,7 @@ async function getOne(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** Mark under review, reject (reason required), or edit details while still open. */
+/** Mark under review, accept or reject (reason required) with an email, or edit details while still open. */
 async function update(req, res, next) {
   try {
     const app = await AdmissionApplication.findById(req.params.id);
@@ -210,13 +223,28 @@ async function update(req, res, next) {
       if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
     }
     const before = app.status;
-    Object.assign(app, pick(req.body));
+    if ((status === 'UnderReview' && before !== 'Submitted') || (status === 'Accepted' && before === 'Accepted')) {
+      return fail(res, 409, `This application is already ${LABELS[before].toLowerCase()}`, 'ALREADY_DONE');
+    }
+    Object.assign(app, pick(req.body, OFFICE_FIELDS));
     if (status) { app.status = status; app.reviewedBy = req.user.sub; app.reviewedAt = new Date(); }
     if (remarks !== undefined) app.remarks = remarks;
     await app.save();
-    // Tell the applicant when the status changes (under review / rejected).
+    // Tell the applicant when the status changes (under review / accepted / rejected).
     const mail = status && status !== before ? await emailApplicant(app, status) : null;
     res.json({ item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean(), emailSent: mail ? mail.sent : undefined });
+  } catch (err) { next(err); }
+}
+
+/** The office writes to the applicant, at the address on the application. Possible in every status. */
+async function emailOne(req, res, next) {
+  try {
+    const app = await AdmissionApplication.findById(req.params.id);
+    if (!app) return fail(res, 404, 'Application not found');
+    if (!isEmailConfigured()) return fail(res, 503, 'This server has no email service yet. Write from your own email instead.', 'EMAIL_NOT_CONFIGURED');
+    const mail = await emailApplicant(app, 'Message', { subject: req.body.subject, message: req.body.message, by: req.user.sub });
+    if (!mail.sent) return fail(res, 502, `The email to ${app.email} could not be sent. Check the address and try again.`, 'EMAIL_FAILED');
+    res.json({ emailSent: true, item: await AdmissionApplication.findById(app._id).populate(POPULATE).lean() });
   } catch (err) { next(err); }
 }
 
@@ -236,6 +264,10 @@ async function approve(req, res, next) {
     const officialEmail = await officialEmailFor('Student', splitName(app.name));
     const student = await User.create({
       name: app.name, email: officialEmail, personalEmail: app.email, passwordHash: await bcrypt.hash(tempPassword, 12), role: 'Student', status: 'Active',
+      contact: {
+        phone: app.phone || undefined, address: app.address ? app.address.slice(0, 300) : undefined,
+        ...(app.guardianPhone ? { emergencyName: (app.fatherName || 'Father or guardian').slice(0, 100), emergencyRelation: 'Father / guardian', emergencyPhone: app.guardianPhone } : {}),
+      },
       mustChangePassword: true, programId: app.programId, departmentId: program?.departmentId || null,
       sectionId: section._id, currentSemester: section.semesterNumber || 1,
     });
@@ -272,4 +304,4 @@ async function sectionsFor(req, res, next) {
   } catch (err) { next(err); }
 }
 
-module.exports = { publicInfo, sendCode, verifyCode, apply, list, exportCsv, create, getOne, update, approve, sectionsFor };
+module.exports = { publicInfo, sendCode, verifyCode, apply, list, pending, exportCsv, create, getOne, update, emailOne, approve, sectionsFor };

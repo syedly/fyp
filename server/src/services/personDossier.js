@@ -178,7 +178,7 @@ async function studentDossier(user, access) {
     user.sectionId ? ClassSection.findById(user.sectionId).select('name sectionId shift semesterNumber').lean() : null,
     user.batchId ? AdmissionBatch.findById(user.batchId).select('batchCode season admissionYear expectedGraduationYear').lean() : null,
     user.admissionSessionId ? AcademicSession.findById(user.admissionSessionId).select('name').lean() : null,
-    AdmissionApplication.findOne({ studentUserId: user._id }).select('applicationNo phone cnic dateOfBirth gender address previousQualification marksPercent status source createdAt').lean(),
+    AdmissionApplication.findOne({ studentUserId: user._id }).select('applicationNo phone cnic dateOfBirth gender address fatherName guardianPhone documents previousQualification marksPercent status source createdAt').lean(),
     studentRecord(user._id),
     CourseEnrollment.find({ studentId: user._id, status: 'Enrolled' }).distinct('offeringId'),
     Application.find({ studentId: user._id }).select('applicationNo type subject status office fromDate toDate leaveType createdAt').sort({ createdAt: -1 }).limit(25).lean(),
@@ -213,8 +213,9 @@ async function studentDossier(user, access) {
     personal: admission ? {
       applicationNo: admission.applicationNo, phone: admission.phone || null, cnic: admission.cnic || null,
       dateOfBirth: day(admission.dateOfBirth), gender: admission.gender || null, address: admission.address || null,
+      fatherName: admission.fatherName || null, guardianPhone: admission.guardianPhone || null, documents: admission.documents?.join(', ') || null,
       previousQualification: admission.previousQualification || null, previousMarksPercent: admission.marksPercent ?? null,
-      admissionStatus: admission.status, appliedVia: admission.source, appliedOn: day(admission.createdAt),
+      admissionStatus: admission.status === 'Approved' ? 'Admitted' : admission.status, appliedVia: admission.source, appliedOn: day(admission.createdAt),
     } : null,
     // What the student entered on their own Settings page.
     contact: Object.values(user.contact || {}).some(Boolean) ? {

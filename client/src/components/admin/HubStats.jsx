@@ -15,11 +15,16 @@ export default function HubStats({ hub, refreshKey }) {
   const [stats, setStats] = useState(null);
 
   useEffect(() => { setStats(null); }, [hub]);
-  // Reload when the hub or the open tab changes, so the numbers follow what was just edited.
+  // Reload when the hub or the open tab changes, so the numbers follow what was just edited,
+  // and when an admission application arrives or is decided.
   useEffect(() => {
     let off = false;
-    fetchHubStats(hub).then((s) => { if (!off) setStats(s); }).catch(() => { if (!off) setStats((cur) => cur || []); });
-    return () => { off = true; };
+    const load = () => fetchHubStats(hub).then((s) => { if (!off) setStats(s); }).catch(() => { if (!off) setStats((cur) => cur || []); });
+    const onNote = (e) => { if (e.detail?.type === 'admission') load(); };
+    load();
+    window.addEventListener('feham:admissions-changed', load);
+    window.addEventListener('feham:notification', onNote);
+    return () => { off = true; window.removeEventListener('feham:admissions-changed', load); window.removeEventListener('feham:notification', onNote); };
   }, [hub, refreshKey]);
 
   if (stats && !stats.length) return null;

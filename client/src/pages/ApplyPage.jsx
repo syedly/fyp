@@ -15,12 +15,12 @@ import * as ums from '../lib/umsStore';
 const STEPS_WITH_EMAIL = [
   'Verify your email and fill in your details',
   'The Admission office reviews your application',
-  'You get an email at every step, and your login when approved',
+  'You get the decision by email. If approved, visit the Admission department with your documents',
 ];
 const STEPS_BY_PHONE = [
   'Fill in your details and send the form',
   'The Admission office reviews your application',
-  'The office contacts you with the decision, and your login when approved',
+  'The office contacts you with the decision. If approved, visit the Admission department with your documents',
 ];
 
 const EMPTY = { name: '', email: '', phone: '', cnic: '', dateOfBirth: '', gender: '', address: '', previousQualification: '', marksPercent: '', programId: '' };
@@ -144,10 +144,10 @@ export default function ApplyPage() {
           <div className="apply-no">{done.applicationNo} <CopyButton text={done.applicationNo} /></div>
           {done.emailSent ? (
             <p className="text-sm text-emerald-900 inline-flex items-start gap-2 text-left"><Mail className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-              <span>We've emailed a confirmation to <strong>{done.email}</strong>. You'll get an email whenever your application status changes, including your student login if you're approved.</span></p>
+              <span>We've emailed a confirmation to <strong>{done.email}</strong>. We'll email you the decision. If you're approved, visit the Admission department with your documents to complete your admission and get your student login.</span></p>
           ) : done.emailSent === undefined ? (
             <p className="text-sm text-emerald-900 inline-flex items-start gap-2 text-left"><Phone className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-              <span>Please note this number down. The Admission office will contact you on <strong>{done.phone}</strong> with the decision, and give you your student login if you're approved.</span></p>
+              <span>Please note this number down. The Admission office will contact you on <strong>{done.phone}</strong> with the decision. If you're approved, visit the Admission department with your documents to complete your admission and get your student login.</span></p>
           ) : (
             <p className="text-sm text-amber-800 inline-flex items-start gap-2 text-left"><MailWarning className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
               <span>We couldn't send the confirmation email right now. Please keep your application number; the Admission office will contact you at <strong>{done.email}</strong>.</span></p>

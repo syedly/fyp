@@ -1298,8 +1298,9 @@ async function runChecks() {
     const app = (await call('GET', `/admissions?q=${sent.data.applicationNo}`, ctx.super)).data.items?.[0];
     const review = await call('PATCH', `/admissions/${app?._id}`, ctx.super, { status: 'UnderReview' });
     const ok = await call('POST', `/admissions/${app?._id}/approve`, ctx.super, { sectionId: String(section._id) });
+    const write = await call('POST', `/admissions/${app?._id}/email`, ctx.super, { subject: 'Hello', message: 'A message' });
     const login = await call('POST', '/auth/login', null, { email: ok.data.student?.email, password: ok.data.temporaryPassword });
-    return pass(info.data.emailCheck === false && code.status === 503 && code.data.code === 'EMAIL_NOT_CONFIGURED' && noPhone.status === 400 && shortPhone.status === 400
+    return pass(write.status === 503 && write.data.code === 'EMAIL_NOT_CONFIGURED' && info.data.emailCheck === false && code.status === 503 && code.data.code === 'EMAIL_NOT_CONFIGURED' && noPhone.status === 400 && shortPhone.status === 400
       && sent.status === 201 && !('emailSent' in sent.data) && again.status === 409 && app?.emailVerified === false && app?.emails?.length === 0
       && review.status === 200 && !('emailSent' in review.data) && ok.status === 200 && !('emailSent' in ok.data) && ok.data.item?.emails?.length === 0 && login.status === 200,
     `code step ${info.data.emailCheck}, code route ${code.status}, no phone ${noPhone.status}, short phone ${shortPhone.status}, apply ${sent.status}, again ${again.status}, checked ${app?.emailVerified}, review ${review.status}, approve ${ok.status}, login ${login.status}`);
