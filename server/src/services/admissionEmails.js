@@ -5,13 +5,18 @@
 const AdmissionApplication = require('../models/AdmissionApplication');
 const DegreeProgram = require('../models/DegreeProgram');
 const { getSettings } = require('./settings');
-const { sendEmail } = require('./email');
+const { sendEmail, isEmailConfigured } = require('./email');
 const templates = require('./emailTemplates');
 
 const KINDS = { Submitted: 'applicationReceived', UnderReview: 'underReview', Rejected: 'rejected', Approved: 'approved' };
 
-/** kind: Submitted | UnderReview | Rejected | Approved. extra: approval details (section, registrationNo, …). */
+/**
+ * Returns { sent, error }; `sent` is undefined when the server has no email service, so that the pages can tell
+ * "email is off" from "this email failed".
+ * kind: Submitted | UnderReview | Rejected | Approved. extra: approval details (section, registrationNo, …).
+ */
 async function emailApplicant(app, kind, extra = {}) {
+  if (!isEmailConfigured()) return { sent: undefined };
   try {
     const build = templates[KINDS[kind]];
     if (!build) return { sent: false, error: `unknown email ${kind}` };

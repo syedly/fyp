@@ -1,8 +1,8 @@
 /** Admission office: applications → review → approve (creates the student and enrolls them) or reject. */
 import { useCallback, useEffect, useState } from 'react';
-import { BadgeCheck, ExternalLink, KeyRound, Mail, MailWarning } from 'lucide-react';
+import { BadgeCheck, ExternalLink, KeyRound, Mail, MailWarning, Phone } from 'lucide-react';
 import { AcademicShell, DataTable, Field, FormActions, FormGrid, Modal, PageHead, PrimaryAdd, Toast, useFlash } from '../../components/admin/AcademicUI';
-import { ErrorState } from '../../components/ui';
+import { CopyButton, ErrorState } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { friendlyError } from '../../lib/api';
 import * as ums from '../../lib/umsStore';
@@ -66,9 +66,11 @@ function Review({ app, canCreate, onClose, onSaved }) {
           <p><strong>{result.student.name}</strong> ({result.student.email}) was enrolled in {result.enrolledOfferings} course offering(s).</p>
           <p className="p-3 rounded bg-amber-50 text-amber-900"><KeyRound className="w-4 h-4 inline" /> One-time password: <code className="font-bold">{result.temporaryPassword}</code><br />{result.emailSent ? 'It was emailed to the student with their registration number; ' : 'Give it to the student; '}it is shown only once here and must be changed at first login.</p>
           {result.emailSent
-            ? <p className="p-3 rounded bg-emerald-50 text-emerald-900 flex gap-2 items-start"><Mail className="w-4 h-4 mt-0.5 shrink-0" /> An approval email with the login details was sent to {result.student.email}.</p>
-            : <p className="p-3 rounded bg-red-50 text-red-800 flex gap-2 items-start"><MailWarning className="w-4 h-4 mt-0.5 shrink-0" /> The approval email could not be sent (email is not set up on the server, or sending failed). Please pass on the details yourself.</p>}
-          <div className="flex justify-end"><button type="button" className="tdash-btn-primary" onClick={() => onSaved(`Application approved${emailNote(result)}`)}>Done</button></div>
+            ? <p className="p-3 rounded bg-emerald-50 text-emerald-900 flex gap-2 items-start"><Mail className="w-4 h-4 mt-0.5 shrink-0" /> An approval email with the login details was sent to {result.item?.email}.</p>
+            : result.emailSent === undefined
+              ? <p className="p-3 rounded bg-sky-50 text-sky-900 flex gap-2 items-start"><Phone className="w-4 h-4 mt-0.5 shrink-0" /> <span>This server sends no emails. Give the student these login details yourself{result.item?.phone ? <>, on <strong>{result.item.phone}</strong></> : ''}.</span></p>
+              : <p className="p-3 rounded bg-red-50 text-red-800 flex gap-2 items-start"><MailWarning className="w-4 h-4 mt-0.5 shrink-0" /> The approval email could not be sent because sending failed. Please pass on the details yourself.</p>}
+          <div className="flex flex-wrap items-center justify-end gap-2"><CopyButton label="Copy login details" text={`${result.student.name}\nLogin: ${window.location.origin}/login\nEmail: ${result.student.email}\nOne-time password: ${result.temporaryPassword}\nYou choose a new password at the first login.`} /><button type="button" className="tdash-btn-primary" onClick={() => onSaved(`Application approved${emailNote(result)}`)}>Done</button></div>
         </div>
       </Modal>
     );
@@ -81,6 +83,7 @@ function Review({ app, canCreate, onClose, onSaved }) {
         ))}
         {app.studentUserId && <div className="flex gap-2"><dt className="text-gray-500 w-28">Student</dt><dd>{app.studentUserId.email} · {app.sectionId?.name} · {app.enrolledOfferings} offering(s)</dd></div>}
         {app.emailVerified && <div className="flex gap-2"><dt className="text-gray-500 w-28 shrink-0">Email check</dt><dd className="text-emerald-700 inline-flex items-center gap-1"><BadgeCheck className="w-4 h-4" /> Verified by code</dd></div>}
+        {!app.emailVerified && app.source === 'online' && <div className="flex gap-2"><dt className="text-gray-500 w-28 shrink-0">Email check</dt><dd className="text-amber-800">Not checked. Confirm it by phone.</dd></div>}
       </dl>
       {app.emails?.length > 0 && (
         <div className="mb-4">

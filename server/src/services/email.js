@@ -1,17 +1,34 @@
 /**
- * Outgoing email (nodemailer). Configure in server/.env:
+ * Outgoing email. Two ways to send, set in server/.env (or the host's dashboard):
+ *   Brevo:  BREVO_API_KEY, and BREVO_SENDER = an address verified in the Brevo account (default: EMAIL_FROM).
+ *           Goes over HTTPS, so it also works on hosts that block SMTP (Railway below the Pro plan). Used first.
  *   Gmail:  SMTP_USER=you@gmail.com  SMTP_PASS=<16-letter Google App Password>  (SMTP_HOST may stay empty)
  *   Other:  SMTP_HOST, SMTP_PORT (465 = SSL, otherwise STARTTLS), SMTP_USER, SMTP_PASS
  *   EMAIL_FROM  optional sender, e.g. "Feham University <you@gmail.com>" (Gmail sends as SMTP_USER anyway).
- * Without SMTP_USER/SMTP_PASS nothing is sent: sendEmail() returns { sent: false } and, outside production,
- * prints the message to the server console so it can still be tested locally.
+ * With neither, or with EMAIL_ENABLED=false, email is off: nothing is sent, and the pages do not promise any.
  */
 const nodemailer = require('nodemailer');
 
 let transporter = null;
 let transporterKey = '';
 
+const BREVO_URL = 'https://api.brevo.com/v3/smtp/email';
+const ADDRESS_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+
+/** 'you@x.com' or 'Name <you@x.com>' → the address, or '' when there is none. */
+function addressOf(value) {
+  const text = String(value || '').trim();
+  const address = (/<([^<>]+)>\s*$/.exec(text)?.[1] || text).trim();
+  return ADDRESS_RE.test(address) ? address : '';
+}
+
+const brevoKey = () => String(process.env.BREVO_API_KEY || '').trim();
+const brevoSender = () => addressOf(process.env.BREVO_SENDER || process.env.EMAIL_FROM);
+const usesBrevo = () => !!(brevoKey() && brevoSender());
+
 function isEmailConfigured() {
+  if (String(process.env.EMAIL_ENABLED || '').trim().toLowerCase() === 'false') return false;
+  if (usesBrevo()) return true;
   const { SMTP_HOST, SMTP_USER, SMTP_PASS } = process.env;
   return !!(SMTP_USER && SMTP_PASS && (SMTP_HOST || /@(gmail|googlemail)\.com$/i.test(SMTP_USER)));
 }
@@ -39,18 +56,32 @@ function fromAddress(name) {
   return `"${String(name).replace(/["\\]/g, '')}" <${from}>`;
 }
 
+async function sendWithBrevo({ to, subject, html, text, fromName }) {
+  const res = await fetch(process.env.BREVO_API_URL || BREVO_URL, {
+    method: 'POST',
+    headers: { 'api-key': brevoKey(), 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({
+      sender: { email: brevoSender(), name: fromName || 'Feham' },
+      to: [{ email: to }],
+      subject,
+      ...(html ? { htmlContent: html } : {}),
+      ...(text ? { textContent: text } : {}),
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Brevo answered ${res.status}: ${String(data.message || data.code || 'no reason given').slice(0, 150)}`);
+  return data.messageId;
+}
+
 /**
  * Send one email. Never throws: returns { sent: true, id } or { sent: false, error }.
  * `fromName` is the display name (e.g. the university name).
  */
 async function sendEmail({ to, subject, html, text, fromName }) {
-  if (!isEmailConfigured()) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(`[email not configured] To: ${to}\nSubject: ${subject}\n${text || ''}\n`);
-    }
-    return { sent: false, error: 'Email is not configured on the server' };
-  }
+  if (!isEmailConfigured()) return { sent: false, error: 'Email is not configured on the server' };
   try {
+    if (usesBrevo()) return { sent: true, id: await sendWithBrevo({ to, subject, html, text, fromName }) };
     const info = await getTransport().sendMail({ from: fromAddress(fromName), to, subject, html, text });
     return { sent: true, id: info.messageId };
   } catch (err) {
@@ -59,14 +90,19 @@ async function sendEmail({ to, subject, html, text, fromName }) {
   }
 }
 
+const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/** One email per person, so nobody sees the other addresses. True when every one of them was sent. */
 async function sendQuizShareEmail(toEmails, quizId, senderName) {
   const link = `${process.env.CLIENT_URL}/quiz/${quizId}/take`;
-  await getTransport().sendMail({
-    from: fromAddress('Feham'),
-    to: toEmails.join(','),
+  const results = await Promise.all(toEmails.map((to) => sendEmail({
+    to,
+    fromName: 'Feham',
     subject: `${senderName} shared a quiz with you on Feham`,
-    html: `<p>${senderName} invited you to take a quiz.</p><p><a href="${link}">Click here to take the quiz</a></p>`,
-  });
+    text: `${senderName} invited you to take a quiz: ${link}`,
+    html: `<p>${escapeHtml(senderName)} invited you to take a quiz.</p><p><a href="${link}">Click here to take the quiz</a></p>`,
+  })));
+  return results.every((r) => r.sent);
 }
 
-module.exports = { sendEmail, isEmailConfigured, sendQuizShareEmail };
+module.exports = { sendEmail, isEmailConfigured, sendQuizShareEmail, addressOf };

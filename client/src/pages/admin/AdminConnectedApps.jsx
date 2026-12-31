@@ -170,7 +170,7 @@ export default function AdminConnectedAppsPage() {
                         {a.label}
                       </li>
                     ))}
-                    {app.slug === 'gmail' && <li className="flex items-start gap-2"><span className="mt-0.5 rounded bg-amber-50 px-1.5 text-[10px] font-bold uppercase text-amber-800">asks first</span> Send email (send_email, when the server has no SMTP)</li>}
+                    {app.slug === 'gmail' && <li className="flex items-start gap-2"><span className="mt-0.5 rounded bg-amber-50 px-1.5 text-[10px] font-bold uppercase text-amber-800">asks first</span> Send email (send_email, when the server has no email service)</li>}
                   </ul>
                   {result && <p className={`rounded-lg px-3 py-2 text-xs ${result.running ? 'bg-slate-50 text-slate-600' : result.ok ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'}`}>{result.running ? 'Testing…' : result.text}</p>}
                   <div className="mt-auto flex flex-wrap gap-2">

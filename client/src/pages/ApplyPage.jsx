@@ -1,17 +1,26 @@
-/** Public admission form (no sign-in). The applicant verifies their email with a code; every later step is emailed to them. */
+/**
+ * Public admission form (no sign-in). When the server can send email, the applicant verifies their address with a
+ * code and every later step is emailed to them. When it can't, there is no code step and no promise of an email:
+ * the Admission office contacts the applicant by phone.
+ */
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BadgeCheck, CheckCircle2, Mail, MailWarning } from 'lucide-react';
+import { BadgeCheck, CheckCircle2, Mail, MailWarning, Phone } from 'lucide-react';
 import AuthShell from '../components/AuthShell';
 import BrandMark from '../components/BrandMark';
 import { CopyButton } from '../components/ui';
 import { friendlyError } from '../lib/api';
 import * as ums from '../lib/umsStore';
 
-const STEPS = [
+const STEPS_WITH_EMAIL = [
   'Verify your email and fill in your details',
   'The Admission office reviews your application',
   'You get an email at every step, and your login when approved',
+];
+const STEPS_BY_PHONE = [
+  'Fill in your details and send the form',
+  'The Admission office reviews your application',
+  'The office contacts you with the decision, and your login when approved',
 ];
 
 const EMPTY = { name: '', email: '', phone: '', cnic: '', dateOfBirth: '', gender: '', address: '', previousQualification: '', marksPercent: '', programId: '' };
@@ -36,11 +45,14 @@ export default function ApplyPage() {
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const codeRef = useRef(null);
-  useEffect(() => { ums.admissionPublic().then(setInfo).catch((e) => setErr(friendlyError(e))); }, []);
+  const loadInfo = () => ums.admissionPublic().then(setInfo).catch((e) => setErr(friendlyError(e)));
+  useEffect(() => { loadInfo(); }, []);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
   const university = info?.university || 'Feham University';
   const today = new Date().toISOString().slice(0, 10);
+  const byEmail = info?.emailCheck !== false; // false: this server sends no email
   const verified = check.stage === 'verified';
+  const ready = verified || !byEmail; // the details can be filled in and sent
 
   // Resend countdown.
   useEffect(() => {
@@ -62,12 +74,11 @@ export default function ApplyPage() {
       const r = await ums.sendAdmissionCode(email);
       setCheck((c) => ({
         ...c, stage: 'sent', code: '', sending: false, wait: r.resendAfter || 60,
-        notice: r.emailSent
-          ? `We sent a 6-digit code to ${email}. It expires in ${r.expiresInMinutes} minutes. Check your spam folder if you don't see it.`
-          : 'Email is not set up on this server yet, so the code was printed in the server console (development only).',
+        notice: `We sent a 6-digit code to ${email}. It expires in ${r.expiresInMinutes} minutes. Check your spam folder if you don't see it.`,
       }));
       setTimeout(() => codeRef.current?.focus(), 50);
     } catch (e) {
+      if (e.code === 'EMAIL_NOT_CONFIGURED') { setCheck(NO_CHECK); loadInfo(); return; } // email was switched off meanwhile
       setCheck((c) => ({ ...c, sending: false, error: friendlyError(e), wait: e.data?.retryAfter || c.wait }));
     }
   }
@@ -92,16 +103,16 @@ export default function ApplyPage() {
 
   async function submit(e) {
     e.preventDefault();
-    if (!verified) { setErr('Please verify your email address before submitting.'); return; }
+    if (!ready) { setErr('Please verify your email address before submitting.'); return; }
     setBusy(true); setErr('');
     try {
       const body = Object.fromEntries(Object.entries(f).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([, v]) => v !== ''));
       if (body.marksPercent) body.marksPercent = Number(body.marksPercent);
-      const res = await ums.applyAdmission({ ...body, verificationToken: check.token });
-      setDone({ ...res, email: body.email });
+      const res = await ums.applyAdmission({ ...body, verificationToken: check.token || undefined });
+      setDone({ ...res, email: body.email, phone: body.phone });
       window.scrollTo?.({ top: 0 });
     } catch (e2) {
-      if (e2.code === 'EMAIL_NOT_VERIFIED') setCheck(NO_CHECK); // the verification expired
+      if (e2.code === 'EMAIL_NOT_VERIFIED') { setCheck(NO_CHECK); loadInfo(); } // the verification expired, or email was switched on meanwhile
       setErr(friendlyError(e2));
     } finally { setBusy(false); }
   }
@@ -113,8 +124,8 @@ export default function ApplyPage() {
       wide
       title="Apply for admission"
       subtitle={`${university} · online admission`}
-      brandCopy={`Join ${university}. Apply online in a few minutes; we'll keep you updated by email.`}
-      points={STEPS}
+      brandCopy={`Join ${university}. Apply online in a few minutes${!info ? '' : byEmail ? "; we'll keep you updated by email" : '; the Admission office will contact you'}.`}
+      points={byEmail ? STEPS_WITH_EMAIL : STEPS_BY_PHONE}
       mobileBrand={(
         <div className="apply-mobile-brand">
           <BrandMark size="sm" />
@@ -134,6 +145,9 @@ export default function ApplyPage() {
           {done.emailSent ? (
             <p className="text-sm text-emerald-900 inline-flex items-start gap-2 text-left"><Mail className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
               <span>We've emailed a confirmation to <strong>{done.email}</strong>. You'll get an email whenever your application status changes, including your student login if you're approved.</span></p>
+          ) : done.emailSent === undefined ? (
+            <p className="text-sm text-emerald-900 inline-flex items-start gap-2 text-left"><Phone className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
+              <span>Please note this number down. The Admission office will contact you on <strong>{done.phone}</strong> with the decision, and give you your student login if you're approved.</span></p>
           ) : (
             <p className="text-sm text-amber-800 inline-flex items-start gap-2 text-left"><MailWarning className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
               <span>We couldn't send the confirmation email right now. Please keep your application number; the Admission office will contact you at <strong>{done.email}</strong>.</span></p>
@@ -145,9 +159,11 @@ export default function ApplyPage() {
         </div>
       ) : info && !info.open ? (
         <p className="feham-alert text-sm">Admissions are closed at the moment. Please check again later.</p>
+      ) : !info ? (
+        !err && <p className="text-sm text-gray-600" role="status">Loading the form…</p>
       ) : (
         <form onSubmit={submit} className="apply-form">
-          <fieldset className="apply-section">
+          {byEmail && <fieldset className="apply-section">
             <legend className="sr-only">Verify your email</legend>
             <p className="apply-section-title" aria-hidden="true"><span className="apply-step">1</span>Verify your email</p>
             <div className="apply-email-row">
@@ -161,7 +177,7 @@ export default function ApplyPage() {
               {verified ? (
                 <button type="button" className="feham-btn-ghost apply-email-btn" onClick={() => setCheck(NO_CHECK)}>Change</button>
               ) : (
-                <button type="button" className="feham-btn apply-email-btn" onClick={sendCode} disabled={check.sending || check.wait > 0 || !info}>
+                <button type="button" className="feham-btn apply-email-btn" onClick={sendCode} disabled={check.sending || check.wait > 0}>
                   {check.sending ? 'Sending…' : check.stage === 'sent' ? (check.wait > 0 ? `Resend in ${check.wait}s` : 'Resend code') : 'Send code'}
                 </button>
               )}
@@ -183,17 +199,23 @@ export default function ApplyPage() {
               {check.error && <p className="apply-note is-error" role="alert">{check.error}</p>}
               {verified && <p className="apply-note is-ok">Email verified. Now fill in the rest of the form.</p>}
             </div>
-          </fieldset>
+          </fieldset>}
 
-          <fieldset className={`apply-section ${verified ? '' : 'is-waiting'}`} disabled={!verified}>
+          <fieldset className={`apply-section ${ready ? '' : 'is-waiting'}`} disabled={!ready}>
             <legend className="sr-only">Personal details</legend>
-            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">2</span>Personal details</p>
+            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">{byEmail ? 2 : 1}</span>Personal details</p>
             <div className="apply-grid">
               <Field label="Full name" required full>
                 <input className="feham-field" required maxLength={120} autoComplete="name" value={f.name} onChange={set('name')} />
               </Field>
-              <Field label="Phone">
-                <input type="tel" className="feham-field" maxLength={30} autoComplete="tel" inputMode="tel" placeholder="03xx-xxxxxxx" value={f.phone} onChange={set('phone')} />
+              {!byEmail && (
+                <Field label="Email" required>
+                  <input type="email" className="feham-field" required maxLength={200} autoComplete="email" inputMode="email"
+                    placeholder="you@gmail.com" value={f.email} onChange={changeEmail} />
+                </Field>
+              )}
+              <Field label="Phone" required={!byEmail} hint={byEmail ? undefined : 'The Admission office will call this number.'}>
+                <input type="tel" className="feham-field" required={!byEmail} maxLength={30} autoComplete="tel" inputMode="tel" placeholder="03xx-xxxxxxx" value={f.phone} onChange={set('phone')} />
               </Field>
               <Field label="CNIC / B-Form">
                 <input className="feham-field" maxLength={20} inputMode="numeric" placeholder="35202-1234567-1" value={f.cnic} onChange={set('cnic')} />
@@ -209,14 +231,14 @@ export default function ApplyPage() {
             </div>
           </fieldset>
 
-          <fieldset className={`apply-section ${verified ? '' : 'is-waiting'}`} disabled={!verified}>
+          <fieldset className={`apply-section ${ready ? '' : 'is-waiting'}`} disabled={!ready}>
             <legend className="sr-only">Academic details</legend>
-            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">3</span>Academic details</p>
+            <p className="apply-section-title" aria-hidden="true"><span className="apply-step">{byEmail ? 3 : 2}</span>Academic details</p>
             <div className="apply-grid">
               <Field label="Program" required full>
-                <select className="feham-field" required value={f.programId} onChange={set('programId')} disabled={!info}>
-                  <option value="">{info ? 'Choose a program' : 'Loading programs…'}</option>
-                  {(info?.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}{p.code ? ` (${p.code})` : ''}</option>)}
+                <select className="feham-field" required value={f.programId} onChange={set('programId')}>
+                  <option value="">Choose a program</option>
+                  {(info.programs || []).map((p) => <option key={p._id} value={p._id}>{p.name}{p.code ? ` (${p.code})` : ''}</option>)}
                 </select>
               </Field>
               <Field label="Last qualification" hint="e.g. FSc Pre-Engineering, ICS, A-Levels">
@@ -232,10 +254,10 @@ export default function ApplyPage() {
           </fieldset>
 
           <div className="apply-actions">
-            <button type="submit" className="feham-btn w-full justify-center" disabled={busy || !info || !verified}>
-              {busy ? 'Submitting…' : verified ? 'Submit application' : 'Verify your email to continue'}
+            <button type="submit" className="feham-btn w-full justify-center" disabled={busy || !ready}>
+              {busy ? 'Submitting…' : ready ? 'Submit application' : 'Verify your email to continue'}
             </button>
-            <p>Fields marked <span className="apply-req">*</span> are required. You'll receive a confirmation email.</p>
+            <p>Fields marked <span className="apply-req">*</span> are required.{byEmail && " You'll receive a confirmation email."}</p>
           </div>
         </form>
       )}

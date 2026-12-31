@@ -9,7 +9,7 @@ const { nextStreak } = require('../services/streak');
 const { monitorRoom, canManage, quizAccess, studentQuizOffering } = require('../services/quizAccess');
 const mergedClasses = require('../services/mergedClasses');
 
-// Simple shape check (something@something.tld); real delivery is up to SMTP.
+// Simple shape check (something@something.tld); real delivery is up to the email service.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const { generateQuiz } = require('../services/aiEngineClient');
 const { aiToken, logAi, currentPolicy } = require('../services/aiPolicy');
@@ -230,14 +230,13 @@ async function shareQuiz(req, res, next) {
 
     await Quiz.updateOne({ _id: quiz._id }, { $addToSet: { sharedWithEmails: { $each: emails } } });
 
-    // The link works without email; email is only sent when SMTP is configured.
+    // The link works without email; email is only sent when an email service is configured.
     const shareLink = `${process.env.CLIENT_URL}/quiz/${quiz._id}/take`;
     let emailSent = false;
     if (isEmailConfigured()) {
       try {
         const sender = await User.findById(req.user.sub).select('name');
-        await sendQuizShareEmail(emails, quiz._id, sender?.name || 'A classmate');
-        emailSent = true;
+        emailSent = await sendQuizShareEmail(emails, quiz._id, sender?.name || 'A classmate');
       } catch (e) {
         console.error('Email send failed:', e.message);
       }

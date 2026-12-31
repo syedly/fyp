@@ -22,9 +22,10 @@ const applicant = (optional) => [
 
 router.get('/public', a.publicInfo);
 // Online form: verify the email with a code first, then apply with the token the check returns.
+// On a server without an email service there is no code; the controller decides whether the token is needed.
 router.post('/public/email-code', emailCodeLimiter, validate(emailField(false)), a.sendCode);
 router.post('/public/email-code/verify', emailCodeLimiter, validate(emailField(false), body('code').isString().withMessage('is required').bail().trim().matches(/^\d{6}$/).withMessage('must be the 6-digit code')), a.verifyCode);
-router.post('/public/apply', admissionLimiter, validate(...applicant(false), body('verificationToken').isString().withMessage('is required').bail().isLength({ min: 10, max: 2000 }).withMessage('is required')), a.apply);
+router.post('/public/apply', admissionLimiter, validate(...applicant(false), body('verificationToken').optional().isString().withMessage('must be text').bail().isLength({ max: 2000 }).withMessage('is too long')), a.apply);
 
 const office = [requireAuth, plainQuery];
 const view = requirePermission('admission.applications.view', 'admission.applications.review');

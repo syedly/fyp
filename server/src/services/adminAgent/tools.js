@@ -268,7 +268,7 @@ const TOOLS = [
     kind: 'write',
     access: 'admin',
     permissions: ['admin.announcements.manage', 'admin.users.edit'],
-    description: 'Email up to 50 people (account ids or addresses), through the server\'s SMTP or the admin\'s connected Gmail. Every email is shown to the admin to confirm before it is sent.',
+    description: 'Email up to 50 people (account ids or addresses), through the server\'s email service or the admin\'s connected Gmail. Every email is shown to the admin to confirm before it is sent.',
     parameters: {
       type: 'object',
       properties: {

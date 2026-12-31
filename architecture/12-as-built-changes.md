@@ -770,3 +770,14 @@ Every course has one class a week and 14 in the term. `services/termPlan.js` (pu
 - **Link:** `POST /api/timetable/my/calendar-link` gives `/api/timetable-feed/<user id>/<key>.ics`. The key is random, made on first use and kept in `User.calendarKey`. `{ "renew": true }` makes a new one and the old link stops. The feed needs no login, because calendar apps cannot log in: only an active student's correct key gets an answer, everything else is 404.
 - **Time zone:** calendar events name `Asia/Karachi`. Google reads a link without a time zone as UTC.
 - **On a computer (`npm run dev`)** the link names the live server (`client/.env.development`), because Google cannot reach localhost. It works when both use the same database.
+
+## Admission form with and without email (31 Dec 2026)
+
+The live server had no email service, so the code step of `/apply` could not finish and nobody could apply online.
+
+- **`GET /api/admissions/public`** now says `emailCheck`. `true`: the server can send email, the form asks for the 6-digit code and every step is emailed, as before. `false`: no code step, no promise of an email, and the phone number is required because the office can only call.
+- **The server decides**, not the page: with email on, `POST /public/apply` still needs the token of a verified address; with email off, `emailVerified` is saved as false and the office sees "Not checked. Confirm it by phone".
+- **Approve without email:** the dialog shows the login email, the one-time password and the applicant's phone number, with "Copy login details". `emailSent` is left out of the answers when email is off, so "off" and "failed" are different.
+- **Two ways to send** (`services/email.js`): Brevo over HTTPS (`BREVO_API_KEY`, `BREVO_SENDER`), or SMTP / Gmail as before. Railway blocks SMTP below its Pro plan, so on Railway only Brevo works. `EMAIL_ENABLED=false` switches all email off.
+- Quiz invites use the same service, one email per person, so nobody sees the other addresses.
+- **Checks:** `verify` runs with email off, `verify:legacy` with a stand-in for Brevo on the same computer and reads the code from the message.

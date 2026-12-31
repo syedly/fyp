@@ -78,7 +78,7 @@ function startServer(uri) {
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', MEDIA_STORAGE: 'local', STRIPE_SECRET_KEY: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
+    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', MEDIA_STORAGE: 'local', STRIPE_SECRET_KEY: '', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_ENABLED: 'false', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -1281,6 +1281,28 @@ async function runChecks() {
     const removed = await call('DELETE', `/courses/${own.data.course?._id}`, ctx.asg.teacher);
     return pass(wrong.status === 400 && move.status === 400 && official.status === 409 && own.status === 201 && removed.status === 200,
       `create ${wrong.status}, move ${move.status}, office course ${official.status}, own ${own.status}/${removed.status}`);
+  });
+
+  await check('admission without an email service: the form asks for no code and says so; a phone number is needed; the office sees the email as not checked; approve gives the login to the office; nothing claims an email', async () => {
+    const section = await mongoose.connection.db.collection('classsections').findOne({ status: 'Active', programId: { $ne: null } });
+    const wasOpen = (await call('GET', '/admissions/public')).data.open;
+    if (!wasOpen) await call('PATCH', '/settings', ctx.super, { admissionsOpen: true });
+    const info = await call('GET', '/admissions/public');
+    const code = await call('POST', '/admissions/public/email-code', null, { email: `phone${tag}@verify.test` });
+    const body = { name: 'Verify Phone Applicant', email: `phone${tag}@verify.test`, programId: String(section.programId) };
+    const noPhone = await call('POST', '/admissions/public/apply', null, body);
+    const shortPhone = await call('POST', '/admissions/public/apply', null, { ...body, phone: 'abc12' });
+    const sent = await call('POST', '/admissions/public/apply', null, { ...body, phone: '0300-1234567' });
+    const again = await call('POST', '/admissions/public/apply', null, { ...body, phone: '0300-1234567' });
+    if (!wasOpen) await call('PATCH', '/settings', ctx.super, { admissionsOpen: false });
+    const app = (await call('GET', `/admissions?q=${sent.data.applicationNo}`, ctx.super)).data.items?.[0];
+    const review = await call('PATCH', `/admissions/${app?._id}`, ctx.super, { status: 'UnderReview' });
+    const ok = await call('POST', `/admissions/${app?._id}/approve`, ctx.super, { sectionId: String(section._id) });
+    const login = await call('POST', '/auth/login', null, { email: ok.data.student?.email, password: ok.data.temporaryPassword });
+    return pass(info.data.emailCheck === false && code.status === 503 && code.data.code === 'EMAIL_NOT_CONFIGURED' && noPhone.status === 400 && shortPhone.status === 400
+      && sent.status === 201 && !('emailSent' in sent.data) && again.status === 409 && app?.emailVerified === false && app?.emails?.length === 0
+      && review.status === 200 && !('emailSent' in review.data) && ok.status === 200 && !('emailSent' in ok.data) && ok.data.item?.emails?.length === 0 && login.status === 200,
+    `code step ${info.data.emailCheck}, code route ${code.status}, no phone ${noPhone.status}, short phone ${shortPhone.status}, apply ${sent.status}, again ${again.status}, checked ${app?.emailVerified}, review ${review.status}, approve ${ok.status}, login ${login.status}`);
   });
 
   await check('validation: the new routes reject bad ids, operators and enums with 400', async () => {

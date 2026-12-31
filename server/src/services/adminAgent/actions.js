@@ -431,12 +431,12 @@ const sendEmailAction = {
   },
   async run({ actor }, args) {
     const list = await recipients(args.to);
-    const smtp = isEmailConfigured();
+    const viaServer = isEmailConfigured();
     const sent = [];
     const failed = [];
     for (const recipient of list) {
       try {
-        if (smtp) {
+        if (viaServer) {
           const outcome = await sendEmail({ to: recipient.email, subject: args.subject, text: args.body });
           if (outcome && outcome.sent === false) throw new Error(outcome.error || 'not sent');
         } else {
@@ -444,13 +444,13 @@ const sendEmailAction = {
         }
         sent.push(recipient.email);
       } catch (err) {
-        if (!smtp && err.code === 'GMAIL_NOT_CONNECTED') {
-          throw new AgentError(503, 'Email is not set up: add SMTP_USER and SMTP_PASS to server/.env, or connect Gmail on Admin → Connected Apps.', 'EMAIL_NOT_CONFIGURED');
+        if (!viaServer && err.code === 'GMAIL_NOT_CONNECTED') {
+          throw new AgentError(503, 'Email is not set up: set an email service for the server (BREVO_API_KEY), or connect Gmail on Admin → Connected Apps.', 'EMAIL_NOT_CONFIGURED');
         }
         failed.push(`${recipient.email}: ${clip(err.message, 160)}`);
       }
     }
-    const result = { sentWith: smtp ? 'SMTP' : 'Gmail (Connected Apps)', sent, failed };
+    const result = { sentWith: viaServer ? 'The university email' : 'Gmail (Connected Apps)', sent, failed };
     if (!sent.length) throw new AgentError(502, `No email was sent. ${failed.join('; ')}`, 'EMAIL_NOT_SENT');
     if (failed.length) throw Object.assign(new AgentError(207, `Sent to ${sent.length} of ${list.length}. Failed: ${failed.join('; ')}`, 'EMAIL_PARTLY_SENT'), { partial: result });
     return { targetId: sent.join(',').slice(0, 120), result };

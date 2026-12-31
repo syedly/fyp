@@ -54,14 +54,15 @@ const MAX_SENDS_PER_DAY = 8;
 const codeHash = (email, code) => crypto.createHmac('sha256', process.env.JWT_SECRET).update(`admission:${email}:${code}`).digest('hex');
 const sameHash = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-/** Send a verification code to the applicant's email. */
+/**
+ * Send a verification code to the applicant's email. Only when the server can send email: without an email service
+ * the form has no code step, and the office sees that the address was not checked.
+ */
 async function sendCode(req, res, next) {
   try {
     const settings = await getSettings();
     if (!settings.admissionsOpen) return fail(res, 403, 'Admissions are closed at the moment', 'ADMISSIONS_CLOSED');
-    if (!isEmailConfigured() && process.env.NODE_ENV === 'production') {
-      return fail(res, 503, 'Email verification is not available right now. Please contact the Admission office.', 'EMAIL_NOT_CONFIGURED');
-    }
+    if (!isEmailConfigured()) return fail(res, 503, 'No email code is needed at the moment. Reload the page and send your application.', 'EMAIL_NOT_CONFIGURED');
     const email = req.body.email;
     const now = new Date();
     const day = now.toISOString().slice(0, 10);
@@ -82,11 +83,11 @@ async function sendCode(req, res, next) {
     );
     const msg = templates.verificationCode({ university: settings.universityName, contactEmail: settings.contactEmail, code, minutes: CODE_MINUTES });
     const result = await sendEmail({ to: email, subject: msg.subject, html: msg.html, text: msg.text, fromName: settings.universityName });
-    if (!result.sent && isEmailConfigured()) {
+    if (!result.sent) {
       await EmailVerification.updateOne({ email, purpose: 'admission' }, { sentAt: new Date(0) }); // allow an immediate retry
       return fail(res, 502, 'We could not send an email to this address. Check it and try again.', 'EMAIL_FAILED');
     }
-    res.json({ sent: true, emailSent: result.sent, expiresInMinutes: CODE_MINUTES, resendAfter: RESEND_SECONDS });
+    res.json({ sent: true, expiresInMinutes: CODE_MINUTES, resendAfter: RESEND_SECONDS });
   } catch (err) { next(err); }
 }
 
@@ -127,21 +128,24 @@ async function publicInfo(req, res, next) {
   try {
     const settings = await getSettings();
     const programs = settings.admissionsOpen ? await DegreeProgram.find({}).select('name code').sort({ name: 1 }).lean() : [];
-    res.json({ open: !!settings.admissionsOpen, university: settings.universityName, programs });
+    res.json({ open: !!settings.admissionsOpen, emailCheck: isEmailConfigured(), university: settings.universityName, programs });
   } catch (err) { next(err); }
 }
 
 async function apply(req, res, next) {
   try {
     if (!(await getSettings()).admissionsOpen) return fail(res, 403, 'Admissions are closed at the moment', 'ADMISSIONS_CLOSED');
-    if (!emailVerifiedBy(req.body.verificationToken, req.body.email)) {
+    const emailCheck = isEmailConfigured();
+    if (emailCheck && !emailVerifiedBy(req.body.verificationToken, req.body.email)) {
       return fail(res, 400, 'Please verify your email with the code we sent before submitting.', 'EMAIL_NOT_VERIFIED');
     }
+    // Without email the office can only call, so the phone number is needed.
+    if (!emailCheck && String(req.body.phone || '').replace(/\D/g, '').length < 7) return fail(res, 400, 'phone: enter a number the Admission office can call', 'VALIDATION_ERROR');
     const problem = await checkProgram(req.body);
     if (problem) return fail(res, 400, problem, 'VALIDATION_ERROR');
     const dup = await AdmissionApplication.exists({ email: req.body.email.toLowerCase(), programId: req.body.programId, status: t({ $in: ['Submitted', 'UnderReview'] }) });
     if (dup) return fail(res, 409, 'An application with this email for this program is already being processed', 'DUPLICATE_APPLICATION');
-    const app = await AdmissionApplication.create({ ...pick(req.body), applicationNo: newNo(), source: 'online', emailVerified: true });
+    const app = await AdmissionApplication.create({ ...pick(req.body), applicationNo: newNo(), source: 'online', emailVerified: emailCheck });
     const mail = await emailApplicant(app, 'Submitted');
     res.status(201).json({ applicationNo: app.applicationNo, status: app.status, emailSent: mail.sent });
   } catch (err) { next(err); }

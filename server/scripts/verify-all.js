@@ -92,6 +92,7 @@ function startServer(uri) {
       SMTP_HOST: '',
       SMTP_USER: '',
       SMTP_PASS: '',
+      EMAIL_ENABLED: 'false',
       AUTH_RATE_LIMIT_MAX: '1000',
       SCHEDULES_ENABLED: 'false',
     },

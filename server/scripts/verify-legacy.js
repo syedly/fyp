@@ -7,7 +7,7 @@
  *
  * - Uses its own database on the same cluster ("feham_verify_legacy", or VERIFY_DB_NAME), derived from MONGODB_URI.
  *   It refuses to run against the main database or when NODE_ENV=production.
- * - Starts its own server on VERIFY_PORT (default 5058) with SMTP switched off (no email is sent), creates everything
+ * - Starts its own server on VERIFY_PORT (default 5058) whose emails go to a stand-in for the email service on this computer (no email is sent), creates everything
  *   it needs, and deletes it all afterwards.
  * - The AI engine must be running (AI_ENGINE_URL) for the AI checks; otherwise they are SKIPPED.
  * - Prints PASS / FAIL / SKIPPED per check and exits with code 1 if anything failed.
@@ -89,11 +89,26 @@ async function call(method, p, token, input, { raw = false, headers = {}, timeou
 const short = (v) => JSON.stringify(v).slice(0, 120);
 const refreshCookie = (res) => (res.headers.getSetCookie?.() || []).find((c) => c.startsWith('refreshToken='))?.split(';')[0];
 
-function startServer(uri) {
+// A stand-in for Brevo: keeps what the server sends. An address starting with "undeliverable" is refused.
+const outbox = [];
+const mailServer = require('http').createServer((req, res) => {
+  let raw = '';
+  req.on('data', (d) => { raw += d; });
+  req.on('end', () => {
+    const mail = JSON.parse(raw || '{}');
+    const refused = mail.to?.[0]?.email?.startsWith('undeliverable');
+    if (!refused) outbox.push({ to: mail.to?.[0]?.email, subject: mail.subject, text: mail.textContent || '' });
+    res.writeHead(refused ? 400 : 201, { 'content-type': 'application/json' }).end(JSON.stringify(refused ? { message: 'refused' } : { messageId: 'x' }));
+  });
+});
+const mailTo = (addr) => outbox.filter((m) => m.to === addr);
+
+async function startServer(uri) {
+  await new Promise((resolve) => { mailServer.listen(0, '127.0.0.1', resolve); });
   const child = spawn(process.execPath, ['src/index.js'], {
     cwd: SERVER_DIR,
     // dotenv never overrides variables that are already set, so these win over server/.env:
-    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', MEDIA_STORAGE: 'local', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
+    env: { ...process.env, MONGODB_URI: uri, PORT, NODE_ENV: 'development', MEDIA_STORAGE: 'local', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', EMAIL_ENABLED: 'true', BREVO_API_KEY: 'verify-key', BREVO_SENDER: 'admission@verify.test', BREVO_API_URL: `http://127.0.0.1:${mailServer.address().port}`, EMAIL_CODE_RATE_LIMIT_MAX: '1000', ALLOW_SELF_REGISTRATION: 'false', AUTH_RATE_LIMIT_MAX: '1000', FEE_REMINDERS: 'off' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -1914,15 +1929,11 @@ async function phase6Checks(ctx, { email, login, stamp }) {
       `set ${set.status}, weak ${weak.status} "${weak.data.error}", strong ${strong.status}, restore ${restore.status}, bad threshold ${badCal.status}, academic office ${acad.status}, public settings ${pub.status}`);
   });
 
-  // The emailed code is random and only its hash is stored, so the test sets a known code (same hash as the server).
-  const setAdmissionCode = async (addr, code) => {
-    const hash = require('crypto').createHmac('sha256', process.env.JWT_SECRET).update(`admission:${addr}:${code}`).digest('hex');
-    await mongoose.connection.db.collection('emailverifications').updateOne({ email: addr, purpose: 'admission' }, { $set: { codeHash: hash } });
-  };
+  // The code as the applicant reads it in the email.
+  const emailedCode = (addr) => /code is: (\d{6})/.exec(mailTo(addr).at(-1)?.text || '')?.[1];
   const verifiedToken = async (addr) => {
     await call('POST', '/admissions/public/email-code', null, { email: addr });
-    await setAdmissionCode(addr, '424242');
-    return (await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '424242' })).data.verificationToken;
+    return (await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: emailedCode(addr) })).data.verificationToken;
   };
 
   await check('admission (public): email code required (send, resend cooldown, wrong code, too many tries); apply 201 only with the verified email; duplicate 409; no public status lookup; closed 403', async () => {
@@ -1933,11 +1944,12 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     const fake = await call('POST', '/admissions/public/apply', null, { ...body, verificationToken: 'not-a-real-token-at-all' });
     const send = await call('POST', '/admissions/public/email-code', null, { email: addr });
     const again = await call('POST', '/admissions/public/email-code', null, { email: addr });
-    await setAdmissionCode(addr, '424242');
-    const wrongCode = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '111111' });
+    const code = emailedCode(addr);
+    const undeliverable = await call('POST', '/admissions/public/email-code', null, { email: `undeliverable.${addr}` });
+    const wrongCode = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: code === '111111' ? '222222' : '111111' });
     const badShape = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '12ab' });
-    const right = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '424242' });
-    const reuse = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code: '424242' });
+    const right = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code });
+    const reuse = await call('POST', '/admissions/public/email-code/verify', null, { email: addr, code });
     const token = right.data.verificationToken;
     const otherEmail = await call('POST', '/admissions/public/apply', null, { ...body, email: email(`someone${tag}`), verificationToken: token });
     const ok = await call('POST', '/admissions/public/apply', null, { ...body, verificationToken: token });
@@ -1958,15 +1970,15 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     await call('PATCH', '/settings', ctx.super, { admissionsOpen: true });
     ctx.applicantEmail = addr;
     ctx.applicationNo = ok.data.applicationNo;
-    return pass(info.data.open === true && info.data.programs?.some((p) => p._id === ctx.progId)
+    return pass(info.data.open === true && info.data.emailCheck === true && undeliverable.status === 502 && undeliverable.data.code === 'EMAIL_FAILED' && info.data.programs?.some((p) => p._id === ctx.progId)
       && noToken.status === 400 && fake.status === 400 && fake.data.code === 'EMAIL_NOT_VERIFIED'
-      && send.status === 200 && send.data.emailSent === false && again.status === 429 && again.data.code === 'RESEND_TOO_SOON'
+      && send.status === 200 && /^\d{6}$/.test(code || '') && again.status === 429 && again.data.code === 'RESEND_TOO_SOON'
       && wrongCode.status === 400 && wrongCode.data.code === 'WRONG_CODE' && badShape.status === 400 && right.status === 200 && !!token && reuse.status === 400
-      && otherEmail.status === 400 && ok.status === 201 && /^ADM-/.test(ok.data.applicationNo) && ok.data.emailSent === false
-      && saved?.emailVerified === true && saved?.emails?.[0]?.kind === 'Submitted' && saved?.emails?.[0]?.sent === false
+      && otherEmail.status === 400 && ok.status === 201 && /^ADM-/.test(ok.data.applicationNo) && ok.data.emailSent === true
+      && saved?.emailVerified === true && saved?.emails?.[0]?.kind === 'Submitted' && saved?.emails?.[0]?.sent === true
       && dup.status === 409 && bad.status === 400 && locked.status === 429 && locked.data.code === 'TOO_MANY_ATTEMPTS'
       && status.status === 404 && closedCode.status === 403 && closed.status === 403 && closed.data.code === 'ADMISSIONS_CLOSED',
-      `no token ${noToken.status}, fake ${fake.status} ${fake.data.code}, send ${send.status} (emailed ${send.data.emailSent}), resend ${again.status}, wrong ${wrongCode.status}, bad shape ${badShape.status}, right ${right.status}, reuse ${reuse.status}, other email ${otherEmail.status}, apply ${ok.status} ${ok.data.applicationNo}, verified ${saved?.emailVerified}, email log ${saved?.emails?.[0]?.kind}/${saved?.emails?.[0]?.sent}, dup ${dup.status}, bad ${bad.status}, locked ${locked.status}, status lookup ${status.status}, closed ${closedCode.status}/${closed.status}`);
+      `no token ${noToken.status}, fake ${fake.status} ${fake.data.code}, send ${send.status} (code arrived ${!!code}), undeliverable ${undeliverable.status}, resend ${again.status}, wrong ${wrongCode.status}, bad shape ${badShape.status}, right ${right.status}, reuse ${reuse.status}, other email ${otherEmail.status}, apply ${ok.status} ${ok.data.applicationNo}, verified ${saved?.emailVerified}, email log ${saved?.emails?.[0]?.kind}/${saved?.emails?.[0]?.sent}, dup ${dup.status}, bad ${bad.status}, locked ${locked.status}, status lookup ${status.status}, closed ${closedCode.status}/${closed.status}`);
   });
 
   await check('admission (office): review, reject needs a reason, approve creates the student (one-time password) and enrolls them in the section\'s offerings; the login is the official email; a second student with the same name gets another one; other offices 403', async () => {
@@ -1979,6 +1991,7 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     const secs = await call('GET', `/admissions/${app?._id}/sections`, ctx.adm);
     const ok = await call('POST', `/admissions/${app?._id}/approve`, ctx.adm, { sectionId: ctx.C });
     const again = await call('POST', `/admissions/${app?._id}/approve`, ctx.adm, { sectionId: ctx.C });
+    ctx.admTempPassword = ok.data.temporaryPassword;
     const newLogin = await call('POST', '/auth/login', null, { email: ok.data.student?.email, password: ok.data.temporaryPassword });
     const existing = await call('POST', '/admissions', ctx.adm, { name: app?.name, email: email('namesake'), programId: ctx.progId });
     const takenApprove = await call('POST', `/admissions/${existing.data.item?._id}/approve`, ctx.adm, { sectionId: ctx.C });
@@ -1999,14 +2012,16 @@ async function phase6Checks(ctx, { email, login, stamp }) {
     const row = (await call('GET', '/admissions?status=Submitted', ctx.adm)).data.items?.find((a) => a.email === addr);
     const rej = await call('PATCH', `/admissions/${row?._id}`, ctx.adm, { status: 'Rejected', remarks: 'Marks below the merit list' });
     const rejected = await mongoose.connection.db.collection('admissionapplications').findOne({ email: addr });
+    const approvedMail = mailTo(ctx.applicantEmail).some((m) => m.text.includes(`Temporary password: ${ctx.admTempPassword}`));
+    const rejectedMail = mailTo(addr).some((m) => m.text.includes('Marks below the merit list'));
     const tpl = require('../src/services/emailTemplates');
     const evil = tpl.approved({ university: 'Feham University', app: { name: '<script>alert(1)</script>', applicationNo: 'ADM-1' }, program: 'BSCS', section: 'A', registrationNo: 'FU-1', loginEmail: 'x@y.z', temporaryPassword: 'Tmp#123', loginUrl: 'http://localhost:5173/login' });
     const code = tpl.verificationCode({ university: 'Feham University', code: '123456', minutes: 10 });
     const rkinds = (rejected?.emails || []).map((e) => e.kind).join(',');
-    return pass(kinds === 'Submitted,UnderReview,Approved' && made.status === 201 && rej.status === 200 && rej.data.emailSent === false && rkinds === 'Submitted,Rejected'
+    return pass(kinds === 'Submitted,UnderReview,Approved' && made.status === 201 && rej.status === 200 && rej.data.emailSent === true && approvedMail && rejectedMail && rkinds === 'Submitted,Rejected'
       && !evil.html.includes('<script>') && evil.html.includes('&lt;script&gt;') && evil.html.includes('Tmp#123') && evil.text.includes('Temporary password: Tmp#123')
       && code.subject.startsWith('123456') && code.html.includes('10 minutes'),
-      `approved application emails ${kinds}, rejected application emails ${rkinds} (emailed ${rej.data.emailSent}), script escaped ${!evil.html.includes('<script>')}`);
+      `approved application emails ${kinds}, rejected application emails ${rkinds} (emailed ${rej.data.emailSent}), login details arrived ${approvedMail}, reason arrived ${rejectedMail}, script escaped ${!evil.html.includes('<script>')}`);
   });
 
 
@@ -2237,7 +2252,7 @@ async function phase1Checks(ctx, { email, login }) {
     }
   }
 
-  const server = startServer(uri);
+  const server = await startServer(uri);
   let exitCode = 1;
   try {
     await server.ready;
@@ -2247,6 +2262,7 @@ async function phase1Checks(ctx, { email, login }) {
     console.error(`\nSetup failed: ${err.message}\n--- test server log ---\n${server.getLog().slice(-2000)}`);
   } finally {
     server.child.kill();
+    mailServer.close();
     // VERIFY_KEEP=1 leaves the test data in its database for a manual / browser look (the next run empties it first).
     const keep = process.env.VERIFY_KEEP === '1';
     if (!keep) await dropVerifyDatabase().catch((e) => console.error(`cleanup: could not empty "${VERIFY_DB}": ${e.message}`));
